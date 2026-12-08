@@ -97,7 +97,7 @@ func TestStartStop(t *testing.T) {
 	if code != 200 || !strings.Contains(body, a.BootID()) || !strings.Contains(body, `"status":"ok"`) {
 		t.Errorf("health %d %s", code, body)
 	}
-	trunk := fmt.Sprintf(`{"host":"127.0.0.1","port":5099,"transport":"udp","auth":{"mode":"ip"},`+
+	trunk := fmt.Sprintf(`{"host":"127.0.0.1","port":5099,"transport":"udp","auth":{"mode":"ip"},` +
 		`"number_format":"e164_plus","caller_id_header":"from","max_channels":2,"cps":1,"options":{"enabled":false}}`)
 	if code, body := do(t, http.MethodPut, a.ControlURL()+"/v1/trunks/t1", agencyTok, trunk); code != http.StatusCreated {
 		t.Fatalf("PUT trunk %d %s", code, body)
@@ -183,7 +183,7 @@ func TestTrunkErrorMapping(t *testing.T) {
 		})
 	}
 	other := errors.New("boom")
-	if trunkError(other, "t1") != other {
+	if got := trunkError(other, "t1"); !errors.Is(got, other) || got.Error() != other.Error() {
 		t.Error("unknown error rewritten")
 	}
 }

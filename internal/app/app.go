@@ -293,7 +293,7 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, Logger: a.log})
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, Allowed: cfg.DIDAllowed, Logger: a.log})
 	didCount.set(a.dids)
 
 	regMgr, err = register.New(register.Config{
@@ -364,6 +364,8 @@ func (a *App) buildCalls() error {
 		DialResponseTimeout: cfg.DialResponseTimeout,
 		NoRTPTimeout:        cfg.NoRTPTimeout,
 		OfferBudget:         cfg.OfferBudget,
+		Retention:           cfg.CallRetention,
+		MaxEndedPerConsumer: cfg.EndedCallsPerConsumer,
 		DrainRetryAfter:     a.opts.DrainRetryAfter,
 		AllowInsecureURLs:   cfg.AllowInsecureURLs,
 	}, session.Deps{
