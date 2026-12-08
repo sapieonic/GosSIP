@@ -5,7 +5,7 @@ PKGS := ./...
 FUZZTIME ?= 10s
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: all build generate test race e2e lint vet fmt vuln fuzz-smoke check docker clean
+.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke check docker clean
 
 all: check build
 
@@ -24,6 +24,10 @@ race:
 
 e2e:
 	$(GO) test -race -count=1 -v ./test/e2e/...
+
+# Load smoke against SIPp (needs sipp on PATH: apt-get install sip-tester). Not part of check.
+load:
+	$(GO) test -tags load -race=false -count=1 -v ./test/load/
 
 lint:
 	golangci-lint run $(PKGS)
