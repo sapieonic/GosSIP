@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"strings"
@@ -57,5 +58,37 @@ func TestNewLoggerRedactsSecrets(t *testing.T) {
 	log.Info("x", "token", s, "list", []core.Secret{s}, "nested", struct{ T core.Secret }{s})
 	if strings.Contains(buf.String(), val) {
 		t.Fatalf("secret leaked: %s", buf.String())
+	}
+}
+
+func TestCallScopedLoggers(t *testing.T) {
+	var buf bytes.Buffer
+	base := NewLogger(&buf, slog.LevelInfo)
+	tests := []struct {
+		name string
+		log  *slog.Logger
+		want map[string]string
+	}{
+		{"with call", WithCall(base, "c-1", "acme"), map[string]string{KeyCallID: "c-1", KeyConsumer: "acme"}},
+		{"with consumer", WithConsumer(base, "acme"), map[string]string{KeyConsumer: "acme"}},
+		{"from context", LoggerFrom(ContextWithLogger(context.Background(), WithCall(base, "c-2", "b")), nil),
+			map[string]string{KeyCallID: "c-2", KeyConsumer: "b"}},
+		{"context fallback", LoggerFrom(context.Background(), WithConsumer(base, "f")), map[string]string{KeyConsumer: "f"}},
+	}
+	for _, tt := range tests {
+		buf.Reset()
+		tt.log.Info("m")
+		var rec map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		for k, v := range tt.want {
+			if rec[k] != v {
+				t.Errorf("%s: %s = %v, want %s", tt.name, k, rec[k], v)
+			}
+		}
+	}
+	if WithCall(nil, "x", "y") == nil || LoggerFrom(context.Background(), nil) != slog.Default() {
+		t.Error("nil logger handling")
 	}
 }

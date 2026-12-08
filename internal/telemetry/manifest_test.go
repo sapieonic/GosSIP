@@ -1,0 +1,120 @@
+package telemetry
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite docs/metrics.md from the metric table")
+
+var manifestPath = filepath.Join("..", "..", "docs", "metrics.md")
+
+// TestManifest fails if docs/metrics.md differs from the table. Regenerate with
+// go test ./internal/telemetry -run TestManifest -update.
+func TestManifest(t *testing.T) {
+	got := RenderManifest()
+	if *update {
+		if err := os.WriteFile(manifestPath, []byte(got), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("%v (run with -update to create it)", err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s is stale: run go test ./internal/telemetry -run TestManifest -update", manifestPath)
+	}
+}
+
+var (
+	nameRE  = regexp.MustCompile(`^sip_[a-z][a-z0-9_]*[a-z0-9]$`)
+	labelRE = regexp.MustCompile(`^[a-z][a-z_]*[a-z]$`)
+)
+
+// High-cardinality or personal data must never be a label.
+var forbiddenLabels = []string{"call_id", "callid", "from", "to", "number", "uri", "ip", "user", "event_id", "nonce"}
+
+func TestTableInvariants(t *testing.T) {
+	seen := map[string]bool{}
+	for _, d := range Definitions() {
+		if seen[d.Name] {
+			t.Errorf("%s: duplicate name", d.Name)
+		}
+		seen[d.Name] = true
+		if !nameRE.MatchString(d.Name) {
+			t.Errorf("%s: bad name", d.Name)
+		}
+		if d.Help == "" || d.Unit == "" {
+			t.Errorf("%s: help and unit are required", d.Name)
+		}
+		if len(d.Labels) == 0 || d.Labels[0] != LabelConsumer {
+			t.Errorf("%s: consumer must be the first label", d.Name)
+		}
+		if slices.Contains(d.Labels, LabelTrunk) && !strings.HasPrefix(d.Name, "sip_trunk_") && !strings.HasPrefix(d.Name, "sip_register_") {
+			t.Errorf("%s: trunk label only on trunk-level metrics", d.Name)
+		}
+		labels := map[string]bool{}
+		for _, l := range d.Labels {
+			if !labelRE.MatchString(l) || labels[l] || slices.Contains(forbiddenLabels, l) {
+				t.Errorf("%s: bad, duplicate or forbidden label %q", d.Name, l)
+			}
+			labels[l] = true
+		}
+		isTotal := strings.HasSuffix(d.Name, "_total")
+		if (d.Kind == Counter) != isTotal {
+			t.Errorf("%s: counters and only counters end in _total", d.Name)
+		}
+		if d.Kind == Histogram {
+			if len(d.Buckets) == 0 || !slices.IsSorted(d.Buckets) {
+				t.Errorf("%s: histogram needs sorted buckets", d.Name)
+			}
+		} else if d.Buckets != nil {
+			t.Errorf("%s: buckets on a non-histogram", d.Name)
+		}
+		if (d.Unit == "s" || d.Kind == Histogram) && (d.Unit != "s" || !strings.HasSuffix(d.Name, "_seconds")) {
+			t.Errorf("%s: histograms are in seconds; unit s must end in _seconds", d.Name)
+		}
+	}
+	// The names the brief asks for, with their brief labels.
+	brief := map[string][]string{
+		"sip_calls_active":                    {LabelConsumer},
+		"sip_invites_total":                   {LabelConsumer, LabelDirection, LabelResult},
+		"sip_final_responses_total":           {LabelConsumer, LabelCode},
+		"sip_trunk_up":                        {LabelConsumer},
+		"sip_register_failures_total":         {LabelConsumer},
+		"sip_rtp_packets_lost_total":          {LabelConsumer},
+		"sip_rtp_jitter_seconds":              {LabelConsumer},
+		"sip_media_ws_dropped_frames_total":   {LabelConsumer},
+		"sip_recording_upload_failures_total": {LabelConsumer},
+		"sip_unknown_source_drops_total":      {LabelConsumer},
+	}
+	defs := Definitions()
+	for name, want := range brief {
+		i := slices.IndexFunc(defs, func(d Def) bool { return d.Name == name })
+		if i < 0 {
+			t.Errorf("brief metric %s missing", name)
+			continue
+		}
+		for _, l := range want {
+			if !slices.Contains(defs[i].Labels, l) {
+				t.Errorf("%s: missing label %s", name, l)
+			}
+		}
+	}
+}
+
+func TestDefinitionsIsACopy(t *testing.T) {
+	d := Definitions()
+	d[0].Labels[0] = "x"
+	d[0].Name = "x"
+	if Definitions()[0].Labels[0] != LabelConsumer || Definitions()[0].Name == "x" {
+		t.Fatal("Definitions exposes the table")
+	}
+}
