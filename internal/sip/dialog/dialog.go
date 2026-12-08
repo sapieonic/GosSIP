@@ -61,6 +61,7 @@ type dialog struct {
 	peerUpdate bool // the trunk's Allow lists UPDATE
 
 	acks map[ackKey]*siplib.Request // ACKs we sent for 2xx responses
+	auth *authState                 // the digest challenge we answered last
 
 	byeSent   bool // a BYE left on the confirmed leg
 	userBye   bool // Bye was called: ByeCompleted ends the stream

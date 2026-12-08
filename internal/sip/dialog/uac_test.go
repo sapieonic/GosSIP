@@ -192,6 +192,10 @@ func TestDigest(t *testing.T) {
 				}
 				ic.send(200, "OK", ic.answerSDP())
 				expect[Answered](t, od)
+				// RFC 3261 §13.2.2.4: the ACK carries the INVITE's credentials.
+				if ack := p.nextReq(siplib.ACK); header(ack, name) != header(ic.req, name) {
+					t.Errorf("ACK %s = %q, want the INVITE's %q", name, header(ack, name), header(ic.req, name))
+				}
 				if e.counts.get(CountAuthChallenge) != 1 {
 					t.Error("auth challenge not counted")
 				}
@@ -801,4 +805,110 @@ func TestCancelWaitsForProvisionalOfRetry(t *testing.T) {
 	if ev := expect[Canceled](t, od); ev.Code != 487 {
 		t.Errorf("Canceled = %+v", ev)
 	}
+}
+
+// digestChallenge is a challenge header with explicit parameters.
+func digestChallenge(code int, params string) siplib.Header {
+	name := "WWW-Authenticate"
+	if code == 407 {
+		name = "Proxy-Authenticate"
+	}
+	return siplib.NewHeader(name, "Digest "+params)
+}
+
+// checkCredentials verifies the credentials in req answer chal.
+func checkCredentials(t *testing.T, req *siplib.Request, name, chal string) *digest.Credentials {
+	t.Helper()
+	cred, err := digest.ParseCredentials(header(req, name))
+	if err != nil {
+		t.Fatalf("%s %q: %v", name, header(req, name), err)
+	}
+	ch, err := digest.ParseChallenge(chal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := digest.Digest(ch, digest.Options{Method: string(req.Method), URI: cred.URI, Username: "alice", Password: "s3cret", Cnonce: cred.Cnonce, Count: cred.Nc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cred.Response != want.Response || cred.Nonce != ch.Nonce || !strings.EqualFold(cred.Algorithm, ch.Algorithm) {
+		t.Errorf("credentials %+v do not answer %s", cred, chal)
+	}
+	return cred
+}
+
+func TestDigestFollowUps(t *testing.T) {
+	const md5Chal = `Digest realm="carrier.example", nonce="n0nce", algorithm=MD5, qop="auth"`
+	t.Run("422 retry recomputes the credentials", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(digestTarget(e, p, "carrier.example"))
+		p.nextInvite().send(401, "Unauthorized", nil, challenge(401, "carrier.example"))
+		authed := p.nextInvite()
+		c1 := checkCredentials(t, authed.req, "Authorization", md5Chal)
+		authed.send(422, "Session Interval Too Small", nil, siplib.NewHeader("Min-SE", "1900"))
+		retry := p.nextInvite()
+		c2 := checkCredentials(t, retry.req, "Authorization", md5Chal)
+		if c2.Nc != c1.Nc+1 || c2.Cnonce == c1.Cnonce {
+			t.Errorf("422 retry reused the credentials: nc %d→%d cnonce %q→%q", c1.Nc, c2.Nc, c1.Cnonce, c2.Cnonce)
+		}
+		retry.send(200, "OK", retry.answerSDP())
+		expect[Answered](t, od)
+	})
+	t.Run("stale nonce answered once", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(digestTarget(e, p, "carrier.example"))
+		p.nextInvite().send(407, "Proxy Authentication Required", nil, challenge(407, "carrier.example"))
+		stale := `realm="carrier.example", nonce="fresh", algorithm=MD5, qop="auth", stale=true`
+		p.nextInvite().send(407, "Proxy Authentication Required", nil, digestChallenge(407, stale))
+		ic := p.nextInvite()
+		checkCredentials(t, ic.req, "Proxy-Authorization", "Digest "+stale)
+		// A second stale challenge is not answered again.
+		ic.send(407, "Proxy Authentication Required", nil, digestChallenge(407, `realm="carrier.example", nonce="again", algorithm=MD5, qop="auth", stale=true`))
+		if f := expect[Failed](t, od); f.Code != 407 || !errors.Is(f.Err, ErrAuthRejected) {
+			t.Errorf("Failed = %+v", f)
+		}
+		p.noInvite(200 * time.Millisecond)
+	})
+	t.Run("not stale after answering", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(digestTarget(e, p, "carrier.example"))
+		p.nextInvite().send(401, "Unauthorized", nil, challenge(401, "carrier.example"))
+		p.nextInvite().send(401, "Unauthorized", nil, digestChallenge(401, `realm="carrier.example", nonce="fresh", algorithm=MD5`))
+		if f := expect[Failed](t, od); f.Code != 401 || !errors.Is(f.Err, ErrAuthRejected) {
+			t.Errorf("Failed = %+v", f)
+		}
+		p.noInvite(200 * time.Millisecond)
+	})
+	t.Run("strongest supported challenge", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(digestTarget(e, p, "carrier.example"))
+		sha := `realm="carrier.example", nonce="s", algorithm=SHA-256, qop="auth"`
+		p.nextInvite().send(401, "Unauthorized", nil,
+			digestChallenge(401, `realm="other.example", nonce="x", algorithm=SHA-512-256, qop="auth"`),
+			digestChallenge(401, `realm="carrier.example", nonce="m", algorithm=MD5-sess, qop="auth"`),
+			digestChallenge(401, `realm="carrier.example", nonce="n", algorithm=MD5, qop="auth"`),
+			digestChallenge(401, sha))
+		ic := p.nextInvite()
+		checkCredentials(t, ic.req, "Authorization", "Digest "+sha)
+		ic.send(200, "OK", ic.answerSDP())
+		expect[Answered](t, od)
+	})
+	t.Run("only MD5-sess", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(digestTarget(e, p, "carrier.example"))
+		p.nextInvite().send(401, "Unauthorized", nil, digestChallenge(401, `realm="carrier.example", nonce="m", algorithm=MD5-sess, qop="auth"`))
+		if f := expect[Failed](t, od); f.Code != 401 || !errors.Is(f.Err, ErrAuthRejected) || errors.Is(f.Err, sip.ErrRealmMismatch) {
+			t.Errorf("Failed = %+v", f)
+		}
+	})
 }

@@ -205,10 +205,11 @@ func (d *dialog) newRequestOn(lg *leg, method siplib.RequestMethod) *siplib.Requ
 	return req
 }
 
-// buildAck2xx builds the ACK for a 2xx to the INVITE with CSeq seq on lg
-// (RFC 3261 §13.2.2.4). Its CSeq is the INVITE's, whatever was sent in
-// between (PRACK): LE §2.6 item 2.
-func (d *dialog) buildAck2xx(lg *leg, seq uint32) *siplib.Request {
+// buildAck2xx builds the ACK for a 2xx to inv, our INVITE with CSeq seq,
+// on lg (RFC 3261 §13.2.2.4): its CSeq is the INVITE's, whatever was sent
+// in between (PRACK, LE §2.6 item 2), and it carries the INVITE's
+// credentials.
+func (d *dialog) buildAck2xx(lg *leg, seq uint32, inv *siplib.Request) *siplib.Request {
 	ack := siplib.NewRequest(siplib.ACK, *lg.target.Clone())
 	ack.AppendHeader(d.newVia())
 	ack.AppendHeader(maxForwards())
@@ -220,6 +221,7 @@ func (d *dialog) buildAck2xx(lg *leg, seq uint32) *siplib.Request {
 	cid := siplib.CallIDHeader(d.key.callID)
 	ack.AppendHeader(&cid)
 	ack.AppendHeader(&siplib.CSeqHeader{SeqNo: seq, MethodName: siplib.ACK})
+	copyCredentials(ack, inv)
 	ack.SetBody(nil)
 	setDest(ack, d.transport, lg.dest)
 	return ack

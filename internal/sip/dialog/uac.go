@@ -4,12 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"strconv"
-	"strings"
 
 	siplib "github.com/emiago/sipgo/sip"
-	"github.com/icholy/digest"
 
 	"github.com/sapieonic/gossip/internal/sip"
 )
@@ -27,6 +24,7 @@ type uacState struct {
 	sessionExpires int // what we ask for (raised by a 422)
 	minSE          int
 	authTried      bool
+	staleTried     bool // a stale=true challenge was answered again
 	retried422     bool
 
 	gotProvisional bool
@@ -217,7 +215,7 @@ func (d *dialog) on2xx(res *siplib.Response) {
 	}
 	d.leg = lg
 	d.confirmed = true
-	ack := d.buildAck2xx(lg, u.seq)
+	ack := d.buildAck2xx(lg, u.seq, u.invite)
 	d.acks[ackKey{u.seq, tag}] = ack
 	d.writeReq(ack)
 	d.peerUpdate = allowsUpdate(res)
@@ -277,7 +275,7 @@ func (d *dialog) onForked2xx(res *siplib.Response) {
 	d.count(CountForkedAnswer)
 	d.log.Info("forked 2xx: ACK and BYE", "tag", toTag(res))
 	lg := d.legFromResponse(res)
-	ack := d.buildAck2xx(lg, d.uac.seq)
+	ack := d.buildAck2xx(lg, d.uac.seq, d.uac.invite)
 	d.acks[ackKey{d.uac.seq, lg.tag}] = ack
 	d.writeReq(ack)
 	bye := d.newRequestOn(lg, siplib.BYE)
@@ -351,7 +349,13 @@ func (d *dialog) retryAuth(res *siplib.Response) (bool, error) {
 		return false, fmt.Errorf("%w: challenged but the trunk has no credentials", ErrAuthRejected)
 	}
 	if u.authTried {
-		return false, fmt.Errorf("%w: challenged again after answering", ErrAuthRejected)
+		// RFC 7616 §3.3: stale=true means our credentials were right but the
+		// nonce expired; answer that once more with the new nonce.
+		ch, _, err := d.pickChallenge(res)
+		if err != nil || !ch.Stale || u.staleTried {
+			return false, fmt.Errorf("%w: challenged again after answering", ErrAuthRejected)
+		}
+		u.staleTried = true
 	}
 	u.authTried = true
 	h, err := d.authorize(res, u.invite)
@@ -376,13 +380,16 @@ func (d *dialog) retry422(res *siplib.Response) (bool, error) {
 	u.minSE = n
 	u.sessionExpires = max(u.sessionExpires, n)
 	d.count(CountIntervalRetry)
-	// Keep credentials already given: the retry is a new request to the
-	// same realm (RFC 3261 §22.3).
+	// Keep answering the challenge already answered: the retry is a new
+	// request to the same realm (RFC 3261 §22.3), with fresh credentials
+	// (next nonce count, new cnonce).
 	var auth siplib.Header
-	if h := u.invite.GetHeader("Proxy-Authorization"); h != nil {
-		auth = siplib.HeaderClone(h)
-	} else if h := u.invite.GetHeader("Authorization"); h != nil {
-		auth = siplib.HeaderClone(h)
+	if d.auth != nil {
+		h, err := d.credentials(u.invite)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrAuthRejected, err)
+		}
+		auth = h
 	}
 	d.resendInvite(auth)
 	return true, nil
@@ -400,44 +407,6 @@ func (d *dialog) resendInvite(auth siplib.Header) {
 	req := d.buildInvite(u.seq, d.payload, auth)
 	u.invite = req.Clone()
 	d.startTx(kindInvite, req)
-}
-
-// authorize computes the Authorization (401) or Proxy-Authorization (407)
-// header answering res for req, after checking the realm. Unlike sipgo it
-// hashes the real body for qop=auth-int (LE §2.5).
-func (d *dialog) authorize(res *siplib.Response, req *siplib.Request) (siplib.Header, error) {
-	a := d.target.Auth
-	if a == nil {
-		return nil, errors.New("no credentials")
-	}
-	if _, err := sip.CheckRealm(res, a.Realm); err != nil {
-		return nil, err
-	}
-	ch, err := sip.Challenge(res)
-	if err != nil {
-		return nil, err
-	}
-	ch.Algorithm = strings.ToUpper(ch.Algorithm)
-	if !digest.CanDigest(ch) {
-		return nil, fmt.Errorf("unsupported digest algorithm %q", ch.Algorithm)
-	}
-	body := bytes.Clone(req.Body())
-	cred, err := digest.Digest(ch, digest.Options{
-		Method:   string(req.Method),
-		URI:      req.Recipient.String(),
-		Username: a.Username,
-		Password: a.Password.Reveal(),
-		Count:    1,
-		GetBody:  func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil },
-	})
-	if err != nil {
-		return nil, err
-	}
-	name := "Authorization"
-	if res.StatusCode == 407 {
-		name = "Proxy-Authorization"
-	}
-	return siplib.NewHeader(name, cred.String()), nil
 }
 
 // --- CANCEL and Abandon ---

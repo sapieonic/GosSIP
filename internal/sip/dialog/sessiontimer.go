@@ -140,7 +140,7 @@ func (d *dialog) onRefreshResponse(m txResponse) {
 		d.sess.tried491, d.sess.tried422 = false, false
 		if p.method == siplib.INVITE {
 			lg := *d.leg
-			ack := d.buildAck2xx(&lg, p.seq)
+			ack := d.buildAck2xx(&lg, p.seq, p.req)
 			d.acks[ackKey{p.seq, toTag(res)}] = ack
 			d.writeReq(ack)
 			if hasSDP(res) {
