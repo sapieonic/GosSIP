@@ -55,7 +55,9 @@ type OfferStats struct {
 	Elapsed time.Duration
 	// HTTPStatus is the response status, 0 when no response arrived.
 	HTTPStatus int
-	// Responded is true when a complete response arrived in time.
+	// Responded is true when a complete response arrived in time, whatever its status
+	// and body: the inbound-status response_ms is null only on a timeout or a
+	// connection failure.
 	Responded bool
 }
 
@@ -202,12 +204,13 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 
 	ans, err := c.roundTrip(ctx, req, &stats)
 	stats.Elapsed = c.now().Sub(stats.SentAt)
+	var oe *OfferError
+	stats.Responded = stats.HTTPStatus != 0 && !(errors.As(err, &oe) && (oe.Kind == OfferTimeout || oe.Kind == OfferTransport))
 	if err != nil {
 		c.log.Info("inbound offer failed", "consumer", consumer.ID, "call_id", h.CallID,
 			"event_id", h.EventID, "err", redactURL(err).Error(), "elapsed", stats.Elapsed)
 		return OfferAnswer{}, stats, err
 	}
-	stats.Responded = true
 	return ans, stats, nil
 }
 

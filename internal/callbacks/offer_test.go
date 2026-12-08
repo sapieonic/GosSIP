@@ -142,11 +142,13 @@ func TestOfferFailures(t *testing.T) {
 			if !errors.As(err, &oe) || oe.Kind != tt.kind {
 				t.Fatalf("err = %v, want kind %s", err, tt.kind)
 			}
-			if stats.Responded || stats.HTTPStatus != tt.status {
+			// A response arrived (CON-3): response_ms is reported even though the answer
+			// is not usable; only a timeout or a connection failure leaves it null.
+			if !stats.Responded || stats.HTTPStatus != tt.status {
 				t.Fatalf("stats %+v", stats)
 			}
 			sum := stats.Summary(nil)
-			if sum.Action != nil || sum.ResponseMS != nil || *sum.HTTPStatus != tt.status {
+			if sum.Action != nil || sum.ResponseMS == nil || *sum.HTTPStatus != tt.status {
 				t.Fatalf("summary %+v", sum)
 			}
 		})
