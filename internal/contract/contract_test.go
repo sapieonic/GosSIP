@@ -224,3 +224,17 @@ func checkErr(t *testing.T, err error, want string) {
 		t.Fatalf("error %q does not contain %q", err.Error(), want)
 	}
 }
+
+// Validators are built concurrently by edges started side by side (e2e) and must not race
+// on the shared document model.
+func TestNewControlAPIValidatorConcurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if _, err := NewControlAPIValidator(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+}
