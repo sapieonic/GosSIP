@@ -213,3 +213,32 @@ func TestUnknownRoute(t *testing.T) {
 	r = h.do(tokAgency, http.MethodPatch, trunkPath, nil, noValidation, "1")
 	expectError(t, r, http.StatusNotFound, core.ErrNotFound)
 }
+
+// TestParameterErrorsNameTheParameter: a query or header parameter that fails its schema is
+// reported with details.field set to the parameter's name, never "body".
+func TestParameterErrorsNameTheParameter(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name, method, path, field string
+		body                      []byte
+		hdr                       []string
+	}{
+		{"limit minimum", http.MethodGet, "/v1/trunks?limit=0", "limit", nil, nil},
+		{"limit type", http.MethodGet, "/v1/trunks?limit=abc", "limit", nil, nil},
+		{"cursor length", http.MethodGet, "/v1/trunks?cursor=" + strings.Repeat("a", 600), "cursor", nil, nil},
+		{"trunk_id pattern", http.MethodGet, "/v1/dids?trunk_id=-bad", "trunk_id", nil, nil},
+		{"idempotency key", http.MethodPost, callsPath, "Idempotency-Key", callBody(t), []string{"Idempotency-Key", "has space"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := tokAgency
+			if strings.HasPrefix(tc.path, "/v1/dids") {
+				tok = tokVoice
+			}
+			r := h.do(tok, tc.method, tc.path, tc.body, tc.hdr...)
+			expectError(t, r, http.StatusBadRequest, core.ErrInvalidRequest)
+			if got := r.errDetails(t)["field"]; got != tc.field {
+				t.Errorf("details.field = %v, want %q; body %s", got, tc.field, r.body)
+			}
+		})
+	}
+}
