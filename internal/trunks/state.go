@@ -98,6 +98,9 @@ type Registration struct {
 	ExpiresAt     time.Time // zero when not registered
 	LastSIPStatus int       // 0 when none
 	LastError     string
+	// Failures counts failed REGISTER attempts since the last success. It
+	// is not part of the API view.
+	Failures int
 }
 
 // StateChange is passed to the state-change hook (metrics and logs).

@@ -103,6 +103,34 @@ func (t Target) RequestURI(user string) siplib.Uri {
 	return u
 }
 
+// probeUser is the user part of From and Contact on requests to a trunk
+// without credentials.
+const probeUser = "gossip"
+
+// accountUser is our user name at the trunk: the digest username, else
+// probeUser.
+func (t Target) accountUser() string {
+	if t.Auth.Username != "" {
+		return t.Auth.Username
+	}
+	return probeUser
+}
+
+// accountURI is our address of record at the trunk, sip:<user>@<host>.
+func (t Target) accountURI() siplib.Uri {
+	return siplib.Uri{Scheme: "sip", User: t.accountUser(), Host: t.Host}
+}
+
+// RegisterContactUser is the user part of our Contact in a REGISTER:
+// register.contact_user, else the account user. Inbound INVITEs sent to the
+// registered binding carry it in the Request-URI.
+func (t Target) RegisterContactUser() string {
+	if t.Register.ContactUser != "" {
+		return t.Register.ContactUser
+	}
+	return t.accountUser()
+}
+
 // Limits returns the trunk's identity and ceilings for the limits package.
 func (t Target) Limits() limits.Trunk {
 	return limits.Trunk{Key: t.Key, MaxChannels: t.MaxChannels, CPS: t.CPS}

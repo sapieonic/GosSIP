@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"strconv"
 	"time"
 
@@ -17,6 +16,10 @@ import (
 // DefaultProbeTimeout bounds one OPTIONS or REGISTER probe, digest retry
 // included.
 const DefaultProbeTimeout = 4 * time.Second
+
+// errNoAddress: a Target without pinned addresses (never one from the
+// registry).
+var errNoAddress = errors.New("trunks: no pinned address")
 
 // SIPStack is what SIPProber needs from the SIP stack; *sip.Stack
 // implements it.
@@ -46,10 +49,6 @@ func NewSIPProber(stack SIPStack, timeout time.Duration) *SIPProber {
 	return &SIPProber{stack: stack, timeout: timeout}
 }
 
-// probeUser is the user part of From and Contact on an OPTIONS from a trunk
-// without credentials.
-const probeUser = "gossip"
-
 // Probe sends one OPTIONS or REGISTER to t and classifies the answer. A
 // 401/407 is answered once with digest when the trunk has credentials and
 // the challenge's realm matches the configured one (if any). OPTIONS is ok
@@ -59,7 +58,7 @@ func (p *SIPProber) Probe(ctx context.Context, t Target, kind ProbeKind) Outcome
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	if len(t.Addresses) == 0 {
-		return Outcome{Result: ResultError, Err: errors.New("trunks: no pinned address")}
+		return Outcome{Result: ResultError, Err: errNoAddress}
 	}
 	cli := p.stack.Client(t.Transport)
 	if cli == nil {
@@ -115,37 +114,41 @@ func failure(err error) Outcome {
 // build returns the OPTIONS or REGISTER for t, addressed to the trunk host
 // and sent to the first pinned address.
 func (p *SIPProber) build(t Target, kind ProbeKind) *siplib.Request {
-	dest := netip.AddrPortFrom(t.Addresses[0], uint16(t.Port))
-	user := t.Auth.Username
-	if user == "" {
-		user = probeUser
-	}
-	method := siplib.OPTIONS
-	contactUser := user
 	if kind == KindRegister {
-		method = siplib.REGISTER
-		if t.Register.ContactUser != "" {
-			contactUser = t.Register.ContactUser
-		}
+		req, _ := NewRegisterRequest(t, p.stack.Contact(t.Transport, t.RegisterContactUser()), t.Register.Expires)
+		return req // Probe checked the addresses
 	}
-	// From: our account at the trunk's domain. To: the same address of
-	// record for REGISTER, the trunk itself for OPTIONS.
-	aor := siplib.Uri{Scheme: "sip", User: user, Host: t.Host}
-	req := sip.NewRequest(method, t.RequestURI(""), dest, t.Transport)
+	// From: our account at the trunk's domain. To: the trunk itself.
+	req := sip.NewRequest(siplib.OPTIONS, t.RequestURI(""), t.Destinations()[0], t.Transport)
+	from := &siplib.FromHeader{Address: t.accountURI(), Params: siplib.NewParams()}
+	from.Params.Add("tag", siplib.GenerateTagN(16))
+	req.AppendHeader(from)
+	req.AppendHeader(&siplib.ToHeader{Address: siplib.Uri{Scheme: "sip", Host: t.Host}, Params: siplib.NewParams()})
+	req.AppendHeader(p.stack.Contact(t.Transport, t.accountUser()))
+	req.AppendHeader(siplib.NewHeader("Accept", "application/sdp"))
+	req.AppendHeader(siplib.NewHeader("Allow", sip.AllowHeaderValue))
+	return req
+}
+
+// NewRegisterRequest returns a REGISTER for t asking for expires (0
+// removes the binding): Request-URI sip:<host>[:port], From and To our
+// account sip:<username>@<host> (From with a fresh tag), the given Contact
+// and an Expires header. It is sent to the first pinned address. sipgo adds
+// Via, Call-ID, CSeq and Max-Forwards when they are missing, so a refresh
+// loop sets its own Call-ID and CSeq to keep them across refreshes (RFC 3261
+// §10.2.4). Shared by the one-off REGISTER probe and internal/register.
+func NewRegisterRequest(t Target, contact *siplib.ContactHeader, expires time.Duration) (*siplib.Request, error) {
+	if len(t.Addresses) == 0 {
+		return nil, errNoAddress
+	}
+	aor := t.accountURI()
+	req := sip.NewRequest(siplib.REGISTER, t.RequestURI(""), t.Destinations()[0], t.Transport)
 	from := &siplib.FromHeader{Address: aor, Params: siplib.NewParams()}
 	from.Params.Add("tag", siplib.GenerateTagN(16))
 	req.AppendHeader(from)
-	to := &siplib.ToHeader{Address: siplib.Uri{Scheme: "sip", Host: t.Host}, Params: siplib.NewParams()}
-	if kind == KindRegister {
-		to.Address = aor
-	}
-	req.AppendHeader(to)
-	req.AppendHeader(p.stack.Contact(t.Transport, contactUser))
-	if kind == KindRegister {
-		req.AppendHeader(siplib.NewHeader("Expires", strconv.Itoa(int(t.Register.Expires/time.Second))))
-	} else {
-		req.AppendHeader(siplib.NewHeader("Accept", "application/sdp"))
-	}
+	req.AppendHeader(&siplib.ToHeader{Address: aor, Params: siplib.NewParams()})
+	req.AppendHeader(contact)
+	req.AppendHeader(siplib.NewHeader("Expires", strconv.Itoa(int(expires/time.Second))))
 	req.AppendHeader(siplib.NewHeader("Allow", sip.AllowHeaderValue))
-	return req
+	return req, nil
 }

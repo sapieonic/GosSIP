@@ -7,7 +7,9 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -450,5 +452,36 @@ func TestPutRejectsBadIdentity(t *testing.T) {
 	}
 	if !ValidID("vobiz-mumbai-1") || ValidID(strings.Repeat("a", 65)) {
 		t.Fatal("ValidID")
+	}
+}
+
+func TestOnPutHook(t *testing.T) {
+	res := newResolver("sip.carrier.test", []netip.Addr{pubA})
+	type call struct {
+		key     core.TrunkKey
+		created bool
+	}
+	var mu sync.Mutex
+	var calls []call
+	r, _ := newTestRegistry(t, res, func(c *Config) {
+		c.OnPut = func(key core.TrunkKey, created bool) {
+			mu.Lock()
+			calls = append(calls, call{key, created})
+			mu.Unlock()
+		}
+	})
+	mustPut(t, r, agency, "main", validSpec())
+	mustPut(t, r, agency, "main", validSpec())
+	bad := validSpec()
+	bad.Host = ""
+	if _, _, err := r.Put(context.Background(), agency, "other", bad); err == nil {
+		t.Fatal("invalid spec accepted")
+	}
+	key := core.TrunkKey{Consumer: agency, ID: "main"}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []call{{key, true}, {key, false}}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("OnPut calls %+v, want %+v", calls, want)
 	}
 }

@@ -354,3 +354,54 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRegisterRequest(t *testing.T) {
+	tg := Target{
+		Host: "sip.carrier.test", Port: 5080, Transport: sip.UDP,
+		Addresses: []netip.Addr{netip.MustParseAddr("45.10.20.30")},
+		Auth:      Auth{Mode: AuthDigest, Username: "acct_1"},
+		Register:  Register{Enabled: true, Expires: time.Hour, ContactUser: "918047112233"},
+	}
+	contact := &siplib.ContactHeader{Address: siplib.Uri{Scheme: "sip", User: tg.RegisterContactUser(), Host: "198.51.100.7", Port: 5060}}
+	req, err := NewRegisterRequest(tg, contact, 120*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string]string{
+		"method":      req.Method.String(),
+		"ruri":        req.Recipient.String(),
+		"destination": req.Destination(),
+		"from":        req.From().Address.String(),
+		"to":          req.To().Address.String(),
+		"contact":     req.Contact().Address.String(),
+		"expires":     req.GetHeader("Expires").Value(),
+	}
+	want := map[string]string{
+		"method":      "REGISTER",
+		"ruri":        "sip:sip.carrier.test:5080",
+		"destination": "45.10.20.30:5080",
+		"from":        "sip:acct_1@sip.carrier.test",
+		"to":          "sip:acct_1@sip.carrier.test",
+		"contact":     "sip:918047112233@198.51.100.7:5060",
+		"expires":     "120",
+	}
+	for k, v := range want {
+		if checks[k] != v {
+			t.Errorf("%s = %q, want %q", k, checks[k], v)
+		}
+	}
+	if tag, ok := req.From().Params.Get("tag"); !ok || tag == "" {
+		t.Error("From has no tag")
+	}
+	if _, err := NewRegisterRequest(Target{Host: "x"}, contact, time.Minute); err == nil {
+		t.Error("target without addresses accepted")
+	}
+	tg.Register.ContactUser = ""
+	if u := tg.RegisterContactUser(); u != "acct_1" {
+		t.Errorf("contact user default %q", u)
+	}
+	tg.Auth.Username = ""
+	if u := tg.RegisterContactUser(); u != probeUser {
+		t.Errorf("contact user without account %q", u)
+	}
+}
