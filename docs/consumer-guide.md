@@ -74,7 +74,7 @@ response, or about 4 s:
 
 | Result | Meaning | Callbacks |
 |---|---|---|
-| `201` with the call (`id: call_…`, `state: dialing`) | The trunk accepted the INVITE. | `ringing` (once), `answer`, then exactly one `hangup`. |
+| `201` with the call (`id: call_…`, `state: dialing`, or `ringing` when the first 1xx was 180/183) | The trunk accepted the INVITE. | `ringing` (once), `answer`, then exactly one `hangup`. |
 | `502 refused` / `502 auth_rejected` / `429 rate_limited` | The trunk said no before any 1xx. `details.call_status` / `call_reason` still say "busy" or "invalid number". | **none** |
 | `504 not_sent` | No answer from the trunk in time, or DNS/connect failure. The attempt is abandoned. | **none** |
 | other 4xx/5xx | Refused locally; nothing was sent, no call exists. | none |
@@ -88,9 +88,18 @@ GosSIP keeps the call up and reconnects (section 7); only if that fails does the
 `stream_lost`.
 
 **Recording**: `record: true` at dial time, or `POST /v1/calls/{id}/recording` during the call
-(covers only the rest of the call; cannot be stopped early). After the call the `hangup`
-callback has `recording_pending: true`, and a `recording` callback follows when the file is in
-your bucket (minutes later, or after a GosSIP restart).
+(covers only the rest of the call; cannot be stopped early). Your consumer needs a recording
+bucket: without one a dial with `record: true` gets `400 invalid_request`
+(`details.problem: no_recording_bucket`), `POST …/recording` gets `409 conflict`
+(`details.reason: no_recording_bucket`), and an offer answer with `record: true` counts as no
+answer (section 6). After the call the `hangup` callback has `recording_pending: true`, and
+exactly one `recording` callback follows: `recording.status: uploaded` when the file is in your
+bucket (minutes later, or after a GosSIP restart), or `recording.status: failed` with a
+`failure_reason` when GosSIP gave up on it (`upload_gave_up`: your bucket refused the upload for
+the operator's maximum spool age, 7 days by default; `audio_lost`; `spool_error`). A failed
+recording is gone: there is nothing to fetch. `recording_pending: false` means no `recording`
+callback will come (nothing was recorded, or recording could not start; `GET /v1/calls/{id}`
+then shows `recording.status: failed` if it was asked for).
 
 ## 4. Idempotency
 
@@ -128,8 +137,11 @@ also: when any response has a new X-Gossip-Boot-Id, run the sync at once.
 * Trunks first, then DIDs (a DID must point at one of your existing trunks).
 * `PUT` is a full replace; send every field each time. The password is write-only.
 * While `h.status == "draining"`, do not start new calls; expect a new boot id soon.
-* Between a restart and your push, dials get `404 not_found` (trunk) and inbound calls to your
-  numbers get 404 at SIP level. Keep the loop fast.
+* Between a restart and your push, dials get `404 not_found` (trunk), and inbound INVITEs from
+  your trunks are **silently dropped** (their source addresses are unknown until the trunk is
+  pushed again, so GosSIP does not answer them at all; the carrier retransmits, then gives up or
+  fails over). Once the trunk is back but before its DIDs, such calls get 404 at SIP level. Keep
+  the loop fast.
 
 Trunk example (`api/fixtures/trunk-put-request.json`):
 
@@ -165,8 +177,8 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
    `from`, `to`, `trunk_id` and `offer_deadline_at`.
-3. Answer **within 4 s of the INVITE** (check `offer_deadline_at`) with HTTP 200 and exactly one
-   of:
+3. Answer **within 4 s of the INVITE** (check `offer_deadline_at`) with a 2xx status (200
+   recommended) and exactly one of:
 
    ```json
    {"action":"stream","stream_url":"wss://voice.internal.example/media/gossip?session=s-77c1",
@@ -181,9 +193,13 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    `sip_status` may be 403, 404, 480, 486, 503 or 603.
 4. On `stream`, GosSIP sends 180 and 200 to the trunk and, after the ACK, opens your
    `stream_url`. On `reject` it sends your status.
-5. Anything else (non-200, invalid JSON, an unknown field, late) counts as **no answer**: the
-   DID's fallback clip is played and the call is hung up, or the trunk gets 480. GosSIP never
-   streams by default.
+5. Anything else (a non-2xx status, a redirect, invalid JSON, an unknown field, `record: true`
+   when your consumer has no recording bucket, a `stream_url` or `callback_urls` entry outside
+   your allowed prefixes, late) counts as **no answer**: the DID's fallback clip is played and
+   the call is hung up, or the trunk gets 480. GosSIP never streams by default. The offer is not
+   retried after any HTTP response; only a connection failure (no response at all) is retried,
+   once and at once, if time remains, with the same `X-Gossip-Event-Id` and
+   `X-Gossip-Delivery-Attempt: 2`, so de-duplicate offers by `event_id`.
 6. When the call ends you get exactly one `inbound-status` callback (the inbound twin of
    `hangup`).
 
@@ -332,16 +348,21 @@ any other 4xx (401 included) drops the event and GosSIP counts it.
 
 ## 9. Callbacks and outcomes
 
-All callbacks share an envelope: `event`, `event_id`, `sequence` (per call, from 1, no gaps),
-`call_id`, `consumer`, `direction`, `occurred_at`, `client_ref`. Order per call is guaranteed;
-use `sequence` to check. Fields may be added within v1: ignore unknown fields.
+All callbacks share an envelope: `event`, `event_id`, `sequence` (per call, from 1),
+`call_id`, `consumer`, `direction`, `occurred_at`, `client_ref`. GosSIP numbers a call's events
+without gaps and delivers them in order, but you can still **see a gap**: an event that was
+dropped (your endpoint answered a non-retried 4xx, stayed down past the 10-minute retry window,
+or GosSIP's queue for you was full) is not sent again, and the next event follows with its own
+number. Do not wait for a missing number; order by `sequence` and treat a gap as "an event was
+lost" (reconcile with `GET /v1/calls/{id}`). Fields may be added within v1: ignore unknown
+fields.
 
 | Event | When |
 |---|---|
 | `ringing` | Once, on the first 180 or 183. Early media is dropped; 183 is reported as ringing. |
 | `answer` | The trunk's 200 OK was ACKed. The WebSocket opens at the same moment, so `answer` and the `start` frame may arrive in either order. |
 | `hangup` | Exactly once per outbound call that got `201`. |
-| `recording` | After the recording is in your bucket (or failed for good). Can come long after `hangup`. |
+| `recording` | Exactly once per `hangup` / `inbound-status` with `recording_pending: true`: `recording.status` is `uploaded` (the file is in your bucket) or `failed` (given up, with `failure_reason`; no `sha256`, `size_bytes`, `duration_ms` or `ended_at`). Can come long after `hangup` (days for a failed one). |
 | `inbound-offer` | Request-response, see section 6. |
 | `inbound-status` | Exactly once per offered inbound call. |
 
@@ -396,7 +417,7 @@ and run them through your adapter:
 * **Signing:** `signing-vectors.json`: your verifier must accept every positive vector and
   reject every negative one with the stated reason.
 * **Callbacks:** `callback-ringing.json`, `callback-answer.json`, every `callback-hangup-*.json`,
-  `callback-recording.json`, every `callback-inbound-status-*.json`, `callback-inbound-offer.json`.
+  `callback-recording.json`, `callback-recording-failed.json`, every `callback-inbound-status-*.json`, `callback-inbound-offer.json`.
   Map each to your internal call state and check the result.
 * **Offer answers:** `inbound-offer-response-stream.json`, `inbound-offer-response-reject.json`:
   what your offer handler must produce (validate yours against
