@@ -38,6 +38,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_control_auth_failures_total` | counter | `{request}` | `consumer`, `reason` | Control API requests refused by authentication or signature checks. |
 | `sip_control_idempotency_hits_total` | counter | `{request}` | `consumer`, `outcome` | Requests that reused an Idempotency-Key (replayed, conflict, in_progress). |
 | `sip_limit_refusals_total` | counter | `{call}` | `consumer`, `limit` | Calls refused by a quota or capacity limit. |
+| `sip_did_puts_total` | counter | `{request}` | `consumer`, `result` | PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration. |
 | `sip_drain_state` | gauge | `1` | `consumer` | 1 while the process is draining, 0 while serving (consumer is always none). |
 
 ## Histogram buckets

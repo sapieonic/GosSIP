@@ -320,7 +320,8 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log})
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
+		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
 
 	regMgr, err = register.New(register.Config{

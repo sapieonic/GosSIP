@@ -32,7 +32,8 @@ info:
     number" (never who). We accept this small leak because the caller must already know the
     number, the alternative (pretending success, or a vague 404 on PUT) would silently break
     inbound routing, and the operator needs a clear signal to resolve the conflict. DID PUTs
-    are counted per consumer so enumeration attempts show up in metrics.
+    are counted per consumer and result (`sip_did_puts_total`) so enumeration attempts show up
+    in metrics.
 
     ## Errors
     Every error body is `{"error":{"code","message","sip_status","retry_after_s","details"}}`

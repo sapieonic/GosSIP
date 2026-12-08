@@ -103,6 +103,7 @@ const (
 	mControlAuthFailures
 	mIdempotencyHits
 	mLimitRefusals
+	mDIDPuts
 	mDrainState
 	numMetrics
 )
@@ -209,6 +210,9 @@ var table = [numMetrics]Def{
 	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelLimit},
 		"Calls refused by a quota or capacity limit.", nil},
+	mDIDPuts: {"sip_did_puts_total", Counter, "{request}",
+		[]string{LabelConsumer, LabelResult},
+		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration.", nil},
 	mDrainState: {"sip_drain_state", Gauge, "1",
 		[]string{LabelConsumer},
 		"1 while the process is draining, 0 while serving (consumer is always none).", nil},
