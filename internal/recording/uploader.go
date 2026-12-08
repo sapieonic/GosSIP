@@ -63,8 +63,8 @@ type UploaderOptions struct {
 }
 
 // Uploader moves closed recordings from the spool to the object store and queues their
-// recording callbacks. Create it with NewUploader, call Run once, and hand it every
-// closed recording with Enqueue. It is safe for concurrent use.
+// recording callbacks. Create it with NewUploader, call Run once, hand it every closed
+// recording with Enqueue, and shut it down with Stop. It is safe for concurrent use.
 type Uploader struct {
 	o   UploaderOptions
 	log *slog.Logger
@@ -74,6 +74,19 @@ type Uploader struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	wake    chan struct{}
+
+	// Shutdown (Stop). running, stopped and finished are guarded by mu.
+	stopping       chan struct{}      // closed by Stop: no new attempt starts
+	attemptCtx     context.Context    // parent of every attempt's context besides Run's
+	cancelAttempts context.CancelFunc // called when Stop's ctx ends
+	runDone        chan struct{}      // closed when Run returns
+	stopOnce       sync.Once
+	running        bool // Run was called
+	stopped        bool // Stop was called: Run refuses to start
+	finished       bool // Stop is waiting for, or has seen, the end of every goroutine
+	// bg counts the goroutines the Uploader starts besides Run's own workers
+	// (awaitFinal, callbackDone). Add is only called under mu while !finished.
+	bg sync.WaitGroup
 }
 
 type entry struct {
@@ -138,7 +151,56 @@ func NewUploader(o UploaderOptions) (*Uploader, error) {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Uploader{o: o, log: o.Logger, entries: map[string]*entry{}, wake: make(chan struct{}, 1)}, nil
+	actx, cancel := context.WithCancel(context.Background())
+	return &Uploader{
+		o: o, log: o.Logger, entries: map[string]*entry{}, wake: make(chan struct{}, 1),
+		stopping: make(chan struct{}), attemptCtx: actx, cancelAttempts: cancel,
+		runDone: make(chan struct{}),
+	}, nil
+}
+
+// goLocked starts f on a goroutine that Stop waits for, and reports whether it did:
+// once Stop has seen every goroutine end it starts nothing more. u.mu must be held.
+func (u *Uploader) goLocked(f func()) bool {
+	if u.finished {
+		return false
+	}
+	u.bg.Add(1)
+	go func() {
+		defer u.bg.Done()
+		f()
+	}()
+	return true
+}
+
+// Stop shuts the Uploader down: no new attempt starts, and attempts in flight may finish
+// until ctx ends, when they are cancelled (their items stay in the spool for the next
+// start). Stop returns once Run has returned and every goroutine the Uploader started has
+// finished: ctx.Err() if attempts had to be cancelled, else nil. Recording callback
+// outcomes reported after Stop are applied on the reporting goroutine (the dispatcher's),
+// so they too are done when the dispatcher's Close returns. Run called after Stop returns
+// at once. Stop may be called more than once.
+func (u *Uploader) Stop(ctx context.Context) error {
+	u.mu.Lock()
+	running := u.running
+	u.stopped = true
+	u.mu.Unlock()
+	u.stopOnce.Do(func() { close(u.stopping) })
+	var err error
+	if running {
+		select {
+		case <-u.runDone:
+		case <-ctx.Done():
+			err = ctx.Err()
+			u.cancelAttempts()
+			<-u.runDone
+		}
+	}
+	u.mu.Lock()
+	u.finished = true
+	u.mu.Unlock()
+	u.bg.Wait()
+	return err
 }
 
 // Enqueue queues a recording for upload. It may be called before Run.
@@ -168,9 +230,14 @@ func (u *Uploader) Enqueue(it SpoolItem) error {
 			u.mu.Unlock()
 			return nil
 		}
-		u.entries[it.CallID] = &entry{item: it, finalising: true}
+		callID := it.CallID
+		if u.goLocked(func() { u.awaitFinal(callID) }) {
+			u.entries[callID] = &entry{item: it, finalising: true}
+		} else {
+			// Stopped: the recording stays in the spool, completed by the next start's scan.
+			u.log.Info("recording: closed after the uploader stopped; left for the next start", "call_id", callID)
+		}
 		u.mu.Unlock()
-		go u.awaitFinal(it.CallID)
 		return nil
 	}
 	u.diskMu.Lock()
@@ -312,9 +379,24 @@ func (u *Uploader) reportSize() {
 	u.o.Observer.SpoolSize(n, size)
 }
 
-// Run scans the spool, then uploads until ctx is done. It returns ctx.Err() after
-// in-flight attempts have finished, or an error if the spool cannot be scanned.
+// Run scans the spool, then uploads until Stop is called or ctx is done. Cancelling ctx
+// also cancels the attempts in flight; Stop lets them finish (see Stop). Run returns
+// after in-flight attempts have ended: nil after Stop, ctx.Err() when ctx ended, or an
+// error if the spool cannot be scanned or Run was already called.
 func (u *Uploader) Run(ctx context.Context) error {
+	u.mu.Lock()
+	if u.running || u.stopped {
+		u.mu.Unlock()
+		return errors.New("recording: Uploader.Run called twice or after Stop")
+	}
+	u.running = true
+	u.mu.Unlock()
+	defer close(u.runDone)
+	// Attempts end when ctx does, or when Stop's ctx does (cancelAttempts).
+	actx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(u.attemptCtx, cancel)()
+
 	u.diskMu.Lock()
 	items, err := u.o.Spool.Scan()
 	u.diskMu.Unlock()
@@ -333,7 +415,7 @@ func (u *Uploader) Run(ctx context.Context) error {
 	results := make(chan result)
 	inFlight := 0
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || u.isStopping() {
 			for ; inFlight > 0; inFlight-- {
 				u.settle(<-results)
 			}
@@ -347,7 +429,7 @@ func (u *Uploader) Run(ctx context.Context) error {
 			}
 			e.inFlight = true
 			inFlight++
-			go func(it SpoolItem) { results <- u.attempt(ctx, it) }(e.item)
+			go func(it SpoolItem) { results <- u.attempt(actx, it) }(e.item)
 		}
 		var sleepDone chan struct{}
 		cancelSleep := func() {}
@@ -370,11 +452,21 @@ func (u *Uploader) Run(ctx context.Context) error {
 		case <-u.wake:
 		case <-sleepDone:
 		case <-ctx.Done():
+		case <-u.stopping:
 		}
 		cancelSleep()
 		if sleepDone != nil {
 			<-sleepDone
 		}
+	}
+}
+
+func (u *Uploader) isStopping() bool {
+	select {
+	case <-u.stopping:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -494,7 +586,14 @@ func (u *Uploader) emitCallback(it SpoolItem) result {
 	u.mu.Unlock()
 	ev := it.callback(u.o.Clock.Now())
 	u.o.Callbacks.BeginCall(it.CallID, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
-	u.o.Callbacks.EmitNotify(ev, func(r callbacks.Result) { go u.callbackDone(it.CallID, r) })
+	u.o.Callbacks.EmitNotify(ev, func(r callbacks.Result) {
+		u.mu.Lock()
+		started := u.goLocked(func() { u.callbackDone(it.CallID, r) })
+		u.mu.Unlock()
+		if !started { // after Stop: apply it here, on the dispatcher's goroutine
+			u.callbackDone(it.CallID, r)
+		}
+	})
 	u.o.Callbacks.EndCall(it.CallID)
 	// The dispatcher numbers the event; it differs from the stored sequence only when it
 	// still had events of this call queued. Keep what was sent, for a re-emission.
