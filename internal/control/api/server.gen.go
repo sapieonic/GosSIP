@@ -791,7 +791,7 @@ type DidList struct {
 
 // DidPutRequest defines model for DidPutRequest.
 type DidPutRequest struct {
-	// FallbackClipId Id of an operator-installed audio clip played when the offer gets no valid answer in time. Unknown id → 400 invalid_request.
+	// FallbackClipId Id of an operator-installed audio clip played when the offer gets no valid answer in time (the file <GOSSIP_CLIPS_DIR>/<id>.wav, mono 8000 Hz A-law or 16-bit PCM WAV, at most 60 s; see docs/operations.md). Unknown id → 400 invalid_request.
 	FallbackClipId *string `json:"fallback_clip_id,omitempty"`
 
 	// OfferUrl Overrides the consumer's configured inbound offer URL for this number.
