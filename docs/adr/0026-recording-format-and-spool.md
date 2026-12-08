@@ -22,9 +22,13 @@ must never lose or double-report a recording.
   rename, so a crash leaves the old or the new file, never a half one. The WAV header is fixed
   on close; a file whose call never closed is repaired from its data length at start-up.
 - **Upload:** key `<prefix>yyyy/mm/dd/<call_id>.wav` (date of the recording start, UTC), SHA-256
-  computed while writing and checked on upload. Retry with back-off; a start-up scan resumes
+  computed in one read-back pass when the file is closed (the header sizes are only known
+  then) and checked by S3 on upload (`x-amz-checksum-sha256`). Retry with back-off; a start-up scan resumes
   every pending item. Delete local files only after the `recording` callback is queued. Give up
-  (`failed`) only after a configured maximum spool age.
+  (`failed`) only after a configured maximum spool age and at least one failed attempt. The
+  `recording` callback schema only has `status: "uploaded"`, so giving up sends **no**
+  callback: the files move to `<spool>/failed/` for an operator, a metric and an error log
+  record it, and the call's recording view shows `failed`.
 
 ## Consequences
 

@@ -206,7 +206,7 @@ a name or label differs there. Thresholds are starting points: tune them after a
 | Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
 | Calls refused for capacity | `sum by (consumer, result) (rate(sip_invites_total{result=~"quota_exceeded\|capacity_exceeded\|trunk_down"}[5m])) > 0` (if `result` carries local refusals) | 5m | warn | Consumers are hitting limits. |
 | Carrier failures | `sum by (consumer) (rate(sip_final_responses_total{code=~"5.."}[10m])) / sum by (consumer) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.2` | 10m | warn | The trunk is congested or refusing calls (`carrier_congestion`). |
-| Callback failures | `sum by (consumer, reason) (rate(sip_callback_failures_total[5m])) > 0` | 10m | warn | `http_4xx` usually means a signing secret mismatch (consumer answers 401). Otherwise the consumer is down. |
+| Callback failures | `sum by (consumer, reason) (rate(sip_callbacks_dropped_total[5m])) > 0` | 10m | warn | `http_4xx` usually means a signing secret mismatch (consumer answers 401). Otherwise the consumer is down. |
 | Codec rejections | `increase(sip_codec_rejections_total[1h]) > 0` | 0m | info | A trunk offered or accepted no G.711. |
 | Foreign RTP | `sum(rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
 

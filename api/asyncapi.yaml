@@ -80,8 +80,8 @@ info:
     **Keep-alive.** The edge sends a WebSocket ping every 5 s and treats 10 s without a pong as
     a failed socket.
 
-    **Hold.** While the trunk has the call on hold (`a=sendonly` or `a=inactive` towards the
-    edge) no media frames flow to the consumer and the 30 s no-RTP timer is suspended. Audio
+    **Hold.** While the trunk has the call on hold (`a=sendonly`, `a=inactive` or
+    `c=0.0.0.0` towards the edge) no media frames flow to the consumer and the 30 s no-RTP timer is suspended. Audio
     from the consumer is still paced out (most trunks discard it).
 defaultContentType: application/json
 
