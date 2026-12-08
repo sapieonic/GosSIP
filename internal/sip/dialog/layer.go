@@ -1,0 +1,309 @@
+package dialog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"sync"
+
+	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/sdp"
+	"github.com/sapieonic/gossip/internal/sip"
+)
+
+// Layer is the dialog layer of one sip.Stack: it creates outbound calls
+// and routes every in-dialog request and unmatched response of the stack to
+// its dialog by Call-ID and tags (unknown dialog: 481). Create one per
+// Stack with New. It is safe for concurrent use.
+type Layer struct {
+	net network
+	cfg Config
+	log *slog.Logger
+
+	mu     sync.Mutex
+	table  map[dialogKey]*dialog
+	closed bool
+}
+
+// handledMethods are the methods the layer takes over on the stack.
+var handledMethods = []siplib.RequestMethod{
+	siplib.INVITE, siplib.ACK, siplib.BYE, siplib.CANCEL,
+	siplib.UPDATE, siplib.INFO, siplib.PRACK,
+}
+
+// New attaches a dialog layer to stack: it registers handlers for INVITE,
+// ACK, BYE, CANCEL, UPDATE, INFO and PRACK and takes over the stack's
+// unhandled-response hook. Initial INVITEs (no To tag) are answered 480
+// until the UAS side is added (T3.2).
+func New(stack *sip.Stack, cfg Config) (*Layer, error) {
+	if stack == nil {
+		return nil, errors.New("dialog: nil stack")
+	}
+	return newLayer(stackNetwork{s: stack}, cfg)
+}
+
+func newLayer(n network, cfg Config) (*Layer, error) {
+	cfg.withDefaults()
+	l := &Layer{
+		net:   n,
+		cfg:   cfg,
+		log:   cfg.Logger.With("component", "sip_dialog"),
+		table: make(map[dialogKey]*dialog),
+	}
+	for _, m := range handledMethods {
+		if err := n.handle(m, l.serve); err != nil {
+			return nil, err
+		}
+	}
+	n.onUnhandledResponse(l.onUnhandledResponse)
+	return l, nil
+}
+
+// Close ends every dialog at once, without sending anything (end calls with
+// Bye or Cancel first; drain does), detaches the handlers and refuses new
+// Invites.
+func (l *Layer) Close() {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	l.closed = true
+	ds := make([]*dialog, 0, len(l.table))
+	for _, d := range l.table {
+		ds = append(ds, d)
+	}
+	l.mu.Unlock()
+	for _, d := range ds {
+		d.post(closeMsg{})
+	}
+	for _, d := range ds {
+		<-d.done
+	}
+	for _, m := range handledMethods {
+		_ = l.net.handle(m, nil)
+	}
+	l.net.onUnhandledResponse(nil)
+}
+
+// Len returns the number of entries in the routing table, lingering ones
+// included.
+func (l *Layer) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.table)
+}
+
+func (l *Layer) register(d *dialog) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return ErrClosed
+	}
+	if _, dup := l.table[d.key]; dup {
+		return fmt.Errorf("%w: duplicate Call-ID", ErrInvalidTarget)
+	}
+	l.table[d.key] = d
+	return nil
+}
+
+func (l *Layer) unregister(d *dialog) {
+	l.mu.Lock()
+	if l.table[d.key] == d {
+		delete(l.table, d.key)
+	}
+	l.mu.Unlock()
+}
+
+func (l *Layer) lookup(callID, localTag string) *dialog {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.table[dialogKey{callID: callID, localTag: localTag}]
+}
+
+// Invite sends an INVITE to t and returns the dialog once the request has
+// been handed to the transport. ctx bounds only that step (a TCP connect):
+// the call's lifetime is driven by Cancel, Abandon and Bye. An error means
+// nothing was sent (not_sent); no events follow.
+func (l *Layer) Invite(ctx context.Context, t Target, p InviteParams) (*OutboundDialog, error) {
+	d, err := l.newOutbound(t, p)
+	if err != nil {
+		return nil, err
+	}
+	u := d.uac
+	req := d.buildInvite(u.seq, d.payload, nil)
+	u.invite = req.Clone()
+	snap := u.invite.Clone()
+	if err := l.register(d); err != nil {
+		d.send.close()
+		d.events.abandon()
+		return nil, err
+	}
+	go d.run() //nolint:contextcheck // a dialog outlives the caller's context by design
+	tx, err := l.net.request(ctx, d.transport, req)
+	if err != nil {
+		d.post(closeMsg{})
+		<-d.done
+		return nil, fmt.Errorf("dialog: send INVITE: %w", err)
+	}
+	d.adoptTx(kindInvite, snap, tx)
+	d.post(callMsg{f: d.startTCPCheck})
+	return &OutboundDialog{d: d}, nil
+}
+
+func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
+	if len(t.Addrs) == 0 || !t.Addrs[0].IsValid() {
+		return nil, fmt.Errorf("%w: no pinned address", ErrInvalidTarget)
+	}
+	if t.Transport != sip.UDP && t.Transport != sip.TCP {
+		return nil, fmt.Errorf("%w: transport %q", ErrInvalidTarget, t.Transport)
+	}
+	if p.Media == nil {
+		return nil, fmt.Errorf("%w: no SDP session", ErrInvalidTarget)
+	}
+	if p.To == "" || p.From == "" {
+		return nil, fmt.Errorf("%w: missing number", ErrInvalidTarget)
+	}
+	port := t.Port
+	if port <= 0 || port > 65535 {
+		port = 5060
+	}
+	host := t.Host
+	if host == "" {
+		host = t.Addrs[0].Unmap().String()
+	}
+	fromHost := t.FromHost
+	if fromHost == "" {
+		fromHost = l.net.advertised(t.Transport).Addr().String()
+	}
+	callID := p.CallID
+	if callID == "" {
+		callID = randomHex(16)
+	}
+	callee := sip.FormatNumber(p.To, t.NumberFormat, t.CountryCode)
+	caller := sip.FormatNumber(p.From, t.NumberFormat, t.CountryCode)
+	ruri := siplib.Uri{Scheme: "sip", User: callee, Host: host}
+	if port != 5060 {
+		ruri.Port = port
+	}
+	d := &dialog{
+		l:          l,
+		key:        dialogKey{callID: callID, localTag: siplib.GenerateTagN(16)},
+		transport:  t.Transport,
+		target:     t,
+		dest:       netip.AddrPortFrom(t.Addrs[0].Unmap(), uint16(port)),
+		requestURI: ruri,
+		fromURI:    siplib.Uri{Scheme: "sip", User: caller, Host: fromHost},
+		toURI:      siplib.Uri{Scheme: "sip", User: callee, Host: host},
+		contact:    l.net.contact(t.Transport, l.cfg.ContactUser),
+		inbox:      make(chan any, 256),
+		done:       make(chan struct{}),
+		events:     newEventQueue(),
+		send:       newSender(),
+		localCSeq:  randomCSeq(),
+		media:      p.Media,
+		codecs:     append([]sdp.Codec(nil), p.Codecs...),
+		acks:       make(map[ackKey]*siplib.Request),
+	}
+	d.log = l.log.With("call_id", callID)
+	d.payload = invitePayload{offer: d.media.Offer(d.codecs)}
+	d.uac = &uacState{
+		seq:            d.localCSeq,
+		sessionExpires: l.cfg.SessionExpires,
+		minSE:          l.cfg.MinSE,
+		early:          make(map[string]*leg),
+		earlyBye:       make(map[string]int),
+	}
+	return d, nil
+}
+
+// --- routing ---
+
+// serve is the stack handler for every method the layer takes over.
+func (l *Layer) serve(req *siplib.Request, tx siplib.ServerTransaction) {
+	if req.CallID() == nil || req.From() == nil || req.To() == nil || req.CSeq() == nil {
+		if !req.IsAck() {
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 400, "Missing Mandatory Header", nil))
+		}
+		return
+	}
+	localTag := toTag(req)
+	if localTag == "" {
+		switch req.Method {
+		case siplib.INVITE:
+			l.newInvite(req, tx)
+		case siplib.ACK:
+		default:
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
+		}
+		return
+	}
+	d := l.lookup(callIDOf(req), localTag)
+	if d == nil || req.Method == siplib.CANCEL {
+		// A CANCEL matching a pending transaction never reaches a handler:
+		// sipgo answers it. One that does matches nothing.
+		if !req.IsAck() {
+			l.cfg.Count(CountUnknownDialog)
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
+		}
+		return
+	}
+	if req.IsAck() {
+		d.post(inAck{req: req})
+		return
+	}
+	reply := make(chan *siplib.Response, 1)
+	if !d.post(inRequest{req: req, tx: tx, reply: reply}) {
+		respond(l.log, tx, siplib.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
+		return
+	}
+	select {
+	case res := <-reply:
+		if res != nil {
+			respond(l.log, tx, res)
+		}
+	case <-d.done:
+		select {
+		case res := <-reply:
+			if res != nil {
+				respond(l.log, tx, res)
+			}
+		default:
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
+		}
+	}
+}
+
+// newInvite handles an INVITE outside any dialog. Inbound calls are phase 3
+// (T3.2); until then they are refused like the stack's default.
+func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
+	respond(l.log, tx, siplib.NewResponseFromRequest(req, 480, "Temporarily Unavailable", nil))
+}
+
+// onUnhandledResponse routes responses that match no client transaction
+// (2xx retransmissions after the INVITE transaction ended, anything after
+// Abandon) to their dialog by Call-ID and From tag.
+func (l *Layer) onUnhandledResponse(res *siplib.Response) {
+	cs := res.CSeq()
+	if cs == nil || cs.MethodName != siplib.INVITE {
+		// Only INVITE responses need the dialog once their transaction is
+		// gone; stray non-INVITE responses are retransmissions.
+		l.log.Debug("unmatched SIP response", "status", res.StatusCode, "call_id", callIDOf(res))
+		return
+	}
+	d := l.lookup(callIDOf(res), fromTag(res))
+	if d == nil {
+		l.log.Debug("unmatched SIP response", "status", res.StatusCode, "call_id", callIDOf(res))
+		return
+	}
+	d.post(txResponse{kind: kindInvite, res: res})
+}
+
+func respond(log *slog.Logger, tx siplib.ServerTransaction, res *siplib.Response) {
+	if err := tx.Respond(res); err != nil {
+		log.Debug("SIP respond failed", "status", res.StatusCode, "error", err)
+	}
+}
