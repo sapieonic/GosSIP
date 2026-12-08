@@ -32,6 +32,7 @@ type Session struct {
 	version uint64
 
 	last    []byte     // last body we sent; nil before the first
+	dtmfPT  uint8      // telephone-event PT in last; 0 for none
 	offered []Codec    // codecs in our last offer
 	neg     Negotiated // last successful negotiation
 	hasNeg  bool
@@ -99,6 +100,9 @@ func (s *Session) ApplyAnswer(answer []byte) (Negotiated, error) {
 				return Negotiated{}, fmt.Errorf("%w: audio stream without connection address", ErrMalformed)
 			}
 			n := negotiated(m, c, r.pt, SendRecv)
+			if n.DTMFPT != 0 && s.dtmfPT != 0 && n.DTMFPT != s.dtmfPT {
+				n.OfferedDTMFPT = s.dtmfPT
+			}
 			s.neg, s.hasNeg = n, true
 			return n, nil
 		}
@@ -286,6 +290,13 @@ func (s *Session) send(lines []mline) []byte {
 		body = s.render(lines, s.version)
 	}
 	s.last = body
+	s.dtmfPT = 0
+	for _, l := range lines {
+		if l.audio && l.dtmfPT != 0 {
+			s.dtmfPT = l.dtmfPT
+			break
+		}
+	}
 	return bytes.Clone(body)
 }
 
