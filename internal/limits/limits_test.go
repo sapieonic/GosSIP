@@ -43,6 +43,22 @@ func limitOf(err error) Limit {
 	return ""
 }
 
+// acquireNoWait calls AcquireOutbound and expects it to return without the
+// fake clock advancing (a CPS refusal must be immediate when the wait would
+// exceed the budget).
+func acquireNoWait(t *testing.T, l *Limiter, c core.ConsumerID, tr Trunk) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { _, err := l.AcquireOutbound(context.Background(), c, tr); done <- err }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("AcquireOutbound waited instead of refusing")
+		return nil
+	}
+}
+
 func TestNewValidation(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -246,7 +262,7 @@ func TestConsumerCPS(t *testing.T) {
 	if _, err := l.AcquireOutbound(ctx, voice, vt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.AcquireOutbound(ctx, voice, vt); limitOf(err) != LimitConsumerCPS {
+	if err := acquireNoWait(t, l, voice, vt); limitOf(err) != LimitConsumerCPS {
 		t.Fatalf("want consumer_cps, got %v", err)
 	}
 	// Inbound ignores CPS.
@@ -266,7 +282,7 @@ func TestTrunkCPS(t *testing.T) {
 	if _, err := l.AcquireOutbound(ctx, agency, slow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.AcquireOutbound(ctx, agency, slow); limitOf(err) != LimitTrunkCPS {
+	if err := acquireNoWait(t, l, agency, slow); limitOf(err) != LimitTrunkCPS {
 		t.Fatalf("want trunk_cps, got %v", err)
 	}
 	// A trunk PUT that raises the rate applies to the next call.
