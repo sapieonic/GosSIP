@@ -175,8 +175,7 @@ func (c *Call) newRequest(method sip.RequestMethod) *sip.Request {
 	c.mu.Lock()
 	target, transport, source := c.remoteTarget, c.transport, c.source
 	localURI, remoteURI, localTag, remoteTag := c.from, c.to, c.localTag, c.remoteTag
-	c.cseq++
-	cseq := c.cseq
+	cseq := c.cseq + 1 // final number assigned by sendRequest
 	c.mu.Unlock()
 
 	req := sip.NewRequest(method, target)
@@ -204,13 +203,21 @@ func (c *Call) newRequest(method sip.RequestMethod) *sip.Request {
 }
 
 // sendRequest sends a request in a client transaction and returns the
-// final response.
+// final response. The CSeq is assigned here, under sendMu, so that two
+// requests sent at the same moment (a BYE and a session refresh) leave in
+// CSeq order; otherwise the peer rightly answers the lower one 500.
 func (c *Call) sendRequest(ctx context.Context, req *sip.Request) (*sip.Response, error) {
 	cli := c.t.client(c.transport)
 	if cli == nil {
 		return nil, fmt.Errorf("simtrunk: no %s client", c.transport)
 	}
+	c.sendMu.Lock()
+	c.mu.Lock()
+	c.cseq++
+	req.CSeq().SeqNo = c.cseq
+	c.mu.Unlock()
 	tx, err := cli.TransactionRequest(ctx, req)
+	c.sendMu.Unlock()
 	if err != nil {
 		return nil, err
 	}

@@ -83,6 +83,7 @@ type Call struct {
 	cancel context.CancelFunc
 
 	mu             sync.Mutex
+	sendMu         sync.Mutex // numbers and sends in-dialog requests in CSeq order
 	st             CallState
 	transport      string
 	source         string // peer signalling address

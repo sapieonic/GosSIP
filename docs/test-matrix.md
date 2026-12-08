@@ -1,0 +1,229 @@
+# Test coverage matrix
+
+This file maps every requirement of the brief (§3 phases 1–3, both §4 tables, the §6 e2e
+list) and the security guards to the tests that prove it.
+
+**Level** says how the proof runs:
+
+- **e2e** — the whole edge (`internal/app`) in-process, talking to the simulated trunk
+  (`test/simtrunk`) over real UDP or TCP on loopback and to fake consumers
+  (`test/fakeconsumer`) over real HTTP and WebSocket. The fake consumers verify every
+  signature and validate every callback, offer and media frame against the schemas in
+  `api/`, and the control client checks every response against `api/openapi.yaml`. So every
+  e2e test is also a contract test.
+- **int** — in-process integration: several real packages wired together, usually with real
+  sockets, but not the whole app.
+- **unit** — one package, fakes and fake clocks.
+
+Test names are `file:TestName[/subtest]`. Paths are relative to the repository root. In
+the e2e suite, timeouts are shortened (no-RTP 2–3 s instead of 30 s, dial response 2 s
+instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
+`internal/config/config_test.go:TestLoadDefaults`.
+
+## Phase 1 — outbound
+
+### Control API
+
+| Requirement | Tests | Level |
+|---|---|---|
+| `POST /v1/calls` with to, from, trunk, stream URL, ring timeout, max duration, record, idempotency key | `test/e2e/calls_test.go:TestCalls/*` (all fields used across subtests), `test/e2e/calls_test.go:TestCalls/idempotent_replay`, `internal/control/calls_test.go:TestCreateCallValidation` | e2e, unit |
+| 201 with call id on the first 1xx | every `mustDial` in e2e (ringing-only scripts return 201), `internal/session/dial_test.go:TestDialFirstResponse` | e2e, int |
+| Typed error on a final failure before 1xx | `test/e2e/outcomes_test.go:TestFailureMapping/pre_*` | e2e |
+| "not sent" after about 4 s with no response | `test/e2e/outcomes_test.go:TestFailureMapping/pre_no_response/udp` (checks the time budget) | e2e |
+| Per-call callback URLs | `test/e2e/api_test.go:TestControlAPIMisc/url_allowlist`, `internal/callbacks/dispatcher_test.go:TestDispatcherURLResolution` | e2e, unit |
+| `DELETE`: CANCEL before answer, BYE after, 404 when gone | `test/e2e/calls_test.go:TestCalls/delete_before_answer` (CANCEL with Reason, second DELETE 404), `TestCalls/delete_after_answer`, `TestCalls/crossed_200_on_delete` | e2e |
+| `GET /v1/calls/{id}`: state, SIP status, Q.850, timings | `test/e2e/outcomes_test.go:TestFailureMapping` (GET after every outcome), `test/e2e/wire_test.go:TestEarlyMediaDropped` (state `ringing`), `internal/session/dial_test.go:TestViewTimings` | e2e, int |
+| GET of an ended call | `test/e2e/outcomes_test.go:TestFailureMapping/*` (GET after hangup), `internal/session/ended_test.go:TestGetHonoursRetentionBetweenSweeps` | e2e, unit |
+| `PUT/DELETE/GET /v1/trunks/{id}` | e2e `putTrunk` in every test, `test/e2e/ops_test.go:TestQuotaIsolation` (GET, list, DELETE across consumers), `test/e2e/inbound_test.go:TestInbound/did_ownership` (DELETE refused while DIDs use it), `internal/control/resources_test.go:TestTrunks`, `internal/trunks/registry_test.go` | e2e, unit |
+| `POST /v1/trunks/{id}/check` (OPTIONS or one REGISTER) | `test/e2e/api_test.go:TestTrunkCheck/*` (OPTIONS ok, timeout ×3 → down, REGISTER ok and rejected, other consumer 404), `internal/trunks/prober_test.go:TestCheck*` | e2e, unit |
+| `GET /v1/health`: boot id, drain state, trunk states | `test/e2e/api_test.go:TestHealthViews` (public, consumer, admin views, bad token 401, new boot id after restart), `test/e2e/ops_test.go:TestDrain` (draining), `test/e2e/ops_test.go:TestTrunkDown` (trunk down), `test/e2e/inbound_test.go:TestRegisterMode` (registration state), `internal/control/health_test.go:TestHealthViews` | e2e, unit |
+| Handoff reserved: 501 for the owner, 404 for others | `test/e2e/api_test.go:TestControlAPIMisc/handoff_501`, `internal/control/calls_test.go:TestHandoff` | e2e, unit |
+| Bearer auth on the control API | `test/e2e/api_test.go:TestHealthViews` (bad token), `internal/control/auth_test.go:TestAuth` | e2e, unit |
+
+### SIP UAC
+
+| Requirement | Tests | Level |
+|---|---|---|
+| IP auth | every e2e trunk (`trunkSpec`, mode `ip`) | e2e |
+| Digest 401 and 407 | `test/e2e/calls_test.go:TestCalls/digest_success` (407 with qop), `TestCalls/digest_wrong_password_401`, `TestCalls/digest_wrong_password_407`, `internal/sip/dialog/uac_test.go:TestDigest`, `internal/sip/digest_fuzz_test.go:FuzzDigestChallenge` | e2e, int |
+| UDP and TCP | UDP everywhere; TCP: `test/e2e/calls_test.go:TestCalls/completed_remote_bye_tcp_with_media`, `test/e2e/outcomes_test.go:TestFailureMapping/*/tcp` (7 rows), `test/e2e/wire_test.go:TestTrunkWireFormat` (one TCP trunk), `test/e2e/wire_test.go:TestReliableProvisionals/sim-tcp`, `test/e2e/guards_test.go:TestInboundTCP` | e2e |
+| 100/180/183/200/ACK | every answered e2e call; `test/e2e/calls_test.go:TestCalls/crossed_200_on_delete` (ACK then BYE) | e2e |
+| CANCEL → 487 | `test/e2e/calls_test.go:TestCalls/delete_before_answer`, `TestCalls/ring_timeout`, `TestCalls/ring_timeout_no_final_after_cancel`, `test/e2e/outcomes_test.go:TestFailureMapping/final_487*` | e2e |
+| BYE both directions | `TestCalls/completed_remote_bye_tcp_with_media` (trunk BYE), `TestCalls/delete_after_answer` (our BYE) | e2e |
+| RFC 4028 session timers, refreshed side | `test/e2e/calls_test.go:TestCalls/session_timer_refreshed_by_trunk`, `TestCalls/session_expired`, `internal/sip/dialog/indialog_test.go:TestSessionTimerRefreshed` | e2e, int |
+| Answer re-INVITE/UPDATE with the same SDP | `test/e2e/calls_test.go:TestCalls/reinvite_hold_unhold_and_update` (200 to each, hold suspends the no-RTP timer, RTP resumes), `internal/sip/dialog/indialog_test.go:TestReInvite` (same SDP re-offered), `TestUpdate` | e2e, int |
+| Decline 100rel unless required (PRACK when the trunk insists) | `test/e2e/wire_test.go:TestReliableProvisionals/sim`, `/sim-tcp` (INVITE never offers 100rel; two reliable 18x PRACKed; answer), `internal/sip/dialog/uac_test.go:TestReliableProvisionalPRACK` | e2e, int |
+| Reason / Q.850 parsing | `test/e2e/outcomes_test.go:TestFailureMapping/*_q*`, `internal/sip/reason_test.go:TestParseReason`, `FuzzParseReason` | e2e, unit |
+| Per-trunk number format (`e164_plus`, `e164_digits`, `national_0`, `national`) on the wire | `test/e2e/wire_test.go:TestTrunkWireFormat/*` (Request-URI, To and From users at the trunk; a foreign number gets `00`), `internal/sip/helpers_test.go:TestFormatNumber`, `TestParseNumber` | e2e, unit |
+| Caller-ID header (`from`, `p_asserted_identity`, `p_preferred_identity`) on the wire | `test/e2e/wire_test.go:TestTrunkWireFormat/*` (PAI/PPI present with the caller only when asked), `internal/sip/helpers_test.go:TestSetCallerID` | e2e, unit |
+
+### RTP
+
+| Requirement | Tests | Level |
+|---|---|---|
+| Port allocation | `internal/rtp/ports_test.go:TestPortPool*`; e2e edges use distinct ranges | unit |
+| Symmetric latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`, `internal/rtp/stream_test.go:TestStreamLoopback` (NAT case latches by probation), `TestStreamEarlyMediaAndLatching`, `internal/rtp/latch_test.go`, `internal/rtp/latch_hijack_test.go` | e2e, int, unit |
+| 40–60 ms adaptive jitter buffer towards the consumer | `internal/rtp/jitter_test.go:TestJitter*` | unit |
+| Strict 20 ms paced sender towards the trunk | `internal/rtp/stream_test.go:TestStreamPacer`, `internal/rtp/pacer_test.go:TestFrameClock` | int, unit |
+| Comfort silence on underrun | `internal/rtp/jitter_test.go:TestJitterUnderrunCounted`, `internal/media/playout_test.go:TestPlayoutRemainderPaddedWhenDry` | unit |
+| RTCP basics | `test/e2e/wire_test.go:TestRTCP` (SR + SDES + BYE to RTP port + 1 from the RTP SSRC, with a reception report), `internal/rtp/stream_test.go:TestStreamRTCP`, `internal/rtp/rtcp_test.go` | e2e, int, unit |
+| RFC 4733 receive → `dtmf` frames | `test/e2e/calls_test.go:TestCalls/dtmf_frames`, `internal/rtp/dtmf_test.go` | e2e, unit |
+| 30 s no-RTP timeout after answer | `test/e2e/calls_test.go:TestCalls/media_timeout_silent_trunk`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_media_timeout`, `internal/media/bridge_test.go:TestBridgeMediaTimeout*` | e2e, unit |
+| G.711 only, PCMA preferred, PCMU accepted (μ-law ↔ A-law by table) | `test/e2e/calls_test.go:TestCalls/completed_remote_bye_tcp_with_media` (PCMA), `test/e2e/wire_test.go:TestPCMUTrunk` (μ-law on the trunk, A-law frames to the consumer, levels checked both ways, GET codec `pcmu`), `internal/rtp/g711_test.go` | e2e, unit |
+| No G.711 → 488 and a metric | `test/e2e/calls_test.go:TestCalls/trunk_offers_no_g711`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_codec_reject` | e2e |
+| Early media dropped, trust the 200 OK | `test/e2e/wire_test.go:TestEarlyMediaDropped` (183 + RTP for a second, no WebSocket and no answer until 200), `internal/rtp/stream_test.go:TestStreamEarlyMediaAndLatching` | e2e, int |
+
+### Media WebSocket
+
+| Requirement | Tests | Level |
+|---|---|---|
+| Open the stream URL on answer, `start` with call ids and format | every e2e stream (start frame validated by the schema), `test/e2e/wire_test.go:TestEarlyMediaDropped` (opens only after 200) | e2e |
+| Relay both ways | `TestCalls/completed_remote_bye_tcp_with_media`, `test/e2e/inbound_test.go:TestInbound/streamed_media_both_ways_caller_bye`, `test/e2e/wire_test.go:TestPCMUTrunk` | e2e |
+| Drop oldest when the socket backs up; count drops | `test/e2e/calls_test.go:TestCalls/ws_back_pressure_drops_counted`, `internal/ws/conn_test.go:TestBackPressureDropsOldestMediaAndKeepsControl` | e2e, unit |
+| `mark` echoed after play-out, `clear` flushes | `test/e2e/calls_test.go:TestCalls/marks_and_clear`, `internal/media/playout_test.go` | e2e, unit |
+| Upgrade signed; refused upgrade → `stream_unavailable` | `test/e2e/guards_test.go:TestSignatureMismatch` (wrong secret → 401 → `stream_unavailable`), `test/e2e/calls_test.go:TestCalls/stream_unavailable` (503), `internal/ws/conn_test.go:TestDialSignedUpgrade` | e2e, unit |
+| Socket lost mid-call → `stream_lost` | `TestCalls/stream_lost`, `TestInboundOutcomes/in_stream_lost` | e2e |
+
+### Callbacks
+
+| Requirement | Tests | Level |
+|---|---|---|
+| `ringing`, `answer`, `hangup` with `sip_status`, `q850`, `ended_by`, `answered`, duration | every e2e call (schemas checked); `test/e2e/outcomes_test.go:TestFailureMapping` checks each field per row | e2e |
+| HMAC-SHA256 over method, URL, timestamp, nonce, body | every e2e callback is verified; `test/e2e/guards_test.go:TestSignatureMismatch`; `internal/signing/vectors_test.go`, `FuzzVerify` | e2e, unit |
+| Retry with backoff on 5xx/timeouts, order kept per call | `test/e2e/calls_test.go:TestCalls/callback_retries_after_503_keep_order`, `internal/callbacks/dispatcher_test.go:TestDispatcherOrderingUnderRetries`, `TestDispatcherRetriesTimeoutsAndConnectErrors` | e2e, unit |
+
+### Limits and trunk health
+
+| Requirement | Tests | Level |
+|---|---|---|
+| CPS per trunk (token bucket) | `test/e2e/limits_test.go:TestTrunkCPS` (INVITEs ≥ 0.8 s apart at cps 1; refused `trunk_cps` unsent at cps 0.2), `internal/limits/limits_test.go:TestTrunkCPS` | e2e, unit |
+| CPS per consumer | `internal/limits/limits_test.go:TestConsumerCPS` | unit |
+| Channel ceiling per trunk | `test/e2e/limits_test.go:TestChannelCeilings` (`trunk_channels`, unsent, health `active_channels`) | e2e |
+| Channel ceiling per consumer | `test/e2e/ops_test.go:TestQuotaIsolation` (`consumer_channels`) | e2e |
+| Global ceiling, reservations kept | `test/e2e/limits_test.go:TestChannelCeilings` (`global_channels`; the other consumer's reserved channel still works) | e2e |
+| OPTIONS every 30 s; three failures → down, dials refused unsent | `test/e2e/ops_test.go:TestTrunkDown`, `test/e2e/api_test.go:TestTrunkCheck/options_timeout_three_times_is_down`, `internal/trunks/prober_test.go:TestProbeLoopStateMachine` | e2e, unit |
+
+## Phase 2 — recording and operations
+
+| Requirement | Tests | Level |
+|---|---|---|
+| Recorder, stereo, one channel per side | `test/e2e/api_test.go:TestRecordingOnDemand` (channel 0 trunk, channel 1 consumer, aligned, no leakage), `internal/recording/recorder_test.go:TestRecorderAlignment` | e2e, unit |
+| Record at dial time | `test/e2e/ops_test.go:TestRecording` | e2e |
+| Record on demand mid-call (`POST /v1/calls/{id}/recording`) | `test/e2e/api_test.go:TestRecordingOnDemand` (202, then 200, 404 for another consumer, 409 after end, file starts at the request), `internal/session/recording_test.go:TestStartRecordingMidCall` | e2e, int |
+| Upload to the consumer's bucket/prefix, then recording callback | `test/e2e/ops_test.go:TestRecording` (in-memory store; S3 client in `internal/recording/s3store_test.go`) | e2e, unit |
+| Upload failure, spool retry, start-up scan after a crash | `test/e2e/ops_test.go:TestSpoolRecoveryAfterRestart`, `internal/recording/spool_test.go:TestScanRepairsUnclosedRecording`, `internal/recording/callback_durability_test.go:TestUploaderCallbackSurvivesCrash` | e2e, unit |
+| Recording URL endpoint (302 to presigned URL) | `test/e2e/ops_test.go:TestRecording` | e2e |
+| Metrics with a `consumer` label, Prometheus scrape | `test/e2e/calls_test.go:TestCalls/metrics`, metrics checked in `TestTrunkDown`, `TestDrain`, `TestSourceFlood`, `TestInboundTCP`; `internal/telemetry/metrics_test.go:TestScrapeMatchesTable` | e2e, unit |
+| Metric manifest lists every name and label | `internal/telemetry/manifest_test.go:TestManifest` | unit |
+| JSON logs with `log/slog`, secrets redacted | `internal/telemetry/logger_test.go:TestNewLoggerJSONAndLevel`, `TestNewLoggerRedactsSecrets`, `internal/core/secret_test.go:TestSecretNeverLogged` | unit |
+| Drain mode | `test/e2e/ops_test.go:TestDrain` | e2e |
+| Graceful shutdown | `test/e2e/ops_test.go:TestStopEndsLiveCalls`, `cmd/gossip/main_test.go:TestBinarySIGTERM` | e2e |
+
+## Phase 3 — inbound and registration
+
+| Requirement | Tests | Level |
+|---|---|---|
+| Match source IP to trunk and To to DID | `test/e2e/inbound_test.go:TestInbound/streamed_media_both_ways_caller_bye`, `test/e2e/guards_test.go:TestInboundTCP/routed` | e2e |
+| Match by registration | `test/e2e/inbound_test.go:TestRegisterMode`, `internal/register/sip_test.go:TestRegisteredTrunkMatchesInbound` | e2e, int |
+| No match → 403/404, counted, no callback | `TestInbound/unknown_number_404`, `TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e |
+| 100, then offer within 4 s; `stream` → 180, 200, ACK, WS | `TestInbound/streamed_media_both_ways_caller_bye` | e2e |
+| `reject` with `sip_status` | `TestInbound/consumer_reject` (486), `TestInboundOutcomes/in_reject_603` | e2e |
+| No answer in time → 480, or fallback clip | `TestInbound/offer_timeout_480`, `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_offer_invalid`, `TestInboundOutcomes/in_fallback_caller_bye` | e2e |
+| DID API with single ownership | `TestInbound/did_ownership`, `test/e2e/guards_test.go:TestDIDPrefixAllowlist`, `internal/dids/table_test.go` | e2e, unit |
+| REGISTER mode: refresh before expiry, backoff, metrics | `test/e2e/inbound_test.go:TestRegisterMode` (refresh), `internal/register/sip_test.go:TestSIPAuthFailureBacksOffSlowly`, `TestSIPServiceUnavailableRetryAfter`, `internal/register/manager_test.go:TestBackoffAndRetryAfter` | e2e, int |
+| `inbound-status` callback at the end | every `TestInbound*` subtest | e2e |
+
+## §4 failure mapping
+
+All outbound `call_outcomes` rows with a trunk final response or BYE in
+`api/fixtures/failure-mapping.json` run through `test/e2e/outcomes_test.go:TestFailureMapping`
+over UDP (and 4 of them over TCP). The table below names the brief's rows.
+
+### Call outcomes
+
+| Brief row | Tests | Level |
+|---|---|---|
+| 200 then BYE / 16 → `completed` | `TestFailureMapping/remote_bye*` (udp, tcp), `TestCalls/delete_after_answer` | e2e |
+| 486, 600 / 17 → `busy` | `TestFailureMapping/final_486*`, `final_600`, `final_*_q17` | e2e |
+| 480, 408 / 18, 19, or ring timeout → `no_answer` | `TestFailureMapping/final_480*`, `final_408`, `TestCalls/ring_timeout*` | e2e |
+| 487 after our CANCEL; 603 / 21 → `canceled` | `TestCalls/delete_before_answer`, `TestFailureMapping/final_487*`, `final_603`, `final_*_q21` | e2e |
+| 404, 484, 604 / 1, 28 → `failed`, `invalid_number` | `TestFailureMapping/final_404*`, `final_484`, `final_604`, `final_*_q1`, `final_*_q28` | e2e |
+| 5xx / 34, 38, 41, 42 → `failed`, `carrier_congestion` | `TestFailureMapping/final_50*`, `final_580`, `final_*_q34/q38/q41/q42` | e2e |
+| 488, 415 → `failed`, `media_not_acceptable` | `TestFailureMapping/final_488`, `final_415`, `TestCalls/trunk_offers_no_g711` | e2e |
+| no RTP 30 s → `completed`, `media_timeout` | `TestCalls/media_timeout_silent_trunk`, `TestInboundOutcomes/in_media_timeout` | e2e |
+
+Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
+`TestCalls/session_expired`, `TestCalls/stream_lost`, `TestCalls/stream_unavailable`,
+`TestDrain`, `TestStopEndsLiveCalls`, and the inbound rows in `TestInbound` and
+`TestInboundOutcomes`. `transport_error_*` and `internal_error_*` are unit-level only
+(`internal/session/outcomes_test.go:TestCallOutcomes`).
+
+### Errors before any 1xx
+
+| Brief row | Tests | Level |
+|---|---|---|
+| 401/407 after digest → `auth_rejected` | `TestFailureMapping/pre_401`, `pre_407/udp`, `pre_407/tcp`, `TestCalls/digest_wrong_password_*` | e2e |
+| 403 or other 4xx → `refused` | `TestFailureMapping/pre_403`, `pre_404*`, `pre_486`, `pre_480_q17`, `pre_488`, `pre_302`, `pre_603`, `pre_604` | e2e |
+| 429, or 503 with Retry-After → `rate_limited` | `TestFailureMapping/pre_429`, `pre_429_ra`, `pre_503_ra/udp`, `pre_503_ra/tcp` (Retry-After header and `retry_after_s`) | e2e |
+| 5xx → `refused` with status | `TestFailureMapping/pre_500`, `pre_503`, `pre_503_q34` | e2e |
+| No response, DNS or connect failure → `not_sent` | `TestFailureMapping/pre_no_response`, `pre_connect_failure` (closed TCP port); DNS at PUT: `internal/netguard/resolve_test.go:TestResolvePublicResolverError`; TCP reset: `internal/session/classify_test.go:TestPre1xxErrors` (fixture rows) | e2e, unit |
+
+## §6 explicit e2e list
+
+| Item | Tests |
+|---|---|
+| Every row of §4 | see above |
+| Inbound routed | `TestInbound/streamed_media_both_ways_caller_bye`, `TestInboundTCP/routed` |
+| Inbound rejected | `TestInbound/consumer_reject`, `TestInboundOutcomes/in_reject_603` |
+| Unknown IP | `TestInbound/unknown_source_gets_nothing` (UDP), `TestInboundTCP/unknown_source` |
+| Offer timeout with fallback | `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_fallback_caller_bye` |
+| Recording upload | `TestRecording`, `TestRecordingOnDemand` |
+| Upload failure with spool recovery | `TestSpoolRecoveryAfterRestart` |
+| Drain | `TestDrain`, `TestStopEndsLiveCalls` |
+| Quota isolation between two consumers | `TestQuotaIsolation`, `TestChannelCeilings` |
+| DID ownership conflict | `TestInbound/did_ownership` |
+| Trunk down after failed OPTIONS | `TestTrunkDown`, `TestTrunkCheck/options_timeout_three_times_is_down` |
+
+## Security guards
+
+The guards carry `guard:Mn` comments in the code. Each was checked by hand on this branch
+by disabling it and running its package and the named e2e test: every mutation made both
+fail.
+
+| Guard | Tests that fail when it is removed | Level |
+|---|---|---|
+| Signature check (M1, `internal/signing/verify.go`) | `internal/signing:TestVectorsVerify`, `TestVerifyTable`, `TestVerifyTamper`, `TestVerifyReplay`; `test/e2e/guards_test.go:TestSignatureMismatch` | e2e, unit |
+| Source-IP drop (M2, `internal/netguard/filter.go`, `internal/sip/filter.go`) | `internal/netguard:TestSourceFilterMembership`; `internal/sip:TestUnknownSourceGetsNothingUDP`, `TestUnknownSourceGetsNothingTCP`; `test/e2e:TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e, int |
+| Per-IP rate limit (M2, `internal/sip/filter.go`) | `internal/sip:TestRateLimitNewRequestsButNeverResponses`; `test/e2e/guards_test.go:TestSourceFlood` (flood mostly dropped and counted, never banned) | e2e, int |
+| Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
+| DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
+| DID prefix allowlist (M4-prefix) | `internal/dids:TestPrefixAllowlist`; `test/e2e/guards_test.go:TestDIDPrefixAllowlist` | e2e, unit |
+| SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
+| RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |
+| Consumer URL allowlist | `test/e2e/api_test.go:TestControlAPIMisc/url_allowlist` (stream, callback and offer URLs; the query is never echoed); `internal/control/urlallow_test.go`, `internal/urlpolicy/urlpolicy_test.go`, `FuzzURLAllowed` | e2e, unit |
+| Destination prefix allowlist per trunk | `test/e2e/calls_test.go:TestCalls/destination_prefix_refused` | e2e |
+| Consumer isolation of calls, trunks, DIDs, idempotency keys | `TestQuotaIsolation`, `TestInbound/did_ownership`, `TestControlAPIMisc/idempotency_key_per_consumer`, `TestRecordingOnDemand` (other consumer 404) | e2e |
+
+## Contracts (`api/`)
+
+| Contract | Tests | Level |
+|---|---|---|
+| OpenAPI document valid; handlers match it | `test/conformance/openapi_test.go:TestOpenAPIDocument`, every e2e control call (validating client) | e2e |
+| Fixtures validate against the schemas | `test/conformance/fixtures_test.go:TestFixturesValidate` | unit |
+| Request fixtures through the real app | `test/conformance/app_test.go:TestRequestFixturesThroughTheApp` | int |
+| Callback and frame schemas | `internal/callbacks/codec_test.go`, `internal/ws/frames_test.go`, and every e2e callback and frame | e2e, unit |
+| Signing spec test vectors | `internal/signing/vectors_test.go` | unit |
+| Failure mapping fixture | `internal/session/classify_test.go:TestMapsMatchFixture`, `test/e2e/outcomes_test.go:TestFailureMapping` | e2e, unit |
+
+## Known gaps
+
+- Jitter buffer depth, 20 ms pacing and comfort silence are proven by unit and integration
+  tests only; the e2e tests only see their effect (audio arrives, levels are right).
+- NAT latching (trunk media from a source other than its SDP address) is proven in
+  `internal/rtp` with real sockets; the simulated trunk cannot send from another port.
+- Consumer CPS budget, `transport_error` and `internal_error` endings, and the TCP reset
+  `not_sent` row are unit-level only.
+- Inbound drain (`in_drain`) and inbound calls refused by channel ceilings are not e2e.
+- The default 30 s no-RTP and 4 s dial budgets are only checked as configuration defaults;
+  e2e uses short values.
+- Periodic RTCP (every 5 s) is unit-level; e2e checks the closing SR + BYE.

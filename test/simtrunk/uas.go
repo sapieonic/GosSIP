@@ -192,7 +192,7 @@ func (c *Call) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 				c.waitAck()
 				return
 			}
-			if !c.provisional(req, tx, p, s.Require100rel) {
+			if !c.provisional(req, tx, p, s.Require100rel || s.ReliableAlways) {
 				return
 			}
 		}

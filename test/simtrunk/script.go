@@ -34,6 +34,10 @@ type Script struct {
 	// waits for its PRACK before the next response. An INVITE that does not
 	// list 100rel in Supported or Require gets 421 Extension Required.
 	Require100rel bool
+	// ReliableAlways sends every 18x reliably like Require100rel, but
+	// without the 421 check: the trunk insists on 100rel even when the
+	// INVITE did not offer it (some carriers do).
+	ReliableAlways bool
 	// PRACKTimeout bounds the wait for each PRACK (default 2 s). Reliable
 	// provisionals are retransmitted over UDP while waiting.
 	PRACKTimeout time.Duration
