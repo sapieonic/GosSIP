@@ -10,6 +10,7 @@ import (
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Options configures a Server.
@@ -47,6 +48,8 @@ type Options struct {
 	Validator *contract.HTTPValidator
 	// Logger receives request errors (slog.Default when nil).
 	Logger *slog.Logger
+	// Metrics records control API metrics (none when nil).
+	Metrics *telemetry.Metrics
 }
 
 // OptionsFromConfig fills the configuration-derived fields of Options from cfg.
@@ -122,7 +125,7 @@ func New(opts Options) (*Server, error) {
 		opts: opts,
 		log:  opts.Logger,
 		now:  opts.Now,
-		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken},
+		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken, metrics: opts.Metrics},
 		urls: newURLPolicy(allowed, opts.AllowInsecureURLs),
 		idem: newIdemStore(opts.Now, opts.IdempotencyTTL, opts.IdempotencyMaxKeys),
 	}
@@ -157,6 +160,7 @@ func (s *Server) build() http.Handler {
 	// operation handler; every error goes through writeError.
 	chain := []func(http.Handler) http.Handler{
 		requestIDMiddleware,
+		metricsMiddleware(s.opts.Metrics, s.now),
 		recoverMiddleware(s.log),
 		bootIDMiddleware(s.opts.BootID),
 		s.auth.middleware,

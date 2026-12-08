@@ -7,6 +7,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Role says who made a request.
@@ -38,6 +39,7 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 
 // authenticator maps bearer tokens to principals.
 type authenticator struct {
+	metrics   *telemetry.Metrics
 	consumers []config.Consumer
 	admin     core.Secret
 }
@@ -91,22 +93,26 @@ func isHealthPath(p string) bool { return p == "/v1/health" }
 //   - everything else: consumer token only (the admin token does not identify a consumer).
 func (a *authenticator) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fail := func(reason, msg string) {
+			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, reason)
+			writeError(w, r, errUnauthorised(msg))
+		}
 		token, present, wellFormed := bearerToken(r)
 		var p Principal
 		switch {
 		case !present && isHealthPath(r.URL.Path):
 			p = Principal{Role: RolePublic}
 		case !present:
-			writeError(w, r, errUnauthorised("missing bearer token"))
+			fail("missing_token", "missing bearer token")
 			return
 		case !wellFormed:
-			writeError(w, r, errUnauthorised("malformed Authorization header"))
+			fail("malformed_header", "malformed Authorization header")
 			return
 		default:
 			var ok bool
 			p, ok = a.identify(token)
 			if !ok {
-				writeError(w, r, errUnauthorised("invalid bearer token"))
+				fail("invalid_token", "invalid bearer token")
 				return
 			}
 		}
@@ -114,18 +120,21 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 		case isHealthPath(r.URL.Path):
 		case isAdminPath(r.URL.Path):
 			if p.Role != RoleAdmin {
-				writeError(w, r, errUnauthorised("this path needs the admin token"))
+				fail("admin_required", "this path needs the admin token")
 				return
 			}
 		default:
 			if p.Role != RoleConsumer {
-				writeError(w, r, errUnauthorised("this path needs a consumer token"))
+				fail("consumer_required", "this path needs a consumer token")
 				return
 			}
 		}
 		// guard:M3-api — the authenticated consumer is bound to the request here; every
 		// handler reads it from the context and passes it to the consumer-scoped backends.
 		ctx := context.WithValue(r.Context(), principalKey{}, p)
+		if ri := reqInfoFrom(ctx); ri != nil && p.Role == RoleConsumer {
+			ri.consumer = string(p.Consumer)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

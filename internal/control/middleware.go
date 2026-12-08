@@ -167,6 +167,9 @@ func routeMiddleware(mux *http.ServeMux) func(http.Handler) http.Handler {
 					Details: map[string]any{"resource": "route", "id": r.Method + " " + r.URL.Path}})
 				return
 			}
+			if ri := reqInfoFrom(r.Context()); ri != nil {
+				ri.route = pattern
+			}
 			if err := checkPathParams(r, pattern); err != nil {
 				writeError(w, r, err)
 				return

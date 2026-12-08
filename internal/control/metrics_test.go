@@ -1,0 +1,54 @@
+package control
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/sapieonic/gossip/internal/telemetry"
+)
+
+func scrape(t *testing.T, m *telemetry.Metrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	b, err := io.ReadAll(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestControlMetrics(t *testing.T) {
+	m, err := telemetry.New(telemetry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(o *Options) { o.Metrics = m })
+
+	h.do("", http.MethodGet, "/v1/trunks", nil)
+	h.do(tokAgency, http.MethodGet, "/v1/trunks/missing", nil)
+
+	out := scrape(t, m)
+	for _, want := range []string{
+		`sip_control_auth_failures_total{consumer="unknown",reason="missing_token"} 1`,
+		`sip_control_requests_total{code="404",consumer="agency",method="GET",route="GET /v1/trunks/{trunk_id}"} 1`,
+		`sip_control_requests_total{code="401",consumer="none",method="GET",route="unmatched"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics output lacks %s\n%s", want, grep(out, "sip_control"))
+		}
+	}
+}
+
+func grep(s, sub string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) && !strings.HasPrefix(l, "#") {
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
+}

@@ -74,14 +74,18 @@ func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject
 	if key == "" {
 		return s.dial(ctx, c, req.Body), nil
 	}
-	switch res, stored := s.idem.begin(c, key, bodyHash(rawBodyFrom(ctx))); res {
+	res, stored := s.idem.begin(c, key, bodyHash(rawBodyFrom(ctx)))
+	switch res {
 	case idemReplay:
+		s.opts.Metrics.IdempotencyHit(string(c), "replayed")
 		stored.header.Set("Idempotent-Replayed", "true")
 		return stored, nil
 	case idemBodyMismatch:
+		s.opts.Metrics.IdempotencyHit(string(c), "body_mismatch")
 		return nil, &Error{Code: core.ErrIdempotencyConflict, Message: "Idempotency-Key was used with a different body",
 			Details: map[string]any{"reason": "body_mismatch"}}
 	case idemInProgress:
+		s.opts.Metrics.IdempotencyHit(string(c), "in_progress")
 		return nil, &Error{Code: core.ErrIdempotencyConflict, Message: "the first request with this Idempotency-Key is still in progress",
 			RetryAfterS: 1, Details: map[string]any{"reason": "in_progress"}}
 	}

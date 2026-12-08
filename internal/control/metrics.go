@@ -1,0 +1,73 @@
+package control
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/telemetry"
+)
+
+// reqInfo collects what the metrics middleware needs from inner middlewares: the
+// authenticated consumer (auth) and the matched route pattern (route). Inner handlers get a
+// copy of the request, so they write into this shared holder instead.
+type reqInfo struct {
+	consumer string
+	route    string
+}
+
+type reqInfoKey struct{}
+
+func reqInfoFrom(ctx context.Context) *reqInfo {
+	ri, _ := ctx.Value(reqInfoKey{}).(*reqInfo)
+	return ri
+}
+
+// statusWriter remembers the status code written.
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.code == 0 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// metricsMiddleware records sip_control_requests_total and sip_control_request_seconds with
+// the route pattern (never the raw path) and the authenticated consumer.
+func metricsMiddleware(m *telemetry.Metrics, now func() time.Time) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := now()
+			ri := &reqInfo{}
+			sw := &statusWriter{ResponseWriter: w}
+			next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri)))
+			route := ri.route
+			if route == "" {
+				route = "unmatched"
+			}
+			consumer := ri.consumer
+			if consumer == "" {
+				consumer = telemetry.ConsumerNone
+			}
+			code := sw.code
+			if code == 0 {
+				code = http.StatusOK
+			}
+			m.ControlRequest(consumer, route, r.Method, code, now().Sub(start).Seconds())
+		})
+	}
+}
