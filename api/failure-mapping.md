@@ -123,7 +123,7 @@ and any cause not in table A are ignored; the SIP code decides.
 | other 6xx (607, 608, …) | `failed` | `refused` |
 
 A 488 for an INVITE whose SDP offered only PCMA/PCMU means the trunk accepts no G.711; the edge
-also increments `sip_codec_rejections_total{consumer,trunk}`.
+also increments `sip_codec_rejections_total{consumer,direction}`.
 
 ## 3. Inbound calls
 
