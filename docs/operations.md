@@ -16,7 +16,7 @@ and [`../deploy/gossip.env.example`](../deploy/gossip.env.example).
 | SIP signalling | TCP 5060 (`GOSSIP_SIP_TCP_PORT`) | `GOSSIP_BIND_IP` | trunk signalling IPs only |
 | RTP and RTCP | UDP 10000–19999 (`GOSSIP_RTP_PORTS`; RTP on even ports, RTCP on the next odd port) | `GOSSIP_BIND_IP` | trunk media IPs |
 | Control API | TCP 8080 (`GOSSIP_CONTROL_ADDR`) | private address only | consumers' services in the VPC |
-| Ops: `/metrics`, `/debug` | TCP 9090 (`GOSSIP_OPS_ADDR`) | private address only | Prometheus and operators in the VPC |
+| Ops: `/metrics`, `/healthz` | TCP 9090 (`GOSSIP_OPS_ADDR`) | private address only | Prometheus and operators in the VPC |
 
 Outbound traffic from the host:
 
@@ -46,7 +46,7 @@ GosSIP instance in its own security group.
 | TCP 5060 | same | only for trunks with `transport: tcp` |
 | UDP 10000–19999 | each trunk's media IPs | see "RTP sources" below |
 | TCP 8080 | security groups of Agency and voice-core | control API |
-| TCP 9090 | Prometheus security group, bastion | metrics and debug |
+| TCP 9090 | Prometheus security group, bastion | metrics and /healthz |
 
 **Outbound rules**: allow all, or tighten to the list in section 1.
 

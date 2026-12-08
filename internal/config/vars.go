@@ -75,7 +75,7 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.RTPPorts, err = parsePortRange(v); return }},
 	{Var{Prefix + "CONTROL_ADDR", "127.0.0.1:8080", "Control API listen address (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
-	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Metrics and debug listen address (IP:port); must be private or loopback.", false},
+	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Ops listen address for /metrics and /healthz (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
 	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
 		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
