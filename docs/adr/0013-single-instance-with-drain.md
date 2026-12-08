@@ -15,9 +15,13 @@ for deploys must not cut live calls.
 - Run **one** instance in phases 1–3.
 - **Drain mode**, started by `POST /v1/admin/drain` (admin token) or SIGTERM: refuse new outbound
   calls (`503 draining`), answer new inbound INVITEs with 503 and Retry-After, let live calls
-  finish, and at the deadline (default 600 s) end what is left (`system_shutdown`), flush
-  callbacks for a bounded time, then exit. Drain cannot be undone except by restart. Health
-  shows `status: draining`.
+  finish, and at the deadline end what is left (`system_shutdown`). Drain cannot be undone
+  except by restart. Health shows `status: draining`.
+- **Only SIGTERM exits.** An admin drain (`deadline_s`, default 600 s) leaves the process
+  running once its calls are gone, so the operator can watch health and metrics and then stop
+  the container. SIGTERM drains with `GOSSIP_DRAIN_DEADLINE` (or keeps a running drain's sooner
+  deadline), waits for the live calls, flushes uploads and callbacks for a bounded time, then
+  exits (`docs/operations.md` §5).
 - Keep every piece of shared state behind an interface (call registry, idempotency store,
   limits, trunk and DID tables) and use globally unique ULIDs for calls, so a second instance
   needs new implementations, not new call sites. The list of state to share is in
