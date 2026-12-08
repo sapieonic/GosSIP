@@ -88,24 +88,24 @@ type App struct {
 	bootID    string
 	startedAt time.Time
 
-	metrics   *telemetry.Metrics
-	ownMetric bool
-	filter    *netguard.SourceFilter
-	stack     *sip.Stack
-	layer     *dialog.Layer
-	ports     *rtp.PortPool
-	trunks    *trunks.Registry
-	dids      *dids.Table
-	limits    *limits.Limiter
-	callbacks *callbacks.Dispatcher
-	register  *register.Manager
-	spool     *recording.Spool
-	store     recording.ObjectStore
-	uploader  *recording.Uploader
+	metrics     *telemetry.Metrics
+	ownMetric   bool
+	filter      *netguard.SourceFilter
+	stack       *sip.Stack
+	layer       *dialog.Layer
+	ports       *rtp.PortPool
+	trunks      *trunks.Registry
+	dids        *dids.Table
+	limits      *limits.Limiter
+	callbacks   *callbacks.Dispatcher
+	register    *register.Manager
+	spool       *recording.Spool
+	store       recording.ObjectStore
+	uploader    *recording.Uploader
 	recObserver *lateRecordingObserver
-	calls     *session.Manager
-	control   *control.Server
-	inbound   *inboundHook
+	calls       *session.Manager
+	control     *control.Server
+	inbound     *inboundHook
 
 	controlLn, opsLn   net.Listener
 	controlSrv, opsSrv *http.Server

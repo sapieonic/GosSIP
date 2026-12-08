@@ -50,7 +50,7 @@ func (o *lateRecordingObserver) UploadFailed(it recording.SpoolItem, err error) 
 	o.get().UploadFailed(it, err)
 }
 func (o *lateRecordingObserver) GaveUp(it recording.SpoolItem, err error) { o.get().GaveUp(it, err) }
-func (o *lateRecordingObserver) SpoolSize(items int, bytes int64)       { o.get().SpoolSize(items, bytes) }
+func (o *lateRecordingObserver) SpoolSize(items int, bytes int64)         { o.get().SpoolSize(items, bytes) }
 
 // recordingMetrics records upload outcomes and the spool size.
 type recordingMetrics struct{ m *telemetry.Metrics }
