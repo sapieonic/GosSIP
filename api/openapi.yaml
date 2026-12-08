@@ -43,7 +43,7 @@ info:
     | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. |
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes`. |
-    | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. |
+    | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
     | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
@@ -59,6 +59,8 @@ info:
     | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached. `details.limit`. |
     | `draining` | 503 | The edge is draining and refuses new calls. |
     | `not_sent` | 504 | No SIP response within about 4 s, or DNS/connect/transport failure. The attempt is abandoned. |
+
+    Any operation may answer `500 internal_error`; each declares it.
 
     `retry_after_s` (and the `Retry-After` header) is set for `rate_limited`, `quota_exceeded`,
     `capacity_exceeded`, `draining`, `trunk_down`, `idempotency_conflict` (`in_progress`) and the
@@ -204,6 +206,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [calls]
       operationId: hangUpCall
@@ -224,6 +227,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/recording:
     parameters:
@@ -253,6 +257,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [calls]
       operationId: getRecording
@@ -271,6 +276,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/handoff:
     parameters:
@@ -308,6 +314,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
         '501': { $ref: '#/components/responses/NotImplemented' }
 
   /v1/trunks:
@@ -329,6 +336,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}:
     parameters:
@@ -370,6 +378,7 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/InvalidTrunkHost' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [trunks]
       operationId: getTrunk
@@ -382,6 +391,7 @@ paths:
               schema: { $ref: '#/components/schemas/Trunk' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [trunks]
       operationId: deleteTrunk
@@ -395,6 +405,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}/check:
     parameters:
@@ -406,7 +417,8 @@ paths:
       description: |
         Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
         at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-        is already in flight for this trunk the request waits for that one. No body.
+        is already in flight for this trunk the request waits for that one. The operation takes
+        no body; a request body, if sent, is ignored.
       responses:
         '200':
           description: Probe result (also when the probe failed; see `result`).
@@ -418,6 +430,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids:
     get:
@@ -443,6 +456,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids/{number}:
     parameters:
@@ -484,6 +498,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DidOwnedByOtherConsumer' }
         '422': { $ref: '#/components/responses/UrlNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [dids]
       operationId: getDid
@@ -496,6 +511,7 @@ paths:
               schema: { $ref: '#/components/schemas/Did' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [dids]
       operationId: deleteDid
@@ -505,6 +521,7 @@ paths:
         '204': { description: Released. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/health:
     get:
@@ -535,6 +552,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/admin/drain:
     post:
@@ -571,6 +589,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
 webhooks:
   inbound-offer:

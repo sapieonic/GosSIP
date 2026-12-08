@@ -3981,6 +3981,20 @@ func (response StartDrain401JSONResponse) VisitStartDrainResponse(w http.Respons
 	return err
 }
 
+type StartDrain500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response StartDrain500JSONResponse) VisitStartDrainResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateCallRequestObject struct {
 	Params CreateCallParams
 	Body   *CreateCallJSONRequestBody
@@ -4309,6 +4323,20 @@ func (response HangUpCall404JSONResponse) VisitHangUpCallResponse(w http.Respons
 	return err
 }
 
+type HangUpCall500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response HangUpCall500JSONResponse) VisitHangUpCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCallRequestObject struct {
 	CallId CallId `json:"call_id"`
 }
@@ -4384,6 +4412,20 @@ func (response GetCall404JSONResponse) VisitGetCallResponse(w http.ResponseWrite
 	return err
 }
 
+type GetCall500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetCall500JSONResponse) VisitGetCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type HandoffCallRequestObject struct {
 	CallId CallId `json:"call_id"`
 	Body   *HandoffCallJSONRequestBody
@@ -4440,6 +4482,20 @@ func (response HandoffCall404JSONResponse) VisitHandoffCallResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoffCall500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response HandoffCall500JSONResponse) VisitHandoffCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4548,6 +4604,20 @@ func (response GetRecording409JSONResponse) VisitGetRecordingResponse(w http.Res
 	return err
 }
 
+type GetRecording500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetRecording500JSONResponse) VisitGetRecordingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartRecordingRequestObject struct {
 	CallId CallId `json:"call_id"`
 }
@@ -4644,6 +4714,20 @@ func (response StartRecording409JSONResponse) VisitStartRecordingResponse(w http
 	return err
 }
 
+type StartRecording500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response StartRecording500JSONResponse) VisitStartRecordingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDidsRequestObject struct {
 	Params ListDidsParams
 }
@@ -4703,6 +4787,20 @@ func (response ListDids401JSONResponse) VisitListDidsResponse(w http.ResponseWri
 	return err
 }
 
+type ListDids500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListDids500JSONResponse) VisitListDidsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteDidRequestObject struct {
 	Number DidNumber `json:"number"`
 }
@@ -4752,6 +4850,20 @@ func (response DeleteDid404JSONResponse) VisitDeleteDidResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDid500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeleteDid500JSONResponse) VisitDeleteDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4811,6 +4923,20 @@ func (response GetDid404JSONResponse) VisitGetDidResponse(w http.ResponseWriter)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDid500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetDid500JSONResponse) VisitGetDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4933,6 +5059,20 @@ func (response PutDid422JSONResponse) VisitPutDidResponse(w http.ResponseWriter)
 	return err
 }
 
+type PutDid500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response PutDid500JSONResponse) VisitPutDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetHealthRequestObject struct {
 }
 
@@ -4993,6 +5133,20 @@ func (response GetHealth401JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	return err
 }
 
+type GetHealth500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetHealth500JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTrunksRequestObject struct {
 	Params ListTrunksParams
 }
@@ -5048,6 +5202,20 @@ func (response ListTrunks401JSONResponse) VisitListTrunksResponse(w http.Respons
 		}
 	}
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTrunks500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListTrunks500JSONResponse) VisitListTrunksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5128,6 +5296,20 @@ func (response DeleteTrunk409JSONResponse) VisitDeleteTrunkResponse(w http.Respo
 	return err
 }
 
+type DeleteTrunk500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeleteTrunk500JSONResponse) VisitDeleteTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTrunkRequestObject struct {
 	TrunkId TrunkId `json:"trunk_id"`
 }
@@ -5183,6 +5365,20 @@ func (response GetTrunk404JSONResponse) VisitGetTrunkResponse(w http.ResponseWri
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrunk500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetTrunk500JSONResponse) VisitGetTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5275,6 +5471,20 @@ func (response PutTrunk422JSONResponse) VisitPutTrunkResponse(w http.ResponseWri
 	return err
 }
 
+type PutTrunk500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response PutTrunk500JSONResponse) VisitPutTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CheckTrunkRequestObject struct {
 	TrunkId TrunkId `json:"trunk_id"`
 }
@@ -5330,6 +5540,20 @@ func (response CheckTrunk404JSONResponse) VisitCheckTrunkResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckTrunk500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response CheckTrunk500JSONResponse) VisitCheckTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }

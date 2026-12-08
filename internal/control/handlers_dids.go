@@ -8,23 +8,12 @@ import (
 	"github.com/sapieonic/gossip/internal/core"
 )
 
-// dids returns the DID backend, or not_implemented while it is not wired (before phase 3).
-func (s *Server) dids() (DIDs, error) {
-	if s.opts.DIDs == nil {
-		return nil, &Error{Code: core.ErrNotImplemented, Message: "DIDs are not enabled on this edge"}
-	}
-	return s.opts.DIDs, nil
-}
-
 func (h *strict) ListDids(ctx context.Context, req api.ListDidsRequestObject) (api.ListDidsResponseObject, error) {
 	c, err := consumerOf(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d, err := h.s.dids()
-	if err != nil {
-		return nil, err
-	}
+	d := h.s.opts.DIDs
 	f := DIDFilter{Page: pageOf(req.Params.Limit, req.Params.Cursor)}
 	if req.Params.TrunkId != nil {
 		f.TrunkID = *req.Params.TrunkId
@@ -44,10 +33,7 @@ func (h *strict) PutDid(ctx context.Context, req api.PutDidRequestObject) (api.P
 	if err != nil {
 		return nil, err
 	}
-	d, err := h.s.dids()
-	if err != nil {
-		return nil, err
-	}
+	d := h.s.opts.DIDs
 	if req.Body == nil {
 		return nil, &Error{Code: core.ErrInvalidRequest, Details: map[string]any{"field": "body", "problem": "required"}}
 	}
@@ -82,10 +68,7 @@ func (h *strict) GetDid(ctx context.Context, req api.GetDidRequestObject) (api.G
 	if err != nil {
 		return nil, err
 	}
-	d, err := h.s.dids()
-	if err != nil {
-		return nil, err
-	}
+	d := h.s.opts.DIDs
 	did, err := d.Get(ctx, c, req.Number)
 	if err != nil {
 		return nil, scopeNotFound(err, "did", req.Number)
@@ -98,10 +81,7 @@ func (h *strict) DeleteDid(ctx context.Context, req api.DeleteDidRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	d, err := h.s.dids()
-	if err != nil {
-		return nil, err
-	}
+	d := h.s.opts.DIDs
 	if err := d.Delete(ctx, c, req.Number); err != nil {
 		return nil, scopeNotFound(err, "did", req.Number)
 	}
