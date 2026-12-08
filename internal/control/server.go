@@ -40,7 +40,7 @@ type Options struct {
 
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
-	// IdempotencyTTL and IdempotencyMaxKeys bound the idempotency store (24 h and 100 000
+	// IdempotencyTTL and IdempotencyMaxKeys (per consumer) bound the idempotency store (24 h and 100 000
 	// completed keys when zero).
 	IdempotencyTTL     time.Duration
 	IdempotencyMaxKeys int

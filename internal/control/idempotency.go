@@ -23,6 +23,8 @@ type idemKey struct {
 }
 
 type idemEntry struct {
+	elem    *list.Element // in idemStore.order, when done
+	celem   *list.Element // in idemStore.perConsumer[consumer], when done
 	hash    [sha256.Size]byte
 	done    bool
 	resp    *response // set when done
@@ -40,8 +42,9 @@ const (
 )
 
 // idemStore keeps POST /v1/calls outcomes per (consumer, Idempotency-Key) for a TTL. Only
-// completed entries count toward the size bound; when full, the oldest completed entry is
-// evicted. Expired entries are swept on every begin.
+// completed entries count toward the size bound, which applies per consumer: when a
+// consumer is full, its own oldest completed entry is evicted, so one consumer's volume can
+// never evict another consumer's keys. Expired entries are swept on every begin.
 type idemStore struct {
 	mu      sync.Mutex
 	now     func() time.Time
@@ -49,10 +52,14 @@ type idemStore struct {
 	max     int
 	entries map[idemKey]*idemEntry
 	order   *list.List // completed keys, oldest first (expiry order: the TTL is constant)
+	// perConsumer holds each consumer's completed keys, oldest first, for the per-consumer
+	// bound. Elements point at the matching element of order.
+	perConsumer map[core.ConsumerID]*list.List
 }
 
 func newIdemStore(now func() time.Time, ttl time.Duration, maxKeys int) *idemStore {
-	return &idemStore{now: now, ttl: ttl, max: maxKeys, entries: map[idemKey]*idemEntry{}, order: list.New()}
+	return &idemStore{now: now, ttl: ttl, max: maxKeys, entries: map[idemKey]*idemEntry{}, order: list.New(),
+		perConsumer: map[core.ConsumerID]*list.List{}}
 }
 
 // bodyHash is the SHA-256 of the canonical JSON of body (object keys sorted, insignificant
@@ -73,11 +80,32 @@ func (s *idemStore) sweepLocked(now time.Time) {
 	for e := s.order.Front(); e != nil; e = s.order.Front() {
 		k := e.Value.(idemKey)
 		ent := s.entries[k]
-		if ent != nil && now.Before(ent.expires) {
+		if ent == nil {
+			s.order.Remove(e)
+			continue
+		}
+		if now.Before(ent.expires) {
 			return
 		}
-		s.order.Remove(e)
-		delete(s.entries, k)
+		s.removeLocked(k)
+	}
+}
+
+// removeLocked deletes a completed key from every index.
+func (s *idemStore) removeLocked(k idemKey) {
+	ent := s.entries[k]
+	delete(s.entries, k)
+	if ent == nil {
+		return
+	}
+	if ent.elem != nil {
+		s.order.Remove(ent.elem)
+	}
+	if l := s.perConsumer[k.consumer]; l != nil && ent.celem != nil {
+		l.Remove(ent.celem)
+		if l.Len() == 0 {
+			delete(s.perConsumer, k.consumer)
+		}
 	}
 }
 
@@ -113,11 +141,15 @@ func (s *idemStore) finish(c core.ConsumerID, key string, resp *response) {
 	}
 	now := s.now()
 	ent.done, ent.resp, ent.expires = true, resp.clone(), now.Add(s.ttl)
-	s.order.PushBack(k)
-	for s.order.Len() > s.max {
-		front := s.order.Front()
-		s.order.Remove(front)
-		delete(s.entries, front.Value.(idemKey))
+	ent.elem = s.order.PushBack(k)
+	l := s.perConsumer[c]
+	if l == nil {
+		l = list.New()
+		s.perConsumer[c] = l
+	}
+	ent.celem = l.PushBack(k)
+	for l.Len() > s.max {
+		s.removeLocked(l.Front().Value.(idemKey)) // guard:M3-idem: evict only this consumer's keys
 	}
 }
 

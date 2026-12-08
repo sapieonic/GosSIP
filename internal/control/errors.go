@@ -146,12 +146,8 @@ func toError(err error) *Error {
 	}
 	var he *netguard.HostError
 	if errors.As(err, &he) {
-		addrs := make([]string, len(he.Addresses))
-		for i, a := range he.Addresses {
-			addrs[i] = a.String()
-		}
 		return &Error{Code: core.ErrInvalidTrunkHost, Message: "trunk host must resolve to public addresses only",
-			Details: map[string]any{"host": he.Host, "addresses": addrs, "problem": he.Problem}, Err: err}
+			Details: map[string]any{"host": he.Host, "problem": he.Problem}, Err: err}
 	}
 	var c Coded
 	if errors.As(err, &c) && c.ErrorCode().Valid() {

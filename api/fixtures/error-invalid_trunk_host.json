@@ -6,9 +6,6 @@
     "retry_after_s": null,
     "details": {
       "host": "pbx.corp.example",
-      "addresses": [
-        "10.20.30.40"
-      ],
       "problem": "private_address"
     }
   }
