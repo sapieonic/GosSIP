@@ -96,6 +96,11 @@ type Options struct {
 
 	// CallbackRetry is the callback retry policy (zero: the contract policy).
 	CallbackRetry callbacks.RetryPolicy
+	// CallbackStore is the outbox for call callbacks (ringing, answer, hangup,
+	// inbound-status); Start re-queues what it holds (ADR 0028). nil uses
+	// callbacks.NopStore: those callbacks live in memory only. There is no configuration
+	// variable because no durable implementation exists yet.
+	CallbackStore callbacks.Store
 	// UploadInitialBackoff and UploadMaxBackoff bound the recording upload back-off
 	// (zero: the uploader's defaults).
 	UploadInitialBackoff, UploadMaxBackoff time.Duration
@@ -339,7 +344,7 @@ func (a *App) buildTrunks() error {
 	a.cbDrops = &shutdownDrops{next: adapters.Callbacks(a.metrics)}
 	disp, err := callbacks.NewDispatcher(callbacks.Options{
 		Consumers: cbs, Retry: a.opts.CallbackRetry,
-		Observer: a.cbDrops, Logger: a.log,
+		Observer: a.cbDrops, Logger: a.log, Store: a.opts.CallbackStore,
 	})
 	if err != nil {
 		return err
@@ -467,6 +472,13 @@ func (a *App) start(ctx context.Context) error {
 	a.stateMu.Lock()
 	a.started = true
 	a.stateMu.Unlock()
+
+	// Callbacks a previous process left in the outbox go first, before the recording
+	// uploader re-emits anything for the same calls. A store that cannot be read does not
+	// stop the edge.
+	if _, err := a.callbacks.Restore(ctx); err != nil {
+		a.log.Error("callback outbox not restored", "err", err)
+	}
 
 	regCtx, stopReg := context.WithCancel(context.Background())
 	a.stopRegister, a.registerDone = stopReg, make(chan struct{})

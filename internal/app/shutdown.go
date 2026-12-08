@@ -46,7 +46,8 @@ func (a *App) endCalls(ctx context.Context) error {
 // shutdownDrops is the dispatcher's observer: it passes every outcome on and counts, per
 // consumer and event, the callbacks dropped because the edge was shutting down (still
 // queued or retrying when the flush budget ran out, or emitted after the dispatcher had
-// closed). Those are lost: callbacks are not persisted (docs/operations.md).
+// closed). Those are lost unless Options.CallbackStore keeps them for the next start
+// (ADR 0028; the default keeps nothing, docs/operations.md).
 type shutdownDrops struct {
 	next callbacks.Observer
 
@@ -57,6 +58,13 @@ type shutdownDrops struct {
 func (o *shutdownDrops) Delivered(d callbacks.Delivery) { o.next.Delivered(d) }
 
 func (o *shutdownDrops) Retried(d callbacks.Delivery, reason string) { o.next.Retried(d, reason) }
+
+// StoreFailed forwards outbox failures when the next observer counts them.
+func (o *shutdownDrops) StoreFailed(op callbacks.StoreOp, d callbacks.Delivery, err error) {
+	if so, ok := o.next.(callbacks.StoreObserver); ok {
+		so.StoreFailed(op, d, err)
+	}
+}
 
 func (o *shutdownDrops) Dropped(d callbacks.Delivery, reason callbacks.DropReason) {
 	o.next.Dropped(d, reason)
