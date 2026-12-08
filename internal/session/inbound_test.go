@@ -20,6 +20,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
@@ -356,6 +357,43 @@ var inScenarios = map[Ending]inScenario{
 		d.push(dialog.ByeCompleted{Code: 200})
 		return oc.ev.CallID, &reason, ""
 	},
+	EndConsumerDeleteBeforeAnswer: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		// DELETE after our 200 OK, before the caller's ACK.
+		d, oc := r.arrive(testDID(""))
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(r.t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		if _, err := r.m.Hangup(agency, oc.ev.CallID); err != nil {
+			r.t.Fatal(err)
+		}
+		eventually(r.t, "BYE", func() bool { return len(d.byeReasons()) == 1 })
+		reason := d.byeReasons()[0]
+		d.push(dialog.ByeCompleted{Code: 200})
+		if len(d.rejected()) != 0 || len(r.socks.all()) != 0 {
+			r.t.Fatalf("rejects %v, %d media sockets", d.rejected(), len(r.socks.all()))
+		}
+		return oc.ev.CallID, &reason, ""
+	},
+	EndInboundFallbackConsumerDelete: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		d, oc := r.arrive(testDID("closed"))
+		oc.reply <- offerResult{err: &callbacks.OfferError{Kind: callbacks.OfferTimeout}}
+		eventually(r.t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		d.push(answered(sdp.PCMA, false))
+		eventually(r.t, "clip source", func() bool { return r.alloc.last().source() != nil })
+		if _, err := r.m.Hangup(agency, oc.ev.CallID); err != nil {
+			r.t.Fatal(err)
+		}
+		eventually(r.t, "BYE", func() bool { return len(d.byeReasons()) == 1 })
+		reason := d.byeReasons()[0]
+		d.push(dialog.ByeCompleted{Code: 200})
+		return oc.ev.CallID, &reason, ""
+	},
+	EndDrainUnanswered: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		// The drain deadline passes while the offer is pending: 503 with Retry-After.
+		d, oc := r.arrive(testDID(""))
+		r.m.Drain(r.clock.Now())
+		eventually(r.t, "503", func() bool { return slices.Equal(d.rejected(), []int{503}) })
+		return oc.ev.CallID, nil, ""
+	},
 	EndDrainAnswered: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
 		d, oc := r.arrive(testDID(""))
 		r.stream(d, oc, streamAnswer())
@@ -367,7 +405,10 @@ var inScenarios = map[Ending]inScenario{
 	},
 }
 
-func init() { wantSent[EndInboundOfferFallback] = `Q.850;cause=16;text="fallback_played"` }
+func init() {
+	wantSent[EndInboundOfferFallback] = `Q.850;cause=16;text="fallback_played"`
+	wantSent[EndInboundFallbackConsumerDelete] = `Q.850;cause=16;text="consumer_hangup"`
+}
 
 // TestInboundOutcomes runs every inbound call_outcomes row of the failure-mapping fixture.
 func TestInboundOutcomes(t *testing.T) {
@@ -415,7 +456,9 @@ func TestInboundOutcomes(t *testing.T) {
 			if (q != 0) != (st.Q850 != nil) {
 				t.Fatalf("q850 %v, want %d", st.Q850, q)
 			}
-			if want := wantSent[row.Context]; want != "" && (sent == nil || sent.String() != want) {
+			// An unanswered inbound call ends with a final response, not a CANCEL: no
+			// Reason is sent for the drain 503.
+			if want := wantSent[row.Context]; want != "" && row.Context != EndDrainUnanswered && (sent == nil || sent.String() != want) {
 				t.Fatalf("sent Reason %v, want %s", sent, want)
 			}
 			if want := wantStop[row.Context]; want != "" && stop != want {
@@ -527,8 +570,31 @@ func TestInboundRefusals(t *testing.T) {
 			t.Fatalf("status %+v", st)
 		}
 	})
+	t.Run("record without a recording bucket", func(t *testing.T) {
+		// D2: like a dial with record:true, an answer asking to record for a consumer
+		// without a recording bucket is invalid: no answer, so fallback (here 480).
+		r := newInRig(t, func(c *Config, _ *Deps) {
+			a := c.Consumers[agency]
+			a.RecordingBucket = ""
+			c.Consumers[agency] = a
+		})
+		d, oc := r.arrive(testDID(""))
+		ans := streamAnswer()
+		ans.Record = true
+		oc.reply <- offerResult{ans: ans, stats: okStats()}
+		v := r.waitEnded(oc.ev.CallID)
+		if !slices.Equal(d.rejected(), []int{480}) || d.ringing != 0 || v.Record {
+			t.Fatalf("rejects %v ringing %d view %+v", d.rejected(), d.ringing, v)
+		}
+		st := r.oneStatus(oc.ev.CallID)
+		if st.Reason != core.ReasonOfferTimeout || st.Offer.Action != nil || *st.Offer.HTTPStatus != 200 || st.RecordingPending {
+			t.Fatalf("status %+v offer %+v", st, st.Offer)
+		}
+		r.checkReleased()
+	})
 	t.Run("no G.711", func(t *testing.T) {
-		r := newInRig(t)
+		var mt *telemetry.Metrics
+		r := newInRig(t, withMetrics(t, &mt))
 		d, oc := r.arrive(testDID(""))
 		d.acceptErr = sdp.ErrNoG711
 		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
@@ -538,6 +604,13 @@ func TestInboundRefusals(t *testing.T) {
 		}
 		r.oneStatus(oc.ev.CallID)
 		r.checkReleased()
+		// Counted once (CON-15): sip_codec_rejections_total and the 488 final response.
+		if n := counterSum(t, mt, "sip_codec_rejections_total", map[string]string{"direction": "inbound"}); n != 1 {
+			t.Fatalf("sip_codec_rejections_total = %v, want 1", n)
+		}
+		if n := counterSum(t, mt, "sip_final_responses_total", map[string]string{"code": "488"}); n != 1 {
+			t.Fatalf("sip_final_responses_total{code=488} = %v, want 1", n)
+		}
 	})
 	t.Run("delete while offering", func(t *testing.T) {
 		r := newInRig(t)

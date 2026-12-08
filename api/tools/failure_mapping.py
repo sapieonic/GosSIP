@@ -125,6 +125,12 @@ outcome("in_codec_reject", "inbound_codec_reject", "inbound", 488, None, "failed
         "caller offered no G.711; edge answered 488")
 outcome("in_answer_unusable", "answer_unusable", "inbound", None, None, "failed", "media_not_acceptable", "system", False,
         "offerless INVITE: the caller's ACK carried no usable SDP answer to our 200; the edge BYEs it (Q.850 88)")
+outcome("in_consumer_delete_before_ack", "consumer_delete_before_answer", "inbound", None, None, "canceled", None, "local", False,
+        "consumer DELETE after the edge's 200 OK but before the caller's ACK: BYE once the ACK arrives (or times out); no final non-2xx, so sip_status is null")
+outcome("in_fallback_consumer_delete", "inbound_fallback_consumer_delete", "inbound", None, None, "completed", "fallback_played", "local", True,
+        "consumer DELETE while the fallback clip plays: BYE")
+outcome("in_drain_offering", "drain_deadline_unanswered", "inbound", 503, None, "canceled", "system_shutdown", "system", False,
+        "drain deadline reached while the offer was pending (or before our 200): the edge answers 503 with Retry-After")
 
 # Pre-1xx (synchronous POST /v1/calls errors).
 pre = []

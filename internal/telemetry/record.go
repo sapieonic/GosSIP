@@ -132,6 +132,11 @@ func (m *Metrics) RecordingUploadFailure(consumer string) {
 	m.add(mRecordingUploadFailures, 1, consumer)
 }
 
+// RecordingGiveUp counts a recording given up (status failed).
+func (m *Metrics) RecordingGiveUp(consumer string) {
+	m.add(mRecordingGiveUps, 1, consumer)
+}
+
 // RecordingSpool sets the spool gauges. Use ConsumerNone for a process-wide
 // total.
 func (m *Metrics) RecordingSpool(consumer string, files, bytes int64) {

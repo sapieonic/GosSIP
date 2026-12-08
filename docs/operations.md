@@ -238,6 +238,7 @@ a name or label differs there. Thresholds are starting points: tune them after a
 | Media WebSocket drops | `sum by (consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
 | Media WebSocket reconnects failing | `sum by (consumer) (rate(sip_media_ws_reconnects_total{result="failed"}[10m])) > 0` | 10m | warn | Sockets drop mid-call and the consumer does not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: calls end `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
 | Recording upload failures | `increase(sip_recording_upload_failures_total[30m]) > 0` | 0m | warn; page after 2h | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. |
+| Recordings given up | `increase(sip_recording_give_ups_total[1h]) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook below. |
 | Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter; use the spool gauge from `metrics.md` if one exists) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
 | Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. |
 | Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
@@ -296,6 +297,10 @@ Rules:
   each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
+* The recording spool holds secrets too: each `<call_id>.json` stores the call's callback URLs,
+  which may carry a consumer's token in their query string. GosSIP creates spool files with
+  mode `0600` in `0750` directories; keep the spool volume (and its backups, and anything
+  copied out of `failed/`) as private as `gossip.env`.
 
 DID ownership: operators do not assign number ranges to consumers (ADR 0002, update). Each
 consumer claims the numbers it owns with `PUT /v1/dids/{number}`; the edge only enforces that a
@@ -328,6 +333,30 @@ Examples:
   match what the provider sold you.
 * CPS: set each consumer's `CPS` and each trunk's `cps` to what the provider allows. Dials
   above the budget wait up to 1 s, then get `429 quota_exceeded` or `503 capacity_exceeded`.
+
+### Recording spool and `failed/`
+
+The spool (`GOSSIP_SPOOL_DIR`) holds, per recording, `<call_id>.wav` (the audio,
+until it is uploaded) and `<call_id>.json` (its metadata, until its `recording` callback is
+settled). Never delete one without the other while GosSIP runs. Recordings that GosSIP gave up
+on end up in `<spool>/failed/`; they are counted by `sip_recording_give_ups_total` and the
+consumer has already received a `recording` callback with `status: failed` (`failure_reason`
+`upload_gave_up`, `audio_lost` or `spool_error`). Nothing in `failed/` is retried or deleted
+automatically. Runbook for an alert or a non-empty `failed/`:
+
+1. Find the cause in the logs: search for the `call_id` (`giving up`, `audio file missing`,
+   `could not complete the recording file`). For `upload_gave_up`, fix S3 access first (see the
+   upload-failures alert); for `audio_lost`, check the disk (full, read-only, I/O errors).
+2. Each `failed/<call_id>.json` names the consumer, bucket, region and key, and `last_error`.
+   A `failed/<call_id>.wav` next to it is the audio as recorded. If the consumer still wants
+   it, copy it to the bucket and key by hand (`aws s3 cp … --checksum-algorithm SHA256`) and
+   tell the consumer: GosSIP will not send another callback for it.
+3. Files in `failed/` may be copied for that, but treat them as sensitive (call audio, and
+   callback URLs that may carry tokens, see section 8). Delete them once handled: a `.json`
+   with state `failed` in the spool root (not in `failed/`) is still waiting for its callback
+   and must be left alone.
+4. Items with unreadable metadata are also moved to `failed/` at start-up (logged); they could
+   not be reported to the consumer.
 
 ### Load smoke
 

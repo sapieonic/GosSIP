@@ -6,6 +6,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/trunks"
@@ -59,11 +60,13 @@ func (c *call) finish() {
 	if c.recItem != nil {
 		it := *c.recItem
 		it.NextSequence = max(it.NextSequence, seq)
-		if c.m.d.Uploads == nil {
-			c.m.setRecordingStatus(c.e.id, RecordingFailed, nil)
-		} else if err := c.m.d.Uploads.Enqueue(it); err != nil {
+		err := errNoUploader
+		if c.m.d.Uploads != nil {
+			err = c.m.d.Uploads.Enqueue(it)
+		}
+		if err != nil {
 			c.log.Error("queueing recording upload", "error", err)
-			c.m.setRecordingStatus(c.e.id, RecordingFailed, nil)
+			c.recordingNotQueued(it)
 		}
 	}
 	result := "answered"
@@ -74,6 +77,20 @@ func (c *call) finish() {
 	c.log.Info("call ended", "status", string(c.result.Status), "reason", string(c.result.Reason),
 		"ended_by", string(c.result.EndedBy), "ending", string(c.ending))
 	c.retire()
+}
+
+var errNoUploader = errors.New("no recording uploader")
+
+// recordingNotQueued gives up a recording the uploader could not take: the hangup said
+// recording_pending, so the recording callback follows, with status failed (D1).
+func (c *call) recordingNotQueued(it recording.SpoolItem) {
+	c.m.setRecordingStatus(c.e.id, RecordingFailed, nil)
+	c.m.d.Metrics.RecordingGiveUp(string(c.cons.ID))
+	ev := it.FailedCallback(callbacks.RecordingSpoolError, c.now())
+	ev.Direction = c.dir
+	c.m.d.Callbacks.BeginCall(c.e.id, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
+	c.m.d.Callbacks.Emit(ev)
+	c.m.d.Callbacks.EndCall(c.e.id)
 }
 
 // finishResources stops the timers and media and releases the RTP stream, its ports and

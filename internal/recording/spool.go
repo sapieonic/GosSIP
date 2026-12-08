@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/callbacks"
 )
 
 // Spool file name suffixes.
@@ -145,6 +147,35 @@ func (s *Spool) moveFailed(callID string) error {
 		return err
 	}
 	return syncDir(s.dir)
+}
+
+// markFailed gives an item up: its audio goes to failed/ and its metadata, in state
+// failed with the reason, stays in the spool until the failed recording callback is
+// settled (then moveFailed). It returns the failed item; on error the item is still
+// returned, for the callback.
+func (s *Spool) markFailed(it SpoolItem, reason callbacks.RecordingFailureReason, cause error) (SpoolItem, error) {
+	it.givenUp = it.State != StateFailed
+	it.State, it.FailureReason = StateFailed, reason
+	if it.FailedAt.IsZero() {
+		it.FailedAt = s.clock.Now()
+	}
+	if cause != nil {
+		it.LastError = truncate(cause.Error(), maxLastError)
+	}
+	dst := filepath.Join(s.dir, FailedDir)
+	for _, name := range []string{it.CallID + wavSuffix, it.CallID + wavSuffix + tmpSuffix} {
+		err := os.Rename(filepath.Join(s.dir, name), filepath.Join(dst, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return it, err
+		}
+	}
+	if err := syncDir(dst); err != nil {
+		return it, err
+	}
+	if err := s.save(it); err != nil {
+		return it, err
+	}
+	return it, syncDir(s.dir)
 }
 
 func (s *Spool) activate(callID string) bool {
@@ -286,9 +317,13 @@ func (s *Spool) Scan() ([]SpoolItem, error) {
 		}
 		it, ok, err := s.recover(it, f.wav, f.tmpWav)
 		if err != nil {
-			log.Error("recording spool: recovery failed, moving to failed/", "err", err)
-			_ = s.moveFailed(id)
-			continue
+			log.Error("recording spool: recovery failed, giving up", "err", err)
+			if it, err = s.markFailed(it, callbacks.RecordingAudioLost, err); err != nil {
+				log.Error("recording spool: marking failed; moving to failed/", "err", err)
+				_ = s.moveFailed(id)
+				continue
+			}
+			ok = true
 		}
 		if ok {
 			items = append(items, it)
@@ -308,6 +343,12 @@ func (s *Spool) Scan() ([]SpoolItem, error) {
 func (s *Spool) recover(it SpoolItem, hasWAV, hasTmp bool) (SpoolItem, bool, error) {
 	id := it.CallID
 	switch {
+	case it.State == StateFailed:
+		if hasWAV || hasTmp { // a crash while giving up: finish moving the audio
+			it, err := s.markFailed(it, it.FailureReason, nil)
+			return it, true, err
+		}
+		return it, true, nil
 	case it.State == StateUploaded:
 		if hasWAV || hasTmp {
 			if err := s.removeAudio(id); err != nil {
@@ -351,8 +392,11 @@ func (s *Spool) recover(it SpoolItem, hasWAV, hasTmp bool) (SpoolItem, bool, err
 			"call_id", id, "duration_ms", it.DurationMS)
 		return it, true, s.save(it)
 	default:
-		s.log.Warn("recording spool: removing metadata without audio", "call_id", id)
-		return it, false, removeIfExists(s.metaPath(id))
+		// The audio is gone (or was never created): the recording is lost, and the
+		// failed recording callback says so.
+		s.log.Error("recording spool: metadata without audio; giving up", "call_id", id)
+		it, err := s.markFailed(it, callbacks.RecordingAudioLost, errors.New("audio file missing from the spool"))
+		return it, err == nil, err
 	}
 }
 
@@ -422,6 +466,15 @@ func hashFile(path string) (string, int64, error) {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// callbackAge bounds the re-emission of the recording callback: the age of the item
+// (uploaded) or the time since it was given up (failed).
+func (it SpoolItem) callbackAge(now time.Time) time.Duration {
+	if it.State == StateFailed && !it.FailedAt.IsZero() {
+		return now.Sub(it.FailedAt)
+	}
+	return it.age(now)
 }
 
 // age is how long the item has been complete in the spool; it bounds upload retries.

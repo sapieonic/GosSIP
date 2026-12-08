@@ -1,6 +1,7 @@
 package rtp
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -84,6 +85,19 @@ func TestReceiverStatsJitter(t *testing.T) {
 	}
 	if j := r2.Jitter(); j < 9*time.Millisecond || j > 11*time.Millisecond {
 		t.Fatalf("jitter %v, want ~10ms", j)
+	}
+}
+
+// RFC 3550 A.8: the transit difference is computed modulo 2^32, so a timestamp wrap
+// (or an initial timestamp near it) does not show up as a huge jitter.
+func TestReceiverStatsJitterTimestampWrap(t *testing.T) {
+	var r ReceiverStats
+	base := uint32(math.MaxUint32 - 10*160 + 1)
+	for i := range 50 {
+		r.Update(1, uint16(i), base+uint32(i*160), t0.Add(time.Duration(i)*FrameDuration), true)
+	}
+	if r.Jitter() != 0 {
+		t.Fatalf("jitter %v across a timestamp wrap, want 0", r.Jitter())
 	}
 }
 

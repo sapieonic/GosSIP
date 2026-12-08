@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/rtp"
 )
 
@@ -116,12 +117,29 @@ func TestScanCrashCases(t *testing.T) {
 			absent:    []string{testCallA + ".wav.tmp"},
 		},
 		{
-			name: "metadata without audio is removed",
+			// D1: the recording is lost; the item comes back failed (audio_lost) so the
+			// failed recording callback goes out.
+			name: "metadata without audio is given up",
 			setup: func(t *testing.T, dir string, clk *fakeClock) {
 				recordCall(t, newTestSpool(t, dir, clk), clk, testMeta(testCallA), 5)
 				_ = os.Remove(filepath.Join(dir, testCallA+".wav"))
 			},
-			absent: []string{testCallA + ".json"},
+			wantItems: []string{testCallA},
+			present:   []string{testCallA + ".json"},
+		},
+		{
+			name: "failed item whose audio move was cut short",
+			setup: func(t *testing.T, dir string, clk *fakeClock) {
+				s := newTestSpool(t, dir, clk)
+				it := recordCall(t, s, clk, testMeta(testCallA), 5)
+				it.State, it.FailureReason, it.FailedAt = StateFailed, callbacks.RecordingUploadGaveUp, clk.Now()
+				if err := s.save(it); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantItems: []string{testCallA},
+			present:   []string{testCallA + ".json", "failed/" + testCallA + ".wav"},
+			absent:    []string{testCallA + ".wav"},
 		},
 		{
 			name: "audio without metadata is left alone",
@@ -208,6 +226,12 @@ func TestScanCrashCases(t *testing.T) {
 			var ids []string
 			for _, it := range items {
 				ids = append(ids, it.CallID)
+				if it.State == StateFailed {
+					if it.FailureReason == "" || it.FailedAt.IsZero() || readMeta(t, dir, it.CallID).State != StateFailed {
+						t.Errorf("%s: failed item %+v", it.CallID, it)
+					}
+					continue
+				}
 				w := parseFile(t, filepath.Join(dir, it.CallID+".wav"))
 				if int64(len(w.Trunk))*BlockAlign+HeaderSize != it.SizeBytes || it.SHA256 == "" {
 					t.Errorf("%s: inconsistent item %+v", it.CallID, it)

@@ -116,6 +116,15 @@ recording = env("recording", 4, CALL_OUT, "agency", "outbound", 140010, "lead-48
     "sha256": "4f6c1d0b9a2e8f7c3b5a6d4e2f1c0b9a8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b",
     "started_at": ts(T0, 9880), "ended_at": ts(T0, 132345)}}
 write("callback-recording.json", recording, "schemas/callback-recording.json", kind="callback", direction="edge_to_consumer")
+# The same recording given up: the bucket refused every upload for the maximum spool age (168 h).
+recording_failed = env("recording", 4, CALL_OUT, "agency", "outbound", 132345 + 168 * 3600000 + 2150, "lead-48213", 30) | {"recording": {
+    "status": "failed", "failure_reason": "upload_gave_up",
+    "bucket": "agency-call-recordings", "key": f"gossip/2026/12/08/{CALL_OUT}.wav",
+    "region": "ap-south-1", "content_type": "audio/wav",
+    "format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 8000, "channels": 2, "channel_map": ["trunk", "consumer"]},
+    "started_at": ts(T0, 9880)}}
+write("callback-recording-failed.json", recording_failed, "schemas/callback-recording.json", kind="callback",
+      direction="edge_to_consumer", note="upload retried for GOSSIP_RECORDING_MAX_SPOOL_AGE (168 h), then given up")
 
 # ---------------- inbound ----------------
 INB = {"did": DID, "to": DID, "from": CALLER, "trunk_id": TRUNK_IN, "sip_call_id": SIPCID_IN}

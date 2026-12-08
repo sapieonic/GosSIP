@@ -1,0 +1,29 @@
+{
+  "event": "recording",
+  "event_id": "evt_01KBZ3VVYVHHHHHHHHHHHHHHHH",
+  "sequence": 4,
+  "call_id": "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7",
+  "consumer": "agency",
+  "direction": "outbound",
+  "occurred_at": "2026-12-15T10:17:14.495Z",
+  "client_ref": "lead-48213",
+  "recording": {
+    "status": "failed",
+    "failure_reason": "upload_gave_up",
+    "bucket": "agency-call-recordings",
+    "key": "gossip/2026/12/08/call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7.wav",
+    "region": "ap-south-1",
+    "content_type": "audio/wav",
+    "format": {
+      "container": "wav",
+      "encoding": "pcm_s16le",
+      "sample_rate": 8000,
+      "channels": 2,
+      "channel_map": [
+        "trunk",
+        "consumer"
+      ]
+    },
+    "started_at": "2026-12-08T10:15:09.880Z"
+  }
+}

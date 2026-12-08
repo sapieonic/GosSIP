@@ -326,3 +326,47 @@ func TestNopStoreRestore(t *testing.T) {
 		t.Fatalf("Restore = %d, %v", n, err)
 	}
 }
+
+// TestStoreKeepsEventsEmittedAfterClose (SEC-L3): an event emitted after Close (a call
+// force-ended after the shutdown grace) is not delivered, but a durable outbox keeps it
+// with its sequence, and the next start delivers it. Without a store it is only dropped.
+func TestStoreKeepsEventsEmittedAfterClose(t *testing.T) {
+	clock := newFakeClock()
+	rcv := newReceiver(t, clock, []string{testSecretOld}, nil)
+	store := NewMemoryStore()
+	obs := &recObserver{}
+	d1 := newTestDispatcher(t, Options{Consumers: testConsumers(rcv.url("/events")), Clock: clock, Store: store, Observer: obs})
+	d1.BeginCall(testCallA, CallConfig{NextSequence: 3})
+	closeDispatcher(t, d1)
+	late := hangup(testCallA)
+	d1.Emit(late)
+	if store.Len() != 1 || late.Sequence != 3 || late.EventID == "" {
+		t.Fatalf("store holds %d events; late event seq %d id %q", store.Len(), late.Sequence, late.EventID)
+	}
+	if len(rcv.Hits()) != 0 {
+		t.Fatal("closed dispatcher delivered an event")
+	}
+
+	d2 := newTestDispatcher(t, Options{Consumers: testConsumers(rcv.url("/events")), Clock: clock, Store: store})
+	if n, err := d2.Restore(context.Background()); err != nil || n != 1 {
+		t.Fatalf("Restore = %d, %v", n, err)
+	}
+	closeDispatcher(t, d2)
+	hits := delivered(rcv.Hits())
+	if len(hits) != 1 || hits[0].EventID != late.EventID || hits[0].Sequence != 3 {
+		t.Fatalf("delivered %+v", hits)
+	}
+	if store.Len() != 0 {
+		t.Fatalf("store holds %d events after delivery", store.Len())
+	}
+
+	// EmitNotify events (persisted by their producer) and dispatchers without a store
+	// still just drop.
+	d3 := newTestDispatcher(t, Options{Consumers: testConsumers(rcv.url("/events")), Clock: clock, Store: store})
+	closeDispatcher(t, d3)
+	var r Result
+	d3.EmitNotify(hangup(testCallB), func(res Result) { r = res })
+	if r.Reason != DropClosed || store.Len() != 0 {
+		t.Fatalf("EmitNotify after close: %+v, store %d", r, store.Len())
+	}
+}

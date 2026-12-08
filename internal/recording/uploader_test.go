@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 )
 
@@ -210,13 +211,11 @@ func TestUploaderGivesUpAfterMaxSpoolAge(t *testing.T) {
 	if age := e.clk.Now().Sub(it.ClosedAt); age < time.Hour {
 		t.Errorf("gave up after %v, before the maximum spool age", age)
 	}
-	for _, name := range []string{"failed/" + testCallA + ".wav", "failed/" + testCallA + ".json"} {
-		if !exists(filepath.Join(e.dir, name)) {
-			t.Errorf("%s missing", name)
-		}
-	}
-	if n := len(e.sink.events); n != 0 {
-		t.Errorf("%d callbacks sent for a failed upload", n)
+	// D1: the failed recording callback goes out with the stored event id and sequence.
+	ev := e.sink.wait(t)
+	if r := ev.Event.Recording; r.Status != callbacks.RecordingFailed || r.FailureReason != callbacks.RecordingUploadGaveUp ||
+		ev.Event.EventID != it.EventID || ev.Event.Sequence != it.NextSequence || r.Key != it.Key || r.SizeBytes != 0 {
+		t.Fatalf("failed callback %+v (item event %s sequence %d)", ev.Event, it.EventID, it.NextSequence)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for e.up.Pending() != 0 && time.Now().Before(deadline) {
@@ -225,8 +224,17 @@ func TestUploaderGivesUpAfterMaxSpoolAge(t *testing.T) {
 	if e.up.Pending() != 0 {
 		t.Error("failed item still pending")
 	}
-	if fi := readMeta(t, filepath.Join(e.dir, FailedDir), testCallA); fi.Attempts < 2 || fi.LastError == "" || fi.FirstFailureAt.IsZero() {
+	for _, name := range []string{"failed/" + testCallA + ".wav", "failed/" + testCallA + ".json"} {
+		if !exists(filepath.Join(e.dir, name)) {
+			t.Errorf("%s missing", name)
+		}
+	}
+	if fi := readMeta(t, filepath.Join(e.dir, FailedDir), testCallA); fi.Attempts < 2 || fi.LastError == "" || fi.FirstFailureAt.IsZero() ||
+		fi.State != StateFailed || fi.FailureReason != callbacks.RecordingUploadGaveUp {
 		t.Errorf("failed metadata = %+v", fi)
+	}
+	if n := len(e.sink.events); n != 1 {
+		t.Errorf("%d callbacks sent for a failed upload, want 1", n)
 	}
 }
 
@@ -272,6 +280,9 @@ func TestUploaderMissingAudioGivesUp(t *testing.T) {
 	}
 	if e.store.Puts() != 0 {
 		t.Error("uploaded without audio")
+	}
+	if r := e.sink.wait(t).Event.Recording; r.Status != callbacks.RecordingFailed || r.FailureReason != callbacks.RecordingAudioLost {
+		t.Fatalf("callback %+v", r)
 	}
 }
 

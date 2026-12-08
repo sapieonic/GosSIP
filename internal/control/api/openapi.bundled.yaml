@@ -249,7 +249,10 @@ paths:
       description: |
         Turns recording on for a live call. Before answer, recording starts at answer; after
         answer it starts at once (the file covers only the part after this request). No body.
-        Recording cannot be stopped early in v1.
+        Recording cannot be stopped early in v1. `409 conflict` with
+        `details.reason: no_recording_bucket` when the consumer has no recording bucket
+        configured (the call exists, so this is a conflict rather than the `400` a dial with
+        `record: true` gets), and with `details.state: ending` once the call is ending.
       responses:
         '202':
           description: Recording was off and is now requested or running.
@@ -628,11 +631,16 @@ webhooks:
       description: |
         Sent to the DID's `offer_url`, else the consumer's configured inbound offer URL, after the
         edge has sent 100 Trying. The consumer must answer within the budget (4 s after the
-        INVITE, see `offer_deadline_at`) with HTTP 200 and a JSON body:
-        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-200 status, an invalid body
-        or no answer in time is treated as no answer: the edge plays the DID's fallback clip if
-        it has one (answers, plays, hangs up) or sends 480. The offer is not retried after the
-        deadline; a connection failure is retried once if time remains.
+        INVITE, see `offer_deadline_at`) with a 2xx status (200 recommended) and a JSON body:
+        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-2xx status, an invalid
+        body or no answer in time is treated as no answer: the edge plays the DID's fallback clip
+        if it has one (answers, plays, hangs up) or sends 480. Redirects are not followed. The
+        offer is not retried after the deadline, nor after any HTTP response; a connection
+        failure (no response at all) is retried once, at once, if time remains, with the same
+        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`. A stream answer with
+        `record: true` for a consumer that has no recording bucket is an invalid answer
+        (fallback as above), as a dial with `record: true` is refused with `400 invalid_request`
+        (`details.problem: no_recording_bucket`).
       parameters:
         - $ref: '#/components/parameters/SigConsumer'
         - $ref: '#/components/parameters/SigTimestamp'
@@ -650,8 +658,8 @@ webhooks:
               offer:
                 externalValue: fixtures/callback-inbound-offer.json
       responses:
-        '200':
-          description: The consumer's decision.
+        '2XX':
+          description: The consumer's decision (any 2xx status; 200 recommended).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/inbound-offer-response'}
@@ -761,7 +769,13 @@ webhooks:
         '5XX':
           description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, then dropped and counted. Later events for the same call wait.
       operationId: recordingCallback
-      summary: Recording uploaded
+      summary: Recording uploaded, or given up
+      description: |
+        Exactly one per recording announced by `recording_pending: true` on the `hangup` or
+        `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. A failed
+        recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
+        while the call is retained.
       requestBody:
         required: true
         content:
@@ -770,6 +784,8 @@ webhooks:
             examples:
               uploaded:
                 externalValue: fixtures/callback-recording.json
+              failed:
+                externalValue: fixtures/callback-recording-failed.json
   inbound-status:
     post:
       parameters:
@@ -1991,7 +2007,7 @@ components:
     callback-recording:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: recording"
-      description: "Inbound or outbound. Sent once the stereo recording has been uploaded to the consumer's bucket. Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
+      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket, or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
       allOf:
         - {"$ref": "#/components/schemas/callback-envelope"}
       type: "object"
@@ -2011,21 +2027,25 @@ components:
             - "region"
             - "content_type"
             - "format"
-            - "duration_ms"
-            - "size_bytes"
-            - "sha256"
             - "started_at"
-            - "ended_at"
           properties:
             "status":
+              description: "uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why."
               enum:
                 - "uploaded"
+                - "failed"
+            "failure_reason":
+              description: "Only with status failed. upload_gave_up: the object store refused every upload attempt until the maximum spool age (GOSSIP_RECORDING_MAX_SPOOL_AGE, default 168 h). audio_lost: the audio file could not be completed or disappeared from the spool. spool_error: the edge could not queue the recording for upload."
+              enum:
+                - "upload_gave_up"
+                - "audio_lost"
+                - "spool_error"
             "bucket":
               type: "string"
               minLength: 3
               maxLength: 63
             "key":
-              description: "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC)."
+              description: "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC). With status failed, where the object would have been; nothing is stored there."
               type: "string"
               minLength: 1
               maxLength: 1024
@@ -2049,6 +2069,37 @@ components:
               pattern: "^[0-9a-f]{64}$"
             "started_at": {"$ref": "#/components/schemas/common__Timestamp"}
             "ended_at": {"$ref": "#/components/schemas/common__Timestamp"}
+          allOf:
+            - if:
+                properties:
+                  "status":
+                    const: "uploaded"
+              then:
+                required:
+                  - "duration_ms"
+                  - "size_bytes"
+                  - "sha256"
+                  - "ended_at"
+                not:
+                  required:
+                    - "failure_reason"
+            - if:
+                properties:
+                  "status":
+                    const: "failed"
+              then:
+                required:
+                  - "failure_reason"
+                not:
+                  anyOf:
+                    - required:
+                        - "duration_ms"
+                    - required:
+                        - "size_bytes"
+                    - required:
+                        - "sha256"
+                    - required:
+                        - "ended_at"
     callback-inbound-status:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: inbound-status"
@@ -2124,12 +2175,12 @@ components:
                     - "reject"
                 - type: "null"
             "http_status":
-              description: "HTTP status of the consumer's response. null on timeout or connection failure."
+              description: "HTTP status of the consumer's response (any status, also when the answer was unusable). null when no response arrived: timeout before the status line, or connection failure."
               type:
                 - "integer"
                 - "null"
             "response_ms":
-              description: "Milliseconds from sending the offer to receiving the response. null on timeout or connection failure."
+              description: "Milliseconds from sending the offer to receiving the complete response, whatever its status or body. null on timeout or connection failure. Counted from the first attempt when a connection failure was retried."
               type:
                 - "integer"
                 - "null"

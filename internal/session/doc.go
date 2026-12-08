@@ -56,9 +56,13 @@
 // at once when the call is already answered) through Deps.Recorders, and the recorder is
 // the bridge's tap. A consumer without a recording bucket cannot record: Dial gives
 // invalid_request (details.field "record"), StartRecording gives conflict
-// (details.reason "no_recording_bucket"). The uploader reports back through
-// RecordingObserver, which moves the call's recording to uploaded (bucket and key set) or
-// failed. A call that never connected has no recording (GET recording is not_found).
+// (details.reason "no_recording_bucket"), and an inbound offer answer asking to record is
+// invalid (fallback). The uploader reports back through RecordingObserver, which moves
+// the call's recording to uploaded (bucket and key set) or failed; the uploader sends the
+// recording callback either way. When the uploader cannot take the recording at all, the
+// call sends the recording callback with status failed itself, so a hangup with
+// recording_pending is always followed by one. A call that never connected has no
+// recording (GET recording is not_found).
 //
 // # Drain (ADR 0013)
 //
