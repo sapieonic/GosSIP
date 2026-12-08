@@ -275,7 +275,7 @@ exact header lines into the results table and note the pcap file and time.
   `deploy/trunks/` (format, header, register, transport) and its README.
 * Write an ADR for any decision that changes (for example a looser latching rule).
 
-**Known limitations to watch for** (also in `docs/operations.md` §8). If a trunk needs one of
+**Known limitations to watch for** (also in `docs/operations.md` section 11). If a trunk needs one of
 these, record it and open an ADR:
 
 * **No strict routing.** Record-Route entries without `;lr` (RFC 2543 strict routers) are not

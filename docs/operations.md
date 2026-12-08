@@ -52,12 +52,17 @@ GosSIP instance in its own security group.
 
 **RTP sources.** Many trunks send media from addresses other than their signalling address,
 sometimes from a wide pool. Ask each trunk for its media ranges and record them in the spike
-checklist. If a trunk cannot give a stable list, you may open the RTP range wider (even
-`0.0.0.0/0`). This is safe enough because of strict latching (ADR 0023): only the source that
-the SDP names, or a source that sends four valid consecutive packets in the first 5 s after
-answer, is accepted; everything else is dropped and counted
-(`sip_rtp_foreign_drops_total`). But a wider rule still lets anyone send packets to the host,
-so keep it as narrow as the trunks allow and watch the foreign-drop counter.
+checklist, then open UDP 10000–19999 to exactly those ranges. Opening the RTP range wider (even
+`0.0.0.0/0`) does **not** make more trunks work: strict latching (ADR 0023) accepts media only
+from the exact address and port in the trunk's SDP or, after four valid consecutive packets,
+from a **trusted** IP: the SDP address's IP on another port, the trunk's pinned signalling
+addresses, or the source IP of an inbound INVITE. Media from any other host is never latched,
+inside or after the 5 s learning window, and is dropped and counted
+(`sip_rtp_foreign_drops_total`). So a trunk whose media comes from a pool that is neither in
+its SDP nor among its signalling addresses gets one-way audio whatever the security group says;
+it needs a per-trunk media address list (not in v1, see section 11). A wider rule only lets more
+hosts send packets that are then dropped, so keep it as narrow as the trunks allow and watch the
+foreign-drop counter.
 
 **SIP sources.** GosSIP also checks every SIP packet against the pushed trunk table and drops
 unknown sources silently before parsing (`sip_unknown_source_drops_total`). The security group
@@ -238,7 +243,8 @@ a name or label differs there. Thresholds are starting points: tune them after a
 | Media WebSocket drops | `sum by (consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
 | Media WebSocket reconnects failing | `sum by (consumer) (rate(sip_media_ws_reconnects_total{result="failed"}[10m])) > 0` | 10m | warn | Sockets drop mid-call and the consumer does not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: calls end `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
 | Recording upload failures | `increase(sip_recording_upload_failures_total[30m]) > 0` | 0m | warn; page after 2h | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. |
-| Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter; use the spool gauge from `metrics.md` if one exists) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
+| Spool backlog | `sum(sip_recording_spool_bytes) > 5e9` (set to about a quarter of the spool volume) | 30m | warn; page if it keeps growing for 2h | Recordings are waiting for upload (per consumer: `sum by (consumer) (sip_recording_spool_bytes)`, files in `sip_recording_spool_files`). Usually the upload failures above; otherwise S3 is slow or the uplink is saturated. |
+| Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
 | Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. |
 | Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
 | Calls refused for capacity | `sum by (consumer, result) (rate(sip_invites_total{result=~"quota_exceeded\|capacity_exceeded\|trunk_down"}[5m])) > 0` (if `result` carries local refusals) | 5m | warn | Consumers are hitting limits. |
@@ -373,3 +379,22 @@ clip the caller gets 480 (`no_answer` / `offer_timeout`).
 * Clips are read and checked once at start-up and kept in memory; a malformed clip stops the
   start with an error naming the file. Add or change clips with a restart (drain first).
 * `PUT /v1/dids/{number}` refuses an unknown `fallback_clip_id` with 400 `invalid_request`.
+
+## 11. Known SIP limitations
+
+Behaviours GosSIP does not support in v1. None has been seen on the target trunks; the spike
+checklist (section 3) says what to record. If a trunk needs one, write an ADR.
+
+* **No strict routing.** Record-Route entries without `;lr` (RFC 2543 strict routers) are not
+  supported; in-dialog requests are always loose-routed (RFC 3261 §16.12).
+* **No failover to a trunk's second address.** A trunk host that resolves to several public
+  addresses is pinned to all of them, and all are accepted as signalling and media sources, but
+  INVITEs, OPTIONS and REGISTERs go to the first address only. A timeout or 503 there is not
+  retried on the next address; the call fails with its normal mapping.
+* **`a=rtcp` is ignored.** RTCP is sent to the RTP port + 1 until an SR/RR from the latched SSRC
+  shows where the trunk's RTCP really comes from (ADR 0023). RTCP is informational only; nothing
+  breaks if it is lost.
+* **No `rport`.** Our Via carries no `rport` parameter (RFC 3581). With host networking and a
+  1:1 Elastic IP (section 3) our source port is the Via port, so replies arrive either way.
+* **No per-trunk media address list.** Media is only latched from the trusted addresses listed
+  in section 2 ("RTP sources").
