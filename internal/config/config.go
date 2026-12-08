@@ -31,8 +31,12 @@ func (r PortRange) Pairs() int {
 
 // Config is the validated service configuration.
 type Config struct {
-	// ExternalIP is written into Via, Contact and SDP (the AWS EIP).
+	// ExternalIP is written into Via, Contact and SDP (the AWS EIP). Load accepts only a
+	// public IPv4 address unless AllowPrivateExternalIP.
 	ExternalIP netip.Addr
+	// AllowPrivateExternalIP lets ExternalIP be loopback, private, link-local or shared
+	// (local development and tests only).
+	AllowPrivateExternalIP bool
 	// BindIP is the local address SIP and RTP sockets bind to.
 	BindIP netip.Addr
 	// SIPPortUDP and SIPPortTCP are the SIP listening ports.
@@ -52,8 +56,12 @@ type Config struct {
 	DialResponseTimeout time.Duration
 	// OfferBudget is how long an inbound call waits for the consumer's offer answer.
 	OfferBudget time.Duration
-	// DrainDeadline is the default time live calls get once draining starts.
+	// DrainDeadline is the default time live calls get once draining starts, and the
+	// longest a shutdown waits for them (at most MaxDrainDeadline).
 	DrainDeadline time.Duration
+	// ShutdownCallbackFlush bounds how long shutdown waits for queued callbacks to be
+	// delivered; zero means 30 s.
+	ShutdownCallbackFlush time.Duration
 	// NoRTPTimeout ends an answered call when no RTP arrives for this long.
 	NoRTPTimeout time.Duration
 

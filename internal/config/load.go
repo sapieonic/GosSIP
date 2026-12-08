@@ -123,6 +123,11 @@ func (l *loader) consumer(id core.ConsumerID, cfg *Config) Consumer {
 
 // validate checks rules that span several variables.
 func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
+	if a := cfg.ExternalIP; a.IsValid() && !cfg.AllowPrivateExternalIP {
+		if why := nonPublicReason(a); why != "" {
+			l.addf(Prefix+"EXTERNAL_IP", "%s is %s address, not a public one (set GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true for local development only)", a, why)
+		}
+	}
 	rtp := Prefix + "RTP_PORTS"
 	if cfg.GlobalChannels > 0 && cfg.RTPPorts.Pairs() > 0 && cfg.RTPPorts.Pairs() < cfg.GlobalChannels {
 		l.addf(rtp, "range holds %d port pairs, fewer than GOSSIP_GLOBAL_CHANNELS (%d)",

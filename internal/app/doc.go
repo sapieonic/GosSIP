@@ -13,12 +13,15 @@
 //
 // New binds every socket (SIP UDP and TCP, the control and ops listeners), so the
 // accessors report real addresses even when the configuration asks for port 0; Start
-// serves them. Stop is the graceful shutdown of ADR 0013: drain (refuse new calls, keep the
-// deadline of a drain already started through POST /v1/admin/drain), wait for the live
-// calls (ended with system_shutdown at the deadline), stop the uploader (unfinished uploads
-// stay in the spool for the next start), flush callbacks (bounded), stop the REGISTER loops
-// (best-effort un-REGISTER), close the dialog layer and the SIP stack, then shut the HTTP
-// servers down.
+// serves them. Stop is the graceful shutdown of ADR 0013: drain (refuse new calls; the
+// deadline is the configured DrainDeadline, or a sooner one of a drain already started
+// through POST /v1/admin/drain), wait for the live calls (ended with system_shutdown at the
+// deadline; if Stop's ctx ends first, Stop ends them itself and waits ForceEndGrace for
+// their BYE/CANCEL transactions and callbacks), stop the uploader (uploads in flight may
+// finish within UploaderStopTimeout; the rest stays in the spool for the next start), flush
+// callbacks (bounded by ShutdownCallbackFlush; drops are logged per consumer), stop the
+// REGISTER loops (best-effort un-REGISTER), close the dialog layer and the SIP stack, then
+// shut the HTTP servers down.
 //
 // Inbound INVITEs go to the inbound router (setupInbound): source → trunk → DID → owning
 // consumer's offer, then the call manager. Fallback clips are loaded from ClipsDir at New;
