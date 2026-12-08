@@ -8,16 +8,19 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/clips"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/control"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/dids"
+	"github.com/sapieonic/gossip/internal/inbound"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/netguard"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -30,6 +33,7 @@ import (
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/adapters"
 	"github.com/sapieonic/gossip/internal/trunks"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // Shutdown bounds used by Stop.
@@ -63,6 +67,9 @@ type Options struct {
 	// AllowLoopbackMedia lets calls send RTP to loopback SDP addresses (tests with the
 	// simulated trunk on 127.0.0.1). Never set it in production.
 	AllowLoopbackMedia bool
+	// DrainRetryAfter is the Retry-After of the 503 to inbound INVITEs while draining
+	// (zero: 60 s).
+	DrainRetryAfter time.Duration
 	// SourceLimits are the per-IP SIP rate limits (zero: netguard defaults).
 	SourceLimits netguard.Limits
 
@@ -106,9 +113,11 @@ type App struct {
 	store       recording.ObjectStore
 	uploader    *recording.Uploader
 	recObserver *lateRecordingObserver
+	clips       *clips.Library
+	own         []netip.Addr
 	calls       *session.Manager
 	control     *control.Server
-	inbound     *inboundHook
+	inbound     *inbound.Router
 
 	controlLn, opsLn   net.Listener
 	controlSrv, opsSrv *http.Server
@@ -218,13 +227,38 @@ func (a *App) buildSIP() error {
 	return err
 }
 
-// ownAddrs are the edge's own addresses, which a trunk host may never resolve to.
+// ownAddrs are the edge's own addresses (external, bind and interface addresses), which a
+// trunk host or a media peer may never be.
 func (a *App) ownAddrs() []netip.Addr {
-	own := []netip.Addr{a.cfg.ExternalIP}
-	if a.cfg.BindIP.IsValid() && !a.cfg.BindIP.IsUnspecified() && a.cfg.BindIP != a.cfg.ExternalIP {
-		own = append(own, a.cfg.BindIP)
+	if a.own != nil {
+		return a.own
 	}
+	own := []netip.Addr{a.cfg.ExternalIP.Unmap()}
+	add := func(ip netip.Addr) {
+		ip = ip.Unmap()
+		if ip.IsValid() && !ip.IsUnspecified() && !slices.Contains(own, ip) {
+			own = append(own, ip)
+		}
+	}
+	add(a.cfg.BindIP)
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, ad := range addrs {
+			if p, err := netip.ParsePrefix(ad.String()); err == nil {
+				add(p.Addr())
+			}
+		}
+	}
+	a.own = own
 	return own
+}
+
+// allowedPrefixes maps each consumer to its allowed URL prefixes.
+func allowedPrefixes(cfg config.Config) map[core.ConsumerID][]string {
+	out := make(map[core.ConsumerID][]string, len(cfg.Consumers))
+	for id, c := range cfg.Consumers {
+		out[id] = c.AllowedURLPrefixes
+	}
+	return out
 }
 
 func (a *App) buildTrunks() error {
@@ -271,7 +305,12 @@ func (a *App) buildTrunks() error {
 		Logger: a.log,
 	})
 	a.onUndo(a.trunks.Close)
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: dirClips(cfg.ClipsDir), Logger: a.log})
+	lib, err := clips.Load(cfg.ClipsDir)
+	if err != nil {
+		return fmt.Errorf("app: fallback clips: %w", err)
+	}
+	a.clips = lib
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, Logger: a.log})
 	didCount.set(a.dids)
 
 	regMgr, err = register.New(register.Config{
@@ -341,6 +380,8 @@ func (a *App) buildCalls() error {
 		Consumers:           session.ConsumersFromConfig(cfg.Consumers),
 		DialResponseTimeout: cfg.DialResponseTimeout,
 		NoRTPTimeout:        cfg.NoRTPTimeout,
+		OfferBudget:         cfg.OfferBudget,
+		DrainRetryAfter:     a.opts.DrainRetryAfter,
 		AllowInsecureURLs:   cfg.AllowInsecureURLs,
 	}, session.Deps{
 		Trunks: a.trunks, Limits: a.limits, UAC: session.LayerUAC(a.layer),
@@ -348,6 +389,9 @@ func (a *App) buildCalls() error {
 		Sockets: session.WSDialer{}, Bridges: session.MediaBridges{}, Callbacks: a.callbacks,
 		Recorders: session.SpoolRecorders{Spool: a.spool}, Uploads: a.uploader,
 		Presigner: session.StorePresigner{Store: a.store, TTL: cfg.RecordingPresignTTL},
+		Offers:    callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log}),
+		Clips:     a.clips,
+		URLs:      urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
 		Metrics:   a.metrics, Logger: a.log,
 	})
 	if err != nil {
@@ -552,11 +596,17 @@ func (a *App) Trunks() *trunks.Registry { return a.trunks }
 // Drain starts drain mode with deadline, as POST /v1/admin/drain does.
 func (a *App) Drain(deadline time.Time) session.DrainStatus { return a.calls.Drain(deadline) }
 
-// rtpConfig is the one place the calls' RTP stream configuration is built.
-//
-// TODO(rtp remote guard): once rtp.Config has RemoteAllowed and OwnAddrs, set
-// OwnAddrs: a.ownAddrs() and, when a.opts.AllowLoopbackMedia, a RemoteAllowed that also
-// accepts loopback addresses.
+// rtpConfig is the one place the calls' RTP stream configuration is built. Media peers
+// must be public addresses other than our own (rtp's default policy), unless
+// AllowLoopbackMedia (tests) also allows loopback ones.
 func (a *App) rtpConfig() rtp.Config {
-	return rtp.Config{BindIP: a.cfg.BindIP, Logger: a.log}
+	c := rtp.Config{BindIP: a.cfg.BindIP, Logger: a.log, OwnAddrs: a.ownAddrs()}
+	if a.opts.AllowLoopbackMedia {
+		own := a.ownAddrs()
+		c.RemoteAllowed = func(ad netip.Addr) bool {
+			ad = ad.Unmap()
+			return ad.IsLoopback() || netguard.ClassifyOwn(ad, own).IsPublic()
+		}
+	}
+	return c
 }

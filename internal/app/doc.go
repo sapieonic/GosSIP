@@ -20,6 +20,7 @@
 // (best-effort un-REGISTER), close the dialog layer and the SIP stack, then shut the HTTP
 // servers down.
 //
-// Inbound calls are wired by setupInbound (inbound.go). Until internal/inbound exists, the
-// dialog layer answers every new INVITE with 480.
+// Inbound INVITEs go to the inbound router (setupInbound): source → trunk → DID → owning
+// consumer's offer, then the call manager. Fallback clips are loaded from ClipsDir at New;
+// a clip that cannot be read fails start-up.
 package app

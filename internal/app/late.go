@@ -1,8 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -64,18 +62,4 @@ func (r recordingMetrics) UploadFailed(it recording.SpoolItem, _ error) {
 func (r recordingMetrics) GaveUp(recording.SpoolItem, error) {}
 func (r recordingMetrics) SpoolSize(items int, bytes int64) {
 	r.m.RecordingSpool(telemetry.ConsumerNone, int64(items), bytes)
-}
-
-// dirClips finds operator-installed fallback clips as <dir>/<id>.wav. An empty dir has
-// no clips. (The inbound player decides the clip format; ids are validated by the DID
-// table before they get here, so they cannot name a path outside dir.)
-type dirClips string
-
-// ClipExists implements dids.ClipChecker.
-func (d dirClips) ClipExists(id string) bool {
-	if d == "" || id == "" || filepath.Base(id) != id {
-		return false
-	}
-	fi, err := os.Stat(filepath.Join(string(d), id+".wav"))
-	return err == nil && fi.Mode().IsRegular()
 }
