@@ -11,6 +11,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/test/fakeconsumer"
@@ -361,5 +362,66 @@ func TestRTCP(t *testing.T) {
 	}
 	if len(sr.Reports) == 0 {
 		t.Error("SR carries no reception report about the trunk's stream")
+	}
+}
+
+// TestRTPHijackIgnored: once the trunk's media flows from its SDP address, RTP sprayed at
+// the edge's port from another source never reaches the consumer, and the trunk's audio
+// keeps flowing (symmetric latching).
+func TestRTPHijackIgnored(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t, edgeConfig{})
+	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.1", DisableTCP: true})
+	e.putTrunk(e.agencyCtl, "sim", trunkSpec(tr, "udp"))
+	const trunkByte, attackerByte = 0x9b, 0x00
+	n := "+919842000001"
+	s := answered(50*time.Millisecond, 2500*time.Millisecond)
+	s.Media = simtrunk.Media{Mode: simtrunk.MediaPattern, Pattern: []byte{trunkByte}}
+	tr.SetScript(n, s)
+	c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
+	st, err := e.agency.WaitStream(ctxT(t, 10*time.Second), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("media")); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := waitCall(t, tr, n).RTP()
+	edgeRTP, err := netip.ParseAddrPort(rs.RemoteAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacker, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = attacker.Close() }()
+	payload := make([]byte, 160)
+	for i := range payload {
+		payload[i] = attackerByte
+	}
+	for i := range 50 {
+		pkt := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 8, SequenceNumber: uint16(1000 + i),
+			Timestamp: uint32(160 * i), SSRC: 0xbadbad}, Payload: payload}
+		b, _ := pkt.Marshal()
+		_, _ = attacker.WriteToUDPAddrPort(b, edgeRTP)
+		time.Sleep(20 * time.Millisecond)
+	}
+	hangup(t, e.agency, c.Id, "completed", "", "remote")
+	trunkFrames := 0
+	for _, f := range st.Frames() {
+		b, ok := uniform(f.Audio)
+		if f.Event != "media" || !ok {
+			continue
+		}
+		if b == attackerByte {
+			t.Fatal("the consumer received the attacker's audio")
+		}
+		if b == trunkByte {
+			trunkFrames++
+		}
+	}
+	if trunkFrames < 50 {
+		t.Errorf("only %d frames of trunk audio", trunkFrames)
 	}
 }
