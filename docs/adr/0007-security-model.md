@@ -37,8 +37,12 @@ addresses (SSRF).
 - Attackers learn nothing from probing: no 401, no 403, no timing difference.
 - A trunk that changes IP needs a re-PUT. A trunk whose name resolves to one private address
   among public ones is refused entirely.
-- Each guard has a mutation check (M2 source drop, M5 SSRF refusal) so it cannot be removed
-  silently.
+- Each guard line carries a `// guard:M<n>` comment and has a mutation check so it cannot be
+  removed silently: M1 signature check, M2 source-IP drop, M3 quota isolation (limits, the API's
+  consumer binding `M3-api`, per-consumer idempotency eviction `M3-idem`), M4 DID ownership, M5
+  SSRF refusal. `scripts/mutation-guards.sh` (`make mutation`, CI job `mutation`) disables each
+  one in a temporary copy of the tree and requires the tests listed in
+  `scripts/mutation-guards.txt` to fail; a marker without a mutant fails the script.
 
 ## References
 

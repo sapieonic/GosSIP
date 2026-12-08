@@ -127,7 +127,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 |---|---|---|
 | Match source IP to trunk and To to DID | `test/e2e/inbound_test.go:TestInbound/streamed_media_both_ways_caller_bye`, `test/e2e/guards_test.go:TestInboundTCP/routed` | e2e |
 | Match by registration | `test/e2e/inbound_test.go:TestRegisterMode`, `internal/register/sip_test.go:TestRegisteredTrunkMatchesInbound` | e2e, int |
-| No match → 403/404, counted, no callback | `TestInbound/unknown_number_404`, `TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e |
+| No match → 403/404, counted, no callback | `test/e2e/inbound_refusals_test.go:TestInboundRefusals` (404 `unknown_number`, 403 `wrong_trunk`, 403 `no_trunk`: `sip_invites_total{direction="inbound",result}` increments and neither consumer gets an offer or a callback), `TestInbound/unknown_number_404`, `TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e |
 | 100, then offer within 4 s; `stream` → 180, 200, ACK, WS | `TestInbound/streamed_media_both_ways_caller_bye` | e2e |
 | `reject` with `sip_status` | `TestInbound/consumer_reject` (486), `TestInboundOutcomes/in_reject_603` | e2e |
 | No answer in time → 480, or fallback clip | `TestInbound/offer_timeout_480`, `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_offer_invalid`, `TestInboundOutcomes/in_fallback_caller_bye` | e2e |
@@ -188,16 +188,19 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 
 ## Security guards
 
-The guards carry `guard:Mn` comments in the code. Each was checked by hand on this branch
-by disabling it and running its package and the named e2e test: every mutation made both
-fail.
+The guards carry `guard:Mn` comments in the code. `scripts/mutation-guards.sh` (`make
+mutation`, CI job `mutation`) disables each one in a temporary copy of the tree and requires
+the tests below to fail; the mutants and their test commands are in
+`scripts/mutation-guards.txt`, and a marker without a mutant fails the script.
 
 | Guard | Tests that fail when it is removed | Level |
 |---|---|---|
 | Signature check (M1, `internal/signing/verify.go`) | `internal/signing:TestVectorsVerify`, `TestVerifyTable`, `TestVerifyTamper`, `TestVerifyReplay`; `test/e2e/guards_test.go:TestSignatureMismatch` | e2e, unit |
 | Source-IP drop (M2, `internal/netguard/filter.go`, `internal/sip/filter.go`) | `internal/netguard:TestSourceFilterMembership`; `internal/sip:TestUnknownSourceGetsNothingUDP`, `TestUnknownSourceGetsNothingTCP`; `test/e2e:TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e, int |
 | Per-IP rate limit (M2, `internal/sip/filter.go`) | `internal/sip:TestRateLimitNewRequestsButNeverResponses`; `test/e2e/guards_test.go:TestSourceFlood` (flood mostly dropped and counted, never banned) | e2e, int |
-| Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
+| Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`, `TestConsumerCPS`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
+| Consumer bound to the API request (M3-api, `internal/control/auth.go`) | `internal/control:TestIsolation`, `TestAuth`; `test/e2e:TestQuotaIsolation` | e2e, unit |
+| Idempotency keys evicted per consumer (M3-idem, `internal/control/idempotency.go`) | `internal/control:TestIdemStoreBoundIsPerConsumer` | unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
 | RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |
