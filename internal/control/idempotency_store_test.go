@@ -1,9 +1,10 @@
 package control
 
 import (
-	"github.com/sapieonic/gossip/internal/core"
 	"testing"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // One consumer's volume must never evict another consumer's stored outcomes (review M4).
