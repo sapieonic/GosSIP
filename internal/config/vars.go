@@ -150,4 +150,13 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
 	{Var{Description: "Comma-separated E.164 prefixes (e.g. +9180456) of the numbers this consumer may claim as DIDs; must not overlap another consumer's. Empty: any number no other consumer's prefixes cover. Set it for every consumer in production."}, "DID_PREFIXES",
 		func(v string, _ *Config, c *Consumer) (err error) { c.DIDPrefixes, err = parseDIDPrefixes(v); return }},
+	{Var{Default: "50", Description: "Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached)."}, "MAX_TRUNKS",
+		func(v string, _ *Config, c *Consumer) (err error) { c.MaxTrunks, err = parseInt(v, 1, 10000); return }},
+	{Var{Default: "10000", Description: "Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached)."}, "MAX_DIDS",
+		func(v string, _ *Config, c *Consumer) (err error) { c.MaxDIDs, err = parseInt(v, 1, 10000000); return }},
+	{Var{Default: "256", Description: "Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached)."}, "MAX_INBOUND_SOURCE_CIDRS",
+		func(v string, _ *Config, c *Consumer) (err error) {
+			c.MaxInboundSourceCIDRs, err = parseInt(v, 0, 100000)
+			return
+		}},
 }

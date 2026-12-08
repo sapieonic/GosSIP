@@ -35,8 +35,8 @@ func (r *record) sourcesOf() []netip.Prefix {
 	return out
 }
 
-// rebuildSourcesLocked rebuilds the index and pushes the allowlist to the
-// source filter. Called with r.mu held for writing, so updates reach the
+// rebuildSourcesLocked rebuilds the index and pushes the allowlist (the
+// index's sources plus the retired ones) to the source filter. Called with r.mu held for writing, so updates reach the
 // filter in the order of the changes that caused them.
 func (r *Registry) rebuildSourcesLocked() {
 	idx := &sourceIndex{hosts: make(map[netip.Addr][]core.TrunkKey)}
@@ -66,6 +66,22 @@ func (r *Registry) rebuildSourcesLocked() {
 		prefixes = append(prefixes, p)
 	}
 	slices.SortFunc(idx.prefixes, func(a, b prefixEntry) int { return a.p.Addr().Compare(b.p.Addr()) })
+	// Retired generations' sources admit their live calls' in-dialog
+	// traffic but match no trunk for a new INVITE (not in the index).
+	if len(r.retired) > 0 {
+		seen := make(map[netip.Prefix]bool, len(prefixes))
+		for _, p := range prefixes {
+			seen[p] = true
+		}
+		for _, rs := range r.retired {
+			for _, p := range rs.sources {
+				if p = p.Masked(); !seen[p] {
+					seen[p] = true
+					prefixes = append(prefixes, p)
+				}
+			}
+		}
+	}
 	slices.SortFunc(prefixes, func(a, b netip.Prefix) int {
 		return cmp.Or(a.Addr().Compare(b.Addr()), cmp.Compare(a.Bits(), b.Bits()))
 	})

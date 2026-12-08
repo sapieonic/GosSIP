@@ -348,3 +348,39 @@ func TestTrunkRegistryIntegration(t *testing.T) {
 type didCheckerFunc func(c core.ConsumerID, id string) int
 
 func (f didCheckerFunc) DIDCount(c core.ConsumerID, id string) int { return f(c, id) }
+
+func TestMaxDIDs(t *testing.T) {
+	tbl := New(Config{
+		Trunks: fakeTrunks{{Consumer: agency, ID: "main"}: true, {Consumer: voiceCore, ID: "main"}: true},
+		MaxDIDs: func(c core.ConsumerID) int {
+			if c == agency {
+				return 2
+			}
+			return 0
+		},
+	})
+	put := func(c core.ConsumerID, n string) error {
+		_, _, err := tbl.Put(c, n, Spec{TrunkID: "main"})
+		return err
+	}
+	for _, n := range []string{"+918047110001", "+918047110002"} {
+		if err := put(agency, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := put(agency, "+918047110003")
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.First().Problem != trunks.ProblemLimitReached || ve.First().Field != "number" {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if err := put(agency, "+918047110002"); err != nil { // replacing is not creating
+		t.Fatal(err)
+	}
+	if err := put(voiceCore, "+918047110003"); err != nil { // no limit for voice-core
+		t.Fatal(err)
+	}
+	tbl.Delete(agency, "+918047110001")
+	if err := put(agency, "+918047110004"); err != nil {
+		t.Fatalf("after a release: %v", err)
+	}
+}
