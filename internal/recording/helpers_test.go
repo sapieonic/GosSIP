@@ -79,7 +79,7 @@ func testMeta(callID string) Meta {
 
 func newTestSpool(t *testing.T, dir string, clk Clock) *Spool {
 	t.Helper()
-	s, err := NewSpool(SpoolOptions{Dir: dir, Clock: clk})
+	s, err := NewSpool(SpoolOptions{Dir: dir, Clock: clk, TapQueue: 4096}) // tests tap faster than real time
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +230,36 @@ func recordCall(t *testing.T, s *Spool, clk *fakeClock, m Meta, n int) SpoolItem
 		r.Consumer(patternFrame(i + 1000))
 	}
 	clk.Set(start.Add(time.Duration(n) * rtp.FrameDuration))
-	it, err := r.Close()
+	return closeAndWait(t, r)
+}
+
+// closeAndWait closes a recorder and waits for its finalisation.
+func closeAndWait(t *testing.T, r *Recorder) SpoolItem {
+	t.Helper()
+	if it, err := r.Close(); err != nil || it.State != StateClosing {
+		t.Fatalf("Close = %+v, %v", it, err)
+	}
+	it, err := r.Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return it
+}
+
+// waitWritten waits until the writer has taken n frames from the tap queue.
+func waitWritten(t *testing.T, r *Recorder, n int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := r.Stats()
+		if st.Frames[0]+st.Frames[1] >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("writer took %d frames, want %d", st.Frames[0]+st.Frames[1], n)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func readMeta(t *testing.T, dir, callID string) SpoolItem {
@@ -248,11 +273,6 @@ func readMeta(t *testing.T, dir, callID string) SpoolItem {
 		t.Fatal(err)
 	}
 	return it
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func parseFile(t *testing.T, path string) WAV {

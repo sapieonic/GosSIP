@@ -28,20 +28,25 @@ const (
 // SpoolOptions configure a Spool. Dir is required.
 type SpoolOptions struct {
 	// Dir is the spool directory; it is created if missing.
-	Dir    string
-	Clock  Clock
-	Logger *slog.Logger
+	Dir string
+	// TapQueue is the number of frames each Recorder buffers between the media taps and
+	// its writer goroutine (default 256, about 2.5 s of both sides); beyond it frames are
+	// dropped and counted rather than blocking the media path.
+	TapQueue int
+	Clock    Clock
+	Logger   *slog.Logger
 }
 
 // Spool is the local directory where recordings are written and wait for upload. It is
 // safe for concurrent use.
 type Spool struct {
-	dir   string
-	clock Clock
-	log   *slog.Logger
+	dir      string
+	tapQueue int
+	clock    Clock
+	log      *slog.Logger
 
 	mu     sync.Mutex
-	active map[string]struct{} // call ids with an open Recorder in this process
+	active map[string]*Recorder // call ids with a Recorder in this process, until it is finalised
 }
 
 // NewSpool opens (creating if needed) the spool directory.
@@ -52,9 +57,12 @@ func NewSpool(o SpoolOptions) (*Spool, error) {
 	if err := os.MkdirAll(filepath.Join(o.Dir, FailedDir), 0o750); err != nil {
 		return nil, fmt.Errorf("recording: creating spool: %w", err)
 	}
-	s := &Spool{dir: o.Dir, clock: o.Clock, log: o.Logger, active: map[string]struct{}{}}
+	s := &Spool{dir: o.Dir, tapQueue: o.TapQueue, clock: o.Clock, log: o.Logger, active: map[string]*Recorder{}}
 	if s.clock == nil {
 		s.clock = realClock{}
+	}
+	if s.tapQueue <= 0 {
+		s.tapQueue = DefaultTapQueue
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -134,8 +142,21 @@ func (s *Spool) activate(callID string) bool {
 	if _, ok := s.active[callID]; ok {
 		return false
 	}
-	s.active[callID] = struct{}{}
+	s.active[callID] = nil
 	return true
+}
+
+func (s *Spool) setRecorder(callID string, r *Recorder) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active[callID] = r
+}
+
+// recorder returns the call's Recorder while it is recording or finalising, else nil.
+func (s *Spool) recorder(callID string) *Recorder {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active[callID]
 }
 
 func (s *Spool) deactivate(callID string) {
@@ -149,6 +170,38 @@ func (s *Spool) isActive(callID string) bool {
 	defer s.mu.Unlock()
 	_, ok := s.active[callID]
 	return ok
+}
+
+// finalised returns a recording's closed item once its Recorder has finalised it. When
+// the finalisation failed, or the recording has no Recorder in this process, the item
+// is loaded from disk and completed (repaired) as the start-up scan would. A closed item
+// whose audio was truncated by a write error is returned with that error.
+func (s *Spool) finalised(callID string) (SpoolItem, error) {
+	var werr error
+	if r := s.recorder(callID); r != nil {
+		it, err := r.Wait()
+		if it.State == StateClosed {
+			return it, err
+		}
+		werr = err
+	}
+	it, err := s.load(callID)
+	if err != nil {
+		return it, errors.Join(werr, err)
+	}
+	it, ok, err := s.recover(it, exists(s.wavPath(callID)), exists(s.tmpWavPath(callID)))
+	if err == nil && !ok {
+		err = errors.New("recording: audio file missing")
+	}
+	if err != nil {
+		return it, errors.Join(werr, err)
+	}
+	return it, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // Scan recovers the spool after a restart and returns every item ready for upload,

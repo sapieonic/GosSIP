@@ -79,11 +79,8 @@ func runSchedule(t *testing.T, steps []feedStep, closeAt time.Duration) (WAV, Re
 		}
 	}
 	clk.Set(testEpoch.Add(closeAt))
-	stats := r.Stats()
-	if _, err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return parseFile(t, filepath.Join(dir, testCallA+".wav")), stats
+	closeAndWait(t, r)
+	return parseFile(t, filepath.Join(dir, testCallA+".wav")), r.Stats()
 }
 
 func frameAt(ch []int16, slot int) []int16 {
@@ -263,9 +260,7 @@ func TestRecorderStartErrors(t *testing.T) {
 	if _, err := s.Start(testMeta(testCallA)); !errors.Is(err, ErrAlreadyStarted) {
 		t.Errorf("second start while open: %v", err)
 	}
-	if _, err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
+	closeAndWait(t, r)
 	if _, err := r.Close(); !errors.Is(err, ErrRecorderClosed) {
 		t.Errorf("second close: %v", err)
 	}
@@ -305,10 +300,7 @@ func TestRecorderConcurrentTaps(t *testing.T) {
 		}
 	})
 	wg.Wait()
-	it, err := r.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	it := closeAndWait(t, r)
 	w := parseFile(t, filepath.Join(dir, testCallA+".wav"))
 	if int64(len(w.Trunk))*BlockAlign+HeaderSize != it.SizeBytes {
 		t.Errorf("size mismatch: %d samples, %d bytes", len(w.Trunk), it.SizeBytes)
@@ -328,10 +320,14 @@ func TestRecorderWriteErrorKeepsAudio(t *testing.T) {
 		r.Trunk(patternFrame(i))
 		r.Consumer(patternFrame(i))
 	}
+	waitWritten(t, r, 240)
 	r.mu.Lock()
 	r.err = os.ErrClosed // simulate a failed write (disk full)
 	r.mu.Unlock()
-	it, err := r.Close()
+	if _, err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	it, err := r.Wait()
 	if err == nil {
 		t.Fatal("Close did not report the write error")
 	}

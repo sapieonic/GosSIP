@@ -37,6 +37,9 @@ type ItemState string
 const (
 	// StateRecording: audio is still being written to <call_id>.wav.tmp.
 	StateRecording ItemState = "recording"
+	// StateClosing: in memory only, returned by Recorder.Close while the writer
+	// finalises the file (the metadata on disk still says recording).
+	StateClosing ItemState = "closing"
 	// StateClosed: <call_id>.wav is complete and waiting for upload.
 	StateClosed ItemState = "closed"
 )

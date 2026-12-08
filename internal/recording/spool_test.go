@@ -30,7 +30,11 @@ func crashRecordingIn(t *testing.T, s *Spool, clk *fakeClock, callID string, n i
 		r.Trunk(patternFrame(i))
 		r.Consumer(patternFrame(i + 1000))
 	}
+	waitWritten(t, r, int64(2*n))
+	r.mu.Lock()
 	_ = r.f.Close()
+	r.err = os.ErrClosed // the writer stops; the process is "dead"
+	r.mu.Unlock()
 }
 
 func writeFile(t *testing.T, path string, b []byte) {
@@ -241,9 +245,7 @@ func TestScanSkipsActiveRecordings(t *testing.T) {
 	if !exists(filepath.Join(dir, testCallA+".wav.tmp")) {
 		t.Fatal("scan touched an open recording")
 	}
-	if _, err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
+	closeAndWait(t, r)
 }
 
 // FuzzRepairWAV checks that any audio temp file is repaired into a valid WAV.

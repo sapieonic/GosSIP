@@ -73,6 +73,8 @@ type entry struct {
 	item     SpoolItem
 	due      time.Time
 	inFlight bool
+	// finalising: a closing item waiting for its recorder's finalisation.
+	finalising bool
 }
 
 type outcome int
@@ -126,23 +128,49 @@ func NewUploader(o UploaderOptions) (*Uploader, error) {
 	return &Uploader{o: o, log: o.Logger, entries: map[string]*entry{}, wake: make(chan struct{}, 1)}, nil
 }
 
-// Enqueue persists a closed recording's metadata (picking up a NextSequence set after
-// Close) and queues it for upload. It may be called before Run. An item already queued
-// keeps its place; only its NextSequence is raised.
+// Enqueue queues a recording for upload. It may be called before Run.
+//
+// A closing item (straight from Recorder.Close) costs no disk I/O here, so the call actor
+// can enqueue it: the Uploader waits for the recorder's finalisation on its own
+// goroutine, then persists the final metadata with the NextSequence given here and
+// uploads it. If the finalisation failed the file is repaired as at start-up, or given
+// up (GaveUp) when that fails too.
+//
+// A closed item has its metadata persisted (picking up a NextSequence set after Close)
+// before Enqueue returns. An item already queued keeps its place; only its NextSequence
+// is raised.
 func (u *Uploader) Enqueue(it SpoolItem) error {
-	if err := it.validate(); err != nil || it.State != StateClosed {
+	closing := it.State == StateClosing
+	check := it
+	if closing {
+		check.State = StateClosed
+	}
+	if err := check.validate(); err != nil || check.State != StateClosed {
 		return fmt.Errorf("recording: enqueue %s: not a closed spool item", it.CallID)
+	}
+	if closing {
+		u.mu.Lock()
+		if e, ok := u.entries[it.CallID]; ok {
+			e.item.NextSequence = max(e.item.NextSequence, it.NextSequence)
+			u.mu.Unlock()
+			return nil
+		}
+		u.entries[it.CallID] = &entry{item: it, finalising: true}
+		u.mu.Unlock()
+		go u.awaitFinal(it.CallID)
+		return nil
 	}
 	u.diskMu.Lock()
 	defer u.diskMu.Unlock()
 	u.mu.Lock()
 	if e, ok := u.entries[it.CallID]; ok {
 		defer u.mu.Unlock()
-		if !e.inFlight && it.NextSequence > e.item.NextSequence {
+		if !e.inFlight && !e.finalising && it.NextSequence > e.item.NextSequence {
 			// Saved under the lock: Run cannot hand the item to a worker meanwhile.
 			e.item.NextSequence = it.NextSequence
 			return u.o.Spool.save(e.item)
 		}
+		e.item.NextSequence = max(e.item.NextSequence, it.NextSequence)
 		return nil
 	}
 	u.mu.Unlock()
@@ -153,6 +181,59 @@ func (u *Uploader) Enqueue(it SpoolItem) error {
 	u.reportSize()
 	u.signal()
 	return nil
+}
+
+// awaitFinal waits for a closing recording to be finalised, persists its metadata with
+// the latest NextSequence and makes it ready for upload.
+func (u *Uploader) awaitFinal(callID string) {
+	final, err := u.o.Spool.finalised(callID)
+	log := u.log.With("call_id", callID)
+	if err != nil && final.State != StateClosed {
+		log.Error("recording: could not complete the recording file, giving up", "err", err)
+		u.mu.Lock()
+		e := u.entries[callID]
+		delete(u.entries, callID)
+		u.mu.Unlock()
+		if e != nil {
+			if final.CallID == "" {
+				final = e.item
+			}
+			u.diskMu.Lock()
+			u.giveUp(final, err)
+			u.diskMu.Unlock()
+		}
+		u.reportSize()
+		return
+	}
+	if err != nil {
+		log.Warn("recording: uploading truncated audio", "err", err)
+	}
+	u.diskMu.Lock()
+	defer u.diskMu.Unlock()
+	for {
+		u.mu.Lock()
+		e := u.entries[callID]
+		if e == nil {
+			u.mu.Unlock()
+			return
+		}
+		seq := max(final.NextSequence, e.item.NextSequence)
+		u.mu.Unlock()
+		final.NextSequence = seq
+		if serr := u.o.Spool.save(final); serr != nil {
+			log.Error("recording: saving metadata", "err", serr)
+		}
+		u.mu.Lock()
+		if e.item.NextSequence > seq { // raised by Enqueue meanwhile: save again
+			u.mu.Unlock()
+			continue
+		}
+		e.item, e.finalising, e.due = final, false, u.o.Clock.Now()
+		u.mu.Unlock()
+		break
+	}
+	u.reportSize()
+	u.signal()
 }
 
 // Uploading reports whether a recording is waiting for, or being, uploaded.
@@ -270,7 +351,7 @@ func (u *Uploader) next(now time.Time, dueOnly bool) *entry {
 	defer u.mu.Unlock()
 	var best *entry
 	for _, e := range u.entries {
-		if e.inFlight || (dueOnly && e.due.After(now)) {
+		if e.inFlight || e.finalising || (dueOnly && e.due.After(now)) {
 			continue
 		}
 		if best == nil || e.due.Before(best.due) ||
