@@ -149,6 +149,7 @@ type App struct {
 	clips       *clips.Library
 	own         []netip.Addr
 	egress      *http.Client
+	knownDialog lateKnownDialog
 	calls       *session.Manager
 	control     *control.Server
 	inbound     *inbound.Router
@@ -224,7 +225,12 @@ func (a *App) buildSIP() error {
 		BindIP: cfg.BindIP, ExternalIP: cfg.ExternalIP,
 		UDPPort: cfg.SIPPortUDP, TCPPort: cfg.SIPPortTCP,
 		Filter: a.filter, OnDrop: adapters.SIPDrop(a.metrics),
-		Logger: a.log,
+		TCPIdleTimeout:         cfg.SIPTCPIdleTimeout,
+		TCPFirstMessageTimeout: cfg.SIPTCPFirstMessageTimeout,
+		MaxTCPConnsPerIP:       cfg.SIPTCPMaxConnsPerIP,
+		MaxTCPConns:            cfg.SIPTCPMaxConns,
+		KnownDialog:            a.knownDialog.known,
+		Logger:                 a.log,
 	})
 	if err != nil {
 		return err
@@ -238,6 +244,7 @@ func (a *App) buildSIP() error {
 		return err
 	}
 	a.layer = layer
+	a.knownDialog.set(knownDialogOf(layer))
 	a.onUndo(layer.Close)
 	a.ports, err = rtp.NewPortPool(cfg.RTPPorts.Min, cfg.RTPPorts.Max)
 	return err
