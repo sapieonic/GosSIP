@@ -28,6 +28,15 @@ const maxSecrets = 2
 // maxPresignTTL is the S3 limit for presigned URLs (7 days).
 const maxPresignTTL = 7 * 24 * time.Hour
 
+// MaxDrainDeadline is the longest GOSSIP_DRAIN_DEADLINE (and admin drain deadline_s).
+const MaxDrainDeadline = 86400 * time.Second
+
+// maxShutdownCallbackFlush bounds GOSSIP_SHUTDOWN_CALLBACK_FLUSH.
+const maxShutdownCallbackFlush = 10 * time.Minute
+
+// sharedAddressSpace is 100.64.0.0/10 (RFC 6598, carrier-grade NAT).
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 var (
 	httpSchemes = []string{"https"}
 	insecureOK  = map[string]string{"https": "http", "wss": "ws"}
@@ -54,6 +63,39 @@ func parseHostIP(v string) (netip.Addr, error) {
 		return netip.Addr{}, fmt.Errorf("%s cannot be used as an external address", a)
 	}
 	return a, nil
+}
+
+// parseExternalIP accepts an IPv4 address usable by peers (the media and signalling
+// stack is IPv4-only). Whether it is public is checked by validate, which knows about
+// GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP.
+func parseExternalIP(v string) (netip.Addr, error) {
+	a, err := parseHostIP(v)
+	if err != nil {
+		return a, err
+	}
+	if !a.Is4() {
+		return netip.Addr{}, fmt.Errorf("%s is not an IPv4 address; the edge is IPv4-only", a)
+	}
+	return a, nil
+}
+
+// nonPublicReason says why a is not a public unicast IPv4 address, or "" when it is.
+func nonPublicReason(a netip.Addr) string {
+	switch {
+	case a.IsLoopback():
+		return "a loopback"
+	case a.IsPrivate():
+		return "a private"
+	case a.IsLinkLocalUnicast():
+		return "a link-local"
+	case sharedAddressSpace.Contains(a):
+		return "a shared (CGNAT)"
+	case a.IsUnspecified():
+		return "an unspecified"
+	case !a.IsGlobalUnicast():
+		return "a non-unicast"
+	}
+	return ""
 }
 
 func parsePort(v string) (int, error) {

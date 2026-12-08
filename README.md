@@ -53,6 +53,7 @@ be at least 32 characters):
 
 ```sh
 export GOSSIP_EXTERNAL_IP=127.0.0.1
+export GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true    # local development only
 export GOSSIP_ADMIN_TOKEN=local-admin-token-0123456789abcdef
 export GOSSIP_CONSUMERS=agency
 export GOSSIP_CONSUMER_AGENCY_TOKENS=local-agency-token-0123456789abcdef
@@ -133,7 +134,8 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 <!-- config-table:start -->
 | Variable | Default | Required | Description |
 |---|---|---|---|
-| `GOSSIP_EXTERNAL_IP` | — | **yes** | Public address written into Via, Contact and SDP (the EIP). |
+| `GOSSIP_EXTERNAL_IP` | — | **yes** | Public IPv4 address written into Via, Contact and SDP (the EIP); loopback, private, link-local and shared (CGNAT) addresses are refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set. |
+| `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP` | `false` | no | Accept a non-public GOSSIP_EXTERNAL_IP (loopback, private); local development and tests only. |
 | `GOSSIP_BIND_IP` | `0.0.0.0` | no | Local address SIP and RTP sockets bind to. |
 | `GOSSIP_SIP_UDP_PORT` | `5060` | no | SIP UDP listening port. |
 | `GOSSIP_SIP_TCP_PORT` | `5060` | no | SIP TCP listening port. |
@@ -144,7 +146,8 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
 | `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
 | `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
-| `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts (duration or seconds). |
+| `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s). |
+| `GOSSIP_SHUTDOWN_CALLBACK_FLUSH` | `30s` | no | How long shutdown waits for queued callbacks to be delivered before dropping them (duration or seconds, at most 600s). |
 | `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds). |
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
 | `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
@@ -153,7 +156,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
-| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only. |
+| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up). |
 | `GOSSIP_CONSUMERS` | — | **yes** | Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core. |
 | `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. |

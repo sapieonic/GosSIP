@@ -61,8 +61,10 @@ func Describe() []Var {
 const varConsumers = Prefix + "CONSUMERS"
 
 var globalVars = []globalVar{
-	{Var{Prefix + "EXTERNAL_IP", "", "Public address written into Via, Contact and SDP (the EIP).", true},
-		func(v string, c *Config) (err error) { c.ExternalIP, err = parseHostIP(v); return }},
+	{Var{Prefix + "EXTERNAL_IP", "", "Public IPv4 address written into Via, Contact and SDP (the EIP); loopback, private, link-local and shared (CGNAT) addresses are refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set.", true},
+		func(v string, c *Config) (err error) { c.ExternalIP, err = parseExternalIP(v); return }},
+	{Var{Prefix + "ALLOW_PRIVATE_EXTERNAL_IP", "false", "Accept a non-public GOSSIP_EXTERNAL_IP (loopback, private); local development and tests only.", false},
+		func(v string, c *Config) (err error) { c.AllowPrivateExternalIP, err = parseBool(v); return }},
 	{Var{Prefix + "BIND_IP", "0.0.0.0", "Local address SIP and RTP sockets bind to.", false},
 		func(v string, c *Config) (err error) { c.BindIP, err = parseIP(v); return }},
 	{Var{Prefix + "SIP_UDP_PORT", "5060", "SIP UDP listening port.", false},
@@ -83,8 +85,16 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.DialResponseTimeout, err = parseDuration(v); return }},
 	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds).", false},
 		func(v string, c *Config) (err error) { c.OfferBudget, err = parseDuration(v); return }},
-	{Var{Prefix + "DRAIN_DEADLINE", "600s", "Default time live calls get once draining starts (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.DrainDeadline, err = parseDuration(v); return }},
+	{Var{Prefix + "DRAIN_DEADLINE", "600s", "Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s).", false},
+		func(v string, c *Config) (err error) {
+			c.DrainDeadline, err = parseDurationMax(v, MaxDrainDeadline)
+			return
+		}},
+	{Var{Prefix + "SHUTDOWN_CALLBACK_FLUSH", "30s", "How long shutdown waits for queued callbacks to be delivered before dropping them (duration or seconds, at most 600s).", false},
+		func(v string, c *Config) (err error) {
+			c.ShutdownCallbackFlush, err = parseDurationMax(v, maxShutdownCallbackFlush)
+			return
+		}},
 	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds).", false},
 		func(v string, c *Config) (err error) { c.NoRTPTimeout, err = parseDuration(v); return }},
 	{Var{Prefix + "SPOOL_DIR", "/var/spool/gossip", "Directory where recordings wait for upload.", false},
@@ -104,7 +114,7 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.ClipsDir, err = parseDir(v); return }},
 	{Var{Prefix + "LOG_LEVEL", "info", "Minimum log level: debug, info, warn or error.", false},
 		func(v string, c *Config) (err error) { c.LogLevel, err = parseLevel(v); return }},
-	{Var{Prefix + "ALLOW_INSECURE_URLS", "false", "Allow ws:// and http:// consumer URLs; local development only.", false},
+	{Var{Prefix + "ALLOW_INSECURE_URLS", "false", "Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up).", false},
 		func(v string, c *Config) (err error) { c.AllowInsecureURLs, err = parseBool(v); return }},
 	{Var{varConsumers, "", "Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core.", true},
 		nil}, // parsed by Load, which then reads the per-consumer variables

@@ -83,6 +83,8 @@ func TestLoadDefaults(t *testing.T) {
 		"AllowInsecureURLs":    false,
 		"CallRetention":        24 * time.Hour,
 		"EndedCalls":           200000,
+		"AllowPrivateExtIP":    false,
+		"CallbackFlush":        30 * time.Second,
 	}
 	got := map[string]any{
 		"ExternalIP": cfg.ExternalIP, "BindIP": cfg.BindIP, "SIPPortUDP": cfg.SIPPortUDP,
@@ -93,6 +95,7 @@ func TestLoadDefaults(t *testing.T) {
 		"RecordingPresignTTL": cfg.RecordingPresignTTL, "RecordingMaxSpoolAge": cfg.RecordingMaxSpoolAge,
 		"ClipsDir": cfg.ClipsDir, "LogLevel": cfg.LogLevel, "AllowInsecureURLs": cfg.AllowInsecureURLs,
 		"CallRetention": cfg.CallRetention, "EndedCalls": cfg.EndedCallsPerConsumer,
+		"AllowPrivateExtIP": cfg.AllowPrivateExternalIP, "CallbackFlush": cfg.ShutdownCallbackFlush,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -131,8 +134,26 @@ func TestLoadVariables(t *testing.T) {
 		{name: "external ip missing", unset: []string{"GOSSIP_EXTERNAL_IP"}, wantErr: "GOSSIP_EXTERNAL_IP: required"},
 		{name: "external ip malformed", set: map[string]string{"GOSSIP_EXTERNAL_IP": "1.2.3"}, wantErr: "GOSSIP_EXTERNAL_IP: \"1.2.3\" is not an IP"},
 		{name: "external ip unspecified", set: map[string]string{"GOSSIP_EXTERNAL_IP": "0.0.0.0"}, wantErr: "GOSSIP_EXTERNAL_IP: 0.0.0.0 cannot"},
-		{name: "external ip v6", set: map[string]string{"GOSSIP_EXTERNAL_IP": "2001:db8::1"},
-			check: func(t *testing.T, c Config) { want(t, c.ExternalIP.String(), "2001:db8::1") }},
+		{name: "external ip v6 refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "2001:db8::1"}, wantErr: "GOSSIP_EXTERNAL_IP: 2001:db8::1 is not an IPv4 address"},
+		{name: "external ip v4-mapped v6 is v4", set: map[string]string{"GOSSIP_EXTERNAL_IP": "::ffff:198.51.100.7"},
+			check: func(t *testing.T, c Config) { want(t, c.ExternalIP.String(), "198.51.100.7") }},
+		{name: "external ip loopback refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "127.0.0.1"}, wantErr: "GOSSIP_EXTERNAL_IP: 127.0.0.1 is a loopback address"},
+		{name: "external ip private refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "10.0.0.5"}, wantErr: "GOSSIP_EXTERNAL_IP: 10.0.0.5 is a private address"},
+		{name: "external ip private 172 refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "172.20.1.1"}, wantErr: "GOSSIP_EXTERNAL_IP: 172.20.1.1 is a private address"},
+		{name: "external ip private 192 refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "192.168.1.10"}, wantErr: "GOSSIP_EXTERNAL_IP: 192.168.1.10 is a private address"},
+		{name: "external ip link-local refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "169.254.169.254"}, wantErr: "GOSSIP_EXTERNAL_IP: 169.254.169.254 is a link-local address"},
+		{name: "external ip cgnat refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "100.64.0.1"}, wantErr: "GOSSIP_EXTERNAL_IP: 100.64.0.1 is a shared (CGNAT) address"},
+		{name: "external ip broadcast refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "255.255.255.255"}, wantErr: "GOSSIP_EXTERNAL_IP: 255.255.255.255 is a non-unicast address"},
+		{name: "external ip multicast refused", set: map[string]string{"GOSSIP_EXTERNAL_IP": "224.0.0.1"}, wantErr: "GOSSIP_EXTERNAL_IP: 224.0.0.1 cannot"},
+		{name: "external ip loopback with dev override", set: map[string]string{"GOSSIP_EXTERNAL_IP": "127.0.0.1", "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP": "true"},
+			check: func(t *testing.T, c Config) {
+				want(t, c.ExternalIP.String(), "127.0.0.1")
+				want(t, c.AllowPrivateExternalIP, true)
+			}},
+		{name: "external ip private with dev override", set: map[string]string{"GOSSIP_EXTERNAL_IP": "10.0.0.5", "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP": "1"},
+			check: func(t *testing.T, c Config) { want(t, c.ExternalIP.String(), "10.0.0.5") }},
+		{name: "external ip v6 refused even with override", set: map[string]string{"GOSSIP_EXTERNAL_IP": "::1", "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP": "true"}, wantErr: "GOSSIP_EXTERNAL_IP: ::1 is not an IPv4 address"},
+		{name: "allow private external ip malformed", set: map[string]string{"GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP": "perhaps"}, wantErr: "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP: \"perhaps\" is not a boolean"},
 		{name: "external ip whitespace trimmed", set: map[string]string{"GOSSIP_EXTERNAL_IP": " 198.51.100.1 "},
 			check: func(t *testing.T, c Config) { want(t, c.ExternalIP.String(), "198.51.100.1") }},
 		// BIND_IP
@@ -196,6 +217,14 @@ func TestLoadVariables(t *testing.T) {
 			check: func(t *testing.T, c Config) { want(t, c.DrainDeadline, 2*time.Minute) }},
 		{name: "drain deadline malformed", set: map[string]string{"GOSSIP_DRAIN_DEADLINE": "1x"}, wantErr: "GOSSIP_DRAIN_DEADLINE:"},
 		{name: "drain deadline overflow", set: map[string]string{"GOSSIP_DRAIN_DEADLINE": "99999999999999999"}, wantErr: "GOSSIP_DRAIN_DEADLINE: \"99999999999999999\" is too large"},
+		{name: "drain deadline at the cap", set: map[string]string{"GOSSIP_DRAIN_DEADLINE": "86400"},
+			check: func(t *testing.T, c Config) { want(t, c.DrainDeadline, MaxDrainDeadline) }},
+		{name: "drain deadline above the cap", set: map[string]string{"GOSSIP_DRAIN_DEADLINE": "86401"}, wantErr: "GOSSIP_DRAIN_DEADLINE: 24h0m1s exceeds the maximum 24h0m0s"},
+		{name: "drain deadline duration above the cap", set: map[string]string{"GOSSIP_DRAIN_DEADLINE": "2562047h"}, wantErr: "GOSSIP_DRAIN_DEADLINE: 2562047h0m0s exceeds the maximum"},
+		{name: "shutdown callback flush", set: map[string]string{"GOSSIP_SHUTDOWN_CALLBACK_FLUSH": "45"},
+			check: func(t *testing.T, c Config) { want(t, c.ShutdownCallbackFlush, 45*time.Second) }},
+		{name: "shutdown callback flush zero", set: map[string]string{"GOSSIP_SHUTDOWN_CALLBACK_FLUSH": "0"}, wantErr: "GOSSIP_SHUTDOWN_CALLBACK_FLUSH: \"0\" must be positive"},
+		{name: "shutdown callback flush too long", set: map[string]string{"GOSSIP_SHUTDOWN_CALLBACK_FLUSH": "1h"}, wantErr: "GOSSIP_SHUTDOWN_CALLBACK_FLUSH: 1h0m0s exceeds the maximum"},
 		{name: "no rtp timeout for tests", set: map[string]string{"GOSSIP_NO_RTP_TIMEOUT": "200ms"},
 			check: func(t *testing.T, c Config) { want(t, c.NoRTPTimeout, 200*time.Millisecond) }},
 		{name: "no rtp timeout malformed", set: map[string]string{"GOSSIP_NO_RTP_TIMEOUT": "abc"}, wantErr: "GOSSIP_NO_RTP_TIMEOUT:"},
