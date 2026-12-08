@@ -312,6 +312,39 @@ func TestControlAPIMisc(t *testing.T) {
 		hangup(t, e.agency, c.Id, "completed", "", "local")
 	})
 
+	t.Run("url_allowlist", func(t *testing.T) {
+		t.Parallel()
+		n := "+919839000004"
+		tr.SetScript(n, simtrunk.Answer(0))
+		for _, tc := range []struct {
+			name string
+			mod  func(*api.CallCreateRequest)
+		}{
+			// The other consumer's stream endpoint, and a host nobody allowed.
+			{"stream_other_consumer", func(r *api.CallCreateRequest) { r.StreamUrl = e.voice.StreamURL("steal") }},
+			{"stream_foreign_host", func(r *api.CallCreateRequest) { r.StreamUrl = "ws://203.0.113.9/media?token=secret" }},
+			{"callback_foreign_host", func(r *api.CallCreateRequest) {
+				r.CallbackUrls = &api.CommonCallbackUrls{Default: ptr("http://169.254.169.254/latest")}
+			}},
+		} {
+			req := dialReq(e.agency, "sim", n, "url")
+			tc.mod(&req)
+			r := dial(t, e.agencyCtl, req, "")
+			if r.status != http.StatusUnprocessableEntity || r.err == nil || r.err.Code != "url_not_allowed" {
+				t.Errorf("%s: %d %s", tc.name, r.status, r.body)
+			}
+			if strings.Contains(string(r.body), "token=secret") {
+				t.Errorf("%s: error echoes the URL query", tc.name)
+			}
+		}
+		noInvite(t, tr, n)
+		url := "http://203.0.113.9/offers"
+		res, err := e.agencyCtl.PutDID(context.Background(), "+918000000301", api.DidPutRequest{TrunkId: "sim", OfferUrl: &url})
+		if er := parseError(res.Body); err != nil || res.StatusCode() != http.StatusUnprocessableEntity || er == nil || er.Code != "url_not_allowed" {
+			t.Errorf("DID offer_url: %v %d %s", err, res.StatusCode(), res.Body)
+		}
+	})
+
 	t.Run("idempotency_key_per_consumer", func(t *testing.T) {
 		t.Parallel()
 		tr.SetScript("+919839000002", simtrunk.RingForever())
