@@ -27,7 +27,7 @@ func TestLatchBeforeRemote(t *testing.T) {
 
 func TestLatchSDPAddressAtOnce(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	if tgt, ok := l.Target(); !ok || tgt != sdpAddr {
 		t.Fatalf("target %v", tgt)
 	}
@@ -53,7 +53,7 @@ func TestLatchSDPAddressAtOnce(t *testing.T) {
 
 func TestLatchProbation(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	// NAT: media comes from another port. Three in sequence are not enough.
 	for i := range 3 {
 		if l.Accept(natAddr, 7, uint16(100+i), true, at(20*i)) {
@@ -87,7 +87,8 @@ func TestLatchProbationResets(t *testing.T) {
 	run := func(name string, pkts []p) {
 		t.Helper()
 		l = Latcher{}
-		l.SetRemote(sdpAddr, t0)
+		l.SetRemote(sdpAddr, []netip.Addr{evilAddr.Addr()}, t0) // a competitor on a trunk address
+
 		for i, pk := range pkts {
 			if l.Accept(pk.src, pk.ssrc, pk.seq, pk.valid, at(pk.ms)) {
 				t.Fatalf("%s: packet %d accepted", name, i)
@@ -103,7 +104,7 @@ func TestLatchProbationResets(t *testing.T) {
 
 func TestLatchRejectsForeignAfterProbationWindow(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	if !l.Accept(sdpAddr, 1, 1, true, at(20)) {
 		t.Fatal("SDP not accepted")
 	}
@@ -115,7 +116,7 @@ func TestLatchRejectsForeignAfterProbationWindow(t *testing.T) {
 	}
 	// The latched source interleaving during the window also resets an attacker.
 	l = Latcher{}
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	l.Accept(sdpAddr, 1, 1, true, at(0))
 	for i := range 20 {
 		if l.Accept(evilAddr, 9, uint16(i), true, at(20*i+5)) {
@@ -127,11 +128,11 @@ func TestLatchRejectsForeignAfterProbationWindow(t *testing.T) {
 
 func TestLatchReopenOnSetRemote(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	l.Accept(sdpAddr, 1, 1, true, at(0))
 	// re-INVITE moves media at 10 s; the old source stays until replaced.
 	moved := netip.MustParseAddrPort("203.0.113.20:22000")
-	l.SetRemote(moved, at(10000))
+	l.SetRemote(moved, nil, at(10000))
 	if !l.Accept(sdpAddr, 1, 2, true, at(10010)) {
 		t.Fatal("old source refused before replacement")
 	}
@@ -145,7 +146,7 @@ func TestLatchReopenOnSetRemote(t *testing.T) {
 
 func TestLatchNoSourceInWindow(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	// Nothing for 8 s; then a NAT'd source passes probation and learning closes.
 	for i := range 4 {
 		ok := l.Accept(natAddr, 7, uint16(i), true, at(8000+20*i))
@@ -163,7 +164,7 @@ func TestLatchNoSourceInWindow(t *testing.T) {
 
 func TestLatchHoldAddress(t *testing.T) {
 	var l Latcher
-	l.SetRemote(netip.MustParseAddrPort("0.0.0.0:20000"), t0)
+	l.SetRemote(netip.MustParseAddrPort("0.0.0.0:20000"), nil, t0)
 	if _, ok := l.Target(); ok {
 		t.Fatal("target for c=0.0.0.0")
 	}
@@ -174,7 +175,7 @@ func TestLatchHoldAddress(t *testing.T) {
 
 func TestLatchIPv4MappedSource(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	mapped := netip.AddrPortFrom(netip.AddrFrom16(sdpAddr.Addr().As16()), sdpAddr.Port())
 	if !l.Accept(mapped, 1, 1, true, at(1)) {
 		t.Fatal("IPv4-mapped SDP source refused")

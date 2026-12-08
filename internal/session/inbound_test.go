@@ -140,8 +140,15 @@ func (f fakeClips) Frames(id string) ([]rtp.Frame, bool) { fr, ok := f[id]; retu
 
 type prefixURLs string
 
+// Allowed accepts wss:// URLs under p and https:// URLs on the same host and path prefix.
 func (p prefixURLs) Allowed(_ core.ConsumerID, raw string, k urlpolicy.Kind) bool {
-	return k == urlpolicy.WebSocket && strings.HasPrefix(raw, string(p))
+	switch k {
+	case urlpolicy.WebSocket:
+		return strings.HasPrefix(raw, string(p))
+	case urlpolicy.HTTP:
+		return strings.HasPrefix(raw, "https://"+strings.TrimPrefix(string(p), "wss://"))
+	}
+	return false
 }
 
 type inRig struct {

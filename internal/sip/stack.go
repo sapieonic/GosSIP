@@ -36,6 +36,7 @@ type Stack struct {
 
 	udpConn *net.UDPConn
 	tcpLn   *filterListener
+	streams tcpStreams     // framing state of TCP connections (readFilter)
 	udpAddr netip.AddrPort // bound
 	tcpAddr netip.AddrPort // bound
 

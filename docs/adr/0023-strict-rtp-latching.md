@@ -17,7 +17,12 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   address gets neither RTP nor RTCP and never latches; packets from sources failing the policy
   are dropped as foreign (UDP SSRF guard, security review H3).
 - A **learning window** of 5 s opens at answer (and again after a re-INVITE that changes media).
-- A packet from the exact SDP address and port latches at once. Any other source must send
+- A packet from the exact SDP address and port latches at once. Any other source is a
+  candidate only if its IP is **trusted**: the SDP address's IP on another port, or one of the
+  trunk's addresses (its pinned signalling addresses, and for inbound calls the INVITE's source
+  IP; any port: the NAT'd-trunk case). Media from any other host never latches, inside or after
+  the window, even while nothing has latched (security review M6: a silent leg, hold or a NAT'd
+  trunk otherwise left learning open to any public host). A trusted candidate must send
   4 consecutive packets (sequence +1, same SSRC, G.711 or telephone-event payload type, valid
   size) at a believable pace; an interleaving source resets the count.
 - Once the exact SDP address has latched, no other source can replace it until a re-INVITE moves
@@ -25,7 +30,8 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   for 200 ms; any packet from it cancels the candidate (security review H1: a fast attacker could
   otherwise fit a probation run between two packets of the real stream).
 - After the window closes the source is **closed**: packets from other addresses are dropped and
-  counted (`sip_rtp_foreign_drops_total`).
+  counted (`sip_rtp_foreign_drops_total`). If nothing latched in the window, learning stays open
+  to trusted candidates only, and closes once one latches.
 - RTCP is accepted only from the latched IP with a known SSRC; the port we send our RTCP to is
   learnt only from an SR/RR of the latched SSRC and forgotten on re-latch or media move. Early RTP before 200 OK is dropped
   and not latched (ADR 0011). While on hold, incoming packets never start our sending.
@@ -36,6 +42,9 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
 - A trunk that legitimately moves media mid-call without a re-INVITE loses audio after 5 s;
   this has not been seen in practice and is checked in the phase-0 spike.
 - The 30 s no-RTP timer (ADR 0025) only counts valid latched RTP.
+- A trunk whose media comes from a host that is neither in its SDP nor one of its signalling
+  addresses gets no audio from that host; a per-trunk media address list would be the fix if
+  such a trunk appears.
 
 ## References
 

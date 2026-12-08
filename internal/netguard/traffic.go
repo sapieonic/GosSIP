@@ -40,8 +40,13 @@ func (t Traffic) String() string {
 	return "unknown"
 }
 
-// ClassifySIP sorts the raw bytes of a datagram (or the first message of a
-// TCP read) before any parsing. It never allocates and never panics.
+// ClassifySIP sorts the raw bytes of a datagram before any parsing. When b
+// holds more than one message framed by Content-Length (as a stream read
+// may), it returns the strictest kind among them, so requests never hide
+// behind a response. Use SIPStream to frame a TCP connection across reads.
+// It never panics and allocates only for a folded Content-Length header.
+//
+// Each message is sorted as follows.
 //
 // Its rule is to err only towards TrafficNew: a message it is not sure
 // about is limited tightly. It mirrors how sipgo tells requests from
@@ -53,6 +58,31 @@ func (t Traffic) String() string {
 // only with a tag parameter on the first To header (RFC 3261 §12.2); a
 // forged tag merely moves the request to the larger bucket and draws a 481.
 func ClassifySIP(b []byte) Traffic {
+	worst := classifyOne(b)
+	for {
+		b = skipCRLF(b)
+		off, clen := 0, -1
+		end, st := scanHeader(b, &off, &clen)
+		if st != scanDone || clen < 0 || clen >= len(b)-end {
+			return worst
+		}
+		b = b[end+clen:]
+		if len(bytes.Trim(b, "\r\n")) == 0 {
+			return worst // trailing keep-alive
+		}
+		worst = min(worst, classifyOne(b)) // TrafficNew < TrafficDialog < TrafficResponse
+	}
+}
+
+func skipCRLF(b []byte) []byte {
+	for len(b) >= 2 && b[0] == '\r' && b[1] == '\n' {
+		b = b[2:]
+	}
+	return b
+}
+
+// classifyOne sorts the message at the start of b.
+func classifyOne(b []byte) Traffic {
 	// Leading CRLFs: stream keep-alives (RFC 3261 §7.5, RFC 5626 §4.4.1).
 	for len(b) >= 2 && b[0] == '\r' && b[1] == '\n' {
 		b = b[2:]

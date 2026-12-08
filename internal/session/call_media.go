@@ -2,6 +2,9 @@ package session
 
 import (
 	"errors"
+	"net/netip"
+	"net/url"
+	"strings"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/media"
@@ -10,6 +13,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry/adapters"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -23,7 +27,7 @@ func (c *call) onAnswered(a dialog.Answered) {
 	c.codec = codecName(a.Negotiated.Codec)
 	stopTimer(&c.ringTimer)
 	c.maxTimer = c.after(c.maxDuration, timerMaxDuration)
-	c.stream.SetRemote(remoteOf(a.Negotiated))
+	c.stream.SetRemote(c.remoteOf(a.Negotiated))
 	if c.in2 != nil && c.in2.fallback {
 		c.startFallback()
 		return
@@ -64,7 +68,7 @@ func (c *call) dialSocket() {
 func (c *call) onSocket(r socketResult) {
 	if r.err != nil {
 		if !c.decided {
-			c.log.Info("media socket unavailable", "error", r.err)
+			c.log.Info("media socket unavailable", "stream_url", urlpolicy.Redact(c.req.StreamURL), "error", redactErr(r.err))
 			c.applyLocal(EndStreamUnavailable)
 		}
 		return
@@ -120,7 +124,7 @@ func (c *call) onMedia(err error) {
 		c.applyLocal(EndInternalErrorAfterAnswer)
 	default:
 		// ErrStreamLost, a failed start frame, or a socket stopped by someone else.
-		c.log.Info("media socket lost", "error", err)
+		c.log.Info("media socket lost", "error", redactErr(err))
 		c.applyLocal(EndStreamLost)
 	}
 }
@@ -131,7 +135,7 @@ func (c *call) onMediaUpdate(u dialog.MediaUpdate) {
 		return
 	}
 	c.neg = u.Negotiated
-	c.stream.SetRemote(remoteOf(u.Negotiated))
+	c.stream.SetRemote(c.remoteOf(u.Negotiated))
 	if c.bridge != nil {
 		c.bridge.SetHold(u.Negotiated.Hold)
 	}
@@ -257,11 +261,53 @@ func codecName(cd sdp.Codec) string {
 	return string(ws.CodecPCMA)
 }
 
-// remoteOf is the trunk's RTP side as the stream needs it.
-func remoteOf(n sdp.Negotiated) rtp.Remote {
+// remoteOf is the trunk's RTP side as the stream needs it. Media may latch from the SDP
+// IP or, on any port, from the trunk's pinned addresses and the INVITE's source (a NAT'd
+// trunk), never from anywhere else (ADR 0023).
+func (c *call) remoteOf(n sdp.Negotiated) rtp.Remote {
 	enc := rtp.ALaw
 	if n.Codec == sdp.PCMU {
 		enc = rtp.ULaw
 	}
-	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT}
+	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT, AllowedSourceIPs: c.mediaSources()}
+}
+
+// mediaSources are the trunk addresses media may come from besides the SDP address.
+func (c *call) mediaSources() []netip.Addr {
+	src := make([]netip.Addr, 0, len(c.target.Addresses)+1)
+	src = append(src, c.target.Addresses...)
+	if c.in2 != nil && c.in2.dlg != nil {
+		if a := c.in2.dlg.Info().Source.Addr(); a.IsValid() {
+			src = append(src, a)
+		}
+	}
+	return src
+}
+
+// redactErr renders err for a log line with the URL of every *url.Error in its chain
+// reduced to urlpolicy.Redact form: stream, offer and callback URLs often carry tokens.
+func redactErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	var walk func(e error, depth int)
+	walk = func(e error, depth int) {
+		if e == nil || depth > 32 {
+			return
+		}
+		if ue, ok := e.(*url.Error); ok && ue.URL != "" { //nolint:errorlint // walking the chain by hand
+			msg = strings.ReplaceAll(msg, ue.URL, urlpolicy.Redact(ue.URL))
+		}
+		switch u := e.(type) { //nolint:errorlint // walking the chain by hand
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap(), depth+1)
+		case interface{ Unwrap() []error }:
+			for _, x := range u.Unwrap() {
+				walk(x, depth+1)
+			}
+		}
+	}
+	walk(err, 0)
+	return msg
 }

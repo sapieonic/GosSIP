@@ -35,11 +35,12 @@ func TestStreamRefusesUnsafeRemote(t *testing.T) {
 }
 
 // TestStreamRefusedRemoteAllowsPublicSource: a refused SDP address does not
-// stop a source that passes the policy from latching through probation.
+// stop a trusted source (the trunk's address: a NAT'd trunk advertising a
+// private address) that passes the policy from latching through probation.
 func TestStreamRefusedRemoteAllowsPublicSource(t *testing.T) {
 	public := netip.MustParseAddrPort("8.8.8.8:30000")
 	s := newStream(withDefaults(Config{Clock: newFakeClock(), RemoteAllowed: DefaultRemotePolicy(loopback, nil)}))
-	s.SetRemote(Remote{Addr: netip.MustParseAddrPort("169.254.169.254:80"), PT: 8})
+	s.SetRemote(Remote{Addr: netip.MustParseAddrPort("169.254.169.254:80"), PT: 8, AllowedSourceIPs: []netip.Addr{public.Addr()}})
 	s.mu.Lock()
 	_, ok := s.latch.Target()
 	s.mu.Unlock()

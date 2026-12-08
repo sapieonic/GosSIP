@@ -205,8 +205,14 @@ func (c *call) onOffer(r offerResult) {
 		c.log.Warn("inbound offer answer: stream_url outside the allowed prefixes", "url", urlpolicy.Redact(r.ans.StreamURL))
 		r.err = &callbacks.OfferError{Kind: callbacks.OfferInvalidAnswer, HTTPStatus: r.stats.HTTPStatus, Err: errors.New("stream_url not allowed")}
 	}
+	if r.err == nil {
+		if bad, ok := c.disallowedCallbackURL(r.ans.CallbackURLs); !ok {
+			c.log.Warn("inbound offer answer: callback_urls entry outside the allowed prefixes", "url", urlpolicy.Redact(bad))
+			r.err = &callbacks.OfferError{Kind: callbacks.OfferInvalidAnswer, HTTPStatus: r.stats.HTTPStatus, Err: errors.New("callback_urls not allowed")}
+		}
+	}
 	if r.err != nil {
-		c.log.Info("no valid answer to the inbound offer", "error", r.err)
+		c.log.Info("no valid answer to the inbound offer", "error", redactErr(r.err))
 		c.offerFailed(r.err)
 		return
 	}
@@ -218,6 +224,21 @@ func (c *call) onOffer(r offerResult) {
 		return
 	}
 	c.streamInbound(ans)
+}
+
+// disallowedCallbackURL checks every non-empty callback_urls entry of an offer answer
+// against the consumer's URL allowlist (ADR 0022). It returns the first entry that is not
+// allowed and false, or "" and true when all are allowed.
+func (c *call) disallowedCallbackURL(u callbacks.CallbackURLs) (string, bool) {
+	for _, raw := range []string{u.Default, u.Ringing, u.Answer, u.Hangup, u.Recording, u.InboundStatus} {
+		if raw == "" {
+			continue
+		}
+		if c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, raw, urlpolicy.HTTP) {
+			return raw, false
+		}
+	}
+	return "", true
 }
 
 // offerFailed falls back: the DID's clip if there is one, else 480.

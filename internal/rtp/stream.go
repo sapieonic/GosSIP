@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,11 @@ type Remote struct {
 	Encoding Encoding
 	// DTMFPT is the telephone-event payload type, 0 for none.
 	DTMFPT uint8
+	// AllowedSourceIPs are the IPs besides Addr's that media may come from
+	// on any port: the trunk's pinned addresses and the INVITE's source. A
+	// source on no such IP never latches (ADR 0023). nil keeps the set of
+	// the previous SetRemote.
+	AllowedSourceIPs []netip.Addr
 }
 
 // FrameSource supplies outgoing audio, one frame per 20 ms. NextFrame is
@@ -283,12 +289,19 @@ func (s *Stream) SetRemote(r Remote) {
 	if !r.Addr.Addr().IsValid() && s.hasRemote {
 		r.Addr = s.remote.Addr
 	}
+	if r.AllowedSourceIPs == nil && s.hasRemote {
+		r.AllowedSourceIPs = s.remote.AllowedSourceIPs
+	}
+	r.AllowedSourceIPs = slices.Clone(r.AllowedSourceIPs)
 	moved := !s.hasRemote || r.Addr != s.remote.Addr
 	s.remote, s.hasRemote = r, true
 	s.pk.PT = r.PT
+	if !moved {
+		s.latch.SetSources(r.AllowedSourceIPs)
+	}
 	if moved {
 		s.rtcpPeer = netip.AddrPort{}
-		if !s.latch.SetRemote(r.Addr, now) {
+		if !s.latch.SetRemote(r.Addr, r.AllowedSourceIPs, now) {
 			s.stats.RemoteRefused++
 			s.log.Warn("rtp remote address refused by policy", "addr", r.Addr.Addr())
 		}
