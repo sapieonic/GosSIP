@@ -57,15 +57,20 @@ type Observer interface {
 // Stats are cumulative dispatcher counters.
 type Stats struct {
 	Queued, Delivered, Retried, Dropped uint64
+	// Restored counts events queued from the outbox Store by Restore; StoreErrors counts
+	// failed Store operations.
+	Restored, StoreErrors uint64
 }
 
 type counters struct {
 	queued, delivered, retried, dropped atomic.Uint64
+	restored, storeErrors               atomic.Uint64
 }
 
 func (c *counters) snapshot() Stats {
 	return Stats{
 		Queued: c.queued.Load(), Delivered: c.delivered.Load(),
 		Retried: c.retried.Load(), Dropped: c.dropped.Load(),
+		Restored: c.restored.Load(), StoreErrors: c.storeErrors.Load(),
 	}
 }

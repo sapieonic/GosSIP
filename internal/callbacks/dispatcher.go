@@ -33,7 +33,9 @@ const (
 	// DefaultMaxPendingPerCall bounds the events queued for one call. A call produces a
 	// handful of events, so only a runaway producer reaches it.
 	DefaultMaxPendingPerCall = 1_000
-	maxResponseDrain         = 64 << 10
+	// DefaultStoreTimeout bounds each outbox Store operation.
+	DefaultStoreTimeout = 5 * time.Second
+	maxResponseDrain    = 64 << 10
 )
 
 // Emitter is the narrow interface packages that produce events (session, recording) code
@@ -72,6 +74,13 @@ type Options struct {
 	Observer  Observer
 	Logger    *slog.Logger
 	UserAgent string
+	// Store is the outbox for events emitted with Emit (ADR 0028); nil or NopStore keeps
+	// them in memory only. Events emitted with EmitNotify are never stored: a producer
+	// that waits for the outcome persists the event itself (the recording spool), since a
+	// done function cannot survive a restart.
+	Store Store
+	// StoreTimeout bounds each Store operation (default 5 s).
+	StoreTimeout time.Duration
 }
 
 // CallConfig is the per-call routing state.
@@ -99,6 +108,8 @@ type Dispatcher struct {
 	obs       Observer
 	log       *slog.Logger
 	ua        string
+	store     Store // nil: no outbox
+	storeTO   time.Duration
 
 	ctx    context.Context // cancelled to abort in-flight work at the end of Close
 	cancel context.CancelFunc
@@ -130,6 +141,21 @@ type item struct {
 	body     []byte
 	queuedAt time.Time
 	done     func(Result)
+	// persist: the event goes through the outbox Store; saved: Save was attempted (or
+	// the event was restored from the Store). Both are used by the call's goroutine only
+	// once the item is queued.
+	persist, saved bool
+}
+
+func (it *item) pending() Pending {
+	return Pending{
+		EventID: it.eventID, Consumer: it.consumer, CallID: it.callID, Event: it.event,
+		Sequence: it.seq, URL: it.url, Body: it.body, QueuedAt: it.queuedAt,
+	}
+}
+
+func (it *item) delivery() Delivery {
+	return Delivery{Consumer: it.consumer, Event: it.event, CallID: it.callID, EventID: it.eventID, Sequence: it.seq}
 }
 
 // NewDispatcher returns a running Dispatcher. Call Close to flush and stop it.
@@ -156,6 +182,8 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 		obs:       opts.Observer,
 		log:       opts.Logger,
 		ua:        opts.UserAgent,
+		store:     opts.Store,
+		storeTO:   opts.StoreTimeout,
 		calls:     map[string]*callQueue{},
 		pendingBy: map[core.ConsumerID]int{},
 	}
@@ -179,6 +207,12 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 	}
 	if d.ua == "" {
 		d.ua = "gossip-callbacks/1"
+	}
+	if _, nop := d.store.(NopStore); nop {
+		d.store = nil
+	}
+	if d.storeTO <= 0 {
+		d.storeTO = DefaultStoreTimeout
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	return d, nil
@@ -292,6 +326,7 @@ func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
 	q.items = append(q.items, &item{
 		consumer: h.Consumer, event: ev.Name(), callID: h.CallID, eventID: h.EventID,
 		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(), done: done,
+		persist: d.store != nil && done == nil,
 	})
 	d.pending++
 	d.pendingBy[h.Consumer]++
@@ -357,7 +392,11 @@ func (d *Dispatcher) run(callID string, q *callQueue) {
 		it := q.items[0]
 		d.mu.Unlock()
 
-		o := d.deliver(it)
+		d.saveQueued(q)
+		o := d.deliver(it, q)
+		if it.persist && o.Reason != DropShutdown {
+			d.storeDelete(it)
+		}
 
 		d.mu.Lock()
 		q.items[0] = nil
@@ -378,8 +417,8 @@ func (d *Dispatcher) run(callID string, q *callQueue) {
 
 // deliver makes attempts until the event is delivered, dropped, expired or shut down,
 // and returns the final outcome.
-func (d *Dispatcher) deliver(it *item) Result {
-	info := Delivery{Consumer: it.consumer, Event: it.event, CallID: it.callID, EventID: it.eventID, Sequence: it.seq}
+func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
+	info := it.delivery()
 	start := d.clock.Now()
 	deadline := start.Add(d.retry.MaxElapsed)
 	for attempt := 1; ; attempt++ {
@@ -416,6 +455,8 @@ func (d *Dispatcher) deliver(it *item) Result {
 		}
 		d.log.Debug("callback retry", "consumer", it.consumer, "call_id", it.callID,
 			"event", it.event, "attempt", attempt, "reason", reason, "delay", delay)
+		// Events queued behind this one meanwhile reach the outbox before the wait.
+		d.saveQueued(q)
 		if d.clock.Sleep(d.ctx, delay) != nil {
 			return d.dropped(info, DropShutdown, nil)
 		}

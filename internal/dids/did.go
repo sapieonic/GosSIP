@@ -17,11 +17,6 @@ var (
 	// ErrTrunkNotFound: trunk_id is not one of the caller's trunks (404
 	// not_found with details.resource = trunk).
 	ErrTrunkNotFound = errors.New("dids: trunk not found")
-	// ErrNumberNotAllowed: the number is outside the consumer's configured DID prefixes
-	// (GOSSIP_CONSUMER_<ID>_DID_PREFIXES). Put returns it wrapped in a *ValidationError
-	// with Field "number" and Problem ProblemNotAllowed (400 invalid_request; PUT
-	// /v1/dids/{number} lists no 403 or 422 for it), so errors.Is and errors.As both work.
-	ErrNumberNotAllowed = errors.New("dids: number is outside the consumer's DID prefixes")
 )
 
 // Spec is the body of PUT /v1/dids/{number} (api/openapi.yaml

@@ -13,6 +13,11 @@
 // which lets the recording uploader keep a recording callback on disk until it is
 // delivered or definitively refused.
 //
+// Events emitted with Emit can go through a pluggable outbox (Store, ADR 0028): the
+// Dispatcher saves each one on its call's goroutine before the first attempt, deletes it
+// once settled, and Restore re-queues what a previous process left behind, with the same
+// event_id and sequence. The default NopStore keeps nothing.
+//
 // The OfferClient posts the inbound offer within the caller's deadline and strictly
 // validates the consumer's answer against api/schemas/inbound-offer-response.json.
 package callbacks

@@ -203,6 +203,12 @@ the flush). Call state is not kept across the restart either, so `GET /v1/calls/
 fill the gap afterwards: consumers must time calls out on their side. `recording` callbacks
 are the exception: they stay in the spool and are re-emitted after the restart.
 
+The code has a pluggable outbox for these callbacks (`callbacks.Store`, wired through
+`app.Options.CallbackStore`, ADR 0028): a durable store would keep them across the restart
+and the next start would re-send them with the same `event_id` and `sequence`. Only the
+in-memory default (`NopStore`) ships, and no configuration variable selects a store, so the
+limitation above stands until a durable implementation (file, Redis, SQL) is added.
+
 Between the restart and the consumers' re-push, dials to unknown trunks get `404 not_found` and
 inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers should poll
 `GET /v1/health` every few seconds and re-push as soon as the boot id changes
@@ -290,13 +296,12 @@ Rules:
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
 
-DID ranges: operators SHOULD set `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` for every consumer in
-production. Without it, DID ownership is first-come: a consumer whose trunk shares a carrier
-source address with another's could claim the other's numbers before it and receive its inbound
-calls. With prefixes a PUT of a number outside the consumer's ranges gets `400 invalid_request`
-(`details.field` `number`, `details.problem` `not_allowed`); start-up refuses prefixes that
-overlap between consumers. A consumer without prefixes may claim only numbers no other
-consumer's prefixes cover.
+DID ownership: operators do not assign number ranges to consumers (ADR 0002, update). Each
+consumer claims the numbers it owns with `PUT /v1/dids/{number}`; the edge only enforces that a
+number has exactly one owner at a time (the first claim wins, another consumer gets
+`409 did_owned_by_other_consumer`) and caps each consumer at `GOSSIP_CONSUMER_<ID>_MAX_DIDS`.
+A dispute over a number is settled between the consumers: the holder deletes its DID, then the
+other claims it.
 
 ## 9. Capacity notes
 

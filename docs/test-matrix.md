@@ -90,6 +90,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 |---|---|---|
 | `ringing`, `answer`, `hangup` with `sip_status`, `q850`, `ended_by`, `answered`, duration | every e2e call (schemas checked); `test/e2e/outcomes_test.go:TestFailureMapping` checks each field per row | e2e |
 | HMAC-SHA256 over method, URL, timestamp, nonce, body | every e2e callback is verified; `test/e2e/guards_test.go:TestSignatureMismatch`; `internal/signing/vectors_test.go`, `FuzzVerify` | e2e, unit |
+| Callback outbox (ADR 0028): save, delete when settled, replay after a restart with the same `event_id` and `sequence`, store errors non-fatal, Emit never waits | `internal/callbacks/store_test.go:TestStoreReplayAfterRestart`, `TestStoreSettledAndNotifyEvents`, `TestStoreErrorsAreNotFatal`, `TestSlowStoreNeverBlocksEmit`, `TestRestoreOrderAndCleanup`; `internal/app/outbox_test.go:TestCallbackStoreRestoredAtStart` | unit, int |
 | Retry with backoff on 5xx/timeouts, order kept per call | `test/e2e/calls_test.go:TestCalls/callback_retries_after_503_keep_order`, `internal/callbacks/dispatcher_test.go:TestDispatcherOrderingUnderRetries`, `TestDispatcherRetriesTimeoutsAndConnectErrors` | e2e, unit |
 
 ### Limits and trunk health
@@ -129,7 +130,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | 100, then offer within 4 s; `stream` → 180, 200, ACK, WS | `TestInbound/streamed_media_both_ways_caller_bye` | e2e |
 | `reject` with `sip_status` | `TestInbound/consumer_reject` (486), `TestInboundOutcomes/in_reject_603` | e2e |
 | No answer in time → 480, or fallback clip | `TestInbound/offer_timeout_480`, `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_offer_invalid`, `TestInboundOutcomes/in_fallback_caller_bye` | e2e |
-| DID API with single ownership | `TestInbound/did_ownership`, `test/e2e/guards_test.go:TestDIDPrefixAllowlist`, `internal/dids/table_test.go` | e2e, unit |
+| DID API with single ownership | `TestInbound/did_ownership`, `internal/dids/table_test.go` | e2e, unit |
 | REGISTER mode: refresh before expiry, backoff, metrics | `test/e2e/inbound_test.go:TestRegisterMode` (refresh), `internal/register/sip_test.go:TestSIPAuthFailureBacksOffSlowly`, `TestSIPServiceUnavailableRetryAfter`, `internal/register/manager_test.go:TestBackoffAndRetryAfter` | e2e, int |
 | `inbound-status` callback at the end | every `TestInbound*` subtest | e2e |
 
@@ -197,7 +198,6 @@ fail.
 | Per-IP rate limit (M2, `internal/sip/filter.go`) | `internal/sip:TestRateLimitNewRequestsButNeverResponses`; `test/e2e/guards_test.go:TestSourceFlood` (flood mostly dropped and counted, never banned) | e2e, int |
 | Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
-| DID prefix allowlist (M4-prefix) | `internal/dids:TestPrefixAllowlist`; `test/e2e/guards_test.go:TestDIDPrefixAllowlist` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
 | RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |
 | Consumer URL allowlist | `test/e2e/api_test.go:TestControlAPIMisc/url_allowlist` (stream, callback and offer URLs; the query is never echoed); `internal/control/urlallow_test.go`, `internal/urlpolicy/urlpolicy_test.go`, `FuzzURLAllowed` | e2e, unit |

@@ -70,8 +70,6 @@ type edgeConfig struct {
 	// agencySecret, when set, is the callback secret the edge signs agency's callbacks and
 	// stream upgrades with instead of the one the fake consumer verifies.
 	agencySecret string
-	// agencyDIDs and voiceDIDs are the consumers' DID prefixes (empty: none).
-	agencyDIDs, voiceDIDs []string
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -160,9 +158,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	if ec.agencySecret != "" {
 		agencyCfg.CallbackSecrets = []core.Secret{core.Secret(ec.agencySecret)}
 	}
-	agencyCfg.DIDPrefixes = ec.agencyDIDs
 	voiceCfg := consumerConfig(ec.voice, ec.voiceMax)
-	voiceCfg.DIDPrefixes = ec.voiceDIDs
 	limitsCfg := netguard.Limits{Rate: 1e6, Burst: 1e6}
 	if ec.sourceLimits != (netguard.Limits{}) {
 		limitsCfg = ec.sourceLimits

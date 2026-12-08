@@ -158,8 +158,6 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) error { c.RecordingPrefix = v; return nil }},
 	{Var{Description: "AWS region of the recording bucket; required with RECORDING_BUCKET."}, "RECORDING_REGION",
 		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
-	{Var{Description: "Comma-separated E.164 prefixes (e.g. +9180456) of the numbers this consumer may claim as DIDs; must not overlap another consumer's. Empty: any number no other consumer's prefixes cover. Set it for every consumer in production."}, "DID_PREFIXES",
-		func(v string, _ *Config, c *Consumer) (err error) { c.DIDPrefixes, err = parseDIDPrefixes(v); return }},
 	{Var{Default: "50", Description: "Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached)."}, "MAX_TRUNKS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.MaxTrunks, err = parseInt(v, 1, 10000); return }},
 	{Var{Default: "10000", Description: "Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached)."}, "MAX_DIDS",

@@ -1,9 +1,7 @@
 package e2e
 
 import (
-	"context"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -167,42 +165,5 @@ func TestSourceFlood(t *testing.T) {
 	}
 	if st, err := c.WaitState(ctxT(t, 5*time.Second), func(s simtrunk.CallState) bool { return s.FinalCode != 0 }); err != nil || st.FinalCode != 404 {
 		t.Errorf("after the flood: %+v %v", st.FinalCode, err)
-	}
-}
-
-// TestDIDPrefixAllowlist: a consumer can claim only DIDs inside its configured prefixes.
-func TestDIDPrefixAllowlist(t *testing.T) {
-	t.Parallel()
-	e := newEdge(t, edgeConfig{agencyDIDs: []string{"+9180"}, voiceDIDs: []string{"+9122"}})
-	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.15", DisableTCP: true})
-	e.putTrunk(e.agencyCtl, "carrier", trunkSpec(tr, "udp"))
-	e.putTrunk(e.voiceCtl, "carrier", trunkSpec(tr, "udp"))
-
-	if code := putDID(t, e.agencyCtl, "+918012345678", api.DidPutRequest{TrunkId: "carrier"}); code != http.StatusCreated {
-		t.Errorf("agency own prefix: %d", code)
-	}
-	for _, tc := range []struct {
-		ctl    *fakeconsumer.Control
-		number string
-	}{
-		{e.agencyCtl, "+912212345678"}, // voice-core's prefix
-		{e.agencyCtl, "+919912345678"}, // nobody's
-		{e.voiceCtl, "+918012345679"},  // agency's prefix
-	} {
-		res, err := tc.ctl.PutDID(context.Background(), tc.number, api.DidPutRequest{TrunkId: "carrier"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		er := parseError(res.Body)
-		if res.StatusCode() != http.StatusBadRequest || er == nil || er.Code != "invalid_request" ||
-			!strings.Contains(string(res.Body), "not_allowed") {
-			t.Errorf("PUT %s: %d %s", tc.number, res.StatusCode(), res.Body)
-		}
-		if res, _ := tc.ctl.GetDID(context.Background(), tc.number); res.StatusCode() != http.StatusNotFound {
-			t.Errorf("refused DID %s stored: %d", tc.number, res.StatusCode())
-		}
-	}
-	if code := putDID(t, e.voiceCtl, "+912212345678", api.DidPutRequest{TrunkId: "carrier"}); code != http.StatusCreated {
-		t.Errorf("voice-core own prefix: %d", code)
 	}
 }
