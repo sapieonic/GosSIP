@@ -1,0 +1,24 @@
+# Binaries
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local state
+/spool/
+/tmp/
+.env
+.env.*
+*.pem
+*.key
+
+# Editors
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Go fuzz cache output
+testdata/fuzz/**/corpus-cache/
