@@ -43,7 +43,7 @@ const (
 	EndInboundFallbackRemoteBye  Ending = "inbound_fallback_remote_bye"
 	EndInboundCallerCancel       Ending = "inbound_caller_cancel"
 	// EndInboundCodecReject: the caller's offer had no G.711 (or was malformed); the edge
-	// answered 488 (400). Not a fixture context yet.
+	// answered 488 (400). Fixture row in_codec_reject.
 	EndInboundCodecReject Ending = "inbound_codec_reject"
 )
 

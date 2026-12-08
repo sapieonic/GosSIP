@@ -1385,6 +1385,18 @@
       "expect_ended_by": "system",
       "expect_answered": true,
       "note": ""
+    },
+    {
+      "id": "in_codec_reject",
+      "context": "inbound_codec_reject",
+      "direction": "inbound",
+      "sip_status": 488,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "caller offered no G.711; edge answered 488"
     }
   ],
   "pre_1xx_errors": [

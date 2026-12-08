@@ -298,6 +298,12 @@ var inScenarios = map[Ending]inScenario{
 		d.push(dialog.Canceled{Code: 487, Q850: q, ByCaller: true})
 		return oc.ev.CallID, nil, ""
 	},
+	EndInboundCodecReject: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		d, oc := r.arrive(testDID(""))
+		d.acceptErr = sdp.ErrNoG711
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		return oc.ev.CallID, nil, ""
+	},
 	EndMaxDuration: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
 		d, oc := r.arrive(testDID(""))
 		ans := streamAnswer()

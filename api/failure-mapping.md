@@ -136,6 +136,8 @@ new INVITEs get 503 with Retry-After and no callback.
 | Same, with a fallback clip: answer, play the clip, BYE | `completed` | `fallback_played` | `system` | true | `null` |
 | Caller hung up while the clip played | `completed` | `fallback_played` | `remote` | true | `null` |
 | Caller sent CANCEL while the offer was pending (edge answers 487) | `canceled` | `null` | `remote` | false | 487 |
+| Caller's offer had no G.711, or was malformed (edge answers 488, or 400) | `failed` | `media_not_acceptable` | `system` | false | 488 (400) |
+| Consumer `DELETE` while the offer is pending (edge answers 603) | `canceled` | `declined` | `local` | false | 603 |
 | `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, drain deadline, `transport_error`, `internal_error` | as in rule 1 | | | | |
 
 An answer that arrives after the deadline is ignored (the HTTP request is cancelled at the
