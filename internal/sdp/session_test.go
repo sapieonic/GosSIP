@@ -65,6 +65,8 @@ func TestApplyAnswer(t *testing.T) {
 	}{
 		{"pcma", nil, "m=audio 4000 RTP/AVP 8 101\r\na=rtpmap:101 telephone-event/8000\r\n",
 			Negotiated{Codec: PCMA, PT: 8, DTMFPT: 101, Remote: netip.MustParseAddrPort("198.51.100.9:4000"), RemoteDirection: SendRecv}, nil},
+		{"telephone-event renumbered", nil, "m=audio 4000 RTP/AVP 8 96\r\na=rtpmap:96 telephone-event/8000\r\n",
+			Negotiated{Codec: PCMA, PT: 8, DTMFPT: 96, OfferedDTMFPT: 101, Remote: netip.MustParseAddrPort("198.51.100.9:4000"), RemoteDirection: SendRecv}, nil},
 		{"pcmu", nil, "m=audio 4000 RTP/AVP 0\r\n",
 			Negotiated{Codec: PCMU, PT: 0, Remote: netip.MustParseAddrPort("198.51.100.9:4000"), RemoteDirection: SendRecv}, nil},
 		{"answer lists both, first wins", nil, "m=audio 4000 RTP/AVP 0 8\r\n",

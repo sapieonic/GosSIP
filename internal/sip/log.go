@@ -2,7 +2,9 @@ package sip
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net"
 
 	siplib "github.com/emiago/sipgo/sip"
 )
@@ -60,7 +62,24 @@ func demote(r slog.Record) bool {
 		return true
 	}
 	_, noisy := noisyMessages[r.Message]
-	return noisy
+	return noisy || r.Message == "Read error" && timeoutErr(r)
+}
+
+// timeoutErr reports whether r carries an "error" attribute that is a
+// network timeout: an idle TCP connection reaching its read deadline
+// (Config.TCPIdleTimeout, Config.TCPFirstMessageTimeout) is closed on
+// purpose.
+func timeoutErr(r slog.Record) bool {
+	found := false
+	r.Attrs(func(a slog.Attr) bool {
+		if err, ok := a.Value.Any().(error); ok && a.Key == "error" {
+			var ne net.Error
+			found = errors.As(err, &ne) && ne.Timeout()
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func (f noiseFilter) WithAttrs(as []slog.Attr) slog.Handler {

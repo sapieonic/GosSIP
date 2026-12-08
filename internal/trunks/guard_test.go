@@ -140,14 +140,32 @@ func TestTestGuardsStayNarrow(t *testing.T) {
 	}
 }
 
-func TestLastAddr(t *testing.T) {
+// A source prefix that overlaps a non-public range anywhere, not only at its
+// first or last address, is refused (SEC-L1).
+func TestSourceProblemOverlap(t *testing.T) {
+	g := PublicGuard{}
 	for in, want := range map[string]string{
-		"45.10.0.0/16":    "45.10.255.255",
-		"45.10.20.30/32":  "45.10.20.30",
-		"45.10.20.128/25": "45.10.20.255",
+		"203.0.0.0/16":   netguard.ProblemReserved, // holds TEST-NET-3 203.0.113.0/24
+		"198.51.0.0/16":  netguard.ProblemReserved, // holds TEST-NET-2
+		"192.88.0.0/16":  netguard.ProblemReserved, // holds 192.88.99.0/24
+		"192.0.0.0/16":   netguard.ProblemReserved, // 192.0.0.0/24 and TEST-NET-1
+		"198.18.0.0/16":  netguard.ProblemReserved,
+		"100.64.0.0/16":  netguard.ProblemPrivate,
+		"172.16.0.0/16":  netguard.ProblemPrivate,
+		"81.2.0.0/16":    "",
+		"203.0.112.0/24": "",
+		"45.10.20.30/32": "",
 	} {
-		if got := lastAddr(netip.MustParsePrefix(in)); got.String() != want {
-			t.Errorf("lastAddr(%s) = %s, want %s", in, got, want)
+		if got := g.SourceProblem(netip.MustParsePrefix(in)); got != want {
+			t.Errorf("SourceProblem(%s) = %q, want %q", in, got, want)
 		}
+	}
+	// A class a test guard accepts is not refused for overlapping either.
+	tg := g.AllowClassesForTests(netguard.ClassDocumentation)
+	if p := tg.SourceProblem(netip.MustParsePrefix("203.0.113.0/24")); p != "" {
+		t.Errorf("documentation source with test guard: %q", p)
+	}
+	if p := tg.SourceProblem(netip.MustParsePrefix("192.0.0.0/16")); p != netguard.ProblemReserved {
+		t.Errorf("192.0.0.0/16 with documentation allowed: %q", p)
 	}
 }

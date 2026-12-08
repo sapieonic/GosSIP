@@ -1159,6 +1159,18 @@
       "note": ""
     },
     {
+      "id": "answer_unusable",
+      "context": "answer_unusable",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "the trunk's 200 OK carried no usable SDP answer: the edge ACKs then BYEs it (Q.850 88); no 488 exists, sip_status null"
+    },
+    {
       "id": "in_remote_bye",
       "context": "remote_bye",
       "direction": "inbound",
@@ -1397,6 +1409,18 @@
       "expect_ended_by": "system",
       "expect_answered": false,
       "note": "caller offered no G.711; edge answered 488"
+    },
+    {
+      "id": "in_answer_unusable",
+      "context": "answer_unusable",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "offerless INVITE: the caller's ACK carried no usable SDP answer to our 200; the edge BYEs it (Q.850 88)"
     }
   ],
   "pre_1xx_errors": [

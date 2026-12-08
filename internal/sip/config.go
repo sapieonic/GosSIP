@@ -43,9 +43,15 @@ type SourceChecker interface {
 }
 
 // DropFunc is told about every packet or connection the source check drops.
-// reason is a netguard.Verdict label: unknown_source or rate_limited.
+// reason is a netguard.Verdict label (unknown_source or rate_limited) or
+// ReasonTooManyConnections.
 // It runs on a transport read goroutine: it must be fast and must not block.
 type DropFunc func(ip netip.Addr, transport Transport, reason string)
+
+// ReasonTooManyConnections is the DropFunc reason for a TCP connection
+// closed at accept because its source IP, or the edge, already has the
+// most connections allowed (Config.MaxTCPConnsPerIP, Config.MaxTCPConns).
+const ReasonTooManyConnections = "too_many_connections"
 
 // Config configures a Stack.
 type Config struct {
@@ -77,7 +83,41 @@ type Config struct {
 	TCPDialTimeout time.Duration
 	// TCPWriteTimeout bounds one TCP write. Default 5 s.
 	TCPWriteTimeout time.Duration
+
+	// KnownDialog reports whether callID belongs to a live or pending dialog
+	// (dialog.Layer.HasCallID). When set, requests of a known dialog pass the
+	// source filter without taking a rate-limit token, and in-dialog-looking
+	// requests of an unknown dialog take from the tight per-IP bucket, so a
+	// spoofed source cannot starve a trunk's real in-dialog requests (ADR
+	// 0007). It runs on a transport read goroutine: it must be fast and must
+	// not block or call into the Stack. Optional; nil keeps the plain
+	// netguard.ClassifySIP split.
+	KnownDialog func(callID string) bool
+
+	// TCPIdleTimeout closes a TCP connection, accepted or dialled, on which
+	// nothing has been read for this long (sipgo's ReadTimeout). Default 10
+	// minutes.
+	TCPIdleTimeout time.Duration
+	// TCPFirstMessageTimeout closes an accepted TCP connection that has not
+	// sent the header section of a first SIP message this long after it was
+	// accepted. Default 30 s.
+	TCPFirstMessageTimeout time.Duration
+	// MaxTCPConnsPerIP bounds the accepted TCP connections open at once from
+	// one source IP; more are closed at accept and reported to OnDrop as
+	// ReasonTooManyConnections. Default 32.
+	MaxTCPConnsPerIP int
+	// MaxTCPConns bounds the accepted TCP connections open at once in total.
+	// Default 4096.
+	MaxTCPConns int
 }
+
+// Default TCP connection bounds (Config).
+const (
+	DefaultTCPIdleTimeout         = 10 * time.Minute
+	DefaultTCPFirstMessageTimeout = 30 * time.Second
+	DefaultMaxTCPConnsPerIP       = 32
+	DefaultMaxTCPConns            = 4096
+)
 
 func (c *Config) validate() error {
 	var errs []error
@@ -115,5 +155,17 @@ func (c *Config) withDefaults() {
 	}
 	if c.TCPWriteTimeout <= 0 {
 		c.TCPWriteTimeout = 5 * time.Second
+	}
+	if c.TCPIdleTimeout <= 0 {
+		c.TCPIdleTimeout = DefaultTCPIdleTimeout
+	}
+	if c.TCPFirstMessageTimeout <= 0 {
+		c.TCPFirstMessageTimeout = DefaultTCPFirstMessageTimeout
+	}
+	if c.MaxTCPConnsPerIP <= 0 {
+		c.MaxTCPConnsPerIP = DefaultMaxTCPConnsPerIP
+	}
+	if c.MaxTCPConns <= 0 {
+		c.MaxTCPConns = DefaultMaxTCPConns
 	}
 }

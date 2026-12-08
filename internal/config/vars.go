@@ -71,6 +71,20 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.SIPPortUDP, err = parsePort(v); return }},
 	{Var{Prefix + "SIP_TCP_PORT", "5060", "SIP TCP listening port.", false},
 		func(v string, c *Config) (err error) { c.SIPPortTCP, err = parsePort(v); return }},
+	{Var{Prefix + "SIP_TCP_IDLE_TIMEOUT", "10m", "A SIP TCP connection, accepted or dialled, on which nothing arrives for this long is closed (duration or seconds, at most 24h).", false},
+		func(v string, c *Config) (err error) {
+			c.SIPTCPIdleTimeout, err = parseDurationMax(v, maxSIPTCPIdleTimeout)
+			return
+		}},
+	{Var{Prefix + "SIP_TCP_FIRST_MESSAGE_TIMEOUT", "30s", "An accepted SIP TCP connection that has not sent a complete SIP message this long after accept is closed (duration or seconds, at most 600s).", false},
+		func(v string, c *Config) (err error) {
+			c.SIPTCPFirstMessageTimeout, err = parseDurationMax(v, maxSIPTCPFirstMessageTimeout)
+			return
+		}},
+	{Var{Prefix + "SIP_TCP_MAX_CONNS_PER_IP", "32", "Most SIP TCP connections accepted from one source IP at once; more are closed at accept (sip_unknown_source_drops_total reason too_many_connections).", false},
+		func(v string, c *Config) (err error) { c.SIPTCPMaxConnsPerIP, err = parseInt(v, 1, 65535); return }},
+	{Var{Prefix + "SIP_TCP_MAX_CONNS", "4096", "Most SIP TCP connections accepted at once in total; more are closed at accept.", false},
+		func(v string, c *Config) (err error) { c.SIPTCPMaxConns, err = parseInt(v, 1, 1000000); return }},
 	{Var{Prefix + "RTP_PORTS", "10000-19999", "Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs.", false},
 		func(v string, c *Config) (err error) { c.RTPPorts, err = parsePortRange(v); return }},
 	{Var{Prefix + "CONTROL_ADDR", "127.0.0.1:8080", "Control API listen address (IP:port); must be private or loopback.", false},

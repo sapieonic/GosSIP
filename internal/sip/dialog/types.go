@@ -119,10 +119,12 @@ type Config struct {
 	// RequestTimeout bounds opening the connection for a request the layer
 	// sends on its own (TCP connect). Default 4 s.
 	RequestTimeout time.Duration
-	// TCPCheckInterval is how often a TCP dialog checks that its connection
-	// to the trunk is still open; a closed connection ends the call as a
-	// TransportError. Default 1 s; negative disables the check (for a trunk
-	// that closes idle connections during long calls).
+	// TCPCheckInterval is how often an outbound TCP dialog checks that its
+	// connection to the trunk is still open; a closed connection ends the
+	// call as a TransportError. Default 1 s; negative disables the check
+	// (for a trunk that closes idle connections during long calls). Inbound
+	// TCP calls are not checked: the caller may close its connection after
+	// the INVITE, and our requests then open a new one.
 	TCPCheckInterval time.Duration
 	// InboundAnswerTimeout is how long a new INVITE may wait for Accept or
 	// Reject before the layer answers 480 itself (a safety net: the inbound
@@ -191,7 +193,8 @@ var (
 	// ErrSessionInterval: a 422 asked for a Min-SE above MaxMinSE, or came
 	// twice.
 	ErrSessionInterval = errors.New("dialog: session interval too small")
-	// ErrAnswerSDP: the 2xx carried no usable SDP answer (none, malformed,
+	// ErrAnswerSDP (in AnswerUnusable): the 2xx, or the ACK of an inbound
+	// call, carried no usable SDP answer (none, malformed,
 	// or no G.711). The layer ACKed and BYEd it.
 	ErrAnswerSDP = errors.New("dialog: unusable SDP answer")
 	// ErrTimeout: no final response in time (Timer B, CANCEL guard,

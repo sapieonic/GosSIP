@@ -3,7 +3,10 @@
 // source filter with per-IP rate limits (prior-art PA-9).
 package netguard
 
-import "net/netip"
+import (
+	"net/netip"
+	"slices"
+)
 
 // Class is the kind of an IP address as far as the edge is concerned. Only
 // ClassPublic addresses may ever be a SIP or RTP destination.
@@ -168,4 +171,51 @@ func ClassifyOwn(a netip.Addr, own []netip.Addr) Class {
 		}
 	}
 	return Classify(u)
+}
+
+// NonPublicOverlaps returns the classes of the non-public address ranges
+// that share at least one address with p, without duplicates and in no
+// particular order beyond being stable; nil means every address of p is
+// public (Classify gives ClassPublic for each). IPv4-mapped prefixes are
+// treated as IPv4. For IPv6 a prefix touching the NAT64 or 6to4 ranges, or
+// reaching outside 2000::/3, is reported as ClassReserved rather than
+// classified by the IPv4 addresses it embeds.
+func NonPublicOverlaps(p netip.Prefix) []Class {
+	p = normalizePrefix(p)
+	if !p.IsValid() {
+		return []Class{ClassInvalid}
+	}
+	var out []Class
+	add := func(c Class) {
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	if p.Addr().Is4() {
+		if p.Contains(netip.IPv4Unspecified()) {
+			add(ClassUnspecified)
+		}
+		for _, r := range v4Ranges {
+			if r.p.Overlaps(p) {
+				add(r.c)
+			}
+		}
+		return out
+	}
+	if p.Contains(netip.IPv6Unspecified()) {
+		add(ClassUnspecified)
+	}
+	if p.Contains(netip.IPv6Loopback()) {
+		add(ClassLoopback)
+	}
+	for _, r := range v6Ranges {
+		if r.p.Overlaps(p) {
+			add(r.c)
+		}
+	}
+	if p.Bits() < globalUnicast6.Bits() || !globalUnicast6.Contains(p.Addr()) ||
+		p.Overlaps(nat64WellKnown) || p.Overlaps(sixToFour) {
+		add(ClassReserved)
+	}
+	return out
 }
