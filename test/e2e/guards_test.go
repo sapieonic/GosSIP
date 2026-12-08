@@ -58,6 +58,40 @@ func TestSignatureMismatch(t *testing.T) {
 	}
 }
 
+// TestEgressRefusesLoopbackConsumer: with the production egress policy, a consumer whose
+// stream and callback URLs resolve to loopback is never connected to (SSRF guard: the
+// address is checked after DNS resolution, so rebinding a consumer host does not help). The
+// call ends stream_unavailable and the consumer sees nothing at all.
+func TestEgressRefusesLoopbackConsumer(t *testing.T) {
+	t.Parallel()
+	agency := newConsumer(t, agencyID)
+	// Callbacks are retried until the edge stops; do not wait long for them then.
+	e := newEdge(t, edgeConfig{agency: agency, productionEgress: true, callbackFlush: 200 * time.Millisecond})
+	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.1", DisableTCP: true})
+	e.putTrunk(e.agencyCtl, "sim", trunkSpec(tr, "udp"))
+	n := "+919841000002"
+	tr.SetScript(n, answered(50*time.Millisecond, 0))
+	c := mustDial(t, e.agencyCtl, dialReq(agency, "sim", n, n))
+
+	var v *api.Call
+	eventually(t, 15*time.Second, "the call to end", func() bool {
+		_, v = getCall(t, e.agencyCtl, c.Id)
+		return v != nil && v.State == "ended"
+	})
+	if string(deref(v.Reason)) != "stream_unavailable" {
+		t.Errorf("call %+v status %s reason %s", v, deref(v.Status), deref(v.Reason))
+	}
+	if len(agency.Streams()) != 0 {
+		t.Error("a stream reached the consumer")
+	}
+	if ev := agency.EventNames(c.Id); len(ev) != 0 {
+		t.Errorf("callbacks reached the consumer: %v", ev)
+	}
+	if r := agency.TakeRejections(); len(r) != 0 {
+		t.Errorf("the consumer was contacted: %v", r)
+	}
+}
+
 // TestInboundTCP: an inbound call over TCP from a known trunk is streamed; a TCP INVITE
 // from an unknown source gets no answer at all and is counted.
 func TestInboundTCP(t *testing.T) {

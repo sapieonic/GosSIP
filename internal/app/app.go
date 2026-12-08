@@ -20,6 +20,7 @@ import (
 	"github.com/sapieonic/gossip/internal/control"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/dids"
+	"github.com/sapieonic/gossip/internal/egress"
 	"github.com/sapieonic/gossip/internal/inbound"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/netguard"
@@ -88,6 +89,11 @@ type Options struct {
 	// AllowLoopbackMedia lets calls send RTP to loopback SDP addresses (tests with the
 	// simulated trunk on 127.0.0.1). Never set it in production.
 	AllowLoopbackMedia bool
+	// AllowLoopbackEgress lets callbacks, inbound offers and media WebSockets connect to
+	// loopback addresses (tests whose consumer listens on 127.0.0.1). Never set it in
+	// production, where those clients refuse loopback, link-local (cloud metadata),
+	// unspecified, multicast, reserved and the edge's own addresses (internal/egress).
+	AllowLoopbackEgress bool
 	// DrainRetryAfter is the Retry-After of the 503 to inbound INVITEs while draining
 	// (zero: 60 s).
 	DrainRetryAfter time.Duration
@@ -142,6 +148,8 @@ type App struct {
 	recObserver *lateRecordingObserver
 	clips       *clips.Library
 	own         []netip.Addr
+	egress      *http.Client
+	knownDialog lateKnownDialog
 	calls       *session.Manager
 	control     *control.Server
 	inbound     *inbound.Router
@@ -217,7 +225,12 @@ func (a *App) buildSIP() error {
 		BindIP: cfg.BindIP, ExternalIP: cfg.ExternalIP,
 		UDPPort: cfg.SIPPortUDP, TCPPort: cfg.SIPPortTCP,
 		Filter: a.filter, OnDrop: adapters.SIPDrop(a.metrics),
-		Logger: a.log,
+		TCPIdleTimeout:         cfg.SIPTCPIdleTimeout,
+		TCPFirstMessageTimeout: cfg.SIPTCPFirstMessageTimeout,
+		MaxTCPConnsPerIP:       cfg.SIPTCPMaxConnsPerIP,
+		MaxTCPConns:            cfg.SIPTCPMaxConns,
+		KnownDialog:            a.knownDialog.known,
+		Logger:                 a.log,
 	})
 	if err != nil {
 		return err
@@ -231,6 +244,7 @@ func (a *App) buildSIP() error {
 		return err
 	}
 	a.layer = layer
+	a.knownDialog.set(knownDialogOf(layer))
 	a.onUndo(layer.Close)
 	a.ports, err = rtp.NewPortPool(cfg.RTPPorts.Min, cfg.RTPPorts.Max)
 	return err
@@ -259,6 +273,16 @@ func (a *App) ownAddrs() []netip.Addr {
 	}
 	a.own = own
 	return own
+}
+
+// egressClient is the HTTP client of every connection to a consumer service (callbacks,
+// inbound offers, media WebSocket upgrades): it checks each address it connects to, after
+// DNS resolution, against the egress policy. One client (and transport) is shared.
+func (a *App) egressClient() *http.Client {
+	if a.egress == nil {
+		a.egress = egress.Policy{Own: a.ownAddrs(), AllowLoopback: a.opts.AllowLoopbackEgress}.Client()
+	}
+	return a.egress
 }
 
 // allowedPrefixes maps each consumer to its allowed URL prefixes.
@@ -320,7 +344,8 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log})
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
+		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
 
 	regMgr, err = register.New(register.Config{
@@ -343,7 +368,7 @@ func (a *App) buildTrunks() error {
 	}
 	a.cbDrops = &shutdownDrops{next: adapters.Callbacks(a.metrics)}
 	disp, err := callbacks.NewDispatcher(callbacks.Options{
-		Consumers: cbs, Retry: a.opts.CallbackRetry,
+		Consumers: cbs, Retry: a.opts.CallbackRetry, HTTPClient: a.egressClient(),
 		Observer: a.cbDrops, Logger: a.log, Store: a.opts.CallbackStore,
 	})
 	if err != nil {
@@ -397,13 +422,14 @@ func (a *App) buildCalls() error {
 		MaxEndedPerConsumer:   cfg.EndedCallsPerConsumer,
 		DrainRetryAfter:       a.opts.DrainRetryAfter,
 		AllowInsecureURLs:     cfg.AllowInsecureURLs,
+		WSHTTPClient:          a.egressClient(),
 	}, session.Deps{
 		Trunks: a.trunks, Limits: a.limits, UAC: session.LayerUAC(a.layer),
 		Streams: &session.RTPAllocator{Pool: a.ports, Config: a.rtpConfig()},
 		Sockets: session.WSDialer{}, Bridges: session.MediaBridges{}, Callbacks: a.callbacks,
 		Recorders: session.SpoolRecorders{Spool: a.spool}, Uploads: a.uploader,
 		Presigner: session.StorePresigner{Store: a.store, TTL: cfg.RecordingPresignTTL},
-		Offers:    callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log}),
+		Offers:    callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log, HTTPClient: a.egressClient()}),
 		Clips:     a.clips,
 		URLs:      urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
 		Metrics:   a.metrics, Logger: a.log,
@@ -448,8 +474,8 @@ func (a *App) buildControl() error {
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)
-	a.controlSrv = &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
-	a.opsSrv = &http.Server{Handler: a.metrics.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
+	a.controlSrv = newHTTPServer(srv.Handler(), controlWriteTimeout(a.cfg.DialResponseTimeout), errLog)
+	a.opsSrv = newHTTPServer(a.metrics.Handler(), opsWriteTimeout, errLog)
 	return nil
 }
 

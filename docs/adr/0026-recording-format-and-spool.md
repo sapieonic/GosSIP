@@ -18,17 +18,28 @@ must never lose or double-report a recording.
   gaps so both channels stay aligned to the 20 ms media clock. 128 kbit/s, about 0.96 MB a
   minute.
 - **Spool:** `<spool>/<call_id>.wav` plus `<call_id>.json` (consumer, bucket, key, region, next
-  callback sequence, attempts, first-failure time). Writes go to a temp file, then `fsync` and
+  callback sequence and event id, the call's callback URLs, attempts, first-failure time). Both
+  are created with mode 0600 in a 0750 directory: the callback URLs may carry the consumer's
+  tokens in their query string, so the spool is as sensitive as the configuration. Writes go to a temp file, then `fsync` and
   rename, so a crash leaves the old or the new file, never a half one. The WAV header is fixed
   on close; a file whose call never closed is repaired from its data length at start-up.
 - **Upload:** key `<prefix>yyyy/mm/dd/<call_id>.wav` (date of the recording start, UTC), SHA-256
   computed in one read-back pass when the file is closed (the header sizes are only known
   then) and checked by S3 on upload (`x-amz-checksum-sha256`). Retry with back-off; a start-up scan resumes
-  every pending item. Delete local files only after the `recording` callback is queued. Give up
-  (`failed`) only after a configured maximum spool age and at least one failed attempt. The
-  `recording` callback schema only has `status: "uploaded"`, so giving up sends **no**
-  callback: the files move to `<spool>/failed/` for an operator, a metric and an error log
-  record it, and the call's recording view shows `failed`.
+  every pending item. Delete the audio once the object is stored, and the metadata only once
+  the `recording` callback is settled (delivered or dropped for good), so a crash re-sends it
+  with the same `event_id` and sequence.
+- **Giving up:** an upload is given up only after the configured maximum spool age
+  (`GOSSIP_RECORDING_MAX_SPOOL_AGE`, 168 h) and at least one failed attempt; a recording whose
+  audio cannot be completed or has vanished, or that the call could not hand to the uploader, is
+  given up at once. *(Amended in the final audit, decision D1.)* The hangup promised a
+  `recording` callback (`recording_pending: true`), so giving up sends one, with
+  `status: "failed"` and a `failure_reason` (`upload_gave_up`, `audio_lost`, `spool_error`); the
+  schema gained that value and field additively. The audio moves to `<spool>/failed/` at once;
+  the metadata stays in the spool (state `failed`) until the failed callback is settled, exactly
+  like an uploaded item's, then joins it. `sip_recording_give_ups_total{consumer}` and an error
+  log record it, and the call's recording view shows `failed`. The first version of this ADR
+  sent no callback, which left consumers waiting forever for a recording announced as pending.
 
 ## Consequences
 
@@ -36,6 +47,9 @@ must never lose or double-report a recording.
   codec flag.
 - The spool needs local disk sized for the upload backlog; free-space alarms go in
   `docs/operations.md`.
+- `<spool>/failed/` only grows: an operator inspects and clears it (runbook in
+  `docs/operations.md`). A failed recording's audio may still be there for manual recovery,
+  but the consumer has already been told it failed.
 
 ## References
 

@@ -59,7 +59,9 @@ func (r recordingMetrics) Uploaded(it recording.SpoolItem, _ int, _ time.Duratio
 func (r recordingMetrics) UploadFailed(it recording.SpoolItem, _ error) {
 	r.m.RecordingUploadFailure(string(it.Consumer))
 }
-func (r recordingMetrics) GaveUp(recording.SpoolItem, error) {}
+func (r recordingMetrics) GaveUp(it recording.SpoolItem, _ error) {
+	r.m.RecordingGiveUp(string(it.Consumer))
+}
 func (r recordingMetrics) SpoolSize(items int, bytes int64) {
 	r.m.RecordingSpool(telemetry.ConsumerNone, int64(items), bytes)
 }

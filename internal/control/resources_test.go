@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
 )
@@ -152,10 +153,14 @@ func TestDIDs(t *testing.T) {
 	expectError(t, h.do(tokVoice, http.MethodDelete, numPath, nil), http.StatusNotFound, core.ErrNotFound)
 }
 
-func TestDIDsNotWired(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.DIDs = nil })
-	r := h.do(tokVoice, http.MethodGet, "/v1/dids", nil, noValidation, "1")
-	expectError(t, r, http.StatusNotImplemented, core.ErrNotImplemented)
+// TestNewRequiresDIDs: the DID paths have no "not wired" answer (501 is declared only for
+// handoff), so a server without a DID backend is refused at construction.
+func TestNewRequiresDIDs(t *testing.T) {
+	_, err := New(Options{BootID: testBootID, Calls: newFakeCalls(t, newFakeTrunks(t)), Trunks: newFakeTrunks(t),
+		Drainer: &fakeDrainer{now: time.Now}})
+	if err == nil {
+		t.Fatal("New without DIDs succeeded")
+	}
 }
 
 // TestIsolation: consumer B cannot see or change consumer A's calls, trunks or DIDs; it
@@ -212,4 +217,46 @@ func TestUnknownRoute(t *testing.T) {
 	expectError(t, r, http.StatusNotFound, core.ErrNotFound)
 	r = h.do(tokAgency, http.MethodPatch, trunkPath, nil, noValidation, "1")
 	expectError(t, r, http.StatusNotFound, core.ErrNotFound)
+	// A known path with a method it does not have is not_found too (documented; no 405).
+	r = h.do("", http.MethodDelete, healthPath, nil, noValidation, "1")
+	expectError(t, r, http.StatusNotFound, core.ErrNotFound)
+	if got := r.errDetails(t)["resource"]; got != "route" {
+		t.Errorf("details.resource = %v, want route", got)
+	}
+}
+
+// TestParameterErrorsNameTheParameter: a query or header parameter that fails its schema is
+// reported with details.field set to the parameter's name, never "body".
+func TestParameterErrorsNameTheParameter(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name, method, path, field string
+		body                      []byte
+		hdr                       []string
+	}{
+		{"limit minimum", http.MethodGet, "/v1/trunks?limit=0", "limit", nil, nil},
+		{"limit type", http.MethodGet, "/v1/trunks?limit=abc", "limit", nil, nil},
+		{"cursor length", http.MethodGet, "/v1/trunks?cursor=" + strings.Repeat("a", 600), "cursor", nil, nil},
+		{"trunk_id pattern", http.MethodGet, "/v1/dids?trunk_id=-bad", "trunk_id", nil, nil},
+		{"idempotency key", http.MethodPost, callsPath, "Idempotency-Key", callBody(t), []string{"Idempotency-Key", "has space"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := tokAgency
+			if strings.HasPrefix(tc.path, "/v1/dids") {
+				tok = tokVoice
+			}
+			r := h.do(tok, tc.method, tc.path, tc.body, tc.hdr...)
+			expectError(t, r, http.StatusBadRequest, core.ErrInvalidRequest)
+			if got := r.errDetails(t)["field"]; got != tc.field {
+				t.Errorf("details.field = %v, want %q; body %s", got, tc.field, r.body)
+			}
+		})
+	}
+}
+
+// TestCheckTrunkIgnoresBody: POST …/check takes no body; one that is sent is ignored (as
+// documented), not rejected.
+func TestCheckTrunkIgnoresBody(t *testing.T) {
+	h := newHarness(t)
+	expectStatus(t, h.do(tokAgency, http.MethodPost, trunkPath+"/check", []byte(`{"x":1}`)), http.StatusOK)
 }

@@ -32,7 +32,7 @@ type ReceiverStats struct {
 	receivedPrior uint64
 
 	epoch       time.Time
-	transit     int64
+	transit     uint32 // arrival minus RTP timestamp, modulo 2^32 (RFC 3550 A.8)
 	haveTransit bool
 	jitter      float64 // in timestamp units
 
@@ -71,9 +71,11 @@ func (r *ReceiverStats) Update(ssrc uint32, seq uint16, ts uint32, arrival time.
 		return
 	}
 	arr := int64(arrival.Sub(r.epoch) * SampleRate / time.Second)
-	transit := arr - int64(ts)
+	// Modular arithmetic: the timestamp (and the arrival clock truncated to 32 bits) may
+	// wrap; the difference of two transits is small and signed.
+	transit := uint32(arr) - ts
 	if r.haveTransit {
-		d := transit - r.transit
+		d := int64(int32(transit - r.transit))
 		if d < 0 {
 			d = -d
 		}

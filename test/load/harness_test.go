@@ -165,6 +165,7 @@ func newEdge(t *testing.T) *edge {
 		UploadMaxBackoff:     300 * time.Millisecond,
 		RegisterStartSpread:  -1,
 		AllowLoopbackMedia:   true,
+		AllowLoopbackEgress:  true,
 		// SIPp and the edge share 127.0.0.1; the source rate limit must not shed the load.
 		SourceLimits: netguard.Limits{Rate: 1e6, Burst: 1e6},
 		TrunkGuard:   trunks.PublicGuard{}.AllowLoopbackForTests(),

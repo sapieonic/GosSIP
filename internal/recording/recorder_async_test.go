@@ -1,11 +1,13 @@
 package recording
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/rtp"
 )
 
@@ -216,5 +218,51 @@ func TestUploaderRepairsFailedFinalisation(t *testing.T) {
 	}
 	if _, ok := e.store.Get(it.Location()); !ok {
 		t.Fatal("not stored")
+	}
+}
+
+// D1: when the finalisation fails and nothing can be repaired (the audio is gone), the
+// recording is given up and the failed recording callback goes out.
+func TestUploaderGivesUpLostRecording(t *testing.T) {
+	e := newUploaderEnv(t, t.TempDir(), newFakeClock(), nil)
+	r, err := e.spool.Start(testMeta(testCallA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		e.clk.Set(testEpoch.Add(time.Duration(i) * rtp.FrameDuration))
+		r.Trunk(patternFrame(i))
+		r.Consumer(patternFrame(i))
+	}
+	waitWritten(t, r, 40)
+	release := stallWriter(r)
+	_ = r.f.Close()                                                    // the writer's file handle fails
+	_ = os.Remove(filepath.Join(e.dir, testCallA+wavSuffix+tmpSuffix)) // and the audio is gone
+	it, err := r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it.NextSequence = 5
+	if err := e.up.Enqueue(it); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	e.run(t)
+	ev := e.sink.wait(t)
+	if r := ev.Event.Recording; r.Status != callbacks.RecordingFailed || r.FailureReason != callbacks.RecordingAudioLost ||
+		ev.Event.Sequence != 5 || ev.Event.EventID != it.EventID {
+		t.Fatalf("callback %+v", ev.Event)
+	}
+	select {
+	case <-e.obs.gaveCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GaveUp not reported")
+	}
+	eventually(t, "item settled", func() bool { return e.up.Pending() == 0 })
+	if !exists(filepath.Join(e.dir, FailedDir, testCallA+metaSuffix)) || exists(filepath.Join(e.dir, testCallA+metaSuffix)) {
+		t.Fatal("failed metadata not moved to failed/ after the callback settled")
+	}
+	if e.store.Puts() != 0 {
+		t.Fatal("uploaded a lost recording")
 	}
 }

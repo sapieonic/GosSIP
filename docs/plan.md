@@ -127,10 +127,13 @@ func (f *SourceFilter) Update(prefixes []netip.Prefix)            // atomic swap
 func (f *SourceFilter) Allow(ip netip.Addr, now time.Time) bool  // allocation-free; used by sip read filter
 ```
 
-Note: consumer URLs (callbacks, stream, offer) point at **private** consumer services, so they
-are not SSRF-checked by address class. They are checked against the consumer's
-`AllowedURLPrefixes` (`url_not_allowed`), which stops one consumer's token from making the edge
-call arbitrary internal hosts.
+Note: consumer URLs (callbacks, stream, offer) point at **private** consumer services, so
+private addresses (RFC 1918, ULA, RFC 6598) stay allowed for them. They are checked against the
+consumer's `AllowedURLPrefixes` (`url_not_allowed`), which stops one consumer's token from making
+the edge call arbitrary internal hosts, and every connection to them goes through the egress
+dialler (`internal/egress`), which checks the address after DNS resolution and refuses loopback,
+link-local (cloud metadata), unspecified, multicast, reserved and the edge's own addresses, so a
+consumer host rebound in DNS cannot reach them either.
 
 **signing**
 

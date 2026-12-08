@@ -53,6 +53,15 @@ func TestEncodeValidatesAgainstSchemas(t *testing.T) {
 				StartedAt: At(testEpoch), EndedAt: At(testEpoch.Add(2 * time.Minute)),
 			},
 		}},
+		{"recording failed", &Recording{
+			Envelope: Envelope{CallID: testCallA, Consumer: testConsumer, Direction: core.DirectionInbound},
+			Recording: RecordingInfo{
+				Status: RecordingFailed, FailureReason: RecordingUploadGaveUp,
+				Bucket: "agency-call-recordings", Key: "gossip/2026/12/08/" + testCallA + ".wav", Region: "ap-south-1",
+				DurationMS: 5, SizeBytes: 3918924, SHA256: strings.Repeat("ab", 32), // not encoded
+				StartedAt: At(testEpoch), EndedAt: At(testEpoch.Add(2 * time.Minute)),
+			},
+		}},
 		{"inbound-status no answer", &InboundStatus{
 			Envelope: Envelope{CallID: testCallB, Consumer: "voice-core"},
 			DID:      "+918047112233", Leg: Leg{To: "+918047112233", From: "anonymous", TrunkID: "airtel-pri-1", SIPCallID: "a@b"},
@@ -106,6 +115,46 @@ func TestEncodeValidatesAgainstSchemas(t *testing.T) {
 		if !seen[ev] {
 			t.Errorf("no encoder test for %s", ev)
 		}
+	}
+}
+
+// The recording schema ties the fields to the status: an uploaded recording has no
+// failure_reason and all object fields; a failed one has a failure_reason and none.
+func TestRecordingSchemaStatusFields(t *testing.T) {
+	up := fixture(t, "callback-recording.json")
+	failed := fixture(t, "callback-recording-failed.json")
+	for _, ok := range [][]byte{up, failed} {
+		if err := contract.ValidateCallback(ok); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+	}
+	edit := func(raw []byte, f func(r map[string]any)) []byte {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		f(m["recording"].(map[string]any))
+		b, _ := json.Marshal(m)
+		return b
+	}
+	bad := map[string][]byte{
+		"uploaded with failure_reason": edit(up, func(r map[string]any) { r["failure_reason"] = "audio_lost" }),
+		"uploaded without sha256":      edit(up, func(r map[string]any) { delete(r, "sha256") }),
+		"failed without reason":        edit(failed, func(r map[string]any) { delete(r, "failure_reason") }),
+		"failed with size_bytes":       edit(failed, func(r map[string]any) { r["size_bytes"] = 44 }),
+		"unknown failure_reason":       edit(failed, func(r map[string]any) { r["failure_reason"] = "oops" }),
+	}
+	for name, b := range bad {
+		if contract.ValidateCallback(b) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	ev, err := Decode(failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := ev.(*Recording).Recording; r.Status != RecordingFailed || r.FailureReason != RecordingUploadGaveUp {
+		t.Fatalf("decoded %+v", r)
 	}
 }
 

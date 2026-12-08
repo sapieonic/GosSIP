@@ -50,6 +50,9 @@ const (
 	// EndInboundCodecReject: the caller's offer had no G.711 (or was malformed); the edge
 	// answered 488 (400). Fixture row in_codec_reject.
 	EndInboundCodecReject Ending = "inbound_codec_reject"
+	// EndInboundFallbackConsumerDelete: the consumer deleted the call while the fallback
+	// clip played. Fixture row in_fallback_consumer_delete.
+	EndInboundFallbackConsumerDelete Ending = "inbound_fallback_consumer_delete"
 )
 
 // Outcome describes how a call ended, as input to Classify.
@@ -102,6 +105,8 @@ var fixed = map[Ending]Result{
 	EndInboundFallbackRemoteBye:   {core.StatusCompleted, core.ReasonFallbackPlayed, core.EndedByRemote, true},
 	EndInboundCallerCancel:        {core.StatusCanceled, core.ReasonNone, core.EndedByRemote, false},
 	EndInboundCodecReject:         {core.StatusFailed, core.ReasonMediaNotAcceptable, core.EndedBySystem, false},
+
+	EndInboundFallbackConsumerDelete: {core.StatusCompleted, core.ReasonFallbackPlayed, core.EndedByLocal, true},
 }
 
 // Classify maps how a call ended to its status, reason, ended_by and

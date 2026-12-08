@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Callback: recording",
-  "description": "Inbound or outbound. Sent once the stereo recording has been uploaded to the consumer's bucket. Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.",
+  "description": "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket, or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.",
   "allOf": [
     {
       "$ref": "callback-envelope.json"
@@ -27,16 +27,22 @@
         "region",
         "content_type",
         "format",
-        "duration_ms",
-        "size_bytes",
-        "sha256",
-        "started_at",
-        "ended_at"
+        "started_at"
       ],
       "properties": {
         "status": {
+          "description": "uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why.",
           "enum": [
-            "uploaded"
+            "uploaded",
+            "failed"
+          ]
+        },
+        "failure_reason": {
+          "description": "Only with status failed. upload_gave_up: the object store refused every upload attempt until the maximum spool age (GOSSIP_RECORDING_MAX_SPOOL_AGE, default 168 h). audio_lost: the audio file could not be completed or disappeared from the spool. spool_error: the edge could not queue the recording for upload.",
+          "enum": [
+            "upload_gave_up",
+            "audio_lost",
+            "spool_error"
           ]
         },
         "bucket": {
@@ -45,7 +51,7 @@
           "maxLength": 63
         },
         "key": {
-          "description": "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC).",
+          "description": "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC). With status failed, where the object would have been; nothing is stored there.",
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
@@ -82,7 +88,69 @@
         "ended_at": {
           "$ref": "common.json#/$defs/Timestamp"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "uploaded"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "duration_ms",
+              "size_bytes",
+              "sha256",
+              "ended_at"
+            ],
+            "not": {
+              "required": [
+                "failure_reason"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "failure_reason"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "duration_ms"
+                  ]
+                },
+                {
+                  "required": [
+                    "size_bytes"
+                  ]
+                },
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                },
+                {
+                  "required": [
+                    "ended_at"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }

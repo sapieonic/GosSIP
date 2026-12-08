@@ -1,6 +1,8 @@
 package callbacks
 
 import (
+	"encoding/json"
+
 	"github.com/sapieonic/gossip/internal/core"
 )
 
@@ -113,27 +115,69 @@ type Hangup struct {
 	Outcome
 }
 
-// Recording is the recording-uploaded callback (callback-recording.json). Direction must
-// be set by the caller.
+// Recording is the recording callback (callback-recording.json): uploaded, or failed
+// when the edge gave up on the recording. Direction must be set by the caller.
 type Recording struct {
 	Envelope
 	Recording RecordingInfo `json:"recording"`
 }
 
-// RecordingInfo describes an uploaded recording. Status, ContentType and Format are
-// filled with the only v1 values when left empty.
+// Recording callback statuses.
+const (
+	RecordingUploaded = "uploaded"
+	RecordingFailed   = "failed"
+)
+
+// RecordingFailureReason says why a recording was given up (recording.failure_reason).
+type RecordingFailureReason string
+
+// Recording failure reasons.
+const (
+	// RecordingUploadGaveUp: the object store refused every upload until the maximum
+	// spool age.
+	RecordingUploadGaveUp RecordingFailureReason = "upload_gave_up"
+	// RecordingAudioLost: the audio file could not be completed or vanished.
+	RecordingAudioLost RecordingFailureReason = "audio_lost"
+	// RecordingSpoolError: the recording could not be queued for upload.
+	RecordingSpoolError RecordingFailureReason = "spool_error"
+)
+
+// RecordingInfo describes a recording. Status (RecordingUploaded), ContentType and Format
+// are filled with the v1 values when left empty. A failed recording (Status
+// RecordingFailed, with FailureReason) is encoded without duration_ms, size_bytes, sha256
+// and ended_at.
 type RecordingInfo struct {
-	Status      string          `json:"status"`
-	Bucket      string          `json:"bucket"`
-	Key         string          `json:"key"`
-	Region      string          `json:"region"`
-	ContentType string          `json:"content_type"`
-	Format      RecordingFormat `json:"format"`
-	DurationMS  int64           `json:"duration_ms"`
-	SizeBytes   int64           `json:"size_bytes"`
-	SHA256      string          `json:"sha256"`
-	StartedAt   Timestamp       `json:"started_at"`
-	EndedAt     Timestamp       `json:"ended_at"`
+	Status string `json:"status"`
+	// FailureReason is set only with Status RecordingFailed.
+	FailureReason RecordingFailureReason `json:"failure_reason,omitempty"`
+	Bucket        string                 `json:"bucket"`
+	Key           string                 `json:"key"`
+	Region        string                 `json:"region"`
+	ContentType   string                 `json:"content_type"`
+	Format        RecordingFormat        `json:"format"`
+	DurationMS    int64                  `json:"duration_ms"`
+	SizeBytes     int64                  `json:"size_bytes"`
+	SHA256        string                 `json:"sha256"`
+	StartedAt     Timestamp              `json:"started_at"`
+	EndedAt       Timestamp              `json:"ended_at"`
+}
+
+// MarshalJSON leaves out the fields of an uploaded object from a failed recording.
+func (r RecordingInfo) MarshalJSON() ([]byte, error) {
+	type plain RecordingInfo
+	if r.Status != RecordingFailed {
+		return json.Marshal(plain(r))
+	}
+	return json.Marshal(struct {
+		Status        string                 `json:"status"`
+		FailureReason RecordingFailureReason `json:"failure_reason"`
+		Bucket        string                 `json:"bucket"`
+		Key           string                 `json:"key"`
+		Region        string                 `json:"region"`
+		ContentType   string                 `json:"content_type"`
+		Format        RecordingFormat        `json:"format"`
+		StartedAt     Timestamp              `json:"started_at"`
+	}{r.Status, r.FailureReason, r.Bucket, r.Key, r.Region, r.ContentType, r.Format, r.StartedAt})
 }
 
 // RecordingFormat is common.json#/$defs/RecordingFormat.
@@ -218,7 +262,7 @@ func (e *Recording) normalise() {
 	e.Event = EventRecording
 	r := &e.Recording
 	if r.Status == "" {
-		r.Status = "uploaded"
+		r.Status = RecordingUploaded
 	}
 	if r.ContentType == "" {
 		r.ContentType = "audio/wav"

@@ -12,9 +12,11 @@ type Observer interface {
 	Uploaded(it SpoolItem, attempts int, latency time.Duration)
 	// UploadFailed reports one failed Put; it.Attempts includes it.
 	UploadFailed(it SpoolItem, err error)
-	// GaveUp reports an item abandoned after the maximum spool age (or whose audio
-	// vanished); its files are in the spool's failed/ directory. The recording status
-	// becomes failed; the contract has no callback for it.
+	// GaveUp reports an item given up (once, by the process that gave it up): its upload
+	// failed until the maximum spool age, or its audio could not be completed or
+	// vanished. Its audio is in the spool's failed/ directory; it.State is failed with
+	// it.FailureReason. The recording status becomes failed and a recording callback with
+	// status failed is queued (sip_recording_give_ups_total).
 	GaveUp(it SpoolItem, err error)
 	// SpoolSize reports the number and total size of items waiting for upload whenever
 	// it changes.

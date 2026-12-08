@@ -37,6 +37,7 @@ func touchAll(m *Metrics) {
 	m.MediaWSReconnect("acme", ReconnectOK)
 	m.RecordingUpload("acme")
 	m.RecordingUploadFailure("acme")
+	m.RecordingGiveUp("acme")
 	m.RecordingSpool(ConsumerNone, 2, 2048)
 	m.UnknownSourceDrop("unknown_source", "udp")
 	m.CallbackDelivered("acme", "answer", 0.2)
@@ -46,6 +47,7 @@ func touchAll(m *Metrics) {
 	m.ControlAuthFailure(ConsumerUnknown, "bad_token")
 	m.IdempotencyHit("acme", "replayed")
 	m.LimitRefusal("acme", "consumer_cps")
+	m.DIDPut("acme", "owned_by_other")
 	m.Draining(true)
 }
 

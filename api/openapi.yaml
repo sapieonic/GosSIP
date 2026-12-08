@@ -32,7 +32,8 @@ info:
     number" (never who). We accept this small leak because the caller must already know the
     number, the alternative (pretending success, or a vague 404 on PUT) would silently break
     inbound routing, and the operator needs a clear signal to resolve the conflict. DID PUTs
-    are counted per consumer so enumeration attempts show up in metrics.
+    are counted per consumer and result (`sip_did_puts_total`) so enumeration attempts show up
+    in metrics.
 
     ## Errors
     Every error body is `{"error":{"code","message","sip_status","retry_after_s","details"}}`
@@ -43,7 +44,7 @@ info:
     | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. |
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes`. |
-    | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. |
+    | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
     | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
@@ -59,6 +60,8 @@ info:
     | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached. `details.limit`. |
     | `draining` | 503 | The edge is draining and refuses new calls. |
     | `not_sent` | 504 | No SIP response within about 4 s, or DNS/connect/transport failure. The attempt is abandoned. |
+
+    Any operation may answer `500 internal_error`; each declares it.
 
     `retry_after_s` (and the `Retry-After` header) is set for `rate_limited`, `quota_exceeded`,
     `capacity_exceeded`, `draining`, `trunk_down`, `idempotency_conflict` (`in_progress`) and the
@@ -87,7 +90,10 @@ info:
 
     ## Idempotency
     `POST /v1/calls` accepts an `Idempotency-Key` **header** (not a body field), 1–255 printable
-    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory.
+    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory, at most
+    100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
+    beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
+    dials again.
     * Same key, same body (compared as a SHA-256 of the canonical JSON) → the stored response is
       replayed byte for byte with `Idempotent-Replayed: true`.
     * Same key, different body → `409 idempotency_conflict`, `details.reason = body_mismatch`.
@@ -139,8 +145,11 @@ paths:
       description: |
         Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
         outcomes" in the API description. Checks run in this order, and the first failure is
-        returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-        trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        without a recording bucket is `400 invalid_request`, `details.field = record`,
+        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+        draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+        (channels, CPS).
         CPS checks wait up to 1 s for a token before failing.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -204,6 +213,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [calls]
       operationId: hangUpCall
@@ -224,6 +234,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/recording:
     parameters:
@@ -235,7 +246,10 @@ paths:
       description: |
         Turns recording on for a live call. Before answer, recording starts at answer; after
         answer it starts at once (the file covers only the part after this request). No body.
-        Recording cannot be stopped early in v1.
+        Recording cannot be stopped early in v1. `409 conflict` with
+        `details.reason: no_recording_bucket` when the consumer has no recording bucket
+        configured (the call exists, so this is a conflict rather than the `400` a dial with
+        `record: true` gets), and with `details.state: ending` once the call is ending.
       responses:
         '202':
           description: Recording was off and is now requested or running.
@@ -253,6 +267,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [calls]
       operationId: getRecording
@@ -271,6 +286,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/handoff:
     parameters:
@@ -308,6 +324,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
         '501': { $ref: '#/components/responses/NotImplemented' }
 
   /v1/trunks:
@@ -329,6 +346,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}:
     parameters:
@@ -345,6 +363,14 @@ paths:
         documentation ranges and the edge's own addresses are refused with
         `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
         use the new settings. Changing `register` restarts registration.
+
+        Per-consumer caps, set by the operator: creating one trunk more than
+        `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+        `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+        entries over all the consumer's trunks, is `400 invalid_request` with
+        `details.problem = limit_reached` (`details.field` is `trunk_id` or
+        `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+        replacement that does not add source CIDRs always passes.
       requestBody:
         required: true
         content:
@@ -370,6 +396,7 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/InvalidTrunkHost' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [trunks]
       operationId: getTrunk
@@ -382,6 +409,7 @@ paths:
               schema: { $ref: '#/components/schemas/Trunk' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [trunks]
       operationId: deleteTrunk
@@ -395,6 +423,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}/check:
     parameters:
@@ -406,7 +435,8 @@ paths:
       description: |
         Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
         at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-        is already in flight for this trunk the request waits for that one. No body.
+        is already in flight for this trunk the request waits for that one. The operation takes
+        no body; a request body, if sent, is ignored.
       responses:
         '200':
           description: Probe result (also when the probe failed; see `result`).
@@ -418,6 +448,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids:
     get:
@@ -443,6 +474,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids/{number}:
     parameters:
@@ -456,7 +488,10 @@ paths:
         (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
         number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
         number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-        only.
+        only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+        operator setting) is `400 invalid_request` with `details.field = number`,
+        `details.problem = limit_reached`; updating a number the consumer already owns is
+        always allowed.
       requestBody:
         required: true
         content:
@@ -484,6 +519,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DidOwnedByOtherConsumer' }
         '422': { $ref: '#/components/responses/UrlNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [dids]
       operationId: getDid
@@ -496,6 +532,7 @@ paths:
               schema: { $ref: '#/components/schemas/Did' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [dids]
       operationId: deleteDid
@@ -505,6 +542,7 @@ paths:
         '204': { description: Released. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/health:
     get:
@@ -535,6 +573,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/admin/drain:
     post:
@@ -571,6 +610,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
 webhooks:
   inbound-offer:
@@ -580,11 +620,16 @@ webhooks:
       description: |
         Sent to the DID's `offer_url`, else the consumer's configured inbound offer URL, after the
         edge has sent 100 Trying. The consumer must answer within the budget (4 s after the
-        INVITE, see `offer_deadline_at`) with HTTP 200 and a JSON body:
-        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-200 status, an invalid body
-        or no answer in time is treated as no answer: the edge plays the DID's fallback clip if
-        it has one (answers, plays, hangs up) or sends 480. The offer is not retried after the
-        deadline; a connection failure is retried once if time remains.
+        INVITE, see `offer_deadline_at`) with a 2xx status (200 recommended) and a JSON body:
+        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-2xx status, an invalid
+        body or no answer in time is treated as no answer: the edge plays the DID's fallback clip
+        if it has one (answers, plays, hangs up) or sends 480. Redirects are not followed. The
+        offer is not retried after the deadline, nor after any HTTP response; a connection
+        failure (no response at all) is retried once, at once, if time remains, with the same
+        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`. A stream answer with
+        `record: true` for a consumer that has no recording bucket is an invalid answer
+        (fallback as above), as a dial with `record: true` is refused with `400 invalid_request`
+        (`details.problem: no_recording_bucket`).
       parameters:
         - $ref: '#/components/parameters/SigConsumer'
         - $ref: '#/components/parameters/SigTimestamp'
@@ -602,8 +647,8 @@ webhooks:
               offer:
                 externalValue: fixtures/callback-inbound-offer.json
       responses:
-        '200':
-          description: The consumer's decision.
+        '2XX':
+          description: The consumer's decision (any 2xx status; 200 recommended).
           content:
             application/json:
               schema: { $ref: './schemas/inbound-offer-response.json' }
@@ -672,7 +717,13 @@ webhooks:
   recording:
     post:
       operationId: recordingCallback
-      summary: Recording uploaded
+      summary: Recording uploaded, or given up
+      description: |
+        Exactly one per recording announced by `recording_pending: true` on the `hangup` or
+        `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. A failed
+        recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
+        while the call is retained.
       parameters: *callbackHeaders
       requestBody:
         required: true
@@ -682,6 +733,8 @@ webhooks:
             examples:
               uploaded:
                 externalValue: fixtures/callback-recording.json
+              failed:
+                externalValue: fixtures/callback-recording-failed.json
       responses: *callbackResponses
   inbound-status:
     post:

@@ -45,13 +45,19 @@
 // # Spool and upload
 //
 // The Uploader scans the spool at start-up: it repairs the header of a recording whose
-// call never closed (from its data length), deletes half-written temp files and
-// metadata whose audio is gone, and leaves audio without metadata alone (logged). It
-// then uploads every pending item, and items handed to Enqueue, with exponential
-// back-off, to the key <prefix>yyyy/mm/dd/<call_id>.wav (start date, UTC) with
-// content type audio/wav and a SHA-256 checksum. An item that still fails after the
-// maximum spool age is moved to the spool's failed/ directory and reported to the
-// Observer.
+// call never closed (from its data length), deletes half-written temp files, gives up
+// metadata whose audio is gone (see below), and leaves audio without metadata alone
+// (logged). It then uploads every pending item, and items handed to Enqueue, with
+// exponential back-off, to the key <prefix>yyyy/mm/dd/<call_id>.wav (start date, UTC)
+// with content type audio/wav and a SHA-256 checksum.
+//
+// An item that still fails after the maximum spool age, or whose audio cannot be
+// completed or has vanished, is given up: its audio is moved to the spool's failed/
+// directory, its metadata is marked failed (with the failure reason) and reported to the
+// Observer, and a recording callback with status failed is queued exactly as for an
+// uploaded recording below, so every recording announced with recording_pending gets a
+// recording callback. Once that callback is settled the metadata joins the audio in
+// failed/.
 //
 // After a successful upload the metadata is marked uploaded (durably) and the audio is
 // deleted; the recording callback is then queued with the stored next sequence number
@@ -61,7 +67,8 @@
 // dispatcher's retries, or its queue was full) the callback is re-emitted with back-off;
 // a dispatcher shutdown leaves it for the next start, whose scan re-emits every
 // uploaded item without uploading again. Re-emission stops once the item is
-// MaxSpoolAge old (counted from when the recording closed, as for uploads): the
-// callback is then abandoned, logged, and its metadata moved to failed/. Consumers may
+// MaxSpoolAge old (counted from when the recording closed, as for uploads, or from when
+// it was given up for a failed one): the callback is then abandoned, logged, and its
+// metadata moved to failed/. Consumers may
 // therefore receive a recording callback more than once, always with the same event_id.
 package recording

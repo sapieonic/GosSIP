@@ -31,8 +31,7 @@ type Options struct {
 	// StartedAt is the process start time shown by /v1/health.
 	StartedAt time.Time
 
-	// Calls, Trunks and Drainer are required. DIDs may be nil until phase 3; the DID paths
-	// then answer 501 not_implemented.
+	// Calls, Trunks, DIDs and Drainer are required.
 	Calls   Calls
 	Trunks  Trunks
 	DIDs    DIDs
@@ -63,10 +62,11 @@ func OptionsFromConfig(cfg config.Config) Options {
 		cs = append(cs, c)
 	}
 	return Options{
-		Consumers:         cs,
-		AdminToken:        cfg.AdminToken,
-		AllowInsecureURLs: cfg.AllowInsecureURLs,
-		DrainDeadline:     cfg.DrainDeadline,
+		Consumers:          cs,
+		AdminToken:         cfg.AdminToken,
+		AllowInsecureURLs:  cfg.AllowInsecureURLs,
+		DrainDeadline:      cfg.DrainDeadline,
+		IdempotencyMaxKeys: cfg.IdempotencyKeysPerConsumer,
 	}
 }
 
@@ -89,8 +89,8 @@ type strict struct{ s *Server }
 
 // New builds a Server.
 func New(opts Options) (*Server, error) {
-	if opts.Calls == nil || opts.Trunks == nil || opts.Drainer == nil {
-		return nil, errors.New("control: Calls, Trunks and Drainer are required")
+	if opts.Calls == nil || opts.Trunks == nil || opts.DIDs == nil || opts.Drainer == nil {
+		return nil, errors.New("control: Calls, Trunks, DIDs and Drainer are required")
 	}
 	if opts.BootID == "" {
 		return nil, errors.New("control: BootID is required")

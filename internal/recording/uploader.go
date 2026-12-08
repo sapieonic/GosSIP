@@ -45,8 +45,9 @@ type UploaderOptions struct {
 	// recording callback, across restarts: once the object is stored, the callback is
 	// re-emitted (same event_id and sequence) after each transient drop (retries
 	// exhausted, queue full) and at every start-up until it is settled, but not after the
-	// item's age reaches MaxSpoolAge; it is then abandoned and its metadata moved to
-	// failed/. Each process emits a pending callback at least once whatever its age.
+	// item's age reaches MaxSpoolAge (for a failed recording's callback: MaxSpoolAge
+	// after it was given up); it is then abandoned and its metadata moved to failed/.
+	// Each process emits a pending callback at least once whatever its age.
 	MaxSpoolAge time.Duration
 	// InitialBackoff and MaxBackoff bound the exponential back-off between attempts of
 	// one item (default 1 s doubling to 5 min, with jitter).
@@ -274,7 +275,14 @@ func (u *Uploader) awaitFinal(callID string) {
 		u.diskMu.Lock()
 		repaired, rerr := u.o.Spool.repair(callID)
 		u.diskMu.Unlock()
-		if rerr == nil {
+		if rerr == nil && repaired.givenUp {
+			// Nothing left to repair: the repair gave the recording up (audio lost).
+			log.Error("recording: audio file lost; giving up", "err", err)
+			if u.o.Observer != nil {
+				u.o.Observer.GaveUp(repaired, errors.Join(err, errors.New(repaired.LastError)))
+			}
+			final, err = repaired, nil
+		} else if rerr == nil {
 			if err != nil {
 				log.Warn("recording: finalisation failed; recording repaired", "err", err)
 			}
@@ -287,17 +295,26 @@ func (u *Uploader) awaitFinal(callID string) {
 		log.Error("recording: could not complete the recording file, giving up", "err", err)
 		u.mu.Lock()
 		e := u.entries[callID]
-		delete(u.entries, callID)
-		u.mu.Unlock()
 		if e != nil {
 			if final.CallID == "" {
 				final = e.item
 			}
-			u.diskMu.Lock()
-			u.giveUp(final, err)
-			u.diskMu.Unlock()
+			final.NextSequence = max(final.NextSequence, e.item.NextSequence)
 		}
+		u.mu.Unlock()
+		if e == nil {
+			return
+		}
+		// The failed recording callback is emitted like an uploaded one (attempt).
+		u.diskMu.Lock()
+		failed := u.giveUp(final, callbacks.RecordingAudioLost, err)
+		u.diskMu.Unlock()
+		u.mu.Lock()
+		failed.NextSequence = max(failed.NextSequence, e.item.NextSequence)
+		e.item, e.finalising, e.due = failed, false, u.o.Clock.Now()
+		u.mu.Unlock()
 		u.reportSize()
+		u.signal()
 		return
 	}
 	if err != nil {
@@ -370,7 +387,7 @@ func (u *Uploader) reportSize() {
 	u.mu.Lock()
 	n, size := 0, int64(0)
 	for _, e := range u.entries {
-		if e.item.State != StateUploaded {
+		if e.item.State != StateUploaded && e.item.State != StateFailed {
 			n++
 			size += e.item.SizeBytes
 		}
@@ -405,6 +422,9 @@ func (u *Uploader) Run(ctx context.Context) error {
 	}
 	now := u.o.Clock.Now()
 	for _, it := range items {
+		if it.givenUp && u.o.Observer != nil {
+			u.o.Observer.GaveUp(it, errors.New(it.LastError)) // given up by this scan
+		}
 		u.add(it, now)
 	}
 	if len(items) > 0 {
@@ -515,14 +535,13 @@ func (u *Uploader) settle(r result) {
 func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	s := u.o.Spool
 	log := u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key)
-	if it.State == StateUploaded {
+	if it.State == StateUploaded || it.State == StateFailed {
 		return u.emitCallback(it)
 	}
 	f, err := os.Open(s.wavPath(it.CallID))
 	if err != nil {
 		log.Error("recording upload: audio file missing, giving up", "err", err)
-		u.giveUp(it, err)
-		return result{item: it, outcome: outcomeDone}
+		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err))
 	}
 	actx, cancel := context.WithTimeout(ctx, u.o.AttemptTimeout)
 	err = u.o.Store.Put(actx, Object{
@@ -546,8 +565,7 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		if it.age(now) >= u.o.MaxSpoolAge {
 			log.Error("recording upload: giving up after maximum spool age",
 				"attempts", it.Attempts, "age", it.age(now), "err", err)
-			u.giveUp(it, err)
-			return result{item: it, outcome: outcomeDone}
+			return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, err))
 		}
 		if serr := s.save(it); serr != nil {
 			log.Error("recording upload: saving metadata", "err", serr)
@@ -575,13 +593,18 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	return u.emitCallback(it)
 }
 
-// emitCallback queues the recording callback of an uploaded item with its stored event
-// id and sequence. The entry waits for the dispatcher's outcome (callbackDone).
+// emitCallback queues the recording callback of an uploaded or failed item with its
+// stored event id and sequence. The entry waits for the dispatcher's outcome (callbackDone).
 func (u *Uploader) emitCallback(it SpoolItem) result {
 	u.mu.Lock()
 	if e := u.entries[it.CallID]; e != nil {
 		e.awaiting = true
 		e.emits++
+		// callbackDone may run before settle: it must see the state emitted (a failed
+		// item's metadata goes to failed/, an uploaded one's is removed).
+		seq := max(e.item.NextSequence, it.NextSequence)
+		e.item = it
+		e.item.NextSequence = seq
 	}
 	u.mu.Unlock()
 	ev := it.callback(u.o.Clock.Now())
@@ -617,9 +640,10 @@ func (u *Uploader) emitCallback(it SpoolItem) result {
 }
 
 // callbackDone applies the dispatcher's outcome for a recording callback: a settled one
-// (delivered, or dropped for good) removes the item; a transient drop schedules a
-// re-emission, unless the item is past MaxSpoolAge (abandoned, metadata to failed/) or
-// the dispatcher is shutting down (left in the spool for the next start).
+// (delivered, or dropped for good) removes the item (a failed item's metadata joins its
+// audio in failed/); a transient drop schedules a re-emission, unless the callback is
+// past MaxSpoolAge (abandoned, metadata to failed/) or the dispatcher is shutting down
+// (left in the spool for the next start).
 func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 	u.diskMu.Lock()
 	defer u.diskMu.Unlock()
@@ -643,16 +667,20 @@ func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 		if !r.Delivered {
 			log.Warn("recording callback dropped by the consumer; not retried", "reason", r.Reason)
 		}
-		if err := u.o.Spool.remove(callID); err != nil {
+		if it.State == StateFailed {
+			if err := u.o.Spool.moveFailed(callID); err != nil {
+				log.Error("recording callback: moving to failed/", "err", err)
+			}
+		} else if err := u.o.Spool.remove(callID); err != nil {
 			log.Error("recording callback: removing metadata", "err", err)
 		}
 		forget()
 	case r.Reason == callbacks.DropClosed || r.Reason == callbacks.DropShutdown:
 		log.Info("recording callback not delivered before shutdown; kept for the next start")
 		forget()
-	case it.age(now) >= u.o.MaxSpoolAge:
+	case it.callbackAge(now) >= u.o.MaxSpoolAge:
 		log.Error("recording callback abandoned after maximum spool age",
-			"reason", r.Reason, "emissions", emits, "age", it.age(now))
+			"reason", r.Reason, "emissions", emits, "age", it.callbackAge(now))
 		if err := u.o.Spool.moveFailed(callID); err != nil {
 			log.Error("recording callback: moving to failed/", "err", err)
 		}
@@ -668,13 +696,18 @@ func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 	u.reportSize()
 }
 
-func (u *Uploader) giveUp(it SpoolItem, err error) {
-	if merr := u.o.Spool.moveFailed(it.CallID); merr != nil {
-		u.log.Error("recording upload: moving to failed/", "call_id", it.CallID, "err", merr)
+// giveUp abandons an item: its audio goes to failed/, its metadata is marked failed with
+// the reason, and the Observer is told. The caller emits the failed recording callback
+// with the returned item; its metadata joins the audio in failed/ once that is settled.
+func (u *Uploader) giveUp(it SpoolItem, reason callbacks.RecordingFailureReason, err error) SpoolItem {
+	failed, merr := u.o.Spool.markFailed(it, reason, err)
+	if merr != nil {
+		u.log.Error("recording: marking the recording failed", "call_id", it.CallID, "err", merr)
 	}
 	if u.o.Observer != nil {
-		u.o.Observer.GaveUp(it, err)
+		u.o.Observer.GaveUp(failed, err)
 	}
+	return failed
 }
 
 // backoff returns the delay after the n-th failed attempt: InitialBackoff doubling up to

@@ -34,6 +34,18 @@ func (d *Dispatcher) saveQueued(q *callQueue) {
 	}
 }
 
+// saveLate saves an event emitted after Close to the outbox, on the emitter's goroutine
+// (bounded by the store timeout): the Dispatcher no longer delivers it, the next start's
+// Restore does.
+func (d *Dispatcher) saveLate(it *item) {
+	it.saved = true
+	ctx, cancel := context.WithTimeout(context.Background(), d.storeTO)
+	defer cancel()
+	if err := d.store.Save(ctx, it.pending()); err != nil {
+		d.storeFailed(StoreSave, it.delivery(), err)
+	}
+}
+
 // storeDelete removes a settled event from the outbox. It is called even when its Save
 // failed (a timed-out Save may still have landed); Delete of an unknown id is a no-op.
 func (d *Dispatcher) storeDelete(it *item) {
