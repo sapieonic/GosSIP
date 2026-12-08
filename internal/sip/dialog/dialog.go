@@ -449,7 +449,7 @@ func (d *dialog) onByeResponse(m txResponse) {
 // --- TCP connection check ---
 
 func (d *dialog) startTCPCheck() {
-	if d.transport == sip.TCP && !d.terminal {
+	if d.transport == sip.TCP && !d.terminal && d.l.cfg.TCPCheckInterval > 0 {
 		d.arm(tTCPCheck, d.l.cfg.TCPCheckInterval)
 	}
 }

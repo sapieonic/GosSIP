@@ -475,6 +475,10 @@ func TestManyProvisionals(t *testing.T) {
 		}
 		ic.send(code, reason, nil)
 	}
+	// Received messages are handled on separate goroutines: let the 1xx
+	// land before the 200, or they are (rightly) dropped as late.
+	waitFor(t, func() bool { return od.d.query(func() bool { return od.d.uac.gotProvisional }) })
+	time.Sleep(20 * time.Millisecond)
 	ic.send(200, "OK", ic.answerSDP())
 	p.nextReq(siplib.ACK)
 	time.Sleep(100 * time.Millisecond) // the reader was busy
@@ -696,3 +700,74 @@ func TestTimerBWithoutResponse(t *testing.T) {
 }
 
 func itoa(n uint32) string { return strconv.FormatUint(uint64(n), 10) }
+
+// Cancel before any provisional, then the INVITE's outcome arrives without
+// a 1xx: a 2xx crosses (ACK+BYE), a final response just ends the call.
+func TestCancelBeforeProvisionalThenFinal(t *testing.T) {
+	t.Run("200", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		r := newRawPeer(t, e)
+		od := e.invite(e.target(r.addr(), sip.UDP))
+		inv := r.next(siplib.INVITE)
+		od.Cancel(sip.Q850Reason(16, "consumer_hangup"))
+		waitFor(t, func() bool { return od.d.query(func() bool { return od.d.uac.cancel != nil }) })
+		r.send(r.response(inv, 200, "OK", "t1", rawAnswer(t, inv)))
+		r.next(siplib.ACK, siplib.INVITE)
+		bye := r.next(siplib.BYE)
+		r.send(r.response(bye, 200, "OK", "", nil))
+		if c := expect[Canceled](t, od); !c.Crossed || c.Code != 200 {
+			t.Errorf("Canceled = %+v", c)
+		}
+	})
+	t.Run("486", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		r := newRawPeer(t, e)
+		od := e.invite(e.target(r.addr(), sip.UDP))
+		inv := r.next(siplib.INVITE)
+		od.Cancel(sip.Q850Reason(16, "consumer_hangup"))
+		waitFor(t, func() bool { return od.d.query(func() bool { return od.d.uac.cancel != nil }) })
+		r.send(r.response(inv, 486, "Busy Here", "t1", nil, siplib.NewHeader("Reason", "Q.850;cause=17")))
+		r.next(siplib.ACK, siplib.INVITE) // sipgo's ACK for the non-2xx
+		if c := expect[Canceled](t, od); c.Crossed || c.Code != 486 || c.Q850 != 17 {
+			t.Errorf("Canceled = %+v", c)
+		}
+		r.quiet(100*time.Millisecond, siplib.INVITE)
+	})
+}
+
+func TestAbandonAfterProvisionalAndAnswer(t *testing.T) {
+	t.Run("ringing: CANCEL at once", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od := e.invite(e.target(p.addr, sip.UDP))
+		ic := p.nextInvite()
+		cancels := make(chan *siplib.Request, 1)
+		ic.tx.OnCancel(func(r *siplib.Request) { cancels <- r })
+		ic.send(180, "Ringing", nil)
+		expect[Provisional](t, od)
+		od.Abandon()
+		select {
+		case c := <-cancels:
+			if got := header(c, "Reason"); got != `Q.850;cause=102;text="not_sent"` {
+				t.Errorf("CANCEL Reason %q", got)
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("no CANCEL")
+		}
+		expectClosed(t, od)
+	})
+	t.Run("answered: BYE", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od, _, _ := answered(t, e, p)
+		od.Abandon()
+		expectClosed(t, od)
+		p.nextReq(siplib.BYE)
+		od.Abandon() // twice: nothing
+		od.Cancel(sip.Reason{})
+	})
+}

@@ -119,7 +119,9 @@ type Config struct {
 	// sends on its own (TCP connect). Default 4 s.
 	RequestTimeout time.Duration
 	// TCPCheckInterval is how often a TCP dialog checks that its connection
-	// to the trunk is still open. Default 1 s.
+	// to the trunk is still open; a closed connection ends the call as a
+	// TransportError. Default 1 s; negative disables the check (for a trunk
+	// that closes idle connections during long calls).
 	TCPCheckInterval time.Duration
 
 	// Count, if set, is told about notable protocol events (Count*
@@ -164,7 +166,7 @@ func (c *Config) withDefaults() {
 	if c.RequestTimeout <= 0 {
 		c.RequestTimeout = 4 * time.Second
 	}
-	if c.TCPCheckInterval <= 0 {
+	if c.TCPCheckInterval == 0 {
 		c.TCPCheckInterval = time.Second
 	}
 	if c.Count == nil {
