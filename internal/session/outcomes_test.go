@@ -184,6 +184,11 @@ var scenarios = map[Ending]scenario{
 		d.closeStream() // the layer went away
 		return id, nil, ""
 	},
+	EndAnswerUnusable: func(r *rig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		id, d := r.connect(baseReq())
+		d.push(dialog.AnswerUnusable{Err: dialog.ErrAnswerSDP}) // the layer ACKed and BYEd the 200
+		return id, nil, ""
+	},
 	EndInternalErrorAfterAnswer: func(r *rig, _, _ int) (string, *sip.Reason, ws.StopReason) {
 		id, d := r.connect(baseReq())
 		b := r.answer(d)
@@ -305,6 +310,10 @@ func checkHangupFields(t *testing.T, ctx Ending, h *callbacks.Hangup, v CallView
 		}
 		if (q != 0) != (h.Q850 != nil) || (h.Q850 != nil && *h.Q850 != q) {
 			t.Fatalf("q850 %v, want %d", h.Q850, q)
+		}
+	case EndAnswerUnusable:
+		if h.SIPStatus != 0 || h.Q850 != nil {
+			t.Fatalf("sip_status %d q850 %v, want null and null", h.SIPStatus, h.Q850)
 		}
 	case EndRemoteBye:
 		if h.SIPStatus != 0 || (q != 0) != (h.Q850 != nil) {

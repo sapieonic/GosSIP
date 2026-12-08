@@ -142,7 +142,7 @@ func TestUpdate(t *testing.T) {
 	e := newEnv(t, nil)
 	p := newPeer(t, e, sip.TCP)
 	od, ic, _ := answered(t, e, p)
-	res := p.do(ic.request(siplib.UPDATE, nil, siplib.NewHeader("Session-Expires", "120")))
+	res := p.do(ic.request(siplib.UPDATE, nil, siplib.NewHeader("Session-Expires", "120"), siplib.NewHeader("Supported", "timer")))
 	if res.StatusCode != 200 || len(res.Body()) != 0 || header(res, "Session-Expires") != "120;refresher=uac" || header(res, "Require") != "timer" {
 		t.Errorf("UPDATE: %d SE=%q Require=%q", res.StatusCode, header(res, "Session-Expires"), header(res, "Require"))
 	}
@@ -376,7 +376,7 @@ func TestSessionTimerRefreshed(t *testing.T) {
 		t.Fatalf("Answered = %+v", a)
 	}
 	clk.Advance(50 * time.Second)
-	res := p.do(ic.request(siplib.UPDATE, nil, siplib.NewHeader("Session-Expires", "90;refresher=uac")))
+	res := p.do(ic.request(siplib.UPDATE, nil, siplib.NewHeader("Session-Expires", "90;refresher=uac"), siplib.NewHeader("Supported", "timer")))
 	if res.StatusCode != 200 || header(res, "Session-Expires") != "90;refresher=uac" {
 		t.Fatalf("refresh: %d %q", res.StatusCode, header(res, "Session-Expires"))
 	}
@@ -520,4 +520,117 @@ func (d *dialog) query(f func() bool) bool {
 	case <-d.done:
 		return false
 	}
+}
+
+// RFC 4028 §9 for refreshes from the trunk, as for the initial INVITE: a
+// trunk without Supported: timer gets no Require: timer and we refresh; a
+// refresh without Session-Expires keeps the running timer, echoed in the
+// 2xx (else the trunk would consider it off, §7.4).
+func TestRefreshFromTrunkSessionTimer(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		method    siplib.RequestMethod
+		hdrs      []siplib.Header
+		wantSE    string
+		require   bool
+		refresher bool
+	}{
+		{"re-INVITE without Supported", siplib.INVITE, []siplib.Header{siplib.NewHeader("Session-Expires", "1800")}, "1800;refresher=uas", false, true},
+		{"UPDATE refresher=uac without Supported", siplib.UPDATE, []siplib.Header{siplib.NewHeader("Session-Expires", "600;refresher=uac")}, "600;refresher=uas", false, true},
+		{"UPDATE without Session-Expires", siplib.UPDATE, []siplib.Header{siplib.NewHeader("Supported", "timer")}, "300;refresher=uac", true, false},
+		{"re-INVITE without Session-Expires, Min-SE above", siplib.INVITE, []siplib.Header{siplib.NewHeader("Supported", "timer"), siplib.NewHeader("Min-SE", "400")}, "400;refresher=uac", true, false},
+		{"UPDATE without Session-Expires or Supported", siplib.UPDATE, nil, "300;refresher=uas", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e, clk := timerEnv(t)
+			p := newPeer(t, e, sip.UDP)
+			od, ic, _ := answered(t, e, p, siplib.NewHeader("Session-Expires", "300;refresher=uas"), siplib.NewHeader("Require", "timer"))
+			var body []byte
+			if tt.method == siplib.INVITE {
+				body = ic.answerSDP()
+			}
+			req := ic.request(tt.method, body, tt.hdrs...)
+			res := p.do(req)
+			if res.StatusCode != 200 || header(res, "Session-Expires") != tt.wantSE || (header(res, "Require") == "timer") != tt.require {
+				t.Fatalf("%s: %d SE=%q Require=%q", tt.method, res.StatusCode, header(res, "Session-Expires"), header(res, "Require"))
+			}
+			d := e.layer.lookup(od.CallID(), od.LocalTag())
+			if tt.method == siplib.INVITE {
+				ic.ack(req, res, nil)
+				expect[MediaUpdate](t, od)
+				waitFor(t, func() bool { return d.query(func() bool { return d.pendingIn == nil }) })
+			}
+			if got := d.query(func() bool { return d.sess.active && d.sess.weRefresh == tt.refresher }); !got {
+				t.Errorf("session timer not active with weRefresh=%v", tt.refresher)
+			}
+			if tt.refresher {
+				// We refresh at half the interval.
+				iv, _ := sip.ParseSessionExpires(tt.wantSE)
+				clk.Advance(secs(iv.Delta) / 2)
+				p.nextReq(siplib.INVITE)
+			}
+		})
+	}
+}
+
+// Target refresh: the Contact of the trunk's re-INVITE or UPDATE, or of the
+// 2xx to our refresh, becomes the Request-URI of the next requests; they
+// still go to the pinned address.
+func TestTargetRefresh(t *testing.T) {
+	moved := func(p *peer, user string) *siplib.ContactHeader {
+		c := p.contact()
+		c.Address.User = user
+		return c
+	}
+	t.Run("trunk re-INVITE and UPDATE", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od, ic, _ := answered(t, e, p)
+		req := ic.request(siplib.INVITE, ic.answerSDP())
+		req.ReplaceHeader(moved(p, "moved1"))
+		res := p.do(req)
+		ic.ack(req, res, nil)
+		expect[MediaUpdate](t, od)
+		upd := ic.request(siplib.UPDATE, nil)
+		upd.ReplaceHeader(moved(p, "moved2"))
+		if res := p.do(upd); res.StatusCode != 200 {
+			t.Fatalf("UPDATE %d", res.StatusCode)
+		}
+		if err := od.Bye(sip.Reason{}); err != nil {
+			t.Fatal(err)
+		}
+		if bye := p.nextReq(siplib.BYE); bye.Recipient.User != "moved2" {
+			t.Errorf("BYE Request-URI %s", bye.Recipient.String())
+		}
+		expect[ByeCompleted](t, od)
+	})
+	t.Run("2xx to our refresh", func(t *testing.T) {
+		t.Parallel()
+		e, clk := timerEnv(t)
+		p := newPeer(t, e, sip.UDP)
+		p.on(siplib.INVITE, func(req *siplib.Request) *siplib.Response {
+			ans, _, err := sdpAnswer(req.Body())
+			if err != nil {
+				return siplib.NewResponseFromRequest(req, 488, "Not Acceptable Here", nil)
+			}
+			res := siplib.NewSDPResponseFromRequest(req, ans)
+			res.AppendHeader(moved(p, "moved"))
+			return res
+		})
+		od, _, _ := answered(t, e, p, siplib.NewHeader("Session-Expires", "90;refresher=uac"))
+		clk.Advance(45 * time.Second)
+		p.nextReq(siplib.INVITE)
+		if ack := p.nextReq(siplib.ACK); ack.Recipient.User != "moved" {
+			t.Errorf("ACK Request-URI %s", ack.Recipient.String())
+		}
+		expect[MediaUpdate](t, od)
+		if err := od.Bye(sip.Reason{}); err != nil {
+			t.Fatal(err)
+		}
+		if bye := p.nextReq(siplib.BYE); bye.Recipient.User != "moved" {
+			t.Errorf("BYE Request-URI %s", bye.Recipient.String())
+		}
+	})
 }

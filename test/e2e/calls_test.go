@@ -218,6 +218,10 @@ func TestCalls(t *testing.T) {
 			if err != nil || ev.Status() != "failed" || ev.Reason() != "media_not_acceptable" {
 				t.Fatalf("hangup %v %s", err, ev.Body)
 			}
+			// The edge's decision, not a 488 from the trunk (failure-mapping answer_unusable).
+			if answered, _ := ev.Fields["answered"].(bool); ev.String("ended_by") != "system" || sipStatus(ev) != -1 || q850(ev) != -1 || answered {
+				t.Errorf("hangup: %s", ev.Body)
+			}
 		} else {
 			// A 200 without G.711 before any 1xx counts as the first 1xx.
 			t.Fatalf("dial %d %s", r.status, r.body)
@@ -225,8 +229,12 @@ func TestCalls(t *testing.T) {
 		if _, err := waitCall(t, tr, n).WaitMessage(ctxT(t, 5*time.Second), simtrunk.Received(siplib.BYE)); err != nil {
 			t.Errorf("no BYE: %v", err)
 		}
-		if v := metricValue(e.metrics(t), "sip_codec_rejections_total", `consumer="agency"`); v < 1 {
+		m := e.metrics(t)
+		if v := metricValue(m, "sip_codec_rejections_total", `consumer="agency"`); v < 1 {
 			t.Errorf("sip_codec_rejections_total = %v", v)
+		}
+		if v := metricValue(m, "sip_final_responses_total", `consumer="agency"`, `code="488"`); v > 0 {
+			t.Errorf("sip_final_responses_total{code=488} = %v for a 200 OK", v)
 		}
 	})
 

@@ -34,6 +34,11 @@ const (
 	EndTransportErrorAfterAnswer  Ending = "transport_error_after_answer"
 	EndInternalErrorBeforeAnswer  Ending = "internal_error_before_answer"
 	EndInternalErrorAfterAnswer   Ending = "internal_error_after_answer"
+	// EndAnswerUnusable: the call was answered without an SDP answer the
+	// edge can use (the trunk's 2xx, or the caller's ACK to our offerless
+	// 200); the edge ACKed it and sent BYE (cause 88). No final non-2xx
+	// response exists, the call never connected.
+	EndAnswerUnusable Ending = "answer_unusable"
 
 	// Inbound only (§3).
 	EndInboundConsumerReject     Ending = "inbound_consumer_reject"
@@ -89,6 +94,7 @@ var fixed = map[Ending]Result{
 	EndTransportErrorAfterAnswer:  {core.StatusCompleted, core.ReasonTransportError, core.EndedBySystem, true},
 	EndInternalErrorBeforeAnswer:  {core.StatusFailed, core.ReasonInternalError, core.EndedBySystem, false},
 	EndInternalErrorAfterAnswer:   {core.StatusCompleted, core.ReasonInternalError, core.EndedBySystem, true},
+	EndAnswerUnusable:             {core.StatusFailed, core.ReasonMediaNotAcceptable, core.EndedBySystem, false},
 	EndInboundConsumerReject:      {core.StatusCanceled, core.ReasonDeclined, core.EndedByLocal, false},
 	EndInboundOfferTimeout:        {core.StatusNoAnswer, core.ReasonOfferTimeout, core.EndedBySystem, false},
 	EndInboundOfferInvalidAnswer:  {core.StatusNoAnswer, core.ReasonOfferTimeout, core.EndedBySystem, false},

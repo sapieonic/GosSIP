@@ -76,9 +76,9 @@ func (i *InboundDialog) Info() IncomingCall { return i.info }
 // OutboundDialog.Events. Inbound calls end with: Canceled{ByCaller} (the
 // caller cancelled before our final response), Rejected (our Reject or the
 // answer timeout), RemoteBye (also before the ACK: then without Answered),
-// TransportError (Answered true: no ACK for our 200, or the TCP connection
-// closed after Accept), SessionExpired, ByeCompleted, or Failed{Code: 488,
-// Err: ErrAnswerSDP} when the ACK's answer to our offer is unusable.
+// TransportError (Answered true: no ACK for our 200), SessionExpired,
+// ByeCompleted, or AnswerUnusable when the ACK's answer to our offer is
+// unusable.
 // Answered is delivered when the caller's ACK arrives.
 func (i *InboundDialog) Events() <-chan Event { return i.d.events.out }
 
@@ -386,7 +386,14 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 	lg.routes = routeValues(u.invite, "Record-Route")
 	lg.remoteCSeq, lg.remoteCSeqSet = u.invite.CSeq().SeqNo, true
 	if d.transport == sip.TCP {
-		lg.dest = d.dest // keep using the caller's connection
+		// Keep using the caller's connection; once it is closed, connect to
+		// the caller's IP at its Contact port (sendDest).
+		lg.dest = d.dest
+		port := 5060
+		if c := u.invite.Contact(); c != nil && c.Address.Port > 0 && c.Address.Port <= 65535 {
+			port = c.Address.Port
+		}
+		lg.redial = netip.AddrPortFrom(d.dest.Addr(), uint16(port))
 	} else {
 		lg.dest = d.destFor(lg)
 	}
@@ -404,7 +411,6 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 		d.arm(tRetransmit2xx, d.l.cfg.T1)
 	}
 	d.respondFinal(res)
-	d.startTCPCheck()
 	return neg, nil
 }
 
@@ -414,29 +420,12 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 // asking; nothing when it does not support them. Without Supported:
 // timer a Session-Expires was inserted by a proxy, so we refresh.
 func (d *dialog) sessionTimerAnswer(res *siplib.Response) {
-	u := d.uas
-	se, hasSE, _ := sip.SessionExpiresFromMessage(u.invite)
-	supports := sip.HasOptionTag(u.invite, sip.HeaderSupported, "timer") || sip.HasOptionTag(u.invite, sip.HeaderRequire, "timer")
-	switch {
-	case hasSE && !supports:
-		se.Refresher = "uas"
-	case hasSE:
-	case supports:
-		se = sip.SessionExpires{Delta: d.l.cfg.SessionExpires, Refresher: "uac"}
-	default:
-		return
-	}
 	d.sess.minSE = d.l.cfg.MinSE
-	if se.Refresher == "" {
-		se.Refresher = "uac"
+	var ours sip.SessionExpires
+	if peerSupportsTimer(d.uas.invite) {
+		ours = sip.SessionExpires{Delta: d.l.cfg.SessionExpires, Refresher: "uac"}
 	}
-	d.sess.active = true
-	d.sess.interval = secs(se.Delta)
-	d.sess.weRefresh = se.Refresher == "uas"
-	if supports {
-		res.AppendHeader(siplib.NewHeader(sip.HeaderRequire, "timer"))
-	}
-	res.AppendHeader(siplib.NewHeader(sip.HeaderSessionExpires, se.String()))
+	d.uasSessionTimer(d.uas.invite, res, ours)
 }
 
 func (d *dialog) doReject(code int, reason sip.Reason, extra []siplib.Header, err error) error {
@@ -519,7 +508,7 @@ func (d *dialog) onInitialAck(p *pendingReInvite, ack *siplib.Request) {
 		}
 		if err != nil {
 			d.sendBye(sip.Q850Reason(88, "media_not_acceptable"))
-			d.end(Failed{Code: 488, Reason: "Not Acceptable Here", Err: fmt.Errorf("%w: %w", ErrAnswerSDP, err)})
+			d.end(AnswerUnusable{Err: fmt.Errorf("%w: %w", ErrAnswerSDP, err)})
 			return
 		}
 	}

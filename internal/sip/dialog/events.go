@@ -9,8 +9,8 @@ import (
 
 // Event is something that happened on a dialog, delivered on
 // OutboundDialog.Events. The concrete types are below. Terminal events
-// (Failed, Canceled, RemoteBye, SessionExpired, TransportError,
-// ByeCompleted, Rejected) end the stream: exactly one is delivered, it is the last,
+// (Failed, AnswerUnusable, Canceled, RemoteBye, SessionExpired,
+// TransportError, ByeCompleted, Rejected) end the stream: exactly one is delivered, it is the last,
 // and the channel is closed right after it.
 type Event interface{ isEvent() }
 
@@ -49,9 +49,7 @@ type Answered struct {
 }
 
 // Failed is a final non-2xx response to our INVITE that we did not provoke
-// (no Cancel or Abandon), after any digest or 422 retry. It is also used for
-// a 2xx whose SDP answer is unusable: Code 488, Err wraps ErrAnswerSDP, and
-// the layer has ACKed and BYEd it. Terminal.
+// (no Cancel or Abandon), after any digest or 422 retry. Terminal.
 type Failed struct {
 	Code   int
 	Reason string // reason phrase
@@ -61,8 +59,19 @@ type Failed struct {
 	RetryAfter    time.Duration
 	HasRetryAfter bool
 	// Err explains a local decision: ErrAuthRejected (challenged again, no
-	// credentials, realm mismatch), ErrSessionInterval, ErrAnswerSDP. nil
-	// for a plain response.
+	// credentials, realm mismatch), ErrSessionInterval. nil for a plain
+	// response.
+	Err error
+}
+
+// AnswerUnusable means the call was answered without an SDP answer we can
+// use (none, malformed, or no G.711): the trunk's 2xx to our INVITE, or the
+// caller's ACK to our offerless 200 on an inbound call. The layer has
+// ACKed the 2xx (outbound) and sent BYE with Reason
+// Q.850;cause=88;text="media_not_acceptable". No final non-2xx response
+// exists: this is the edge's decision, not the trunk's (failure-mapping
+// context answer_unusable). Err wraps ErrAnswerSDP. Terminal.
+type AnswerUnusable struct {
 	Err error
 }
 
@@ -137,6 +146,7 @@ type ByeCompleted struct {
 func (Provisional) isEvent()    {}
 func (Answered) isEvent()       {}
 func (Failed) isEvent()         {}
+func (AnswerUnusable) isEvent() {}
 func (Canceled) isEvent()       {}
 func (RemoteBye) isEvent()      {}
 func (MediaUpdate) isEvent()    {}
@@ -148,7 +158,7 @@ func (Rejected) isEvent()       {}
 // IsTerminal reports whether e ends the event stream.
 func IsTerminal(e Event) bool {
 	switch e.(type) {
-	case Failed, Canceled, RemoteBye, SessionExpired, TransportError, ByeCompleted, Rejected:
+	case Failed, AnswerUnusable, Canceled, RemoteBye, SessionExpired, TransportError, ByeCompleted, Rejected:
 		return true
 	}
 	return false
