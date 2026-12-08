@@ -246,3 +246,67 @@ func TestInDialogRequestTable(t *testing.T) {
 		})
 	}
 }
+
+func initialInvite(extra, body string) string {
+	s := fuzzRequest("INVITE", "INVITE", 1, extra, body)
+	return strings.Replace(s, ";tag="+fuzzLocalTag, "", 1)
+}
+
+// FuzzInitialInvite feeds malformed new INVITEs through the layer's entry
+// point with a handler that accepts (or rejects 488 when it cannot): it
+// must never panic or hang, and answer with at most one 100 Trying then
+// exactly one final response from the expected set.
+func FuzzInitialInvite(f *testing.F) {
+	seeds := []string{
+		initialInvite("Supported: timer\r\nSession-Expires: 1800;refresher=uas\r\n", fuzzOffer),
+		initialInvite("", ""),
+		initialInvite("Require: 100rel\r\n", fuzzOffer),
+		initialInvite("Require: precondition\r\n", fuzzOffer),
+		initialInvite("Session-Expires: 30\r\n", fuzzOffer),
+		initialInvite("Session-Expires: abc\r\n", fuzzOffer),
+		initialInvite("P-Asserted-Identity: \"x\" <tel:+911234>, <sip:a@b>\r\n", g729Offer),
+		initialInvite("Record-Route: <sip:p1;lr>, <sip:p2;lr>\r\n", "v=0\r\nm=audio x\r\n"),
+		strings.Replace(initialInvite("", fuzzOffer), ";tag=t1", "", 1),
+		strings.Replace(initialInvite("", fuzzOffer), "CSeq: 1 INVITE", "CSeq: 1 BYE", 1),
+	}
+	for _, s := range seeds {
+		f.Add([]byte(s))
+	}
+	finals := map[int]bool{200: true, 400: true, 415: true, 420: true, 422: true, 480: true, 488: true}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		m, err := sip.ParseMessage(b)
+		if err != nil {
+			return
+		}
+		req, ok := m.(*siplib.Request)
+		if !ok || req.Method != siplib.INVITE || req.To() == nil || toTag(req) != "" {
+			return
+		}
+		l, err := newLayer(&fakeNet{}, Config{Logger: testLogger(), Clock: newFakeClock()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		l.SetInbound(func(in *InboundDialog) {
+			if _, err := in.Accept(sdp.NewSession(ourRTP, 0), nil); err != nil {
+				_ = in.Reject(488, sip.Reason{})
+			}
+		})
+		tx := newFakeServerTx()
+		l.serve(req, tx)
+		res := tx.responses()
+		if len(res) > 0 && res[0].StatusCode == 100 {
+			res = res[1:]
+		}
+		if len(res) != 1 || !finals[res[0].StatusCode] {
+			codes := []int{}
+			for _, r := range res {
+				codes = append(codes, r.StatusCode)
+			}
+			t.Fatalf("responses %v", codes)
+		}
+		if code := res[0].StatusCode; code == 200 && len(res[0].Body()) == 0 {
+			t.Fatal("200 without SDP")
+		}
+	})
+}

@@ -10,7 +10,7 @@ import (
 // Event is something that happened on a dialog, delivered on
 // OutboundDialog.Events. The concrete types are below. Terminal events
 // (Failed, Canceled, RemoteBye, SessionExpired, TransportError,
-// ByeCompleted) end the stream: exactly one is delivered, it is the last,
+// ByeCompleted, Rejected) end the stream: exactly one is delivered, it is the last,
 // and the channel is closed right after it.
 type Event interface{ isEvent() }
 
@@ -79,7 +79,18 @@ type Canceled struct {
 	// the layer ACKed it and sent BYE with the Cancel reason. The call was
 	// never connected (failure-mapping §2 rule 1, "crossed 200").
 	Crossed bool
-	Err     error
+	// ByCaller is set on inbound calls: the caller's CANCEL arrived before
+	// our final response; sipgo answered it 200 and the INVITE 487.
+	ByCaller bool
+	Err      error
+}
+
+// Rejected ends an inbound call we answered with a final non-2xx: our
+// Reject, or 480 from the layer when nobody answered within
+// Config.InboundAnswerTimeout (Err wraps ErrTimeout). Terminal.
+type Rejected struct {
+	Code int
+	Err  error
 }
 
 // RemoteBye is a BYE from the trunk after answer. The layer answered 200.
@@ -132,11 +143,12 @@ func (MediaUpdate) isEvent()    {}
 func (SessionExpired) isEvent() {}
 func (TransportError) isEvent() {}
 func (ByeCompleted) isEvent()   {}
+func (Rejected) isEvent()       {}
 
 // IsTerminal reports whether e ends the event stream.
 func IsTerminal(e Event) bool {
 	switch e.(type) {
-	case Failed, Canceled, RemoteBye, SessionExpired, TransportError, ByeCompleted:
+	case Failed, Canceled, RemoteBye, SessionExpired, TransportError, ByeCompleted, Rejected:
 		return true
 	}
 	return false

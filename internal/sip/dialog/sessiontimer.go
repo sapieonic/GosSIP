@@ -221,3 +221,5 @@ func (d *dialog) refreshFailed(code int, err error) {
 	}
 	d.end(SessionExpired{Err: err})
 }
+
+func secs(n int) time.Duration { return time.Duration(n) * time.Second }

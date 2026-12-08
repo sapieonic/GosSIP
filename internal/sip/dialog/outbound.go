@@ -78,6 +78,14 @@ func (d *dialog) doBye(reason sip.Reason) error {
 		return ErrNotAnswered
 	}
 	d.userBye = true
+	if p := d.pendingIn; p != nil && p.initial {
+		// Inbound, before the caller's ACK: the BYE waits for it (RFC 3261 §15).
+		d.uas.byeOnAck = &reason
+		for _, k := range []timerKind{tTCPCheck, tSessionExpiry, tRefresh, tRefreshRetry, tRefreshGuard} {
+			d.disarm(k)
+		}
+		return nil
+	}
 	d.stopCallTimers()
 	d.pendingIn = nil
 	d.sendBye(reason)

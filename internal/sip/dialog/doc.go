@@ -57,6 +57,19 @@
 // through a per-dialog sender goroutine, so the state machine never blocks
 // on the network or on a slow event reader. Timers use the injected Clock.
 //
-// The UAS side (inbound calls, T3.2) will add an InboundDialog on the same
-// dialog core, routing table and in-dialog handling.
+// # Inbound calls (UAS)
+//
+// Layer.SetInbound installs the handler for new INVITEs. The layer first
+// refuses what nobody should see (400 for a missing From tag or a bad
+// Session-Expires, 420 for an unknown Require, 422 with Min-SE below our
+// Min-SE, 415 for a non-SDP body), then sends 100 Trying at once and runs
+// the handler on its own goroutine with an InboundDialog: Ringing (skipped
+// when the caller requires 100rel, PA-15), Accept (200 with our answer, or
+// our offer for an offerless INVITE; one To tag for the dialog; retransmitted
+// over UDP until the ACK, BYE and TransportError without one), Reject.
+// A CANCEL before our final response gets 200 and 487 from sipgo and ends
+// the call as Canceled{ByCaller}; one that crosses our 200 is answered 200
+// and the call goes on (sipgo's transaction decides which came first). BYE
+// before the ACK is accepted. After the ACK the dialog is the same as an
+// outbound one: re-INVITE/UPDATE, session timers, BYE either way.
 package dialog

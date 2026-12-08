@@ -32,6 +32,7 @@ type pendingReInvite struct {
 	res       *siplib.Response
 	tx        siplib.ServerTransaction
 	offerless bool // our 2xx carried the offer; the ACK carries the answer
+	initial   bool // the 200 to an inbound INVITE: the ACK confirms the dialog
 	interval  time.Duration
 }
 
@@ -284,6 +285,12 @@ func (d *dialog) onAck(req *siplib.Request) {
 	d.pendingIn = nil
 	d.disarm(tRetransmit2xx)
 	d.disarm(tAckWait)
+	if p.initial {
+		if !d.terminal {
+			d.onInitialAck(p, req)
+		}
+		return
+	}
 	if !p.offerless || d.terminal {
 		return
 	}
@@ -318,8 +325,19 @@ func (d *dialog) onAckTimeout() {
 	if d.pendingIn == nil || d.terminal {
 		return
 	}
+	p := d.pendingIn
 	d.pendingIn = nil
 	d.disarm(tRetransmit2xx)
+	if p.initial {
+		d.count(CountInviteNoACK)
+		if b := d.uas.byeOnAck; b != nil {
+			d.sendBye(*b) // Bye was waiting for the ACK; ByeCompleted ends it
+			return
+		}
+		d.sendBye(sip.Q850Reason(41, "transport_error"))
+		d.end(TransportError{Err: fmt.Errorf("%w: no ACK for our 200", ErrTimeout), Answered: true})
+		return
+	}
 	d.count(CountReInviteNoACK)
 	d.sendBye(sip.Q850Reason(41, "transport_error"))
 	d.end(TransportError{Err: fmt.Errorf("%w: no ACK for our 2xx to a re-INVITE", ErrTimeout), Answered: true})
