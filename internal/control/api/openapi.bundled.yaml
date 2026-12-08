@@ -732,7 +732,13 @@ webhooks:
         '5XX':
           description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, then dropped and counted. Later events for the same call wait.
       operationId: recordingCallback
-      summary: Recording uploaded
+      summary: Recording uploaded, or given up
+      description: |
+        Exactly one per recording announced by `recording_pending: true` on the `hangup` or
+        `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. A failed
+        recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
+        while the call is retained.
       requestBody:
         required: true
         content:
@@ -741,6 +747,8 @@ webhooks:
             examples:
               uploaded:
                 externalValue: fixtures/callback-recording.json
+              failed:
+                externalValue: fixtures/callback-recording-failed.json
   inbound-status:
     post:
       parameters:
@@ -1962,7 +1970,7 @@ components:
     callback-recording:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: recording"
-      description: "Inbound or outbound. Sent once the stereo recording has been uploaded to the consumer's bucket. Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
+      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket, or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
       allOf:
         - {"$ref": "#/components/schemas/callback-envelope"}
       type: "object"
@@ -1982,21 +1990,25 @@ components:
             - "region"
             - "content_type"
             - "format"
-            - "duration_ms"
-            - "size_bytes"
-            - "sha256"
             - "started_at"
-            - "ended_at"
           properties:
             "status":
+              description: "uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why."
               enum:
                 - "uploaded"
+                - "failed"
+            "failure_reason":
+              description: "Only with status failed. upload_gave_up: the object store refused every upload attempt until the maximum spool age (GOSSIP_RECORDING_MAX_SPOOL_AGE, default 168 h). audio_lost: the audio file could not be completed or disappeared from the spool. spool_error: the edge could not queue the recording for upload."
+              enum:
+                - "upload_gave_up"
+                - "audio_lost"
+                - "spool_error"
             "bucket":
               type: "string"
               minLength: 3
               maxLength: 63
             "key":
-              description: "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC)."
+              description: "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC). With status failed, where the object would have been; nothing is stored there."
               type: "string"
               minLength: 1
               maxLength: 1024
@@ -2020,6 +2032,37 @@ components:
               pattern: "^[0-9a-f]{64}$"
             "started_at": {"$ref": "#/components/schemas/common__Timestamp"}
             "ended_at": {"$ref": "#/components/schemas/common__Timestamp"}
+          allOf:
+            - if:
+                properties:
+                  "status":
+                    const: "uploaded"
+              then:
+                required:
+                  - "duration_ms"
+                  - "size_bytes"
+                  - "sha256"
+                  - "ended_at"
+                not:
+                  required:
+                    - "failure_reason"
+            - if:
+                properties:
+                  "status":
+                    const: "failed"
+              then:
+                required:
+                  - "failure_reason"
+                not:
+                  anyOf:
+                    - required:
+                        - "duration_ms"
+                    - required:
+                        - "size_bytes"
+                    - required:
+                        - "sha256"
+                    - required:
+                        - "ended_at"
     callback-inbound-status:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: inbound-status"

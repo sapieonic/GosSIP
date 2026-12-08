@@ -1409,7 +1409,7 @@ type CallbackInboundStatus struct {
 	TrunkId CommonTrunkId `json:"trunk_id"`
 }
 
-// CallbackRecording Inbound or outbound. Sent once the stereo recording has been uploaded to the consumer's bucket. Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.
+// CallbackRecording Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket, or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.
 type CallbackRecording struct {
 	// CallId Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.
 	//
@@ -1438,29 +1438,34 @@ type CallbackRecording struct {
 	Recording  struct {
 		Bucket      string `json:"bucket"`
 		ContentType any    `json:"content_type"`
-		DurationMs  int    `json:"duration_ms"`
+		DurationMs  *int   `json:"duration_ms,omitempty"`
 
 		// EndedAt RFC 3339 date-time in UTC with exactly three fractional digits (milliseconds).
 		//
 		// Examples: 2026-12-08T10:15:30.123Z
-		EndedAt CommonTimestamp `json:"ended_at"`
+		EndedAt *CommonTimestamp `json:"ended_at,omitempty"`
+
+		// FailureReason Only with status failed. upload_gave_up: the object store refused every upload attempt until the maximum spool age (GOSSIP_RECORDING_MAX_SPOOL_AGE, default 168 h). audio_lost: the audio file could not be completed or disappeared from the spool. spool_error: the edge could not queue the recording for upload.
+		FailureReason any `json:"failure_reason,omitempty"`
 
 		// Format Recording file format. Stereo WAV, 16-bit signed little-endian PCM at 8 kHz. channel_map[i] says what channel i holds: 'trunk' is audio received from the far end, 'consumer' is audio the consumer sent.
 		Format CommonRecordingFormat `json:"format"`
 
-		// Key Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC).
+		// Key Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC). With status failed, where the object would have been; nothing is stored there.
 		Key    string `json:"key"`
 		Region string `json:"region"`
 
 		// Sha256 Lower-case hex SHA-256 of the uploaded object.
-		Sha256    string `json:"sha256"`
-		SizeBytes int    `json:"size_bytes"`
+		Sha256    *string `json:"sha256,omitempty"`
+		SizeBytes *int    `json:"size_bytes,omitempty"`
 
 		// StartedAt RFC 3339 date-time in UTC with exactly three fractional digits (milliseconds).
 		//
 		// Examples: 2026-12-08T10:15:30.123Z
 		StartedAt CommonTimestamp `json:"started_at"`
-		Status    any             `json:"status"`
+
+		// Status uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why.
+		Status any `json:"status"`
 	} `json:"recording"`
 
 	// Sequence Per-call counter starting at 1 and increasing by 1 for each event of that call, in the order the edge produced them. Survives restarts for events produced from the recording spool. Delivery is in sequence order per call (the next event is not sent until the previous one is delivered or abandoned), but consumers should still order by sequence.
@@ -2765,7 +2770,7 @@ type WebhookReceiverInterface interface {
 	// Offered inbound call ended
 	// HandleInboundStatusCallbackWebhook handles the POST webhook for inbound-status.
 	HandleInboundStatusCallbackWebhook(w http.ResponseWriter, r *http.Request, params InboundStatusCallbackParams)
-	// Recording uploaded
+	// Recording uploaded, or given up
 	// HandleRecordingCallbackWebhook handles the POST webhook for recording.
 	HandleRecordingCallbackWebhook(w http.ResponseWriter, r *http.Request, params RecordingCallbackParams)
 	// Outbound call is ringing
