@@ -92,4 +92,8 @@ jobs:
         with:
           go-version-file: go.mod
       - name: every guard mutant is killed
-        run: ./scripts/mutation-guards.sh
+        # The mutated tests are meant to fail; drop setup-go's problem matcher so those
+        # expected failures do not show up as error annotations on a passing job.
+        run: |
+          echo "::remove-matcher owner=go::"
+          ./scripts/mutation-guards.sh
