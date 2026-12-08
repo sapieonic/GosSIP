@@ -1,0 +1,248 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/sapieonic/gossip/internal/contract"
+	"github.com/sapieonic/gossip/internal/core"
+)
+
+// RequestIDHeader carries the request id, taken from the request when it is sane and
+// generated otherwise, and echoed on the response.
+const RequestIDHeader = "X-Request-Id"
+
+// BootIDHeader is set on every response.
+const BootIDHeader = "X-Gossip-Boot-Id"
+
+// maxBodyBytes bounds request bodies.
+const maxBodyBytes = 1 << 20
+
+type requestIDKey struct{}
+type rawBodyKey struct{}
+
+// RequestIDFrom returns the request id bound to ctx.
+func RequestIDFrom(ctx context.Context) string {
+	s, _ := ctx.Value(requestIDKey{}).(string)
+	return s
+}
+
+func validRequestID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func newRequestID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func requestIDMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get(RequestIDHeader)
+		if !validRequestID(id) {
+			id = newRequestID()
+		}
+		w.Header().Set(RequestIDHeader, id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+	})
+}
+
+// trackingWriter records whether the header has been written, for the recover middleware.
+type trackingWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (t *trackingWriter) WriteHeader(code int) {
+	t.wrote = true
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *trackingWriter) Write(b []byte) (int, error) {
+	t.wrote = true
+	return t.ResponseWriter.Write(b)
+}
+
+func (t *trackingWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func recoverMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tw := &trackingWriter{ResponseWriter: w}
+			ctx := r.Context()
+			defer func() {
+				v := recover()
+				if v == nil {
+					return
+				}
+				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(v)
+				}
+				log.LogAttrs(ctx, slog.LevelError, "control: handler panic",
+					slog.String("request_id", RequestIDFrom(ctx)),
+					slog.String("method", r.Method), slog.String("path", r.URL.Path),
+					slog.String("panic", fmt.Sprint(v)))
+				if !tw.wrote {
+					_ = (&Error{Code: core.ErrInternalError}).render().write(tw)
+				}
+			}()
+			next.ServeHTTP(tw, r)
+		})
+	}
+}
+
+func bootIDMiddleware(bootID string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(BootIDHeader, bootID)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// Path parameter patterns (common.json): CallId, TrunkId, E164.
+var pathParams = map[string]struct {
+	re       *regexp.Regexp
+	resource string
+}{
+	"call_id":  {regexp.MustCompile(`^call_[0-9A-HJKMNP-TV-Z]{26}$`), "call"},
+	"trunk_id": {regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`), "trunk"},
+	"number":   {regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`), "did"},
+}
+
+// checkPathParams validates the path parameters of a matched route. A malformed id names
+// nothing that can exist, so it is not_found, except on the PUT operations (which declare
+// 400 and create the resource), where it is invalid_request.
+func checkPathParams(r *http.Request, pattern string) error {
+	method, tmpl, _ := strings.Cut(pattern, " ")
+	ps, ts := strings.Split(r.URL.Path, "/"), strings.Split(tmpl, "/")
+	if len(ps) != len(ts) {
+		return nil
+	}
+	for i, seg := range ts {
+		if !strings.HasPrefix(seg, "{") {
+			continue
+		}
+		name := strings.Trim(seg, "{}")
+		rule, ok := pathParams[name]
+		if !ok || rule.re.MatchString(ps[i]) {
+			continue
+		}
+		if method == http.MethodPut {
+			return &Error{Code: core.ErrInvalidRequest, Message: name + " is malformed",
+				Details: map[string]any{"field": name, "problem": "pattern"}}
+		}
+		return NotFound(rule.resource, ps[i])
+	}
+	return nil
+}
+
+// routeMiddleware answers requests for which no operation exists with 404 not_found, and
+// checks path parameters, before validation (which would otherwise report them as invalid
+// requests, a status most operations do not declare).
+func routeMiddleware(mux *http.ServeMux) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, pattern := mux.Handler(r)
+			if pattern == "" {
+				writeError(w, r, &Error{Code: core.ErrNotFound, Message: "no such operation",
+					Details: map[string]any{"resource": "route", "id": r.Method + " " + r.URL.Path}})
+				return
+			}
+			if err := checkPathParams(r, pattern); err != nil {
+				writeError(w, r, err)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// bodyMiddleware bounds the body and keeps a copy of it in the context (the idempotency
+// store hashes the exact JSON the client sent).
+func bodyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil || r.Body == http.NoBody {
+			next.ServeHTTP(w, r)
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		_ = r.Body.Close()
+		if err != nil {
+			writeError(w, r, &Error{Code: core.ErrInvalidRequest, Message: "request body unreadable or too large",
+				Details: map[string]any{"field": "body", "problem": "too_large_or_unreadable"}, Err: err})
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), rawBodyKey{}, raw)))
+	})
+}
+
+func rawBodyFrom(ctx context.Context) []byte {
+	b, _ := ctx.Value(rawBodyKey{}).([]byte)
+	return b
+}
+
+// invalidRequest turns a contract validation failure into invalid_request with
+// details.field and details.problem from its first violation.
+func invalidRequest(ce *contract.Error) *Error {
+	v := ce.First()
+	field := fieldName(v.Location)
+	problem := v.Reason
+	if len(problem) > 256 {
+		problem = problem[:256]
+	}
+	if problem == "" {
+		problem = "invalid"
+	}
+	return &Error{
+		Code:    core.ErrInvalidRequest,
+		Message: field + ": " + problem,
+		Details: map[string]any{"field": field, "problem": problem},
+		Err:     ce,
+	}
+}
+
+// fieldName turns a violation location into a dotted field name: "/callback_urls/default"
+// → "callback_urls.default", "query limit" → "limit", "" → "body".
+func fieldName(loc string) string {
+	if strings.HasPrefix(loc, "/") {
+		parts := strings.Split(strings.TrimPrefix(loc, "/"), "/")
+		r := strings.NewReplacer("~1", "/", "~0", "~")
+		for i, p := range parts {
+			parts[i] = r.Replace(p)
+		}
+		return strings.Join(parts, ".")
+	}
+	if _, after, ok := strings.Cut(loc, " "); ok && after != "" {
+		return after
+	}
+	if loc == "" {
+		return "body"
+	}
+	return loc
+}
+
+// writeError renders err (see toError) on w.
+func writeError(w http.ResponseWriter, _ *http.Request, err error) {
+	_ = toError(err).render().write(w)
+}
