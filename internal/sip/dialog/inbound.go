@@ -414,29 +414,12 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 // asking; nothing when it does not support them. Without Supported:
 // timer a Session-Expires was inserted by a proxy, so we refresh.
 func (d *dialog) sessionTimerAnswer(res *siplib.Response) {
-	u := d.uas
-	se, hasSE, _ := sip.SessionExpiresFromMessage(u.invite)
-	supports := sip.HasOptionTag(u.invite, sip.HeaderSupported, "timer") || sip.HasOptionTag(u.invite, sip.HeaderRequire, "timer")
-	switch {
-	case hasSE && !supports:
-		se.Refresher = "uas"
-	case hasSE:
-	case supports:
-		se = sip.SessionExpires{Delta: d.l.cfg.SessionExpires, Refresher: "uac"}
-	default:
-		return
-	}
 	d.sess.minSE = d.l.cfg.MinSE
-	if se.Refresher == "" {
-		se.Refresher = "uac"
+	var ours sip.SessionExpires
+	if peerSupportsTimer(d.uas.invite) {
+		ours = sip.SessionExpires{Delta: d.l.cfg.SessionExpires, Refresher: "uac"}
 	}
-	d.sess.active = true
-	d.sess.interval = secs(se.Delta)
-	d.sess.weRefresh = se.Refresher == "uas"
-	if supports {
-		res.AppendHeader(siplib.NewHeader(sip.HeaderRequire, "timer"))
-	}
-	res.AppendHeader(siplib.NewHeader(sip.HeaderSessionExpires, se.String()))
+	d.uasSessionTimer(d.uas.invite, res, ours)
 }
 
 func (d *dialog) doReject(code int, reason sip.Reason, extra []siplib.Header, err error) error {

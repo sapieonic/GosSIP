@@ -142,8 +142,7 @@ func (d *dialog) onReInvite(req *siplib.Request, tx siplib.ServerTransaction, lg
 		d.count(CountGlare)
 		return newResponse(req, 491, "Request Pending")
 	}
-	se, hasSE, bad := d.checkSessionExpires(req)
-	if bad != nil {
+	if bad := d.checkSessionExpires(req); bad != nil {
 		return bad
 	}
 	var (
@@ -167,7 +166,7 @@ func (d *dialog) onReInvite(req *siplib.Request, tx siplib.ServerTransaction, lg
 		}
 	}
 	res := d.okWithSDP(req, body)
-	d.refreshedBy(se, hasSE, res)
+	d.refreshedBy(req, res)
 	d.pendingIn = &pendingReInvite{seq: req.CSeq().SeqNo, res: res, tx: tx, offerless: offerless, interval: d.l.cfg.T1}
 	d.arm(tAckWait, 64*d.l.cfg.T1)
 	if d.transport == sip.UDP {
@@ -195,8 +194,7 @@ func (d *dialog) onUpdate(req *siplib.Request, lg *leg) *siplib.Response {
 		}
 		return d.okUpdate(req, body)
 	}
-	se, hasSE, bad := d.checkSessionExpires(req)
-	if bad != nil {
+	if bad := d.checkSessionExpires(req); bad != nil {
 		return bad
 	}
 	var (
@@ -218,7 +216,7 @@ func (d *dialog) onUpdate(req *siplib.Request, lg *leg) *siplib.Response {
 		}
 	}
 	res := d.okUpdate(req, body)
-	d.refreshedBy(se, hasSE, res)
+	d.refreshedBy(req, res)
 	if body != nil {
 		d.emit(MediaUpdate{Method: string(siplib.UPDATE), Negotiated: neg})
 	}
@@ -345,15 +343,15 @@ func (d *dialog) onAckTimeout() {
 
 // checkSessionExpires validates a Session-Expires in a refresh request:
 // unparseable → 400, below our Min-SE → 422 with Min-SE (RFC 4028 §8.1).
-func (d *dialog) checkSessionExpires(req *siplib.Request) (sip.SessionExpires, bool, *siplib.Response) {
+func (d *dialog) checkSessionExpires(req *siplib.Request) *siplib.Response {
 	se, ok, err := sip.SessionExpiresFromMessage(req)
 	if err != nil {
-		return se, false, newResponse(req, 400, "Bad Session-Expires")
+		return newResponse(req, 400, "Bad Session-Expires")
 	}
 	if ok && se.Delta < d.l.cfg.MinSE {
 		res := newResponse(req, 422, "Session Interval Too Small")
 		res.AppendHeader(siplib.NewHeader(sip.HeaderMinSE, strconv.Itoa(d.l.cfg.MinSE)))
-		return se, false, res
+		return res
 	}
-	return se, ok, nil
+	return nil
 }

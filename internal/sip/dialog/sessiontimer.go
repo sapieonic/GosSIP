@@ -63,23 +63,59 @@ func (d *dialog) restartSessionTimer() {
 }
 
 // refreshedBy applies a session refresh from the trunk (a re-INVITE or
-// UPDATE we answer 2xx): RFC 4028 §9. With Session-Expires the trunk sets
-// the interval and the refresher (uac means the trunk itself; none means we
-// choose the trunk), and our 2xx confirms both with Require: timer. Without
-// it the request still counts as a refresh of the current interval.
-func (d *dialog) refreshedBy(se sip.SessionExpires, hasSE bool, res *siplib.Response) {
-	if hasSE {
-		r := se.Refresher
-		if r == "" {
-			r = "uac"
+// UPDATE we answer 2xx) with the rules of the initial INVITE (RFC 4028 §9,
+// sessionTimerAnswer). Without Session-Expires a running timer is kept
+// and echoed in our 2xx, which would otherwise turn it off at the trunk
+// (§7.4): its interval (at least the request's Min-SE) and refresher.
+func (d *dialog) refreshedBy(req *siplib.Request, res *siplib.Response) {
+	var cur sip.SessionExpires
+	if d.sess.active {
+		cur = sip.SessionExpires{Delta: int(d.sess.interval / time.Second), Refresher: "uac"}
+		if d.sess.weRefresh {
+			cur.Refresher = "uas"
 		}
-		d.sess.active = true
-		d.sess.interval = time.Duration(se.Delta) * time.Second
-		d.sess.weRefresh = r == "uas"
-		res.AppendHeader(siplib.NewHeader(sip.HeaderRequire, "timer"))
-		res.AppendHeader(siplib.NewHeader(sip.HeaderSessionExpires, sip.SessionExpires{Delta: se.Delta, Refresher: r}.String()))
+		if n, ok, _ := sip.MinSEFromMessage(req); ok && n > cur.Delta {
+			cur.Delta = n
+		}
 	}
+	d.uasSessionTimer(req, res, cur)
 	d.restartSessionTimer()
+}
+
+// uasSessionTimer answers the RFC 4028 part of req, the initial INVITE or
+// a refresh from the trunk, in our 2xx res (§9): the request's
+// Session-Expires, else fallback (none when its Delta is 0). The refresher
+// is the one named, uac by default, and always us (uas) when the trunk
+// does not support timers: then a proxy inserted the header, and our 2xx
+// carries no Require: timer.
+func (d *dialog) uasSessionTimer(req *siplib.Request, res *siplib.Response, fallback sip.SessionExpires) {
+	se, hasSE, _ := sip.SessionExpiresFromMessage(req)
+	if !hasSE {
+		if fallback.Delta <= 0 {
+			return
+		}
+		se = fallback
+	}
+	supports := peerSupportsTimer(req)
+	switch {
+	case !supports:
+		se.Refresher = "uas"
+	case se.Refresher == "":
+		se.Refresher = "uac"
+	}
+	d.sess.active = true
+	d.sess.interval = secs(se.Delta)
+	d.sess.weRefresh = se.Refresher == "uas"
+	if supports {
+		res.AppendHeader(siplib.NewHeader(sip.HeaderRequire, "timer"))
+	}
+	res.AppendHeader(siplib.NewHeader(sip.HeaderSessionExpires, se.String()))
+}
+
+// peerSupportsTimer reports whether req lists timer in Supported or
+// Require.
+func peerSupportsTimer(req *siplib.Request) bool {
+	return sip.HasOptionTag(req, sip.HeaderSupported, "timer") || sip.HasOptionTag(req, sip.HeaderRequire, "timer")
 }
 
 func (d *dialog) onSessionExpiry() {
