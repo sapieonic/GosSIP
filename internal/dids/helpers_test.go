@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
-	"github.com/sapieonic/gossip/internal/trunks"
 )
 
 const (
@@ -21,11 +20,8 @@ var t0 = time.Date(2026, 12, 8, 10, 14, 10, 0, time.UTC)
 // fakeTrunks knows a fixed set of trunks.
 type fakeTrunks map[core.TrunkKey]bool
 
-func (f fakeTrunks) Get(c core.ConsumerID, id string) (trunks.Trunk, bool) {
-	if f[core.TrunkKey{Consumer: c, ID: id}] {
-		return trunks.Trunk{Consumer: c, ID: id}, true
-	}
-	return trunks.Trunk{}, false
+func (f fakeTrunks) AcceptsDIDs(c core.ConsumerID, id string) bool {
+	return f[core.TrunkKey{Consumer: c, ID: id}]
 }
 
 type fakeClips []string

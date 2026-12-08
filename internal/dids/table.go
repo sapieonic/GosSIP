@@ -12,11 +12,14 @@ import (
 	"github.com/sapieonic/gossip/internal/trunks"
 )
 
-// TrunkLookup finds a consumer's trunk. *trunks.Registry implements it. It
-// is called with the table's lock held, so it must not call back into the
-// table (the registry asks DIDCount only outside its own lock).
+// TrunkLookup says whether a DID may be stored on a consumer's trunk.
+// *trunks.Registry implements it. It is called with the table's lock held,
+// so it must not call back into the table (the registry asks DIDCount only
+// outside its own lock).
 type TrunkLookup interface {
-	Get(c core.ConsumerID, id string) (trunks.Trunk, bool)
+	// AcceptsDIDs reports false for an unknown trunk, another consumer's,
+	// and one whose Delete is in progress.
+	AcceptsDIDs(c core.ConsumerID, id string) bool
 }
 
 // ClipChecker says whether an operator-installed fallback clip exists.
@@ -36,6 +39,7 @@ const (
 	PutTrunkNotFound PutResult = "trunk_not_found"
 	PutInvalid       PutResult = "invalid"
 	PutNotAllowed    PutResult = "not_allowed"
+	PutLimitReached  PutResult = "limit_reached"
 )
 
 // Config configures a Table. Every field but Trunks is optional.
@@ -49,6 +53,10 @@ type Config struct {
 	// config.Config.DIDAllowed). nil allows every number: ownership is then first-come,
 	// bounded only by the single-owner check.
 	Allowed func(c core.ConsumerID, number string) bool
+	// MaxDIDs is consumer c's DID limit; only creating a DID beyond it is
+	// refused (400 invalid_request, problem limit_reached). nil, or a
+	// result <= 0, means no limit.
+	MaxDIDs func(c core.ConsumerID) int
 	// OnPut is called after every Put of a valid consumer, outside the
 	// lock (a counter per consumer and result). It must not block.
 	OnPut func(c core.ConsumerID, result PutResult)
@@ -70,8 +78,9 @@ type Table struct {
 	cfg Config
 	log *slog.Logger
 
-	mu   sync.RWMutex
-	dids map[string]DID // by number; a number has exactly one owner
+	mu    sync.RWMutex
+	dids  map[string]DID          // by number; a number has exactly one owner
+	count map[core.ConsumerID]int // DIDs per consumer
 }
 
 var _ trunks.DIDChecker = (*Table)(nil)
@@ -87,7 +96,7 @@ func New(cfg Config) *Table {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Table{cfg: cfg, log: cfg.Logger.With("component", "dids"), dids: make(map[string]DID)}
+	return &Table{cfg: cfg, log: cfg.Logger.With("component", "dids"), dids: make(map[string]DID), count: make(map[core.ConsumerID]int)}
 }
 
 // Put creates or fully replaces consumer c's DID number (E.164 with '+').
@@ -139,15 +148,21 @@ func (t *Table) put(c core.ConsumerID, number string, spec Spec) (DID, bool, Put
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	// The trunk is checked under our lock so a DID is never stored for a
-	// trunk that was already gone. A trunk deleted right after this check
-	// is the registry's race to lose: its DELETE asks DIDCount first.
-	if _, ok := t.cfg.Trunks.Get(c, spec.TrunkID); !ok {
+	// The trunk is checked under our lock, and the registry marks a trunk
+	// as being deleted before it asks DIDCount (which waits for this lock):
+	// either this DID is stored before the count and the DELETE is refused,
+	// or the trunk is already marked and this PUT is refused.
+	if !t.cfg.Trunks.AcceptsDIDs(c, spec.TrunkID) {
 		return DID{}, false, PutTrunkNotFound, ErrTrunkNotFound
 	}
 	old, exists := t.dids[number]
 	if exists && old.Consumer != c { // guard:M4 single ownership of a number
 		return DID{}, false, PutOwnedByOther, ErrOwnedByOther
+	}
+	if !exists && t.cfg.MaxDIDs != nil {
+		if limit := t.cfg.MaxDIDs(c); limit > 0 && t.count[c] >= limit {
+			return DID{}, false, PutLimitReached, limitError(limit)
+		}
 	}
 	now := t.cfg.Now()
 	d.CreatedAt, d.UpdatedAt = now, now
@@ -155,6 +170,9 @@ func (t *Table) put(c core.ConsumerID, number string, spec Spec) (DID, bool, Put
 		d.CreatedAt = old.CreatedAt
 	}
 	t.dids[number] = d
+	if !exists {
+		t.count[c]++
+	}
 	if exists {
 		return d, false, PutReplaced, nil
 	}
@@ -184,6 +202,9 @@ func (t *Table) Delete(c core.ConsumerID, number string) bool {
 		return false
 	}
 	delete(t.dids, number)
+	if t.count[c]--; t.count[c] <= 0 {
+		delete(t.count, c)
+	}
 	t.mu.Unlock()
 	t.log.Info("DID released", "consumer", c, "number", number)
 	return true

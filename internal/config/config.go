@@ -114,6 +114,12 @@ type Consumer struct {
 	// DIDPrefixes are the E.164 prefixes of the numbers the consumer may claim as DIDs;
 	// empty means any number no other consumer's prefixes cover (see Config.DIDAllowed).
 	DIDPrefixes []string
+	// MaxTrunks bounds the consumer's trunks (each runs probe loops and metric series).
+	MaxTrunks int
+	// MaxDIDs bounds the consumer's DIDs.
+	MaxDIDs int
+	// MaxInboundSourceCIDRs bounds the inbound_source_cidrs entries over all the consumer's trunks.
+	MaxInboundSourceCIDRs int
 }
 
 // DIDAllowed reports whether consumer c may claim number as a DID: the number must start

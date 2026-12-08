@@ -101,6 +101,13 @@ type Config struct {
 	// OnDelete is called after a trunk is deleted, for example
 	// limits.Limiter.ForgetTrunk.
 	OnDelete func(key core.TrunkKey)
+	// Quota bounds what one consumer may store (trunks, inbound source
+	// prefixes). nil, or a zero field, means no limit.
+	Quota func(c core.ConsumerID) Quota
+	// RetireRecheck is how often the sources of a deleted or replaced trunk
+	// generation that still carries live calls are re-checked, so they
+	// leave the allowlist soon after its last call ends. Default 2 s.
+	RetireRecheck time.Duration
 	// Clock defaults to the system clock.
 	Clock Clock
 	// Jitter returns the wait before the next scheduled probe. first is true
@@ -138,6 +145,14 @@ type Registry struct {
 	trunks map[core.TrunkKey]*record
 	gen    uint64
 	closed bool
+	// deleting counts the Deletes in progress per trunk: while it is
+	// non-zero the trunk accepts no new DIDs (AcceptsDIDs).
+	deleting map[core.TrunkKey]int
+	// retired are the sources of deleted or replaced generations that still
+	// carry live calls; they stay in the allowlist (not in BySource) so the
+	// calls' in-dialog requests and responses still pass the source filter.
+	retired  []retiredSources
+	sweeping bool // a retire sweep loop runs
 
 	sources atomic.Pointer[sourceIndex]
 }
@@ -171,6 +186,9 @@ func New(cfg Config) *Registry {
 	if cfg.Jitter == nil {
 		cfg.Jitter = defaultJitter
 	}
+	if cfg.RetireRecheck <= 0 {
+		cfg.RetireRecheck = 2 * time.Second
+	}
 	if cfg.CheckTimeout <= 0 {
 		cfg.CheckTimeout = 5 * time.Second
 	}
@@ -178,9 +196,10 @@ func New(cfg Config) *Registry {
 		cfg.Logger = slog.Default()
 	}
 	r := &Registry{
-		cfg:    cfg,
-		log:    cfg.Logger.With("component", "trunks"),
-		trunks: make(map[core.TrunkKey]*record),
+		cfg:      cfg,
+		log:      cfg.Logger.With("component", "trunks"),
+		trunks:   make(map[core.TrunkKey]*record),
+		deleting: make(map[core.TrunkKey]int),
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.sources.Store(&sourceIndex{})
@@ -254,9 +273,14 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 
 	r.mu.Lock()
 	old, exists := r.trunks[key]
+	if err := r.checkQuotaLocked(key, s, exists); err != nil {
+		r.mu.Unlock()
+		return Trunk{}, false, err
+	}
 	if exists {
 		rec.created = old.created
 		r.stopLocked(old)
+		r.retireLocked(old)
 	}
 	r.gen++
 	rec.gen = r.gen
@@ -289,32 +313,46 @@ func (r *Registry) Get(c core.ConsumerID, id string) (Trunk, bool) {
 
 // Delete removes consumer c's trunk id: ErrNotFound when there is none (or
 // it is another consumer's), an *InUseError (ErrInUse) while DIDs point at
-// it. Probing stops and its sources leave the allowlist at once; live calls
-// keep their own Target.
+// it. Probing stops and new dials and inbound calls fail at once; the
+// trunk's sources stay in the SIP allowlist until its live calls have
+// ended, so their BYE, re-INVITE and responses still arrive.
+//
+// The trunk is marked as being deleted before its DIDs are counted, and
+// AcceptsDIDs refuses a marked trunk: a DID stored before the mark is
+// counted, one after it is refused, so no DID is left on a deleted trunk.
 func (r *Registry) Delete(c core.ConsumerID, id string) error {
 	key := core.TrunkKey{Consumer: c, ID: id}
-	r.mu.RLock()
-	_, ok := r.trunks[key]
-	r.mu.RUnlock()
-	if !ok {
-		return ErrNotFound
-	}
-	// Asked outside our lock: the DID table may call Get while holding its
-	// own lock. A DID added between this check and the delete is the DID
-	// table's to refuse (it checks that the trunk exists).
-	if r.cfg.DIDs != nil {
-		if n := r.cfg.DIDs.DIDCount(c, id); n > 0 {
-			return &InUseError{Key: key, DIDCount: n}
-		}
-	}
 	r.mu.Lock()
-	rec, ok := r.trunks[key]
-	if !ok {
+	if _, ok := r.trunks[key]; !ok {
 		r.mu.Unlock()
 		return ErrNotFound
 	}
+	r.deleting[key]++
+	r.mu.Unlock()
+
+	// Asked outside our lock: the DID table calls AcceptsDIDs while holding
+	// its own lock.
+	n := 0
+	if r.cfg.DIDs != nil {
+		n = r.cfg.DIDs.DIDCount(c, id)
+	}
+
+	r.mu.Lock()
+	if r.deleting[key]--; r.deleting[key] <= 0 {
+		delete(r.deleting, key)
+	}
+	rec, ok := r.trunks[key]
+	switch {
+	case !ok: // a concurrent Delete won
+		r.mu.Unlock()
+		return ErrNotFound
+	case n > 0:
+		r.mu.Unlock()
+		return &InUseError{Key: key, DIDCount: n}
+	}
 	r.stopLocked(rec)
 	delete(r.trunks, key)
+	r.retireLocked(rec)
 	r.rebuildSourcesLocked()
 	r.mu.Unlock()
 
@@ -323,6 +361,17 @@ func (r *Registry) Delete(c core.ConsumerID, id string) error {
 	}
 	r.log.Info("trunk deleted", "consumer", c, "trunk", id)
 	return nil
+}
+
+// AcceptsDIDs reports whether a DID may be stored on consumer c's trunk id:
+// the trunk exists and no Delete of it is in progress. The DID table calls
+// it with its own lock held; it implements dids.TrunkLookup.
+func (r *Registry) AcceptsDIDs(c core.ConsumerID, id string) bool {
+	key := core.TrunkKey{Consumer: c, ID: id}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.trunks[key]
+	return ok && r.deleting[key] == 0
 }
 
 // List returns one page of consumer c's trunks sorted by id, and the cursor

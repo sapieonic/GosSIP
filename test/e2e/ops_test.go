@@ -324,3 +324,31 @@ func TestSpoolRecoveryAfterRestart(t *testing.T) {
 	}
 	_ = e2
 }
+
+// Deleting a trunk with a live call succeeds, but its address stays in the SIP source
+// allowlist until the call ends: the trunk's BYE still reaches the edge and the call
+// ends completed/remote at once, not on the media or duration timeout.
+func TestDeleteTrunkKeepsLiveCallSignalling(t *testing.T) {
+	e := newEdge(t, edgeConfig{noRTP: 10 * time.Second})
+	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.2", DisableTCP: true})
+	e.putTrunk(e.agencyCtl, "sim", trunkSpec(tr, "udp"))
+	tr.SetScript("+919860000002", answered(50*time.Millisecond, 0))
+	c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", "+919860000002", "del-live"))
+	if _, err := e.agency.WaitEvent(ctxT(t, 5*time.Second), c.Id, "answer"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.agencyCtl.DeleteTrunk(context.Background(), "sim")
+	if err != nil || res.StatusCode() != 204 {
+		t.Fatalf("DELETE trunk: %v %v", err, res)
+	}
+	if err := waitCall(t, tr, "+919860000002").Bye(ctxT(t, 3*time.Second), 16); err != nil {
+		t.Fatalf("trunk BYE: %v", err)
+	}
+	ev, err := e.agency.WaitHangup(ctxT(t, 4*time.Second), c.Id)
+	if err != nil {
+		t.Fatalf("no hangup after the trunk's BYE: %v", err)
+	}
+	if ev.Status() != "completed" || ev.String("ended_by") != "remote" {
+		t.Fatalf("hangup %s/%s, want completed/remote: %s", ev.Status(), ev.String("ended_by"), ev.Body)
+	}
+}

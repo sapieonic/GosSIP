@@ -1,6 +1,7 @@
 package dids
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -37,6 +38,15 @@ func notAllowedError() *ValidationError {
 	return &ValidationError{cause: ErrNumberNotAllowed, Fields: []*FieldError{{
 		Field: "number", Problem: ProblemNotAllowed,
 		Message: "number is outside the DID prefixes configured for this consumer",
+	}}}
+}
+
+// limitError refuses a new DID over the consumer's limit (field number,
+// problem limit_reached).
+func limitError(limit int) *ValidationError {
+	return &ValidationError{Fields: []*FieldError{{
+		Field: "number", Problem: trunks.ProblemLimitReached,
+		Message: fmt.Sprintf("number cannot be claimed: the consumer already has the maximum of %d DIDs", limit),
 	}}}
 }
 

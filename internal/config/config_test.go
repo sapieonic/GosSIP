@@ -229,6 +229,25 @@ func TestLoadVariables(t *testing.T) {
 			"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES":     "+9180456",
 			"GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES": "+9180457",
 		}, check: func(t *testing.T, c Config) { want(t, len(c.Consumers["voice-core"].DIDPrefixes), 1) }},
+		// per-consumer store limits
+		{name: "store limits default", check: func(t *testing.T, c Config) {
+			a := c.Consumers["agency"]
+			want(t, a.MaxTrunks, 50)
+			want(t, a.MaxDIDs, 10000)
+			want(t, a.MaxInboundSourceCIDRs, 256)
+		}},
+		{name: "store limits set", set: map[string]string{
+			"GOSSIP_CONSUMER_AGENCY_MAX_TRUNKS":               "3",
+			"GOSSIP_CONSUMER_AGENCY_MAX_DIDS":                 "7",
+			"GOSSIP_CONSUMER_AGENCY_MAX_INBOUND_SOURCE_CIDRS": "0",
+		}, check: func(t *testing.T, c Config) {
+			a := c.Consumers["agency"]
+			want(t, a.MaxTrunks, 3)
+			want(t, a.MaxDIDs, 7)
+			want(t, a.MaxInboundSourceCIDRs, 0)
+		}},
+		{name: "max trunks zero", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_MAX_TRUNKS": "0"}, wantErr: "GOSSIP_CONSUMER_AGENCY_MAX_TRUNKS: 0 is out of range"},
+		{name: "max dids malformed", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_MAX_DIDS": "x"}, wantErr: "GOSSIP_CONSUMER_AGENCY_MAX_DIDS:"},
 		// spool and recording
 		{name: "spool dir", set: map[string]string{"GOSSIP_SPOOL_DIR": "/data/spool"},
 			check: func(t *testing.T, c Config) { want(t, c.SpoolDir, "/data/spool") }},

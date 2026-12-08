@@ -277,6 +277,7 @@ func (a *App) buildTrunks() error {
 		DIDs:          didCount,
 		Channels:      lim,
 		Prober:        trunks.NewSIPProber(a.stack, a.opts.ProbeTimeout),
+		Quota:         trunkQuota(cfg),
 		OnStateChange: adapters.TrunkStateChange(a.metrics),
 		Jitter:        a.opts.ProbeJitter,
 		OnPut:         func(core.TrunkKey, bool) { kick() },
@@ -293,7 +294,7 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, Allowed: cfg.DIDAllowed, Logger: a.log})
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, Allowed: cfg.DIDAllowed, MaxDIDs: maxDIDs(cfg), Logger: a.log})
 	didCount.set(a.dids)
 
 	regMgr, err = register.New(register.Config{
