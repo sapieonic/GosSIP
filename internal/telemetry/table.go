@@ -91,6 +91,7 @@ const (
 	mMediaWSReconnects
 	mRecordingUploads
 	mRecordingUploadFailures
+	mRecordingGiveUps
 	mRecordingSpoolFiles
 	mRecordingSpoolBytes
 	mUnknownSourceDrops
@@ -173,6 +174,9 @@ var table = [numMetrics]Def{
 	mRecordingUploadFailures: {"sip_recording_upload_failures_total", Counter, "{failure}",
 		[]string{LabelConsumer},
 		"Failed recording upload attempts (the file stays in the spool).", nil},
+	mRecordingGiveUps: {"sip_recording_give_ups_total", Counter, "{recording}",
+		[]string{LabelConsumer},
+		"Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent.", nil},
 	mRecordingSpoolFiles: {"sip_recording_spool_files", Gauge, "{file}",
 		[]string{LabelConsumer},
 		"Recordings waiting in the local spool.", nil},
