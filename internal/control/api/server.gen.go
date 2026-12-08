@@ -1226,7 +1226,7 @@ type CallbackHangup struct {
 	// DurationS Talk time in whole seconds, rounded up: ceil(talk_ms / 1000). 0 when not answered.
 	DurationS int `json:"duration_s"`
 
-	// EndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures).
+	// EndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, rejecting an inbound offer). system: the edge itself (timers, drain, failures, and a media socket that dropped and could not be reopened within the reconnect window: stream_lost). Closing the media socket does not end the call; the edge reconnects (ADR 0027).
 	EndedBy CommonEndedBy `json:"ended_by"`
 	Event   any           `json:"event"`
 
@@ -1353,7 +1353,7 @@ type CallbackInboundStatus struct {
 	Direction any        `json:"direction"`
 	DurationS int        `json:"duration_s"`
 
-	// EndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures).
+	// EndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, rejecting an inbound offer). system: the edge itself (timers, drain, failures, and a media socket that dropped and could not be reopened within the reconnect window: stream_lost). Closing the media socket does not end the call; the edge reconnects (ADR 0027).
 	EndedBy CommonEndedBy `json:"ended_by"`
 	Event   any           `json:"event"`
 
@@ -1573,7 +1573,7 @@ type CommonE164 = string
 // Examples: +91
 type CommonE164Prefix = string
 
-// CommonEndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures).
+// CommonEndedBy Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, rejecting an inbound offer). system: the edge itself (timers, drain, failures, and a media socket that dropped and could not be reopened within the reconnect window: stream_lost). Closing the media socket does not end the call; the edge reconnects (ADR 0027).
 type CommonEndedBy string
 
 // CommonErrorCode Typed control API error code. Each code maps to exactly one HTTP status; see api/failure-mapping.md section 4 and the ErrorCode table in openapi.yaml.
