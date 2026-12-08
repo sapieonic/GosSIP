@@ -405,7 +405,7 @@ stateDiagram-v2
 
 While draining: new `POST /v1/calls` get `503 draining` with `Retry-After`; new inbound INVITEs
 get 503 with Retry-After and no callback; `GET /v1/health` shows `status: draining`. Drain
-cannot be undone except by restarting. See [`operations.md`](operations.md#drain-and-restart).
+cannot be undone except by restarting. See [`operations.md`](operations.md#5-drain-and-restart).
 
 ## 9. State, and what a second instance would need
 
