@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/icholy/digest"
 	siplib "github.com/emiago/sipgo/sip"
+	"github.com/icholy/digest"
 )
 
 // md5hex is the RFC 2617 H() function.
@@ -39,7 +39,7 @@ func FuzzDigestChallenge(f *testing.F) {
 		if code%2 == 1 {
 			status = 407
 		}
-		res := siplib.NewResponse(status, "Unauthorized")
+		res := siplib.NewResponse(status, "Unauthorized") //nolint:misspell // SIP reason phrase (RFC 3261)
 		name := "WWW-Authenticate"
 		if status == 407 {
 			name = "Proxy-Authenticate"
