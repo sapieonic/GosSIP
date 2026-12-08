@@ -8,7 +8,6 @@ import (
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
-	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/trunks"
 )
 
@@ -25,7 +24,7 @@ func (c *call) endPre1xx(p Pre1xx) {
 	}
 	c.decided = true
 	c.endedAt = c.now()
-	c.m.d.Metrics.Invite(string(c.cons.ID), telemetry.DirectionOutbound, string(r.Code))
+	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), string(r.Code))
 	c.finishResources()
 	c.state = core.StateEnded
 	c.publishFinal()
@@ -47,7 +46,7 @@ func (c *call) finish() {
 			c.decideRemote(EndInternalErrorBeforeAnswer, "")
 		}
 	}
-	c.result = Classify(Outcome{Direction: core.DirectionOutbound, Ending: c.ending, SIPStatus: c.sipFinal, Q850: c.q850, HasQ850: c.q850 != 0})
+	c.result = Classify(Outcome{Direction: c.dir, Ending: c.ending, SIPStatus: c.sipFinal, Q850: c.q850, HasQ850: c.q850 != 0})
 	if c.recView != nil && c.recView.Status == RecordingRequested {
 		// Recording was asked for but the call never connected: nothing was recorded.
 		c.recView = nil
@@ -71,7 +70,7 @@ func (c *call) finish() {
 	if !c.result.Answered {
 		result = string(c.result.Status)
 	}
-	c.m.d.Metrics.Invite(string(c.cons.ID), telemetry.DirectionOutbound, result)
+	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), result)
 	c.log.Info("call ended", "status", string(c.result.Status), "reason", string(c.result.Reason),
 		"ended_by", string(c.result.EndedBy), "ending", string(c.ending))
 	c.retire()
@@ -92,6 +91,11 @@ func (c *call) finishResources() {
 			c.stopSocket(r.sock)
 		}
 	}
+	if c.in2 != nil && c.in2.offerPending {
+		// mediaCtx is cancelled: the offer request returns at once.
+		<-c.in2.offers
+		c.in2.offerPending = false
+	}
 	c.rtpReport.Report(c.stream.Stats())
 	if err := c.stream.Close(); err != nil {
 		c.log.Debug("closing RTP stream", "error", err)
@@ -106,13 +110,13 @@ func (c *call) retire() {
 	c.e.actor = nil
 	c.e.mu.Unlock()
 	c.m.ended()
-	c.m.d.Metrics.CallsActive(string(c.cons.ID), telemetry.DirectionOutbound, -1)
+	c.m.d.Metrics.CallsActive(string(c.cons.ID), string(c.dir), -1)
 }
 
 // snapshot builds the view of the call as it stands.
 func (c *call) snapshot() CallView {
 	v := CallView{
-		ID: c.e.id, Consumer: c.cons.ID, Direction: core.DirectionOutbound, State: c.state,
+		ID: c.e.id, Consumer: c.cons.ID, Direction: c.dir, State: c.state, DID: c.did,
 		To: c.req.To, From: c.req.From, TrunkID: c.req.TrunkID, SIPCallID: c.sipCallID,
 		Codec: c.codec, ClientRef: c.req.ClientRef, Record: c.recordAsked,
 		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: c.answeredAt,
@@ -140,7 +144,11 @@ func (c *call) reportsQ850() bool {
 	if c.q850 == 0 {
 		return false
 	}
-	return c.pre1xx != nil || c.ending == EndFinalResponse || c.ending == EndRemoteBye
+	switch c.ending {
+	case EndFinalResponse, EndRemoteBye, EndInboundCallerCancel, EndInboundFallbackRemoteBye:
+		return true
+	}
+	return c.pre1xx != nil
 }
 
 // publish stores the current view for readers and returns it.
@@ -181,6 +189,16 @@ func (c *call) emitAnswer() {
 }
 
 func (c *call) emitHangup(v CallView) {
+	if c.in2 != nil {
+		c.emit(&callbacks.InboundStatus{Envelope: c.envelope(), DID: c.did, Leg: c.leg(), Outcome: c.outcome(v),
+			Offer: c.in2.stats.Summary(c.in2.ans)})
+		return
+	}
+	c.emit(&callbacks.Hangup{Envelope: c.envelope(), Leg: c.leg(), Outcome: c.outcome(v)})
+}
+
+// outcome is the end-of-call part of hangup and inbound-status.
+func (c *call) outcome(v CallView) callbacks.Outcome {
 	out := callbacks.Outcome{
 		Status: v.Status, Reason: v.Reason, SIPStatus: v.SIPStatus, EndedBy: v.EndedBy, Answered: v.Answered,
 		Timings: callbacks.Timings{
@@ -196,14 +214,14 @@ func (c *call) emitHangup(v CallView) {
 	out.RingMS, _ = v.RingMS()
 	out.TalkMS, _ = v.TalkMS()
 	out.DurationS, _ = v.DurationS()
-	c.emit(&callbacks.Hangup{Envelope: c.envelope(), Leg: c.leg(), Outcome: out})
+	return out
 }
 
 // countFinal records a final INVITE response in the metrics.
 func (c *call) countFinal(code int, err error) {
 	c.m.d.Metrics.FinalResponse(string(c.cons.ID), code)
 	if code == 488 || code == 606 || errors.Is(err, dialog.ErrAnswerSDP) {
-		c.m.d.Metrics.CodecReject(string(c.cons.ID), telemetry.DirectionOutbound)
+		c.m.d.Metrics.CodecReject(string(c.cons.ID), string(c.dir))
 	}
 }
 

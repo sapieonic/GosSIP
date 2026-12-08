@@ -285,3 +285,19 @@ Examples:
   above the budget wait up to 1 s, then get `429 quota_exceeded` or `503 capacity_exceeded`.
 
 A second instance needs shared state first; see [`architecture.md`](architecture.md#9-state-and-what-a-second-instance-would-need).
+
+## 10. Inbound fallback clips
+
+A DID may name a `fallback_clip_id`. When the owning consumer gives no valid answer to the
+inbound offer in time (timeout, non-2xx, invalid or unsigned answer), GosSIP answers the call,
+plays the clip once and hangs up (`inbound-status`: `completed` / `fallback_played`). Without a
+clip the caller gets 480 (`no_answer` / `offer_timeout`).
+
+* Location: `<GOSSIP_CLIPS_DIR>/<clip_id>.wav`, where `clip_id` matches
+  `^[a-z0-9][a-z0-9_-]{0,63}$`. Other files are ignored. No `GOSSIP_CLIPS_DIR` disables clips.
+* Format: WAV, **mono, 8000 Hz**, either G.711 **A-law** (format tag 6, 8-bit) or linear
+  **PCM 16-bit little-endian** (format tag 1; encoded to A-law at load). At most **60 s**.
+  For example: `sox in.wav -r 8000 -c 1 -e a-law clip_id.wav`.
+* Clips are read and checked once at start-up and kept in memory; a malformed clip stops the
+  start with an error naming the file. Add or change clips with a restart (drain first).
+* `PUT /v1/dids/{number}` refuses an unknown `fallback_clip_id` with 400 `invalid_request`.

@@ -1601,7 +1601,7 @@ components:
           description: Overrides the consumer's configured inbound offer URL for this number.
           $ref: '#/components/schemas/common__HttpUrl'
         fallback_clip_id:
-          description: Id of an operator-installed audio clip played when the offer gets no valid answer in time. Unknown id → 400 invalid_request.
+          description: Id of an operator-installed audio clip played when the offer gets no valid answer in time (the file <GOSSIP_CLIPS_DIR>/<id>.wav, mono 8000 Hz A-law or 16-bit PCM WAV, at most 60 s; see docs/operations.md). Unknown id → 400 invalid_request.
           type: string
           pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
     Did:

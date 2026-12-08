@@ -7,15 +7,19 @@ import (
 	"sync"
 	"time"
 
+	siplib "github.com/emiago/sipgo/sip"
+
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/media"
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/rtp"
+	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/trunks"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -36,6 +40,7 @@ type TrunkSource interface {
 // Limiter takes the channel and CPS lease of a call (*limits.Limiter).
 type Limiter interface {
 	AcquireOutbound(ctx context.Context, c core.ConsumerID, t limits.Trunk) (limits.Lease, error)
+	AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.Lease, error)
 }
 
 // Dialog is one outbound SIP dialog (*dialog.OutboundDialog).
@@ -62,6 +67,31 @@ func (u layerUAC) Invite(ctx context.Context, t dialog.Target, p dialog.InvitePa
 		return nil, err
 	}
 	return d, nil
+}
+
+// InboundDialog is one inbound SIP dialog (*dialog.InboundDialog).
+type InboundDialog interface {
+	Info() dialog.IncomingCall
+	Events() <-chan dialog.Event
+	Ringing() error
+	Accept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiated, error)
+	Reject(code int, reason sip.Reason, extra ...siplib.Header) error
+	Bye(reason sip.Reason) error
+}
+
+// OfferClient posts inbound offers (*callbacks.HTTPOfferClient).
+type OfferClient interface {
+	Offer(ctx context.Context, c callbacks.Consumer, url string, ev *callbacks.InboundOffer) (callbacks.OfferAnswer, callbacks.OfferStats, error)
+}
+
+// ClipSource gives the frames of a fallback clip (*clips.Library).
+type ClipSource interface {
+	Frames(id string) ([]rtp.Frame, bool)
+}
+
+// URLChecker checks consumer URLs against their allowed prefixes (*urlpolicy.Policy).
+type URLChecker interface {
+	Allowed(c core.ConsumerID, raw string, kind urlpolicy.Kind) bool
 }
 
 // MediaStream is a call's RTP stream with its port pair (an *rtp.Stream from RTPAllocator).

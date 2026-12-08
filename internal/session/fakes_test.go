@@ -201,16 +201,19 @@ type fakeStream struct {
 	started bool
 	closed  bool
 	hold    []bool
+	src     rtp.FrameSource
 }
 
-func (s *fakeStream) Inbound() <-chan rtp.Frame  { return s.inbound }
-func (s *fakeStream) DTMF() <-chan rtp.DTMFEvent { return s.dtmf }
-func (s *fakeStream) SetSource(rtp.FrameSource)  {}
-func (s *fakeStream) Flush()                     {}
-func (s *fakeStream) LastRTP() time.Time         { return time.Time{} }
-func (s *fakeStream) Stats() rtp.Stats           { return rtp.Stats{} }
-func (s *fakeStream) LocalAddr() netip.AddrPort  { return netip.MustParseAddrPort("10.0.0.5:40000") }
-func (s *fakeStream) SetHold(h bool)             { s.mu.Lock(); s.hold = append(s.hold, h); s.mu.Unlock() }
+func (s *fakeStream) source() rtp.FrameSource { s.mu.Lock(); defer s.mu.Unlock(); return s.src }
+
+func (s *fakeStream) Inbound() <-chan rtp.Frame     { return s.inbound }
+func (s *fakeStream) DTMF() <-chan rtp.DTMFEvent    { return s.dtmf }
+func (s *fakeStream) SetSource(src rtp.FrameSource) { s.mu.Lock(); s.src = src; s.mu.Unlock() }
+func (s *fakeStream) Flush()                        {}
+func (s *fakeStream) LastRTP() time.Time            { return time.Time{} }
+func (s *fakeStream) Stats() rtp.Stats              { return rtp.Stats{} }
+func (s *fakeStream) LocalAddr() netip.AddrPort     { return netip.MustParseAddrPort("10.0.0.5:40000") }
+func (s *fakeStream) SetHold(h bool)                { s.mu.Lock(); s.hold = append(s.hold, h); s.mu.Unlock() }
 func (s *fakeStream) SetRemote(r rtp.Remote) {
 	s.mu.Lock()
 	s.remotes = append(s.remotes, r)
@@ -475,6 +478,10 @@ func (f *fakeLimits) AcquireOutbound(context.Context, core.ConsumerID, limits.Tr
 	f.active.Add(1)
 	f.taken.Add(1)
 	return &fakeLease{l: f}, nil
+}
+
+func (f *fakeLimits) AcquireInbound(core.ConsumerID, limits.Trunk) (limits.Lease, error) {
+	return f.AcquireOutbound(context.Background(), "", limits.Trunk{})
 }
 
 type fakeTrunks struct {

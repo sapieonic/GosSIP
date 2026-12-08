@@ -61,6 +61,11 @@ type call struct {
 	lease  limits.Lease
 	stream MediaStream
 	dlg    Dialog
+	dir    core.Direction
+
+	// Inbound only.
+	in2 *inboundState
+	did string
 
 	in        chan any
 	done      chan struct{}
@@ -126,6 +131,7 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 		sockets:   make(chan socketResult, 1),
 		bridgeRes: make(chan error, 1),
 		state:     core.StateDialing,
+		dir:       core.DirectionOutbound,
 		createdAt: now,
 		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
 		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID),
@@ -181,10 +187,14 @@ func (c *call) after(d time.Duration, kind timerKind) Timer {
 // run is the actor loop.
 func (c *call) run() {
 	defer close(c.done)
-	c.dialTimer = c.after(c.m.cfg.DialResponseTimeout, timerDialResponse)
-	c.ringTimer = c.after(c.ringTimeout, timerRing)
-	if !c.invite() {
-		return
+	if c.in2 != nil {
+		c.startOffer()
+	} else {
+		c.dialTimer = c.after(c.m.cfg.DialResponseTimeout, timerDialResponse)
+		c.ringTimer = c.after(c.ringTimeout, timerRing)
+		if !c.invite() {
+			return
+		}
 	}
 	events := c.dlg.Events()
 	for !c.finished {
@@ -204,6 +214,12 @@ func (c *call) run() {
 		case err := <-c.bridgeRes:
 			c.bridgeOn = false
 			c.onMedia(err)
+		case r := <-c.offerResults():
+			c.in2.offerPending = false
+			c.onOffer(r)
+		case <-c.playDone():
+			c.in2.playing = nil
+			c.applyLocal(EndInboundOfferFallback)
 		}
 	}
 }
@@ -250,10 +266,18 @@ func (c *call) onEvent(ev dialog.Event) {
 		c.decideRemote(EndFinalResponse, ws.StopRemoteHangup)
 		c.finish()
 	case dialog.Canceled:
+		if ev.ByCaller {
+			c.onCallerCancel(ev)
+			return
+		}
 		c.onCanceled(ev)
 	case dialog.RemoteBye:
 		c.q850 = ev.Q850
-		if c.answered {
+		if c.in2 != nil && c.in2.fallback && c.answered {
+			c.decideRemote(EndInboundFallbackRemoteBye, "")
+		} else if c.in2 != nil && !c.answered {
+			c.decideRemote(EndInboundCallerCancel, "")
+		} else if c.answered {
 			c.decideRemote(EndRemoteBye, ws.StopRemoteHangup)
 		} else {
 			c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
@@ -270,6 +294,12 @@ func (c *call) onEvent(ev dialog.Event) {
 		}
 		c.finish()
 	case dialog.ByeCompleted:
+		c.finish()
+	case dialog.Rejected:
+		if !c.decided {
+			c.sipFinal = ev.Code
+			c.decideRemote(EndInternalErrorBeforeAnswer, "")
+		}
 		c.finish()
 	}
 }
@@ -449,12 +479,18 @@ var localEnds = map[Ending]localEnd{
 	EndDrainUnanswered:            {41, "system_shutdown", ws.StopSystemShutdown},
 	EndInternalErrorBeforeAnswer:  {41, "internal_error", ws.StopSystemShutdown},
 	EndInternalErrorAfterAnswer:   {41, "internal_error", ws.StopSystemShutdown},
+	EndInboundOfferFallback:       {16, "fallback_played", ws.StopSystemShutdown},
 }
 
 // applyLocal ends the call the edge's way: CANCEL before answer, BYE after. The outcome is
 // decided now (rule 1); the call finishes when the dialog reports the end.
 func (c *call) applyLocal(e Ending) {
 	if c.decided {
+		return
+	}
+	if c.in2 != nil && !c.answered && !c.in2.accepted {
+		stopTimer(&c.maxTimer)
+		c.rejectLocal(e)
 		return
 	}
 	le := localEnds[e]
@@ -464,7 +500,7 @@ func (c *call) applyLocal(e Ending) {
 	c.state = core.StateEnding
 	stopTimer(&c.ringTimer)
 	stopTimer(&c.maxTimer)
-	if c.answered {
+	if c.answered || c.in2 != nil {
 		c.stopMedia()
 		if err := c.dlg.Bye(reason); err != nil {
 			// The dialog is ending on its own; its terminal event follows.

@@ -42,6 +42,9 @@ const (
 	EndInboundOfferFallback      Ending = "inbound_offer_timeout_fallback"
 	EndInboundFallbackRemoteBye  Ending = "inbound_fallback_remote_bye"
 	EndInboundCallerCancel       Ending = "inbound_caller_cancel"
+	// EndInboundCodecReject: the caller's offer had no G.711 (or was malformed); the edge
+	// answered 488 (400). Not a fixture context yet.
+	EndInboundCodecReject Ending = "inbound_codec_reject"
 )
 
 // Outcome describes how a call ended, as input to Classify.
@@ -92,6 +95,7 @@ var fixed = map[Ending]Result{
 	EndInboundOfferFallback:       {core.StatusCompleted, core.ReasonFallbackPlayed, core.EndedBySystem, true},
 	EndInboundFallbackRemoteBye:   {core.StatusCompleted, core.ReasonFallbackPlayed, core.EndedByRemote, true},
 	EndInboundCallerCancel:        {core.StatusCanceled, core.ReasonNone, core.EndedByRemote, false},
+	EndInboundCodecReject:         {core.StatusFailed, core.ReasonMediaNotAcceptable, core.EndedBySystem, false},
 }
 
 // Classify maps how a call ended to its status, reason, ended_by and
