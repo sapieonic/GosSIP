@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
 )
@@ -90,5 +91,13 @@ func TestCallScopedLoggers(t *testing.T) {
 	}
 	if WithCall(nil, "x", "y") == nil || LoggerFrom(context.Background(), nil) != slog.Default() {
 		t.Error("nil logger handling")
+	}
+}
+
+func TestLoggerWritesReadableDurations(t *testing.T) {
+	var buf bytes.Buffer
+	NewLogger(&buf, slog.LevelInfo).Info("x", "drain_deadline", 10*time.Minute)
+	if !strings.Contains(buf.String(), `"drain_deadline":"10m0s"`) {
+		t.Fatalf("duration not readable: %s", buf.String())
 	}
 }

@@ -16,7 +16,16 @@ import (
 // level. Values of type core.Secret are redacted by their LogValue method,
 // so this handler needs no special filtering.
 func NewLogger(w io.Writer, level slog.Leveler) *slog.Logger { //nolint:misspell // stdlib identifier
-	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}))
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: readableDurations}))
+}
+
+// readableDurations writes time.Duration values as Go duration strings ("10m0s") rather
+// than integer nanoseconds, which operators cannot read at a glance.
+func readableDurations(_ []string, a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindDuration {
+		return slog.String(a.Key, a.Value.Duration().String())
+	}
+	return a
 }
 
 // Log attribute keys shared by every package.
