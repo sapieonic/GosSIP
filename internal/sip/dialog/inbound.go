@@ -76,8 +76,7 @@ func (i *InboundDialog) Info() IncomingCall { return i.info }
 // OutboundDialog.Events. Inbound calls end with: Canceled{ByCaller} (the
 // caller cancelled before our final response), Rejected (our Reject or the
 // answer timeout), RemoteBye (also before the ACK: then without Answered),
-// TransportError (Answered true: no ACK for our 200, or the TCP connection
-// closed after Accept), SessionExpired, ByeCompleted, or Failed{Code: 488,
+// TransportError (Answered true: no ACK for our 200), SessionExpired, ByeCompleted, or Failed{Code: 488,
 // Err: ErrAnswerSDP} when the ACK's answer to our offer is unusable.
 // Answered is delivered when the caller's ACK arrives.
 func (i *InboundDialog) Events() <-chan Event { return i.d.events.out }
@@ -386,7 +385,14 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 	lg.routes = routeValues(u.invite, "Record-Route")
 	lg.remoteCSeq, lg.remoteCSeqSet = u.invite.CSeq().SeqNo, true
 	if d.transport == sip.TCP {
-		lg.dest = d.dest // keep using the caller's connection
+		// Keep using the caller's connection; once it is closed, connect to
+		// the caller's IP at its Contact port (sendDest).
+		lg.dest = d.dest
+		port := 5060
+		if c := u.invite.Contact(); c != nil && c.Address.Port > 0 && c.Address.Port <= 65535 {
+			port = c.Address.Port
+		}
+		lg.redial = netip.AddrPortFrom(d.dest.Addr(), uint16(port))
 	} else {
 		lg.dest = d.destFor(lg)
 	}
@@ -404,7 +410,6 @@ func (d *dialog) doAccept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiate
 		d.arm(tRetransmit2xx, d.l.cfg.T1)
 	}
 	d.respondFinal(res)
-	d.startTCPCheck()
 	return neg, nil
 }
 

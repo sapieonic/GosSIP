@@ -24,6 +24,9 @@ type leg struct {
 	target siplib.Uri
 	routes []siplib.Uri
 	dest   netip.AddrPort
+	// redial is where requests go once the connection to dest is closed:
+	// set on inbound TCP calls only (sendDest).
+	redial netip.AddrPort
 
 	// remote CSeq of requests received on this leg (RFC 3261 §12.2.2)
 	remoteCSeq    uint32
@@ -215,8 +218,20 @@ func (d *dialog) newRequestOn(lg *leg, method siplib.RequestMethod) *siplib.Requ
 	req.AppendHeader(&cid)
 	req.AppendHeader(&siplib.CSeqHeader{SeqNo: d.localCSeq, MethodName: method})
 	req.SetBody(nil)
-	setDest(req, d.transport, lg.dest)
+	setDest(req, d.transport, d.sendDest(lg))
 	return req
+}
+
+// sendDest is where a request on lg goes now. An inbound TCP call uses the
+// caller's connection while it is open; a caller (an SBC) may close it
+// after the INVITE transaction, and then our requests open a new
+// connection to the caller's IP at its Contact port (RFC 3261 §18.2.1:
+// a request is not tied to the connection of an earlier one).
+func (d *dialog) sendDest(lg *leg) netip.AddrPort {
+	if !lg.redial.IsValid() || d.l.net.connAlive(d.transport, lg.dest) {
+		return lg.dest
+	}
+	return lg.redial
 }
 
 // buildAck2xx builds the ACK for a 2xx to inv, our INVITE with CSeq seq,

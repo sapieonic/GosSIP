@@ -581,12 +581,35 @@ func TestInboundWithSimTrunk(t *testing.T) {
 			}
 
 			if tr == "TCP" {
+				// The trunk (an SBC) closes its connection after the ACK: the
+				// call goes on, and our BYE opens a new connection to the
+				// trunk's Contact port.
 				c, in = dial()
 				if err := c.CloseTCP(); err != nil {
 					t.Fatal(err)
 				}
-				if te := expect[TransportError](t, in); !te.Answered || !errors.Is(te.Err, ErrConnectionLost) {
-					t.Errorf("TransportError = %+v", te)
+				expectNoEvent(t, in, 200*time.Millisecond)
+				if err := in.Bye(sip.Q850Reason(16, "consumer_hangup")); err != nil {
+					t.Fatal(err)
+				}
+				if bc := expect[ByeCompleted](t, in); bc.Code != 200 {
+					t.Errorf("ByeCompleted = %+v", bc)
+				}
+				if st, err := c.WaitEnded(ctx); err != nil || st.EndReason == "" {
+					t.Errorf("trunk end = %+v, %v", st, err)
+				}
+
+				// Same, and the trunk's BYE arrives on a new connection.
+				c, in = dial()
+				if err := c.CloseTCP(); err != nil {
+					t.Fatal(err)
+				}
+				expectNoEvent(t, in, 200*time.Millisecond)
+				if err := c.Bye(ctx, 16); err != nil {
+					t.Fatal(err)
+				}
+				if rb := expect[RemoteBye](t, in); rb.Q850 != 16 {
+					t.Errorf("RemoteBye = %+v", rb)
 				}
 			}
 		})
