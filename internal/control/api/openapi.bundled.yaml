@@ -2138,12 +2138,12 @@ components:
                     - "reject"
                 - type: "null"
             "http_status":
-              description: "HTTP status of the consumer's response. null on timeout or connection failure."
+              description: "HTTP status of the consumer's response (any status, also when the answer was unusable). null when no response arrived: timeout before the status line, or connection failure."
               type:
                 - "integer"
                 - "null"
             "response_ms":
-              description: "Milliseconds from sending the offer to receiving the response. null on timeout or connection failure."
+              description: "Milliseconds from sending the offer to receiving the complete response, whatever its status or body. null on timeout or connection failure. Counted from the first attempt when a connection failure was retried."
               type:
                 - "integer"
                 - "null"

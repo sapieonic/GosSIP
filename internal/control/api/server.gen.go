@@ -1373,10 +1373,10 @@ type CallbackInboundStatus struct {
 		// Action The consumer's answer. null if there was no valid answer before the deadline.
 		Action any `json:"action"`
 
-		// HttpStatus HTTP status of the consumer's response. null on timeout or connection failure.
+		// HttpStatus HTTP status of the consumer's response (any status, also when the answer was unusable). null when no response arrived: timeout before the status line, or connection failure.
 		HttpStatus *int `json:"http_status"`
 
-		// ResponseMs Milliseconds from sending the offer to receiving the response. null on timeout or connection failure.
+		// ResponseMs Milliseconds from sending the offer to receiving the complete response, whatever its status or body. null on timeout or connection failure. Counted from the first attempt when a connection failure was retried.
 		ResponseMs *int `json:"response_ms"`
 	} `json:"offer"`
 
