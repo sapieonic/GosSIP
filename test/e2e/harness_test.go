@@ -65,6 +65,13 @@ type edgeConfig struct {
 	probeJitter     func(time.Duration, bool) time.Duration
 	// consumers reuses fake consumers (for a restart with the same consumers).
 	agency, voice *fakeconsumer.Consumer
+	// sourceLimits overrides the per-IP SIP rate limits (zero: effectively unlimited).
+	sourceLimits netguard.Limits
+	// agencySecret, when set, is the callback secret the edge signs agency's callbacks and
+	// stream upgrades with instead of the one the fake consumer verifies.
+	agencySecret string
+	// agencyDIDs and voiceDIDs are the consumers' DID prefixes (empty: none).
+	agencyDIDs, voiceDIDs []string
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -149,6 +156,17 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	if ec.voice == nil {
 		ec.voice = newConsumer(t, voiceID)
 	}
+	agencyCfg := consumerConfig(ec.agency, ec.agencyMax)
+	if ec.agencySecret != "" {
+		agencyCfg.CallbackSecrets = []core.Secret{core.Secret(ec.agencySecret)}
+	}
+	agencyCfg.DIDPrefixes = ec.agencyDIDs
+	voiceCfg := consumerConfig(ec.voice, ec.voiceMax)
+	voiceCfg.DIDPrefixes = ec.voiceDIDs
+	limitsCfg := netguard.Limits{Rate: 1e6, Burst: 1e6}
+	if ec.sourceLimits != (netguard.Limits{}) {
+		limitsCfg = ec.sourceLimits
+	}
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
 		RTPPorts:             nextRTPRange(),
@@ -166,8 +184,8 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		RecordingMaxSpoolAge: time.Hour,
 		AllowInsecureURLs:    true,
 		Consumers: map[core.ConsumerID]config.Consumer{
-			agencyID: consumerConfig(ec.agency, ec.agencyMax),
-			voiceID:  consumerConfig(ec.voice, ec.voiceMax),
+			agencyID: agencyCfg,
+			voiceID:  voiceCfg,
 		},
 	}
 	opts := app.Options{
@@ -181,7 +199,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		RegisterStartSpread:  -1,
 		AllowLoopbackMedia:   true,
 		// Every simulated trunk shares 127.0.0.1 and the suites run many calls at once.
-		SourceLimits: netguard.Limits{Rate: 1e6, Burst: 1e6},
+		SourceLimits: limitsCfg,
 		Dialog:       ec.dialog,
 		ProbeJitter:  ec.probeJitter,
 	}
