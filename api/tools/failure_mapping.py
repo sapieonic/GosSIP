@@ -89,7 +89,8 @@ outcome("consumer_bye", "consumer_delete_after_answer", "outbound", None, None, 
 outcome("max_duration", "max_duration", "outbound", None, None, "completed", "max_duration", "system", True)
 outcome("media_timeout", "media_timeout", "outbound", None, None, "completed", "media_timeout", "system", True)
 outcome("session_expired", "session_expired", "outbound", None, None, "completed", "session_expired", "system", True)
-outcome("stream_lost", "stream_lost", "outbound", None, None, "completed", "stream_lost", "system", True)
+outcome("stream_lost", "stream_lost", "outbound", None, None, "completed", "stream_lost", "system", True,
+        "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)")
 outcome("stream_unavailable", "stream_unavailable", "outbound", None, None, "completed", "stream_unavailable", "system", True)
 outcome("drain_answered", "drain_deadline_answered", "outbound", None, None, "completed", "system_shutdown", "system", True)
 outcome("drain_unanswered", "drain_deadline_unanswered", "outbound", 487, None, "canceled", "system_shutdown", "system", False)
@@ -97,6 +98,8 @@ outcome("transport_before_answer", "transport_error_before_answer", "outbound", 
 outcome("transport_after_answer", "transport_error_after_answer", "outbound", None, None, "completed", "transport_error", "system", True)
 outcome("internal_error_before_answer", "internal_error_before_answer", "outbound", None, None, "failed", "internal_error", "system", False)
 outcome("internal_error_after_answer", "internal_error_after_answer", "outbound", None, None, "completed", "internal_error", "system", True)
+outcome("answer_unusable", "answer_unusable", "outbound", None, None, "failed", "media_not_acceptable", "system", False,
+        "the trunk's 200 OK carried no usable SDP answer: the edge ACKs then BYEs it (Q.850 88); no 488 exists, sip_status null")
 
 # Inbound.
 outcome("in_remote_bye", "remote_bye", "inbound", None, None, "completed", None, "remote", True)
@@ -114,9 +117,14 @@ outcome("in_caller_cancel", "inbound_caller_cancel", "inbound", 487, None, "canc
 outcome("in_caller_cancel_q16", "inbound_caller_cancel", "inbound", 487, 16, "canceled", None, "remote", False)
 outcome("in_max_duration", "max_duration", "inbound", None, None, "completed", "max_duration", "system", True)
 outcome("in_media_timeout", "media_timeout", "inbound", None, None, "completed", "media_timeout", "system", True)
-outcome("in_stream_lost", "stream_lost", "inbound", None, None, "completed", "stream_lost", "system", True)
+outcome("in_stream_lost", "stream_lost", "inbound", None, None, "completed", "stream_lost", "system", True,
+        "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)")
 outcome("in_stream_unavailable", "stream_unavailable", "inbound", None, None, "completed", "stream_unavailable", "system", True)
 outcome("in_drain", "drain_deadline_answered", "inbound", None, None, "completed", "system_shutdown", "system", True)
+outcome("in_codec_reject", "inbound_codec_reject", "inbound", 488, None, "failed", "media_not_acceptable", "system", False,
+        "caller offered no G.711; edge answered 488")
+outcome("in_answer_unusable", "answer_unusable", "inbound", None, None, "failed", "media_not_acceptable", "system", False,
+        "offerless INVITE: the caller's ACK carried no usable SDP answer to our 200; the edge BYEs it (Q.850 88)")
 
 # Pre-1xx (synchronous POST /v1/calls errors).
 pre = []

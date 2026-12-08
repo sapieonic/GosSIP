@@ -633,9 +633,8 @@ func TestUnusableAnswer(t *testing.T) {
 	ic := p.nextInvite()
 	ic.send(200, "OK", nil) // no SDP at all
 	p.nextReqs(siplib.ACK, siplib.BYE)
-	f := expect[Failed](t, od)
-	if f.Code != 488 || !errors.Is(f.Err, ErrAnswerSDP) {
-		t.Errorf("Failed = %+v", f)
+	if au := expect[AnswerUnusable](t, od); !errors.Is(au.Err, ErrAnswerSDP) {
+		t.Errorf("AnswerUnusable = %+v", au)
 	}
 }
 

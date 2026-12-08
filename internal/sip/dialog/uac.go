@@ -250,7 +250,7 @@ func (d *dialog) on2xx(res *siplib.Response) {
 	}
 	if negErr != nil {
 		d.sendBye(sip.Q850Reason(88, "media_not_acceptable"))
-		d.end(Failed{Code: 488, Reason: "Not Acceptable Here", Err: fmt.Errorf("%w: %w", ErrAnswerSDP, negErr)})
+		d.end(AnswerUnusable{Err: fmt.Errorf("%w: %w", ErrAnswerSDP, negErr)})
 		return
 	}
 

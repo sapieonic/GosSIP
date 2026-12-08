@@ -193,7 +193,8 @@ var (
 	// ErrSessionInterval: a 422 asked for a Min-SE above MaxMinSE, or came
 	// twice.
 	ErrSessionInterval = errors.New("dialog: session interval too small")
-	// ErrAnswerSDP: the 2xx carried no usable SDP answer (none, malformed,
+	// ErrAnswerSDP (in AnswerUnusable): the 2xx, or the ACK of an inbound
+	// call, carried no usable SDP answer (none, malformed,
 	// or no G.711). The layer ACKed and BYEd it.
 	ErrAnswerSDP = errors.New("dialog: unusable SDP answer")
 	// ErrTimeout: no final response in time (Timer B, CANCEL guard,

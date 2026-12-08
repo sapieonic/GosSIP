@@ -76,8 +76,9 @@ func (i *InboundDialog) Info() IncomingCall { return i.info }
 // OutboundDialog.Events. Inbound calls end with: Canceled{ByCaller} (the
 // caller cancelled before our final response), Rejected (our Reject or the
 // answer timeout), RemoteBye (also before the ACK: then without Answered),
-// TransportError (Answered true: no ACK for our 200), SessionExpired, ByeCompleted, or Failed{Code: 488,
-// Err: ErrAnswerSDP} when the ACK's answer to our offer is unusable.
+// TransportError (Answered true: no ACK for our 200), SessionExpired,
+// ByeCompleted, or AnswerUnusable when the ACK's answer to our offer is
+// unusable.
 // Answered is delivered when the caller's ACK arrives.
 func (i *InboundDialog) Events() <-chan Event { return i.d.events.out }
 
@@ -507,7 +508,7 @@ func (d *dialog) onInitialAck(p *pendingReInvite, ack *siplib.Request) {
 		}
 		if err != nil {
 			d.sendBye(sip.Q850Reason(88, "media_not_acceptable"))
-			d.end(Failed{Code: 488, Reason: "Not Acceptable Here", Err: fmt.Errorf("%w: %w", ErrAnswerSDP, err)})
+			d.end(AnswerUnusable{Err: fmt.Errorf("%w: %w", ErrAnswerSDP, err)})
 			return
 		}
 	}

@@ -655,3 +655,26 @@ func TestInboundRefreshGlareBackoff(t *testing.T) {
 	r.send(r.response(upd, 200, "OK", "", nil))
 	expectNoEvent(t, in, 50*time.Millisecond)
 }
+
+// An offerless INVITE whose ACK carries no usable answer: BYE, and the
+// stream ends with AnswerUnusable (no final non-2xx response exists).
+func TestInboundOfferlessUnusableAnswer(t *testing.T) {
+	t.Parallel()
+	e, ch := inboundEnv(t, nil)
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, nil)
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.expectStatus(200)
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	bye := r.next(siplib.BYE)
+	if got := header(bye, "Reason"); got != `Q.850;cause=88;text="media_not_acceptable"` {
+		t.Errorf("BYE Reason %q", got)
+	}
+	r.send(r.response(bye, 200, "OK", "", nil))
+	if au := expect[AnswerUnusable](t, in); !errors.Is(au.Err, ErrAnswerSDP) {
+		t.Errorf("AnswerUnusable = %+v", au)
+	}
+	expectClosed(t, in)
+}
