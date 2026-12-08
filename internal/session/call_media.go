@@ -2,6 +2,8 @@ package session
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/media"
@@ -10,6 +12,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry/adapters"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -64,7 +67,7 @@ func (c *call) dialSocket() {
 func (c *call) onSocket(r socketResult) {
 	if r.err != nil {
 		if !c.decided {
-			c.log.Info("media socket unavailable", "error", r.err)
+			c.log.Info("media socket unavailable", "stream_url", urlpolicy.Redact(c.req.StreamURL), "error", redactErr(r.err))
 			c.applyLocal(EndStreamUnavailable)
 		}
 		return
@@ -120,7 +123,7 @@ func (c *call) onMedia(err error) {
 		c.applyLocal(EndInternalErrorAfterAnswer)
 	default:
 		// ErrStreamLost, a failed start frame, or a socket stopped by someone else.
-		c.log.Info("media socket lost", "error", err)
+		c.log.Info("media socket lost", "error", redactErr(err))
 		c.applyLocal(EndStreamLost)
 	}
 }
@@ -264,4 +267,32 @@ func remoteOf(n sdp.Negotiated) rtp.Remote {
 		enc = rtp.ULaw
 	}
 	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT}
+}
+
+// redactErr renders err for a log line with the URL of every *url.Error in its chain
+// reduced to urlpolicy.Redact form: stream, offer and callback URLs often carry tokens.
+func redactErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	var walk func(e error, depth int)
+	walk = func(e error, depth int) {
+		if e == nil || depth > 32 {
+			return
+		}
+		if ue, ok := e.(*url.Error); ok && ue.URL != "" { //nolint:errorlint // walking the chain by hand
+			msg = strings.ReplaceAll(msg, ue.URL, urlpolicy.Redact(ue.URL))
+		}
+		switch u := e.(type) { //nolint:errorlint // walking the chain by hand
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap(), depth+1)
+		case interface{ Unwrap() []error }:
+			for _, x := range u.Unwrap() {
+				walk(x, depth+1)
+			}
+		}
+	}
+	walk(err, 0)
+	return msg
 }

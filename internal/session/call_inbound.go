@@ -206,7 +206,7 @@ func (c *call) onOffer(r offerResult) {
 		r.err = &callbacks.OfferError{Kind: callbacks.OfferInvalidAnswer, HTTPStatus: r.stats.HTTPStatus, Err: errors.New("stream_url not allowed")}
 	}
 	if r.err != nil {
-		c.log.Info("no valid answer to the inbound offer", "error", r.err)
+		c.log.Info("no valid answer to the inbound offer", "error", redactErr(r.err))
 		c.offerFailed(r.err)
 		return
 	}

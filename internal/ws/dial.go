@@ -109,9 +109,18 @@ func (o Options) withDefaults() Options {
 
 // Dial opens the media socket at streamURL: a signed GET upgrade (api/signing.md §6) with the
 // full URL and an empty body, offering Subprotocol, within DialTimeout and without following
-// redirects. Every failure is returned wrapped in ErrUnavailable. ctx bounds only the
+// redirects. Every failure is returned wrapped in ErrUnavailable; no error text carries the
+// URL's query, fragment or userinfo (they often hold tokens). ctx bounds only the
 // upgrade; the returned Conn lives until it is stopped or fails.
 func Dial(ctx context.Context, streamURL string, opts Options) (*Conn, error) {
+	c, err := dial(ctx, streamURL, opts)
+	if err != nil {
+		return nil, scrubError(err, streamURL)
+	}
+	return c, nil
+}
+
+func dial(ctx context.Context, streamURL string, opts Options) (*Conn, error) {
 	opts = opts.withDefaults()
 	if err := checkURL(streamURL, opts.AllowInsecureURLs); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
