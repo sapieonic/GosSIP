@@ -1,0 +1,6 @@
+v=0
+o=MxSIP 0 1 IN IP4 192.0.2.44
+s=SIP Call
+c=IN IP4 192.0.2.44
+t=0 0
+m=audio 40000 RTP/AVP 0 8
