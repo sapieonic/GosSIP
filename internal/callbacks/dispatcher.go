@@ -28,8 +28,12 @@ const (
 // Defaults for Options.
 const (
 	DefaultRequestTimeout = 5 * time.Second
-	DefaultMaxPending     = 100_000
-	maxResponseDrain      = 64 << 10
+	// DefaultMaxPendingPerConsumer bounds the events queued for one consumer.
+	DefaultMaxPendingPerConsumer = 50_000
+	// DefaultMaxPendingPerCall bounds the events queued for one call. A call produces a
+	// handful of events, so only a runaway producer reaches it.
+	DefaultMaxPendingPerCall = 1_000
+	maxResponseDrain         = 64 << 10
 )
 
 // Emitter is the narrow interface packages that produce events (session, recording) code
@@ -49,8 +53,18 @@ type Options struct {
 	// RequestTimeout bounds each attempt (default 5 s).
 	RequestTimeout time.Duration
 	Retry          RetryPolicy
-	// MaxPending bounds the events queued across all calls; beyond it Emit drops
-	// (default 100 000).
+	// MaxPendingPerConsumer bounds the events queued or in flight for one consumer;
+	// beyond it that consumer's events are dropped (DropQueueFull) while other consumers
+	// are unaffected (default 50 000). A consumer whose endpoint is down fills only its
+	// own share.
+	MaxPendingPerConsumer int
+	// MaxPendingPerCall bounds the events queued or in flight for one call (default
+	// 1 000).
+	MaxPendingPerCall int
+	// MaxPending is an optional overall ceiling on queued events, as a memory guard; 0
+	// (the default) means none beyond the per-consumer bounds. When it is reached every
+	// consumer's events are dropped, so set it well above MaxPendingPerConsumer times the
+	// number of consumers or it reintroduces cross-consumer coupling.
 	MaxPending int
 	Clock      Clock
 	// Rand returns a value in [0, 1) for back-off jitter.
@@ -77,7 +91,9 @@ type Dispatcher struct {
 	client    *http.Client
 	timeout   time.Duration
 	retry     RetryPolicy
-	maxPend   int
+	maxPend   int // overall ceiling, 0 = none
+	maxPerCon int
+	maxPerCal int
 	clock     Clock
 	rnd       func() float64
 	obs       Observer
@@ -89,10 +105,11 @@ type Dispatcher struct {
 	wg     sync.WaitGroup
 	stats  counters
 
-	mu      sync.Mutex
-	calls   map[string]*callQueue
-	pending int
-	closed  bool
+	mu        sync.Mutex
+	calls     map[string]*callQueue
+	pending   int
+	pendingBy map[core.ConsumerID]int
+	closed    bool
 }
 
 type callQueue struct {
@@ -112,6 +129,7 @@ type item struct {
 	url      string
 	body     []byte
 	queuedAt time.Time
+	done     func(Result)
 }
 
 // NewDispatcher returns a running Dispatcher. Call Close to flush and stop it.
@@ -130,19 +148,25 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 		client:    client,
 		timeout:   opts.RequestTimeout,
 		retry:     opts.Retry.withDefaults(),
-		maxPend:   opts.MaxPending,
+		maxPend:   max(opts.MaxPending, 0),
+		maxPerCon: opts.MaxPendingPerConsumer,
+		maxPerCal: opts.MaxPendingPerCall,
 		clock:     opts.Clock,
 		rnd:       opts.Rand,
 		obs:       opts.Observer,
 		log:       opts.Logger,
 		ua:        opts.UserAgent,
 		calls:     map[string]*callQueue{},
+		pendingBy: map[core.ConsumerID]int{},
 	}
 	if d.timeout <= 0 {
 		d.timeout = DefaultRequestTimeout
 	}
-	if d.maxPend <= 0 {
-		d.maxPend = DefaultMaxPending
+	if d.maxPerCon <= 0 {
+		d.maxPerCon = DefaultMaxPendingPerConsumer
+	}
+	if d.maxPerCal <= 0 {
+		d.maxPerCal = DefaultMaxPendingPerCall
 	}
 	if d.clock == nil {
 		d.clock = realClock{}
@@ -206,28 +230,48 @@ func (d *Dispatcher) queueLocked(callID string) *callQueue {
 // fills ev's envelope in place: event name, event_id (when empty), the call's next
 // sequence, and occurred_at (when zero). Events that cannot be queued are dropped and
 // reported to the Observer.
-func (d *Dispatcher) Emit(ev Event) {
+func (d *Dispatcher) Emit(ev Event) { d.EmitNotify(ev, nil) }
+
+// EmitNotify is Emit with a completion notification: done (if not nil) is called exactly
+// once with the event's final outcome, delivered or dropped. It is called without any
+// dispatcher lock held, from a dispatcher goroutine, or from EmitNotify itself when the
+// event is dropped at once (Result.Attempt is then 0). It must not block. Producers that
+// persist events (the recording uploader) use it to forget an event only once it is
+// settled.
+func (d *Dispatcher) EmitNotify(ev Event, done func(Result)) {
+	if o, dropped := d.enqueue(ev, done); dropped && done != nil {
+		done(o)
+	}
+}
+
+// enqueue queues ev, or drops it and returns its outcome with dropped true.
+func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
 	h := ev.Header()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	base := Delivery{Consumer: h.Consumer, Event: ev.Name(), CallID: h.CallID}
-	switch {
-	case h.CallID == "":
-		d.drop(base, DropInvalidEvent, errNoCallID)
-		return
-	case d.closed:
-		d.drop(base, DropClosed, nil)
-		return
-	case d.pending >= d.maxPend:
-		d.drop(base, DropQueueFull, nil)
-		return
+	base := Delivery{Consumer: h.Consumer, Event: ev.Name(), CallID: h.CallID, EventID: h.EventID}
+	refuse := func(reason DropReason, err error) (Result, bool) {
+		d.drop(base, reason, err)
+		return Result{Delivery: base, Reason: reason}, true
+	}
+	if h.CallID == "" {
+		return refuse(DropInvalidEvent, errNoCallID)
+	}
+	if d.closed {
+		return refuse(DropClosed, nil)
 	}
 	c, ok := d.consumers.Consumer(h.Consumer)
 	if !ok {
-		d.drop(base, DropUnknownConsumer, nil)
-		return
+		return refuse(DropUnknownConsumer, nil)
 	}
-	q := d.queueLocked(h.CallID)
+	q := d.calls[h.CallID]
+	switch {
+	case d.maxPend > 0 && d.pending >= d.maxPend,
+		d.pendingBy[h.Consumer] >= d.maxPerCon,
+		q != nil && len(q.items) >= d.maxPerCal:
+		return refuse(DropQueueFull, nil)
+	}
+	q = d.queueLocked(h.CallID)
 	if h.EventID == "" {
 		h.EventID = NewEventID()
 	}
@@ -239,25 +283,25 @@ func (d *Dispatcher) Emit(ev Event) {
 	base.EventID, base.Sequence = h.EventID, h.Sequence
 	body, err := Encode(ev)
 	if err != nil {
-		d.drop(base, DropInvalidEvent, err)
-		return
+		return refuse(DropInvalidEvent, err)
 	}
 	target := ResolveURL(ev.Name(), q.urls, c.CallbackURL)
 	if target == "" {
-		d.drop(base, DropNoURL, nil)
-		return
+		return refuse(DropNoURL, nil)
 	}
 	q.items = append(q.items, &item{
 		consumer: h.Consumer, event: ev.Name(), callID: h.CallID, eventID: h.EventID,
-		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(),
+		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(), done: done,
 	})
 	d.pending++
+	d.pendingBy[h.Consumer]++
 	d.stats.queued.Add(1)
 	if !q.running {
 		q.running = true
 		d.wg.Add(1)
 		go d.run(h.CallID, q)
 	}
+	return Result{}, false
 }
 
 // Stats returns cumulative counters.
@@ -268,6 +312,13 @@ func (d *Dispatcher) Pending() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.pending
+}
+
+// PendingFor returns the number of events queued or in flight for one consumer.
+func (d *Dispatcher) PendingFor(consumer core.ConsumerID) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pendingBy[consumer]
 }
 
 // Close stops accepting events and waits until every queued event is delivered or
@@ -306,36 +357,43 @@ func (d *Dispatcher) run(callID string, q *callQueue) {
 		it := q.items[0]
 		d.mu.Unlock()
 
-		d.deliver(it)
+		o := d.deliver(it)
 
 		d.mu.Lock()
 		q.items[0] = nil
 		q.items = q.items[1:]
 		d.pending--
+		if n := d.pendingBy[it.consumer] - 1; n > 0 {
+			d.pendingBy[it.consumer] = n
+		} else {
+			delete(d.pendingBy, it.consumer)
+		}
 		d.mu.Unlock()
+		// Notified once the event has left the queue, so done may emit again.
+		if it.done != nil {
+			it.done(o)
+		}
 	}
 }
 
-// deliver makes attempts until it is delivered, dropped, expired or shut down.
-func (d *Dispatcher) deliver(it *item) {
+// deliver makes attempts until the event is delivered, dropped, expired or shut down,
+// and returns the final outcome.
+func (d *Dispatcher) deliver(it *item) Result {
 	info := Delivery{Consumer: it.consumer, Event: it.event, CallID: it.callID, EventID: it.eventID, Sequence: it.seq}
 	start := d.clock.Now()
 	deadline := start.Add(d.retry.MaxElapsed)
 	for attempt := 1; ; attempt++ {
 		if d.ctx.Err() != nil {
-			d.drop(info, DropShutdown, nil)
-			return
+			return d.dropped(info, DropShutdown, nil)
 		}
 		c, ok := d.consumers.Consumer(it.consumer)
 		if !ok {
-			d.drop(info, DropUnknownConsumer, nil)
-			return
+			return d.dropped(info, DropUnknownConsumer, nil)
 		}
 		status, err := d.send(it, c, attempt)
 		info.Attempt, info.HTTPStatus, info.Elapsed = attempt, status, d.clock.Now().Sub(it.queuedAt)
 		if err != nil && d.ctx.Err() != nil {
-			d.drop(info, DropShutdown, err)
-			return
+			return d.dropped(info, DropShutdown, err)
 		}
 		v, reason := classify(status, err)
 		switch v {
@@ -344,15 +402,13 @@ func (d *Dispatcher) deliver(it *item) {
 			if d.obs != nil {
 				d.obs.Delivered(info)
 			}
-			return
+			return Result{Delivery: info, Delivered: true}
 		case verdictDrop:
-			d.drop(info, DropReason(reason), err)
-			return
+			return d.dropped(info, DropReason(reason), err)
 		}
 		delay := d.retry.Delay(attempt, d.rnd())
 		if d.clock.Now().Add(delay).After(deadline) {
-			d.drop(info, DropExpired, err)
-			return
+			return d.dropped(info, DropExpired, err)
 		}
 		d.stats.retried.Add(1)
 		if d.obs != nil {
@@ -361,8 +417,7 @@ func (d *Dispatcher) deliver(it *item) {
 		d.log.Debug("callback retry", "consumer", it.consumer, "call_id", it.callID,
 			"event", it.event, "attempt", attempt, "reason", reason, "delay", delay)
 		if d.clock.Sleep(d.ctx, delay) != nil {
-			d.drop(info, DropShutdown, nil)
-			return
+			return d.dropped(info, DropShutdown, nil)
 		}
 	}
 }
@@ -388,6 +443,12 @@ func (d *Dispatcher) send(it *item, c Consumer, attempt int) (int, error) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseDrain))
 	_ = resp.Body.Close()
 	return resp.StatusCode, nil
+}
+
+// dropped reports a drop and returns its outcome.
+func (d *Dispatcher) dropped(info Delivery, reason DropReason, err error) Result {
+	d.drop(info, reason, err)
+	return Result{Delivery: info, Reason: reason}
 }
 
 func (d *Dispatcher) drop(info Delivery, reason DropReason, err error) {

@@ -7,6 +7,12 @@
 // back-off, drops permanent failures, and signs every attempt afresh as described in
 // api/signing.md. Redirects are never followed (ADR 0022).
 //
+// Queued events are bounded per consumer (and per call), never only globally, so a
+// consumer whose endpoint is down sheds its own events and cannot starve another
+// consumer's callbacks. EmitNotify reports each event's final outcome to its producer,
+// which lets the recording uploader keep a recording callback on disk until it is
+// delivered or definitively refused.
+//
 // The OfferClient posts the inbound offer within the caller's deadline and strictly
 // validates the consumer's answer against api/schemas/inbound-offer-response.json.
 package callbacks

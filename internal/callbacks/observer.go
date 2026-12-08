@@ -22,6 +22,31 @@ type Delivery struct {
 	Elapsed time.Duration
 }
 
+// Result is the final fate of one emitted event, passed to EmitNotify's done function.
+type Result struct {
+	Delivery
+	// Delivered is true when the consumer acknowledged the event with a 2xx.
+	Delivered bool
+	// Reason says why the event was dropped; empty when delivered.
+	Reason DropReason
+}
+
+// Settled reports whether nothing would be gained by emitting the same event again
+// later: it was delivered, or dropped for a reason that does not go away by waiting
+// (the consumer refused it, a URL or the event is invalid, the consumer is unknown or
+// has no URL). It is false for drops caused by time or load: retries exhausted
+// (endpoint down too long), queue full, dispatcher closed or shut down.
+func (o Result) Settled() bool {
+	if o.Delivered {
+		return true
+	}
+	switch o.Reason {
+	case DropExpired, DropQueueFull, DropClosed, DropShutdown:
+		return false
+	}
+	return true
+}
+
 // Observer receives delivery outcomes, for metrics. Methods must not block.
 type Observer interface {
 	Delivered(d Delivery)
