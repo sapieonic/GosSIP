@@ -477,8 +477,11 @@ func TestCalls(t *testing.T) {
 	})
 
 	t.Run("stream_lost", func(t *testing.T) {
+		// The socket closes (even with 1000) and every reconnect is refused: the call ends
+		// stream_lost once the reconnect window (1.5 s here) has passed.
 		t.Parallel()
 		n := ce.script(answered(50*time.Millisecond, 0))
+		e.agency.SetStreamBehaviour(n, fakeconsumer.StreamBehaviour{RefuseReconnectStatus: http.StatusServiceUnavailable})
 		c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
 		st, err := e.agency.WaitStream(ctxT(t, 10*time.Second), n)
 		if err != nil {
@@ -487,8 +490,87 @@ func TestCalls(t *testing.T) {
 		if _, err := st.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("start")); err != nil {
 			t.Fatal(err)
 		}
+		closed := time.Now()
 		_ = st.Close(websocket.StatusNormalClosure, "bye")
 		hangup(t, e.agency, c.Id, "completed", "stream_lost", "system")
+		if d := time.Since(closed); d < e.cfg.StreamReconnectWindow {
+			t.Errorf("ended %v after the drop, before the %v reconnect window", d, e.cfg.StreamReconnectWindow)
+		}
+		if got := len(e.agency.CallStreams(c.Id)); got != 1 {
+			t.Errorf("%d sockets, want 1 (reconnects refused)", got)
+		}
+		if v := metricValue(e.metrics(t), "sip_media_ws_reconnects_total", `result="failed"`); v < 1 {
+			t.Errorf("sip_media_ws_reconnects_total{result=failed} = %v", v)
+		}
+	})
+
+	t.Run("stream_reconnect", func(t *testing.T) {
+		// The socket drops with a mark pending: the edge reconnects, the new socket starts
+		// resumed and gets the mark echoed cleared, media flows again, and the call ends
+		// normally.
+		t.Parallel()
+		n := ce.script(answered(50*time.Millisecond, 0))
+		c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
+		first, err := e.agency.WaitStream(ctxT(t, 10*time.Second), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := first.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("media")); err != nil {
+			t.Fatal(err)
+		}
+		ctx := ctxT(t, 5*time.Second)
+		if err := first.PlayAudio(ctx, 1000, 8000, 0x55); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.SendMark(ctx, "pending"); err != nil {
+			t.Fatal(err)
+		}
+		first.CloseAbruptly()
+
+		second, err := e.agency.WaitStreamN(ctxT(t, 10*time.Second), n, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, err := second.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("start"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resumed, prev, ts := second.Resumed()
+		if !resumed || prev != first.StreamID() || second.StreamID() == first.StreamID() || second.CallID() != c.Id || ts <= 0 {
+			t.Fatalf("resumed start %s", start.Raw)
+		}
+		echo, err := second.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsMark("pending"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !echo.Cleared {
+			t.Errorf("pending mark echoed with cleared=false")
+		}
+		for _, f := range first.Frames() {
+			if f.Event == "mark" {
+				t.Errorf("mark echoed on the dropped socket too: %s", f.Raw)
+			}
+		}
+		if _, err := second.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("media")); err != nil {
+			t.Fatal(err)
+		}
+		// The new socket carries consumer audio and marks as before.
+		if err := second.SendMark(ctxT(t, 5*time.Second), "after"); err != nil {
+			t.Fatal(err)
+		}
+		if f, err := second.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsMark("after")); err != nil || f.Cleared {
+			t.Fatalf("mark after reconnect: %+v %v", f, err)
+		}
+		if v := metricValue(e.metrics(t), "sip_media_ws_reconnects_total", `result="ok"`); v < 1 {
+			t.Errorf("sip_media_ws_reconnects_total{result=ok} = %v", v)
+		}
+		if _, err := e.agencyCtl.Hangup(context.Background(), c.Id); err != nil {
+			t.Fatal(err)
+		}
+		hangup(t, e.agency, c.Id, "completed", "", "local")
+		if f, err := second.WaitFrame(ctxT(t, 5*time.Second), fakeconsumer.IsEvent("stop")); err != nil || f.Reason != "consumer_hangup" {
+			t.Fatalf("stop on the new socket: %+v %v", f, err)
+		}
 	})
 
 	t.Run("stream_unavailable", func(t *testing.T) {

@@ -72,6 +72,8 @@ type edgeConfig struct {
 	agencySecret string
 	// agencyDIDs and voiceDIDs are the consumers' DID prefixes (empty: none).
 	agencyDIDs, voiceDIDs []string
+	// reconnectWindow is GOSSIP_STREAM_RECONNECT_WINDOW (0: 1.5 s; negative: disabled).
+	reconnectWindow time.Duration
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -135,6 +137,8 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	def(&ec.dialTimeout, 2*time.Second)
 	def(&ec.drainDeadline, 5*time.Second)
 	def(&ec.offerBudget, 4*time.Second)
+	def(&ec.reconnectWindow, 1500*time.Millisecond)
+	ec.reconnectWindow = max(ec.reconnectWindow, 0)
 	if ec.spoolDir == "" {
 		ec.spoolDir = t.TempDir()
 	}
@@ -169,20 +173,21 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	}
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
-		RTPPorts:             nextRTPRange(),
-		ControlAddr:          netip.AddrPortFrom(loopback, 0),
-		OpsAddr:              netip.AddrPortFrom(loopback, 0),
-		AdminToken:           adminTok,
-		GlobalChannels:       ec.globalChannels,
-		DialResponseTimeout:  ec.dialTimeout,
-		OfferBudget:          ec.offerBudget,
-		DrainDeadline:        ec.drainDeadline,
-		NoRTPTimeout:         ec.noRTP,
-		SpoolDir:             ec.spoolDir,
-		ClipsDir:             ec.clipsDir,
-		RecordingPresignTTL:  5 * time.Minute,
-		RecordingMaxSpoolAge: time.Hour,
-		AllowInsecureURLs:    true,
+		RTPPorts:              nextRTPRange(),
+		ControlAddr:           netip.AddrPortFrom(loopback, 0),
+		OpsAddr:               netip.AddrPortFrom(loopback, 0),
+		AdminToken:            adminTok,
+		GlobalChannels:        ec.globalChannels,
+		DialResponseTimeout:   ec.dialTimeout,
+		OfferBudget:           ec.offerBudget,
+		DrainDeadline:         ec.drainDeadline,
+		NoRTPTimeout:          ec.noRTP,
+		StreamReconnectWindow: ec.reconnectWindow,
+		SpoolDir:              ec.spoolDir,
+		ClipsDir:              ec.clipsDir,
+		RecordingPresignTTL:   5 * time.Minute,
+		RecordingMaxSpoolAge:  time.Hour,
+		AllowInsecureURLs:     true,
 		Consumers: map[core.ConsumerID]config.Consumer{
 			agencyID: agencyCfg,
 			voiceID:  voiceCfg,

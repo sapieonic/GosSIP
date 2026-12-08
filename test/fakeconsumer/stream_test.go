@@ -49,7 +49,7 @@ func write(t *testing.T, conn *websocket.Conn, frame []byte) {
 
 func TestReplayFrameFixtures(t *testing.T) {
 	// Every edge → consumer frame fixture is in the story or the inbound start below.
-	inStory := map[string]bool{"ws-start-inbound.json": true}
+	inStory := map[string]bool{"ws-start-inbound.json": true, "ws-start-resumed.json": true} // resumed: TestStreamResume
 	for _, f := range story {
 		inStory[f] = true
 	}
@@ -354,5 +354,107 @@ func TestCloseClosesStreams(t *testing.T) {
 func closeRes(res *http.Response) {
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
+	}
+}
+
+// dialN opens connection n (0-based) on label for callID and returns it with its Stream.
+func dialN(t *testing.T, c *Consumer, label, callID string, n int) (*websocket.Conn, *Stream) {
+	t.Helper()
+	conn, res, err := newEdge(c).dial(ctxT(t), c.StreamURL(label), callID, true)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	closeRes(res)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	s, err := c.WaitStreamN(ctxT(t), label, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn, s
+}
+
+func TestStreamResume(t *testing.T) {
+	c := New(t, Options{})
+	conn, first := dialN(t, c, "call-a", callA, 0)
+	write(t, conn, fixture(t, "ws-start.json"))
+	write(t, conn, fixture(t, "ws-media-from-edge.json"))
+	if _, err := first.WaitFrame(ctxT(t), IsEvent("media")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.CloseNow() // the socket drops
+	if err := first.WaitDone(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	conn2, second := dialN(t, c, "call-a", callA, 1)
+	write(t, conn2, fixture(t, "ws-start-resumed.json"))
+	if _, err := second.WaitFrame(ctxT(t), IsEvent("start")); err != nil {
+		t.Fatal(err)
+	}
+	resumed, prev, ts := second.Resumed()
+	if !resumed || prev != first.StreamID() || ts != 48260 || second.StreamID() == first.StreamID() {
+		t.Fatalf("resumed %v prev %s ts %d", resumed, prev, ts)
+	}
+	if got := c.CallStreams(callA); len(got) != 2 || got[0] != first || got[1] != second {
+		t.Fatalf("CallStreams = %v", got)
+	}
+	if vs := c.TakeViolations(); len(vs) != 0 {
+		t.Fatalf("violations %v", vs)
+	}
+
+	// A third connection is refused once the behaviour says so.
+	c.SetStreamBehaviour("call-a", StreamBehaviour{RefuseReconnectStatus: http.StatusServiceUnavailable})
+	_, res, err := newEdge(c).dial(ctxT(t), c.StreamURL("call-a"), callA, true)
+	if err == nil || res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("reconnect not refused: %v %v", err, res)
+	}
+	closeRes(res)
+	// ... but a first connection of another call is accepted.
+	conn3, _ := dialN(t, c, "call-a", callB, 2)
+	_ = conn3.CloseNow()
+}
+
+func TestStreamResumeViolations(t *testing.T) {
+	start := fixture(t, "ws-start.json")
+	resumed := fixture(t, "ws-start-resumed.json")
+	wrongPrev := []byte(strings.Replace(string(resumed), `"previous_stream_id": "str_01KBZ3VVYVHHHHHHHHHHHHHHHH"`,
+		`"previous_stream_id": "str_01KBZ3VVYVHHHHHHHHHHHHHHH0"`, 1))
+	tests := []struct {
+		name          string
+		first, second []byte
+		want          string
+	}{
+		{"resumed on the first socket", nil, resumed, "resumed start without an earlier socket"},
+		{"second socket not resumed", start, []byte(strings.Replace(string(start), "str_01KBZ3VVYVHHHHHHHHHHHHHHHH", "str_01KBZ3S8EWHHHHHHHHHHHHHHHH", 1)), "without resumed"},
+		{"stream id reused", start, start, "reused"},
+		{"wrong previous", start, wrongPrev, "previous_stream_id"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(t, Options{})
+			n := 0
+			if tc.first != nil {
+				conn, s := dialN(t, c, "x", callA, 0)
+				write(t, conn, tc.first)
+				if _, err := s.WaitFrame(ctxT(t), IsEvent("start")); err != nil {
+					t.Fatal(err)
+				}
+				_ = conn.CloseNow()
+				n = 1
+			}
+			conn, s := dialN(t, c, "x", callA, n)
+			write(t, conn, tc.second)
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+			if err := s.WaitDone(ctxT(t)); err != nil {
+				t.Fatal(err)
+			}
+			vs := c.TakeViolations()
+			found := false
+			for _, v := range vs {
+				found = found || strings.Contains(v.Msg, tc.want)
+			}
+			if !found {
+				t.Fatalf("violations %v, want one containing %q", vs, tc.want)
+			}
+		})
 	}
 }
