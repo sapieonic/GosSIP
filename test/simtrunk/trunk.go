@@ -441,6 +441,16 @@ func (t *Trunk) recordRaw(dir Direction, transport, local, remote string, raw []
 	return m
 }
 
+// recordSendError marks a recorded outgoing message as not sent.
+func (t *Trunk) recordSendError(seq int, err error) {
+	t.mu.Lock()
+	if seq > 0 && seq <= len(t.messages) {
+		t.messages[seq-1].SendErr = err.Error()
+	}
+	t.mu.Unlock()
+	t.notify()
+}
+
 func (t *Trunk) callMessages(callID string) []Message {
 	t.mu.Lock()
 	defer t.mu.Unlock()

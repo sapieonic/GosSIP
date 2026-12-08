@@ -43,6 +43,8 @@ type Message struct {
 	// Dropped is true for a received message the trunk discarded on purpose
 	// (no-response scripts, an OPTIONS policy, a drop filter).
 	Dropped bool
+	// SendErr is set on a sent message whose write failed.
+	SendErr string
 }
 
 // Request returns the message as a request, or nil.

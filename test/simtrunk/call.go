@@ -82,32 +82,32 @@ type Call struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu           sync.Mutex
-	st           CallState
-	transport    string
-	source       string // peer signalling address
-	invite       *sip.Request
-	inviteTx     sip.ServerTransaction
-	localTag     string
-	from, to     sip.Uri // local and remote URIs for in-dialog requests
-	remoteTag    string
-	remoteTarget sip.Uri
-	cseq         uint32
-	rseq         uint32
-	inviteCSeq   uint32
-	local        sdpBody
-	haveLocal    bool
-	media        *rtpSession
-	finalSent    bool
-	answered     chan struct{} // closed once a 2xx is sent or received
-	canceled     chan struct{}
-	acked        chan struct{}
-	prack        chan uint32
-	refreshed    chan struct{}
-	ended        chan struct{}
-	answerFn     func() bool // sends the 2xx (incoming)
-	seSeconds    int         // negotiated session interval (0: no timer)
-	trunkRefreshes bool      // the trunk is the refresher
+	mu             sync.Mutex
+	st             CallState
+	transport      string
+	source         string // peer signalling address
+	invite         *sip.Request
+	inviteTx       sip.ServerTransaction
+	localTag       string
+	from, to       sip.Uri // local and remote URIs for in-dialog requests
+	remoteTag      string
+	remoteTarget   sip.Uri
+	cseq           uint32
+	rseq           uint32
+	inviteCSeq     uint32
+	local          sdpBody
+	haveLocal      bool
+	media          *rtpSession
+	finalSent      bool
+	answered       chan struct{} // closed once a 2xx is sent or received
+	canceled       chan struct{}
+	acked          chan struct{}
+	prack          chan uint32
+	refreshed      chan struct{}
+	ended          chan struct{}
+	answerFn       func() bool // sends the 2xx (incoming)
+	seSeconds      int         // negotiated session interval (0: no timer)
+	trunkRefreshes bool        // the trunk is the refresher
 }
 
 func newCall(t *Trunk, id string, dir CallDirection, s Script) *Call {
@@ -222,8 +222,8 @@ func (c *Call) WaitEnded(ctx context.Context) (CallState, error) {
 func (c *Call) SendDTMF(digits string, d time.Duration) error {
 	c.mu.Lock()
 	m := c.media
-	started := m != nil && m.started
 	c.mu.Unlock()
+	started := m != nil && m.isStarted()
 	if !started {
 		return errors.New("simtrunk: media not started")
 	}
@@ -302,14 +302,6 @@ func (c *Call) ensureMedia() error {
 	c.media = m
 	c.local = sdpBody{IP: c.t.ip, Port: m.port(), SessID: uint64(time.Now().UnixNano() & 0xFFFFFFFF), Version: 1, DTMFPT: -1}
 	return nil
-}
-
-// nextCSeq returns the CSeq for the trunk's next in-dialog request.
-func (c *Call) nextCSeq() uint32 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cseq++
-	return c.cseq
 }
 
 func (c *Call) signal(ch chan struct{}) {

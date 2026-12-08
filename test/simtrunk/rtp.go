@@ -54,6 +54,7 @@ type rtpSession struct {
 	dtmfPT   int
 	media    Media
 	sending  bool
+	held     bool // the peer put the call on hold
 	started  bool
 	stats    RTPStats
 	captured []RTPPacket
@@ -106,7 +107,7 @@ func (s *rtpSession) start(ctx context.Context, remote netip.AddrPort, pt uint8,
 	}
 	s.started = true
 	s.media = m
-	s.sending = m.Mode != MediaSilence
+	s.sending = !s.held && m.Mode != MediaSilence
 	s.stats.Sending = s.sending
 	s.t0 = time.Now()
 	s.dtmfQ = slices.Clone(m.DTMF)
@@ -116,6 +117,12 @@ func (s *rtpSession) start(ctx context.Context, remote netip.AddrPort, pt uint8,
 
 	go s.readLoop()
 	go s.sendLoop(ctx)
+}
+
+func (s *rtpSession) isStarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started
 }
 
 // setRemote changes where the trunk sends (after a re-INVITE).
@@ -129,7 +136,8 @@ func (s *rtpSession) setRemote(remote netip.AddrPort) {
 // setHeld pauses or resumes sending, when the peer holds or resumes.
 func (s *rtpSession) setHeld(held bool) {
 	s.mu.Lock()
-	s.sending = !held && s.media.Mode != MediaSilence
+	s.held = held
+	s.sending = s.started && !held && s.media.Mode != MediaSilence
 	s.stats.Sending = s.sending
 	s.mu.Unlock()
 	s.call.t.notify()

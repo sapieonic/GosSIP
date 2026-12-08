@@ -20,10 +20,14 @@ type recordingPacketConn struct {
 	t *Trunk
 }
 
+// Writes are recorded before they reach the socket, so that the log keeps
+// causal order (a reply can never be logged before what caused it).
+
 func (c *recordingPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
+	m := c.t.recordRaw(DirOut, "UDP", c.LocalAddr().String(), addr.String(), b, false)
 	n, err := c.PacketConn.WriteTo(b, addr)
-	if err == nil {
-		c.t.recordRaw(DirOut, "UDP", c.LocalAddr().String(), addr.String(), b[:n], false)
+	if err != nil {
+		c.t.recordSendError(m.Seq, err)
 	}
 	return n, err
 }
@@ -142,9 +146,13 @@ type recordingConn struct {
 }
 
 func (c *recordingConn) Write(b []byte) (int, error) {
+	seq := 0
+	if len(bytes.TrimSpace(b)) > 0 { // not a keep-alive
+		seq = c.t.recordRaw(DirOut, "TCP", c.LocalAddr().String(), c.RemoteAddr().String(), b, false).Seq
+	}
 	n, err := c.Conn.Write(b)
-	if err == nil && len(bytes.TrimSpace(b[:n])) > 0 {
-		c.t.recordRaw(DirOut, "TCP", c.LocalAddr().String(), c.RemoteAddr().String(), b[:n], false)
+	if err != nil && seq > 0 {
+		c.t.recordSendError(seq, err)
 	}
 	return n, err
 }

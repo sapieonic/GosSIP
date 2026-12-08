@@ -101,10 +101,12 @@ func reasonPhrase(code int, given string) string {
 	}
 }
 
+// phrases are the RFC 3261 reason phrases (US spelling is part of the protocol).
 var phrases = map[int]string{
 	100: "Trying", 180: "Ringing", 181: "Call Is Being Forwarded", 182: "Queued", 183: "Session Progress",
 	200: "OK", 202: "Accepted",
-	400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+	401: "Unauthorized", //nolint:misspell // RFC 3261 reason phrase
+	400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
 	407: "Proxy Authentication Required", 408: "Request Timeout", 415: "Unsupported Media Type",
 	420: "Bad Extension", 421: "Extension Required", 422: "Session Interval Too Small", 423: "Interval Too Brief",
 	429: "Too Many Requests", 480: "Temporarily Unavailable", 481: "Call/Transaction Does Not Exist",

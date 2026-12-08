@@ -27,8 +27,9 @@ func (t *Trunk) onAck(req *sip.Request, _ sip.ServerTransaction) {
 	}
 	c.mu.Lock()
 	isInviteAck := c.Direction == Incoming && req.CSeq() != nil && req.CSeq().SeqNo == c.inviteCSeq
-	started := c.media != nil && c.media.started
+	m := c.media
 	c.mu.Unlock()
+	started := m != nil && m.isStarted()
 	if !isInviteAck {
 		return
 	}

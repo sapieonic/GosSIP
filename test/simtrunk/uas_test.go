@@ -224,8 +224,12 @@ func TestAnswerCrossesCancel(t *testing.T) {
 			uc.request(ctx, sip.BYE, res, 1)
 			c, _ := tr.WaitCall(ctx, nil)
 			st, err := c.WaitEnded(ctx)
-			if err != nil || st.Canceled || !st.Acked || st.EndedBy != "peer" {
+			if err != nil || st.Canceled || st.EndedBy != "peer" {
 				t.Fatalf("state %+v %v", st, err)
+			}
+			// ACK and BYE leave back to back and are handled concurrently.
+			if _, err := c.WaitMessage(ctx, Received(sip.ACK)); err != nil {
+				t.Fatal(err)
 			}
 			msgs := c.Messages()
 			if n := len(Filter(msgs, SentResponse(487, ""))); n != 0 {
@@ -275,10 +279,15 @@ func TestManyProvisionals(t *testing.T) {
 	p := newPeer(t)
 	uc := p.invite(ctx, tr, "UDP", "x")
 	res := uc.waitFinal(ctx)
-	if res.StatusCode != 200 || len(uc.got) != 13 {
+	if res.StatusCode != 200 {
 		t.Fatalf("final %d after %v", res.StatusCode, uc.got)
 	}
 	uc.ack(res)
+	// sipgo hands responses up on separate goroutines, so count on the wire.
+	c, _ := tr.WaitCall(ctx, nil)
+	if n := len(Filter(c.Messages(), SentResponse(180, sip.INVITE))); n != 12 {
+		t.Errorf("%d x 180 sent", n)
+	}
 }
 
 func TestEarlyMedia(t *testing.T) {

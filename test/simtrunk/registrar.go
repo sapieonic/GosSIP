@@ -92,7 +92,7 @@ func (t *Trunk) SetRegistrar(r Registrar) {
 	rs.mu.Unlock()
 }
 
-func (t *Trunk) registrarState() *registrarState {
+func (t *Trunk) reg() *registrarState {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.registrar
@@ -101,7 +101,7 @@ func (t *Trunk) registrarState() *registrarState {
 // Bindings returns the bindings that have not expired, sorted by AOR and
 // contact.
 func (t *Trunk) Bindings() []Binding {
-	rs := t.registrarState()
+	rs := t.reg()
 	if rs == nil {
 		return nil
 	}
@@ -122,7 +122,7 @@ func (t *Trunk) Bindings() []Binding {
 
 // Registrations returns every REGISTER outcome, in order.
 func (t *Trunk) Registrations() []Registration {
-	rs := t.registrarState()
+	rs := t.reg()
 	if rs == nil {
 		return nil
 	}
@@ -147,7 +147,7 @@ func (t *Trunk) WaitRegistration(ctx context.Context, match func(Registration) b
 }
 
 func (t *Trunk) onRegister(req *sip.Request, tx sip.ServerTransaction) {
-	rs := t.registrarState()
+	rs := t.reg()
 	if rs == nil {
 		t.respond(tx, req, 405, "", nil)
 		return
@@ -173,6 +173,26 @@ func (t *Trunk) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 			reg.Contacts = append(reg.Contacts, ch.Address.String())
 		}
 	}
+	headerExpires := -1
+	if h := req.GetHeader("Expires"); h != nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(h.Value())); err == nil && v >= 0 {
+			headerExpires = v
+		}
+	}
+	expiresOf := func(ch *sip.ContactHeader) int {
+		if v, ok := ch.Params.Get("expires"); ok {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				return n
+			}
+		}
+		return headerExpires
+	}
+	if len(contacts) > 0 {
+		reg.Requested = expiresOf(contacts[0])
+	} else {
+		reg.Requested = headerExpires
+	}
+
 	finish := func(code int, hdrs ...sip.Header) {
 		reg.Status = code
 		rs.mu.Lock()
@@ -221,26 +241,6 @@ func (t *Trunk) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 		}
 		finish(cfg.RejectCode, hdrs...)
 		return
-	}
-
-	headerExpires := -1
-	if h := req.GetHeader("Expires"); h != nil {
-		if v, err := strconv.Atoi(strings.TrimSpace(h.Value())); err == nil && v >= 0 {
-			headerExpires = v
-		}
-	}
-	expiresOf := func(ch *sip.ContactHeader) int {
-		if v, ok := ch.Params.Get("expires"); ok {
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				return n
-			}
-		}
-		return headerExpires
-	}
-	if len(contacts) > 0 {
-		reg.Requested = expiresOf(contacts[0])
-	} else {
-		reg.Requested = headerExpires
 	}
 
 	now := t.now()

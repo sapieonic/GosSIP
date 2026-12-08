@@ -18,8 +18,9 @@ func (t *Trunk) filter(p sip.TransportReadProps, data []byte) ([]byte, error) {
 	}
 	msg, err := sip.ParseMessage(append([]byte(nil), data...))
 	if err != nil {
+		// Let sipgo see (and reject) what does not parse.
 		t.recordRaw(DirIn, p.Transport, local, remote, data, false)
-		return data, nil
+		return data, nil //nolint:nilerr // an error would stop the UDP listener
 	}
 	drop := t.shouldDrop(msg)
 	m := t.recordRaw(DirIn, p.Transport, local, remote, data, drop)
