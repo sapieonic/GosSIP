@@ -49,7 +49,7 @@ func (panickyDIDs) Put(context.Context, core.ConsumerID, string, api.DidPutReque
 	panic("boom")
 }
 func (panickyDIDs) Get(context.Context, core.ConsumerID, string) (api.Did, error) { panic("boom") }
-func (panickyDIDs) Delete(context.Context, core.ConsumerID, string) error        { panic("boom") }
+func (panickyDIDs) Delete(context.Context, core.ConsumerID, string) error         { panic("boom") }
 func (panickyDIDs) List(context.Context, core.ConsumerID, DIDFilter) (api.DidList, error) {
 	panic("boom")
 }
