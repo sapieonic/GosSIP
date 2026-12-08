@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "not_sent",
+    "message": "no SIP response within 4 s; the attempt was abandoned",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "call_id": "call_01KBZ3Y3A1B2C3D4E5F6G7H8J9",
+      "q850": null,
+      "call_status": "failed",
+      "call_reason": "not_sent"
+    }
+  }
+}

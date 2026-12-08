@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: media",
+  "description": "Direction: both. Audio is A-law (G.711, audio/x-alaw), 8000 Hz, mono, base64 encoded (RFC 4648 section 4, with padding). Validate against $defs/from_edge or $defs/from_consumer depending on direction.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/from_edge"
+    },
+    {
+      "$ref": "#/$defs/from_consumer"
+    }
+  ],
+  "$defs": {
+    "from_edge": {
+      "description": "Edge to consumer. Exactly one 20 ms frame (160 bytes) of audio received from the trunk, after the jitter buffer. Open schema.",
+      "type": "object",
+      "required": [
+        "event",
+        "sequence",
+        "timestamp",
+        "payload"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "media"
+          ]
+        },
+        "sequence": {
+          "description": "Per-socket counter shared by all edge-to-consumer frames: start is 1, then +1 per frame sent. A gap means frames were dropped because the socket backed up: the edge never blocks on the socket, it drops the oldest unsent frames and counts them (sip_media_ws_dropped_frames_total{direction=\"to_consumer\"}). There are no pause/resume frames in v1.",
+          "type": "integer",
+          "minimum": 2
+        },
+        "timestamp": {
+          "description": "Media time in milliseconds since the start frame, from the 8 kHz sample clock (samples / 8). Increases by 20 per frame. Frames the edge generated as comfort silence on underrun still advance it; frames dropped on the socket leave a gap.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "payload": {
+          "description": "Base64 of exactly 160 bytes.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{214}==$"
+        }
+      }
+    },
+    "from_consumer": {
+      "description": "Consumer to edge. Audio to play to the trunk, any length from 1 to 16000 bytes (2 s). The edge cuts it into 160-byte (20 ms) frames and keeps a remainder until more audio arrives; a remainder left before a mark, or when the queue runs dry, is padded with A-law silence (0xD5). The consumer may send faster than real time; the edge queues and paces at exactly 20 ms. The play-out queue holds at most 2 s of audio (100 frames); when it is full the oldest queued frames are dropped and counted (sip_media_ws_dropped_frames_total{direction=\"to_trunk\"}). There are no pause/resume frames in v1. Strict schema; an invalid frame is dropped and counted, the socket stays open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "payload"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "media"
+          ]
+        },
+        "payload": {
+          "description": "Base64 (RFC 4648 section 4, with padding) of 1 to 16000 bytes of A-law audio.",
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 21336,
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+        }
+      }
+    }
+  }
+}

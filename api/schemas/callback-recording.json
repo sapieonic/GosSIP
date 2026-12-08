@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: recording",
+  "description": "Inbound or outbound. Sent once the stereo recording has been uploaded to the consumer's bucket. Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "recording"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "recording"
+      ]
+    },
+    "recording": {
+      "type": "object",
+      "required": [
+        "status",
+        "bucket",
+        "key",
+        "region",
+        "content_type",
+        "format",
+        "duration_ms",
+        "size_bytes",
+        "sha256",
+        "started_at",
+        "ended_at"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "uploaded"
+          ]
+        },
+        "bucket": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 63
+        },
+        "key": {
+          "description": "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "content_type": {
+          "enum": [
+            "audio/wav"
+          ]
+        },
+        "format": {
+          "$ref": "common.json#/$defs/RecordingFormat"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 44
+        },
+        "sha256": {
+          "description": "Lower-case hex SHA-256 of the uploaded object.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "started_at": {
+          "$ref": "common.json#/$defs/Timestamp"
+        },
+        "ended_at": {
+          "$ref": "common.json#/$defs/Timestamp"
+        }
+      }
+    }
+  }
+}

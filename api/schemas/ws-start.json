@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: start",
+  "description": "Direction: edge to consumer only. First frame on every media WebSocket, sent right after the upgrade succeeds and before any media frame. Open schema: consumers must ignore unknown fields.",
+  "type": "object",
+  "required": [
+    "event",
+    "sequence",
+    "timestamp",
+    "stream_id",
+    "call_id",
+    "consumer",
+    "direction",
+    "from",
+    "to",
+    "did",
+    "trunk_id",
+    "client_ref",
+    "codec",
+    "media_format",
+    "stream_params",
+    "record"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "start"
+      ]
+    },
+    "sequence": {
+      "enum": [
+        1
+      ]
+    },
+    "timestamp": {
+      "enum": [
+        0
+      ]
+    },
+    "stream_id": {
+      "$ref": "common.json#/$defs/StreamId"
+    },
+    "call_id": {
+      "$ref": "common.json#/$defs/CallId"
+    },
+    "consumer": {
+      "$ref": "common.json#/$defs/ConsumerId"
+    },
+    "direction": {
+      "$ref": "common.json#/$defs/Direction"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "to": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "did": {
+      "description": "The DID for inbound calls, null for outbound.",
+      "anyOf": [
+        {
+          "$ref": "common.json#/$defs/E164"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "client_ref": {
+      "$ref": "common.json#/$defs/ClientRef"
+    },
+    "codec": {
+      "description": "Codec agreed with the trunk (information only; frames are always A-law).",
+      "enum": [
+        "pcma",
+        "pcmu"
+      ]
+    },
+    "media_format": {
+      "$ref": "common.json#/$defs/MediaFormat"
+    },
+    "stream_params": {
+      "$ref": "common.json#/$defs/StreamParams"
+    },
+    "record": {
+      "type": "boolean"
+    }
+  }
+}

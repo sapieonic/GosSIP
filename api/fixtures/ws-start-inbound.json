@@ -1,0 +1,26 @@
+{
+  "event": "start",
+  "sequence": 1,
+  "timestamp": 0,
+  "stream_id": "str_01KBZ3AJ6WHHHHHHHHHHHHHHHH",
+  "call_id": "call_01KBZ3W9ZZ8Y7X6W5V4T3S2R1Q",
+  "consumer": "voice-core",
+  "direction": "inbound",
+  "from": "+919900112233",
+  "to": "+918047112233",
+  "did": "+918047112233",
+  "trunk_id": "airtel-pri-1",
+  "client_ref": "conv-99102",
+  "codec": "pcmu",
+  "media_format": {
+    "encoding": "audio/x-alaw",
+    "sample_rate": 8000,
+    "channels": 1,
+    "frame_ms": 20
+  },
+  "stream_params": {
+    "agent_id": "support-hi-v3",
+    "language": "hi-IN"
+  },
+  "record": true
+}

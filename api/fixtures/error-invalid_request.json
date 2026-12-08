@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "ring_timeout_s must be between 5 and 180",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "field": "ring_timeout_s",
+      "problem": "maximum"
+    }
+  }
+}

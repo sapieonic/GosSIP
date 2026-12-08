@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: ringing",
+  "description": "Outbound only. Sent once, on the first 180 Ringing or 183 Session Progress from the trunk. Early media is dropped, so 183 is reported as ringing. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "direction",
+    "to",
+    "from",
+    "trunk_id",
+    "sip_call_id",
+    "sip_status"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "ringing"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "outbound"
+      ]
+    },
+    "to": {
+      "$ref": "common.json#/$defs/E164"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "sip_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "sip_status": {
+      "enum": [
+        180,
+        183
+      ],
+      "type": "integer"
+    }
+  }
+}

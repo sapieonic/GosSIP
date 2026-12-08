@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GosSIP v1 shared definitions",
+  "description": "Shared definitions used by the OpenAPI document, every callback event schema and every media WebSocket frame schema. Referenced as common.json#/$defs/<name>. Field names are snake_case. Timestamps are RFC 3339 in UTC with millisecond precision.",
+  "$defs": {
+    "ConsumerId": {
+      "description": "Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+      "examples": [
+        "agency",
+        "voice-core"
+      ]
+    },
+    "CallId": {
+      "description": "Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.",
+      "type": "string",
+      "pattern": "^call_[0-9A-HJKMNP-TV-Z]{26}$",
+      "examples": [
+        "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"
+      ]
+    },
+    "EventId": {
+      "description": "Unique identifier of one callback event: 'evt_' followed by a ULID. The same event keeps the same event_id across delivery retries, so consumers can drop duplicates.",
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "StreamId": {
+      "description": "Identifier of one media WebSocket connection: 'str_' followed by a ULID.",
+      "type": "string",
+      "pattern": "^str_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "BootId": {
+      "description": "Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs.",
+      "type": "string",
+      "pattern": "^boot_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "TrunkId": {
+      "description": "Consumer-chosen trunk identifier. Trunk ids are scoped to the consumer: two consumers may each have a trunk called 'main'.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+      "examples": [
+        "vobiz-mumbai-1"
+      ]
+    },
+    "E164": {
+      "description": "Telephone number in E.164 form with a leading '+'.",
+      "type": "string",
+      "pattern": "^\\+[1-9][0-9]{6,14}$",
+      "examples": [
+        "+919812345678"
+      ]
+    },
+    "E164Prefix": {
+      "description": "Leading part of an E.164 number, with '+'. Used for destination allowlists.",
+      "type": "string",
+      "pattern": "^\\+[0-9]{1,15}$",
+      "examples": [
+        "+91"
+      ]
+    },
+    "PartyNumber": {
+      "description": "A calling or called party as seen on the trunk. Normalised to E.164 when the edge can do so with the trunk's number_format and country_code; otherwise the raw SIP user part (for example 'anonymous' for withheld caller ID).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9A-Za-z+*#._-]+$"
+    },
+    "Timestamp": {
+      "description": "RFC 3339 date-time in UTC with exactly three fractional digits (milliseconds).",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "examples": [
+        "2026-12-08T10:15:30.123Z"
+      ]
+    },
+    "NullableTimestamp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Direction": {
+      "description": "outbound: dialled by a consumer through POST /v1/calls. inbound: arrived from a trunk on a DID.",
+      "type": "string",
+      "enum": [
+        "outbound",
+        "inbound"
+      ]
+    },
+    "CallState": {
+      "description": "Live state of a call. dialing: INVITE sent (or 100 Trying received). ringing: 180 or 183 received (early media is dropped). offering: inbound call waiting for the consumer's answer to the inbound offer. answered: 200 OK exchanged and ACKed. ending: CANCEL or BYE sent, waiting for the far end. ended: terminal.",
+      "type": "string",
+      "enum": [
+        "dialing",
+        "ringing",
+        "offering",
+        "answered",
+        "ending",
+        "ended"
+      ]
+    },
+    "CallStatus": {
+      "description": "Final outcome of a call, set once the call has ended. See api/failure-mapping.md.",
+      "type": "string",
+      "enum": [
+        "completed",
+        "busy",
+        "no_answer",
+        "canceled",
+        "failed"
+      ]
+    },
+    "CallReason": {
+      "description": "Detail for the final status. null means a plain outcome with nothing more to say (for example a normal hang-up). See api/failure-mapping.md for exactly when each value is used.",
+      "type": "string",
+      "enum": [
+        "ring_timeout",
+        "declined",
+        "invalid_number",
+        "carrier_congestion",
+        "media_not_acceptable",
+        "media_timeout",
+        "session_expired",
+        "max_duration",
+        "system_shutdown",
+        "auth_rejected",
+        "refused",
+        "rate_limited",
+        "not_sent",
+        "stream_lost",
+        "stream_unavailable",
+        "offer_timeout",
+        "fallback_played",
+        "transport_error",
+        "internal_error"
+      ]
+    },
+    "NullableCallReason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CallReason"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "EndedBy": {
+      "description": "Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures).",
+      "type": "string",
+      "enum": [
+        "local",
+        "remote",
+        "system"
+      ]
+    },
+    "SipStatus": {
+      "description": "SIP response status code.",
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 699
+    },
+    "NullableSipStatus": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SipStatus"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Q850Cause": {
+      "description": "ITU-T Q.850 cause value, taken from a Reason: Q.850;cause=N header (RFC 3326).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "NullableQ850Cause": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Q850Cause"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ClientRef": {
+      "description": "Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 128
+    },
+    "StreamParams": {
+      "description": "Custom string parameters the consumer passes at dial time (or in the inbound offer answer). Copied verbatim into the start frame. At most 32 keys.",
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 1024
+      }
+    },
+    "StreamUrl": {
+      "description": "WebSocket URL the edge connects to when the call is answered. wss:// is required unless the operator allows ws:// for local development. Must match one of the consumer's configured allowed URL prefixes. Treated as a secret: it is never echoed back in API responses.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^wss?://",
+      "maxLength": 2048
+    },
+    "HttpUrl": {
+      "description": "HTTP(S) URL. https:// is required unless the operator allows http:// for internal hosts. Must match one of the consumer's configured allowed URL prefixes.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "maxLength": 2048
+    },
+    "CallbackUrls": {
+      "description": "Per-call callback URL overrides. For each event the edge uses the event-specific URL, else 'default', else the consumer's configured callback URL.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "$ref": "#/$defs/HttpUrl"
+        },
+        "ringing": {
+          "$ref": "#/$defs/HttpUrl"
+        },
+        "answer": {
+          "$ref": "#/$defs/HttpUrl"
+        },
+        "hangup": {
+          "$ref": "#/$defs/HttpUrl"
+        },
+        "recording": {
+          "$ref": "#/$defs/HttpUrl"
+        },
+        "inbound-status": {
+          "$ref": "#/$defs/HttpUrl"
+        }
+      }
+    },
+    "MediaFormat": {
+      "description": "Audio format of every media frame in both directions. Fixed in v1.",
+      "type": "object",
+      "required": [
+        "encoding",
+        "sample_rate",
+        "channels",
+        "frame_ms"
+      ],
+      "properties": {
+        "encoding": {
+          "enum": [
+            "audio/x-alaw"
+          ]
+        },
+        "sample_rate": {
+          "enum": [
+            8000
+          ]
+        },
+        "channels": {
+          "enum": [
+            1
+          ]
+        },
+        "frame_ms": {
+          "enum": [
+            20
+          ]
+        }
+      }
+    },
+    "Timings": {
+      "description": "Wall-clock milestones of a call. ringing_at is the first 180/183 (not 100 Trying). answered_at is when the 200 OK was ACKed. Fields stay null until reached.",
+      "type": "object",
+      "required": [
+        "created_at",
+        "ringing_at",
+        "answered_at",
+        "ended_at"
+      ],
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "ringing_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        },
+        "answered_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        },
+        "ended_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        }
+      }
+    },
+    "RecordingFormat": {
+      "description": "Recording file format. Stereo WAV, 16-bit signed little-endian PCM at 8 kHz. channel_map[i] says what channel i holds: 'trunk' is audio received from the far end, 'consumer' is audio the consumer sent.",
+      "type": "object",
+      "required": [
+        "container",
+        "encoding",
+        "sample_rate",
+        "channels",
+        "channel_map"
+      ],
+      "properties": {
+        "container": {
+          "enum": [
+            "wav"
+          ]
+        },
+        "encoding": {
+          "enum": [
+            "pcm_s16le"
+          ]
+        },
+        "sample_rate": {
+          "enum": [
+            8000
+          ]
+        },
+        "channels": {
+          "enum": [
+            2
+          ]
+        },
+        "channel_map": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "enum": [
+                "trunk"
+              ]
+            },
+            {
+              "enum": [
+                "consumer"
+              ]
+            }
+          ],
+          "items": false,
+          "minItems": 2
+        }
+      }
+    },
+    "RecordingStatus": {
+      "description": "requested: recording asked for, call not answered yet. recording: capturing audio. uploading: call ended, file in the local spool waiting for or being uploaded (retried after a crash). uploaded: object stored in the consumer's bucket and recording callback queued. failed: gave up (only after the configured maximum spool age).",
+      "type": "string",
+      "enum": [
+        "requested",
+        "recording",
+        "uploading",
+        "uploaded",
+        "failed"
+      ]
+    },
+    "ErrorCode": {
+      "description": "Typed control API error code. Each code maps to exactly one HTTP status; see api/failure-mapping.md section 4 and the ErrorCode table in openapi.yaml.",
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "unauthorized",
+        "destination_not_allowed",
+        "not_found",
+        "conflict",
+        "idempotency_conflict",
+        "did_owned_by_other_consumer",
+        "invalid_trunk_host",
+        "url_not_allowed",
+        "quota_exceeded",
+        "rate_limited",
+        "internal_error",
+        "not_implemented",
+        "auth_rejected",
+        "refused",
+        "trunk_down",
+        "capacity_exceeded",
+        "draining",
+        "not_sent"
+      ]
+    }
+  }
+}

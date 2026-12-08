@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: stop",
+  "description": "Direction: edge to consumer only. Last frame on the socket; the edge then closes the WebSocket with code 1000. The full outcome comes in the hangup or inbound-status callback. To end a call the consumer calls DELETE /v1/calls/{id}; it never sends stop. If the consumer closes the socket (with any code) or the socket fails, the edge hangs up the trunk leg and the call ends completed / stream_lost / ended_by system, so a deliberate hang-up should always use DELETE. Open schema.",
+  "type": "object",
+  "required": [
+    "event",
+    "sequence",
+    "timestamp",
+    "reason"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "stop"
+      ]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "timestamp": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reason": {
+      "description": "remote_hangup: far end sent BYE. consumer_hangup: DELETE /v1/calls/{id}. max_duration, media_timeout, system_shutdown: edge timers or drain deadline. handoff: reserved for the handoff feature (media moved to another consumer).",
+      "enum": [
+        "remote_hangup",
+        "consumer_hangup",
+        "max_duration",
+        "media_timeout",
+        "system_shutdown",
+        "handoff"
+      ]
+    }
+  }
+}

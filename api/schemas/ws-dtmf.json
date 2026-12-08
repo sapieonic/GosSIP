@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: dtmf",
+  "description": "Direction: edge to consumer only. One DTMF digit received from the trunk as RFC 4733 telephone-event, sent once when the end of the event is seen (the three redundant end packets count once). In-band tones are not detected. Open schema.",
+  "type": "object",
+  "required": [
+    "event",
+    "sequence",
+    "timestamp",
+    "digit",
+    "duration_ms"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "dtmf"
+      ]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "timestamp": {
+      "description": "Media time (ms since start) at which the digit began.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "digit": {
+      "enum": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "*",
+        "#",
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8191
+    }
+  }
+}

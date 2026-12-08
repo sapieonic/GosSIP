@@ -1,0 +1,5 @@
+{
+  "trunk_id": "airtel-pri-1",
+  "offer_url": "https://voice.internal.example/inbound/offer",
+  "fallback_clip_id": "busy-hi-en"
+}

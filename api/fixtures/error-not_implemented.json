@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "not_implemented",
+    "message": "handoff is reserved and not implemented yet",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {}
+  }
+}

@@ -1,0 +1,465 @@
+{
+  "version": "v1",
+  "about": "Maps every golden fixture to what it must validate against. schema: path relative to api/ (JSON Schema 2020-12, optionally with a #/$defs/ fragment). openapi: JSON pointer into api/openapi.yaml. http_status: the status the fixture is sent with. direction: who sends it.",
+  "fixtures": [
+    {
+      "fixture": "admin-drain-request.json",
+      "kind": "request",
+      "openapi": "#/components/schemas/DrainRequest"
+    },
+    {
+      "fixture": "admin-drain-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/DrainStatus",
+      "http_status": 202
+    },
+    {
+      "fixture": "call-create-request.json",
+      "kind": "request",
+      "openapi": "#/components/schemas/CallCreateRequest",
+      "note": "POST /v1/calls with header Idempotency-Key: dial-lead-48213-attempt-1"
+    },
+    {
+      "fixture": "call-create-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Call",
+      "http_status": 201,
+      "note": "201 after 100 Trying"
+    },
+    {
+      "fixture": "call-get-response-ended.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Call",
+      "http_status": 200
+    },
+    {
+      "fixture": "call-handoff-request.json",
+      "kind": "request",
+      "openapi": "#/components/schemas/HandoffRequest",
+      "note": "answered with 501 not_implemented in phases 1-3"
+    },
+    {
+      "fixture": "call-recording-start-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/CallRecording",
+      "http_status": 202
+    },
+    {
+      "fixture": "callback-answer.json",
+      "kind": "callback",
+      "schema": "schemas/callback-answer.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-hangup-busy.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "486 with Q.850 17"
+    },
+    {
+      "fixture": "callback-hangup-canceled-declined.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "603 Decline"
+    },
+    {
+      "fixture": "callback-hangup-canceled.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "consumer DELETE before answer"
+    },
+    {
+      "fixture": "callback-hangup-completed-local.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "consumer DELETE after answer"
+    },
+    {
+      "fixture": "callback-hangup-completed-max-duration.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-hangup-completed-media-timeout.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "no RTP for 30 s after answer; BYE with Reason Q.850 16 media_timeout"
+    },
+    {
+      "fixture": "callback-hangup-completed-stream-lost.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-hangup-completed-stream-unavailable.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "WS could not be opened at answer; BYE at once"
+    },
+    {
+      "fixture": "callback-hangup-completed-system-shutdown.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-hangup-completed.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "200 then far-end BYE with Q.850 16; recording requested"
+    },
+    {
+      "fixture": "callback-hangup-failed-carrier-congestion.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "100 Trying then 503 with Q.850 34"
+    },
+    {
+      "fixture": "callback-hangup-failed-invalid-number.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "100 Trying then 404 with Q.850 1"
+    },
+    {
+      "fixture": "callback-hangup-failed-media-not-acceptable.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "100 Trying then 488: trunk offers no G.711"
+    },
+    {
+      "fixture": "callback-hangup-no-answer-ring-timeout.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "our ring timeout: CANCEL, 487"
+    },
+    {
+      "fixture": "callback-hangup-no-answer.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "480 with Q.850 19"
+    },
+    {
+      "fixture": "callback-inbound-offer.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-offer.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-inbound-status-caller-canceled.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-status.json",
+      "direction": "edge_to_consumer",
+      "note": "caller hung up while the offer was pending"
+    },
+    {
+      "fixture": "callback-inbound-status-completed.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-status.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-inbound-status-fallback-played.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-status.json",
+      "direction": "edge_to_consumer",
+      "note": "consumer answered 503; fallback clip played"
+    },
+    {
+      "fixture": "callback-inbound-status-offer-timeout.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-status.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-inbound-status-rejected.json",
+      "kind": "callback",
+      "schema": "schemas/callback-inbound-status.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-recording.json",
+      "kind": "callback",
+      "schema": "schemas/callback-recording.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "callback-ringing.json",
+      "kind": "callback",
+      "schema": "schemas/callback-ringing.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "did-list-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/DidList",
+      "http_status": 200
+    },
+    {
+      "fixture": "did-put-request.json",
+      "kind": "request",
+      "openapi": "#/components/schemas/DidPutRequest",
+      "note": "PUT /v1/dids/+918047112233"
+    },
+    {
+      "fixture": "did-put-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Did",
+      "http_status": 201
+    },
+    {
+      "fixture": "error-auth_rejected.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 502
+    },
+    {
+      "fixture": "error-capacity_exceeded.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 503
+    },
+    {
+      "fixture": "error-conflict.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 409
+    },
+    {
+      "fixture": "error-destination_not_allowed.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 403
+    },
+    {
+      "fixture": "error-did_owned_by_other_consumer.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 409
+    },
+    {
+      "fixture": "error-draining.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 503
+    },
+    {
+      "fixture": "error-idempotency_conflict.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 409
+    },
+    {
+      "fixture": "error-internal_error.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 500
+    },
+    {
+      "fixture": "error-invalid_request.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 400
+    },
+    {
+      "fixture": "error-invalid_trunk_host.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 422
+    },
+    {
+      "fixture": "error-not_found.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 404
+    },
+    {
+      "fixture": "error-not_implemented.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 501
+    },
+    {
+      "fixture": "error-not_sent.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 504
+    },
+    {
+      "fixture": "error-quota_exceeded.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 429
+    },
+    {
+      "fixture": "error-rate_limited.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 429
+    },
+    {
+      "fixture": "error-refused.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 502
+    },
+    {
+      "fixture": "error-trunk_down.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 503
+    },
+    {
+      "fixture": "error-unauthorized.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 401
+    },
+    {
+      "fixture": "error-url_not_allowed.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 422
+    },
+    {
+      "fixture": "failure-mapping.json",
+      "kind": "failure_mapping",
+      "note": "see api/failure-mapping.md; no schema"
+    },
+    {
+      "fixture": "health-response-consumer.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Health",
+      "http_status": 200,
+      "note": "agency token: only agency trunks"
+    },
+    {
+      "fixture": "health-response-draining.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Health",
+      "http_status": 200
+    },
+    {
+      "fixture": "health-response-public.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Health",
+      "http_status": 200,
+      "note": "no token"
+    },
+    {
+      "fixture": "inbound-offer-response-reject.json",
+      "kind": "inbound_offer_response",
+      "schema": "schemas/inbound-offer-response.json",
+      "direction": "consumer_to_edge"
+    },
+    {
+      "fixture": "inbound-offer-response-stream.json",
+      "kind": "inbound_offer_response",
+      "schema": "schemas/inbound-offer-response.json",
+      "direction": "consumer_to_edge"
+    },
+    {
+      "fixture": "signing-vectors.json",
+      "kind": "signing_vectors",
+      "note": "see api/signing.md; no schema"
+    },
+    {
+      "fixture": "trunk-check-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/TrunkCheckResult",
+      "http_status": 200
+    },
+    {
+      "fixture": "trunk-list-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/TrunkList",
+      "http_status": 200
+    },
+    {
+      "fixture": "trunk-put-request.json",
+      "kind": "request",
+      "openapi": "#/components/schemas/TrunkPutRequest",
+      "note": "PUT /v1/trunks/vobiz-mumbai-1"
+    },
+    {
+      "fixture": "trunk-put-response.json",
+      "kind": "response",
+      "openapi": "#/components/schemas/Trunk",
+      "http_status": 201
+    },
+    {
+      "fixture": "ws-clear.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-clear.json",
+      "direction": "consumer_to_edge"
+    },
+    {
+      "fixture": "ws-dtmf.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-dtmf.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-mark-from-consumer.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-mark.json#/$defs/from_consumer",
+      "direction": "consumer_to_edge"
+    },
+    {
+      "fixture": "ws-mark-from-edge-cleared.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-mark.json#/$defs/from_edge",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-mark-from-edge.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-mark.json#/$defs/from_edge",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-media-from-consumer.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-media.json#/$defs/from_consumer",
+      "direction": "consumer_to_edge",
+      "note": "three 20 ms frames of A-law silence in one message"
+    },
+    {
+      "fixture": "ws-media-from-edge.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-media.json#/$defs/from_edge",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-start-inbound.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-start.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-start.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-start.json",
+      "direction": "edge_to_consumer"
+    },
+    {
+      "fixture": "ws-stop.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-stop.json",
+      "direction": "edge_to_consumer"
+    }
+  ]
+}

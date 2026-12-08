@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "auth_rejected",
+    "message": "trunk rejected our digest credentials",
+    "sip_status": 407,
+    "retry_after_s": null,
+    "details": {
+      "call_id": "call_01KBZ3Y1A1B2C3D4E5F6G7H8J9",
+      "q850": null,
+      "call_status": "failed",
+      "call_reason": "auth_rejected"
+    }
+  }
+}

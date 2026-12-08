@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: answer",
+  "description": "Outbound only. Sent when the far end's 200 OK has been ACKed. The edge opens the media WebSocket at the same moment; the answer callback and the start frame may arrive in either order. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "direction",
+    "to",
+    "from",
+    "trunk_id",
+    "sip_call_id",
+    "codec",
+    "answered_at",
+    "ring_ms"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "answer"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "outbound"
+      ]
+    },
+    "to": {
+      "$ref": "common.json#/$defs/E164"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "sip_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "codec": {
+      "description": "Codec agreed with the trunk. Media frames to the consumer are always A-law; pcmu is converted by table.",
+      "enum": [
+        "pcma",
+        "pcmu"
+      ]
+    },
+    "answered_at": {
+      "$ref": "common.json#/$defs/Timestamp"
+    },
+    "ring_ms": {
+      "description": "Milliseconds from created_at to answered_at.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "trunk answered 503 with Retry-After before any 1xx",
+    "sip_status": 503,
+    "retry_after_s": 30,
+    "details": {
+      "call_id": "call_01KBZ3Y0A1B2C3D4E5F6G7H8J9",
+      "q850": null,
+      "call_status": "failed",
+      "call_reason": "carrier_congestion"
+    }
+  }
+}

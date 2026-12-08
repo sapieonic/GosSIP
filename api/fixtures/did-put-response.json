@@ -1,0 +1,9 @@
+{
+  "number": "+918047112233",
+  "consumer": "voice-core",
+  "trunk_id": "airtel-pri-1",
+  "offer_url": "https://voice.internal.example/inbound/offer",
+  "fallback_clip_id": "busy-hi-en",
+  "created_at": "2026-12-08T10:14:10.000Z",
+  "updated_at": "2026-12-08T10:14:10.000Z"
+}

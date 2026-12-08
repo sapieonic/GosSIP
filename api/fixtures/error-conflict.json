@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "recording is not uploaded yet",
+    "sip_status": null,
+    "retry_after_s": 10,
+    "details": {
+      "recording_status": "uploading"
+    }
+  }
+}

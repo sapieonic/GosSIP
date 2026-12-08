@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "not_found",
+    "message": "call not found",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "resource": "call",
+      "id": "call_01KBZ3XXQ6W2M5N7P9R1T3X5Y7"
+    }
+  }
+}

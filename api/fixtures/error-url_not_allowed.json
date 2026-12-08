@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "url_not_allowed",
+    "message": "stream_url is outside the allowed URL prefixes",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "field": "stream_url",
+      "url": "wss://evil.example/stream"
+    }
+  }
+}

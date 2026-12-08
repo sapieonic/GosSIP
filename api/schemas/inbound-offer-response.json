@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inbound offer response",
+  "description": "Body of the consumer's 200 response to an inbound-offer callback. Direction: consumer to edge. Strict: unknown fields make the answer invalid, and an invalid answer is treated like no answer (fallback clip or 480).",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/stream"
+    },
+    {
+      "$ref": "#/$defs/reject"
+    }
+  ],
+  "$defs": {
+    "stream": {
+      "description": "Answer the call: the edge sends 180, then 200 OK with SDP, waits for ACK and opens the media WebSocket.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "stream_url"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "stream"
+          ]
+        },
+        "stream_url": {
+          "$ref": "common.json#/$defs/StreamUrl"
+        },
+        "stream_params": {
+          "$ref": "common.json#/$defs/StreamParams"
+        },
+        "max_duration_s": {
+          "description": "Hard limit on talk time. Default from edge configuration (3600).",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 14400
+        },
+        "record": {
+          "type": "boolean",
+          "default": false
+        },
+        "client_ref": {
+          "$ref": "common.json#/$defs/ClientRef"
+        },
+        "callback_urls": {
+          "$ref": "common.json#/$defs/CallbackUrls"
+        }
+      }
+    },
+    "reject": {
+      "description": "Refuse the call with a final SIP response.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "reject"
+          ]
+        },
+        "sip_status": {
+          "description": "Final response to send to the trunk. Default 603.",
+          "enum": [
+            403,
+            404,
+            480,
+            486,
+            503,
+            603
+          ],
+          "default": 603,
+          "type": "integer"
+        },
+        "client_ref": {
+          "$ref": "common.json#/$defs/ClientRef"
+        }
+      }
+    }
+  }
+}

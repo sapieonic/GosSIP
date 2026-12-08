@@ -1,0 +1,26 @@
+{
+  "event": "start",
+  "sequence": 1,
+  "timestamp": 0,
+  "stream_id": "str_01KBZ3VVYVHHHHHHHHHHHHHHHH",
+  "call_id": "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7",
+  "consumer": "agency",
+  "direction": "outbound",
+  "from": "+918045671234",
+  "to": "+919812345678",
+  "did": null,
+  "trunk_id": "vobiz-mumbai-1",
+  "client_ref": "lead-48213",
+  "codec": "pcma",
+  "media_format": {
+    "encoding": "audio/x-alaw",
+    "sample_rate": 8000,
+    "channels": 1,
+    "frame_ms": 20
+  },
+  "stream_params": {
+    "campaign": "diwali-2026",
+    "agent_queue": "sales-hi"
+  },
+  "record": true
+}

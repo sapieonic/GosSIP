@@ -1,0 +1,321 @@
+asyncapi: 3.0.0
+info:
+  title: GosSIP media WebSocket
+  version: 1.0.0
+  description: |
+    Media stream between the GosSIP edge and a consumer for one call.
+
+    **Who connects.** The edge is the WebSocket **client**. When a call is answered (outbound:
+    the trunk's 200 OK has been ACKed; inbound: the edge's 200 OK has been ACKed after a
+    `stream` answer to the inbound offer) the edge opens `stream_url`. One socket per call.
+    The upgrade request is signed exactly like a callback, with method `GET`, the full
+    `stream_url` and an empty body (see `api/signing.md` section 6). The edge offers the
+    sub-protocol `gossip.media.v1`; the consumer should select it, but the edge also accepts an
+    upgrade response without a sub-protocol. Upgrade timeout: 3 s.
+
+    **Frames.** Every message is one JSON **text** frame (UTF-8). Binary frames from the
+    consumer are ignored and counted. Audio is G.711 A-law, 8000 Hz, mono, 20 ms per frame
+    (160 bytes), base64 in `payload`.
+
+    | frame | direction | schema |
+    |---|---|---|
+    | `start` | edge → consumer | `schemas/ws-start.json` |
+    | `media` | both | `schemas/ws-media.json` (`$defs/from_edge`, `$defs/from_consumer`) |
+    | `dtmf` | edge → consumer | `schemas/ws-dtmf.json` |
+    | `mark` | both: consumer sends, edge echoes | `schemas/ws-mark.json` (`$defs/from_consumer`, `$defs/from_edge`) |
+    | `clear` | consumer → edge | `schemas/ws-clear.json` |
+    | `stop` | edge → consumer | `schemas/ws-stop.json` |
+
+    **Order.** `start` is always first (sequence 1, timestamp 0). Then `media`, `dtmf` and
+    `mark` echoes interleave in sequence order. `stop` is always last, then the edge closes
+    with code 1000. Every edge → consumer frame carries `sequence` (per socket, +1 per frame
+    sent) and `timestamp` (ms of media time since `start`, from the 8 kHz sample clock).
+
+    **Compatibility.** Edge → consumer frames are open: consumers must ignore unknown fields
+    and unknown `event` values. Consumer → edge frames are strict
+    (`additionalProperties: false`); a frame that fails its schema is dropped and counted
+    (`sip_media_ws_invalid_frames_total`), and the socket stays open.
+
+    **Back-pressure (no pause/resume frames in v1).**
+    * Edge → consumer: the edge never blocks on the socket. One writer goroutine per call reads
+      a bounded queue (1 s, 50 media frames). If the queue is full it drops the oldest unsent
+      `media` frames and counts them
+      (`sip_media_ws_dropped_frames_total{direction="to_consumer"}`). Gaps show up in
+      `sequence` and `timestamp`. `start`, `dtmf`, `mark` echoes and `stop` go through a small
+      priority lane and are never dropped. A single write blocked for more than 5 s counts as a
+      failed socket.
+    * Consumer → edge: the consumer may send faster than real time (for example TTS output).
+      Payloads may be any length (1–16000 bytes); the edge re-cuts them into 160-byte frames and
+      keeps the remainder (padded with silence before a mark or when the queue runs dry).
+      The edge queues audio and sends it to the trunk strictly every 20 ms. The queue holds at
+      most 2 s (100 frames); when full, the oldest queued frames are dropped and counted
+      (`sip_media_ws_dropped_frames_total{direction="to_trunk"}`). When the queue is empty the
+      edge sends comfort silence (A-law 0xD5) so RTP keeps flowing.
+
+    **Barge-in.** `clear` drops all queued audio at once. The frame currently being sent
+    finishes. Every pending `mark` that was queued behind the flushed audio is echoed at once
+    with `"cleared": true`, in the order the consumer sent them. Marks whose audio has been
+    played are echoed with `"cleared": false`.
+
+    **Marks.** A consumer `mark` is a checkpoint in the play-out queue (it does not count towards
+    the 2 s cap). When every audio frame
+    queued before it has been sent to the trunk, the edge echoes the mark with the same `name`.
+    A mark sent while the queue is empty is echoed at once (`cleared: false`).
+
+    **DTMF.** RFC 4733 telephone-events from the trunk become `dtmf` frames, one per digit, sent
+    when the end of the event is seen. In-band tones are not detected. DTMF is not sent towards
+    the trunk in v1.
+
+    **Ending.**
+    * The call ends for any reason → the edge sends `stop` with a reason, then closes with
+      code 1000.
+    * The consumer wants to hang up → it calls `DELETE /v1/calls/{id}`. It does not send `stop`.
+    * The socket closes (any close code, from the consumer) or fails (no pong for 10 s, TCP
+      reset) in the middle of a call → the edge sends BYE to the trunk; the call ends
+      `completed` / `stream_lost` / `ended_by: system`. There is no reconnect in v1.
+    * The socket cannot be opened at answer (connect error, upgrade refused, 401 from the
+      signature check, 3 s timeout) → the edge sends BYE at once; the call ends `completed` /
+      `stream_unavailable` / `ended_by: system`, `answered: true`, talk time about 0.
+
+    **Keep-alive.** The edge sends a WebSocket ping every 5 s and treats 10 s without a pong as
+    a failed socket.
+
+    **Hold.** While the trunk has the call on hold (`a=sendonly` or `a=inactive` towards the
+    edge) no media frames flow to the consumer and the 30 s no-RTP timer is suspended. Audio
+    from the consumer is still paced out (most trunks discard it).
+defaultContentType: application/json
+
+servers:
+  consumer:
+    host: '{stream_host}'
+    protocol: wss
+    description: The consumer's media endpoint, taken from stream_url per call. ws is allowed only when the operator enables it for local development.
+    variables:
+      stream_host:
+        default: agency.internal.example
+        description: Host (and optional port) of the stream_url.
+    security:
+      - $ref: '#/components/securitySchemes/gossipSignature'
+
+channels:
+  mediaStream:
+    address: '{stream_path}'
+    title: Media stream for one call
+    description: The path and query of stream_url, used exactly as the consumer gave it.
+    servers:
+      - $ref: '#/servers/consumer'
+    parameters:
+      stream_path:
+        description: Path and query of stream_url.
+    messages:
+      start:
+        $ref: '#/components/messages/start'
+      mediaFromEdge:
+        $ref: '#/components/messages/mediaFromEdge'
+      mediaFromConsumer:
+        $ref: '#/components/messages/mediaFromConsumer'
+      dtmf:
+        $ref: '#/components/messages/dtmf'
+      markFromConsumer:
+        $ref: '#/components/messages/markFromConsumer'
+      markFromEdge:
+        $ref: '#/components/messages/markFromEdge'
+      clear:
+        $ref: '#/components/messages/clear'
+      stop:
+        $ref: '#/components/messages/stop'
+    bindings:
+      ws:
+        method: GET
+        headers:
+          type: object
+          required: [X-Gossip-Consumer, X-Gossip-Timestamp, X-Gossip-Nonce, X-Gossip-Signature]
+          properties:
+            X-Gossip-Consumer:
+              type: string
+              description: Consumer id. Signed.
+            X-Gossip-Timestamp:
+              type: string
+              description: Unix seconds. Signed.
+            X-Gossip-Nonce:
+              type: string
+              description: 32 lower-case hex characters. Signed.
+            X-Gossip-Signature:
+              type: string
+              description: v1=<hex>[,v1=<hex>] over GET, the full stream_url and an empty body.
+            X-Gossip-Call-Id:
+              type: string
+              description: Call id (not signed; for logging and routing only).
+            Sec-WebSocket-Protocol:
+              type: string
+              const: gossip.media.v1
+        bindingVersion: 0.1.0
+
+# Operations are written from the point of view of the application this document describes:
+# the GosSIP edge.
+operations:
+  sendStart:
+    action: send
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: First frame, with call ids and media format.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/start'
+  sendMedia:
+    action: send
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: 20 ms of audio received from the trunk.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/mediaFromEdge'
+  sendDtmf:
+    action: send
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: One DTMF digit received from the trunk.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/dtmf'
+  sendMarkEcho:
+    action: send
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: Echo of a consumer mark once played, or at once with cleared=true on clear.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/markFromEdge'
+  sendStop:
+    action: send
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: Last frame before the edge closes the socket.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/stop'
+  receiveMedia:
+    action: receive
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: Audio to play to the trunk.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/mediaFromConsumer'
+  receiveMark:
+    action: receive
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: Play-out checkpoint.
+    messages:
+      - $ref: '#/channels/mediaStream/messages/markFromConsumer'
+  receiveClear:
+    action: receive
+    channel:
+      $ref: '#/channels/mediaStream'
+    summary: Flush queued play-out audio (barge-in).
+    messages:
+      - $ref: '#/channels/mediaStream/messages/clear'
+
+components:
+  securitySchemes:
+    gossipSignature:
+      type: httpApiKey
+      in: header
+      name: X-Gossip-Signature
+      description: HMAC-SHA256 request signature defined in api/signing.md, together with X-Gossip-Consumer, X-Gossip-Timestamp and X-Gossip-Nonce.
+  messages:
+    start:
+      name: start
+      title: start (edge → consumer)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-start.json'
+      examples:
+        - name: outbound
+          payload:
+            event: start
+            sequence: 1
+            timestamp: 0
+            stream_id: str_01KBZ3VB1C2D3E4F5G6H7J8K9M
+            call_id: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
+            consumer: agency
+            direction: outbound
+            from: '+918045671234'
+            to: '+919812345678'
+            did: null
+            trunk_id: vobiz-mumbai-1
+            client_ref: lead-48213
+            codec: pcma
+            media_format: { encoding: audio/x-alaw, sample_rate: 8000, channels: 1, frame_ms: 20 }
+            stream_params: { campaign: diwali-2026, agent_queue: sales-hi }
+            record: true
+    mediaFromEdge:
+      name: media
+      title: media (edge → consumer)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-media.json#/$defs/from_edge'
+    mediaFromConsumer:
+      name: media
+      title: media (consumer → edge)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-media.json#/$defs/from_consumer'
+    dtmf:
+      name: dtmf
+      title: dtmf (edge → consumer)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-dtmf.json'
+      examples:
+        - name: digit
+          payload: { event: dtmf, sequence: 412, timestamp: 8200, digit: '5', duration_ms: 160 }
+    markFromConsumer:
+      name: mark
+      title: mark (consumer → edge)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-mark.json#/$defs/from_consumer'
+      examples:
+        - name: checkpoint
+          payload: { event: mark, name: utterance-17 }
+    markFromEdge:
+      name: mark
+      title: mark echo (edge → consumer)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-mark.json#/$defs/from_edge'
+      examples:
+        - name: played
+          payload: { event: mark, sequence: 530, timestamp: 10560, name: utterance-17, cleared: false }
+        - name: cleared
+          payload: { event: mark, sequence: 531, timestamp: 10580, name: utterance-18, cleared: true }
+    clear:
+      name: clear
+      title: clear (consumer → edge)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-clear.json'
+      examples:
+        - name: barge-in
+          payload: { event: clear }
+    stop:
+      name: stop
+      title: stop (edge → consumer)
+      contentType: application/json
+      payload:
+        schemaFormat: application/schema+json;version=draft-2020-12
+        schema:
+          $ref: './schemas/ws-stop.json'
+      examples:
+        - name: remote hang-up
+          payload: { event: stop, sequence: 3011, timestamp: 60200, reason: remote_hangup }

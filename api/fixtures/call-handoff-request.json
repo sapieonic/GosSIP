@@ -1,0 +1,8 @@
+{
+  "target_consumer": "voice-core",
+  "stream_url": "wss://voice.internal.example/media/gossip?session=s-handoff-1",
+  "stream_params": {
+    "agent_id": "collections-bot"
+  },
+  "client_ref": "handoff-17"
+}

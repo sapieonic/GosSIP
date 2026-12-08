@@ -1,0 +1,17 @@
+{
+  "event": "answer",
+  "event_id": "evt_01KBZ3Q67NHHHHHHHHHHHHHHHH",
+  "sequence": 2,
+  "call_id": "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7",
+  "consumer": "agency",
+  "direction": "outbound",
+  "occurred_at": "2026-12-08T10:15:09.880Z",
+  "client_ref": "lead-48213",
+  "to": "+919812345678",
+  "from": "+918045671234",
+  "trunk_id": "vobiz-mumbai-1",
+  "sip_call_id": "6f1c2b3a-9d8e-4f70-a1b2-c3d4e5f60718@203.0.113.10",
+  "codec": "pcma",
+  "answered_at": "2026-12-08T10:15:09.880Z",
+  "ring_ms": 9880
+}

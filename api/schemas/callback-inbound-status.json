@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: inbound-status",
+  "description": "Inbound only. Sent exactly once when an offered inbound call has ended, whatever happened (streamed, rejected, offer timeout, fallback clip, caller hung up). Plays the role hangup plays for outbound calls and carries the same outcome fields. Not sent for INVITEs that matched no trunk or DID. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "direction",
+    "did",
+    "to",
+    "from",
+    "trunk_id",
+    "sip_call_id",
+    "status",
+    "reason",
+    "sip_status",
+    "q850",
+    "ended_by",
+    "answered",
+    "duration_s",
+    "ring_ms",
+    "talk_ms",
+    "timings",
+    "offer",
+    "recording_pending"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "inbound-status"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "inbound"
+      ]
+    },
+    "did": {
+      "$ref": "common.json#/$defs/E164"
+    },
+    "to": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "sip_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "$ref": "common.json#/$defs/CallStatus"
+    },
+    "reason": {
+      "$ref": "common.json#/$defs/NullableCallReason"
+    },
+    "sip_status": {
+      "description": "Final SIP response the edge sent to the trunk when it did not answer (for example 480 or the consumer's reject status). null when answered.",
+      "$ref": "common.json#/$defs/NullableSipStatus"
+    },
+    "q850": {
+      "description": "Q.850 cause from a Reason header received from the trunk (CANCEL or BYE). null otherwise.",
+      "$ref": "common.json#/$defs/NullableQ850Cause"
+    },
+    "ended_by": {
+      "$ref": "common.json#/$defs/EndedBy"
+    },
+    "answered": {
+      "type": "boolean"
+    },
+    "duration_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ring_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "talk_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "timings": {
+      "$ref": "common.json#/$defs/Timings"
+    },
+    "offer": {
+      "description": "What happened to the inbound offer.",
+      "type": "object",
+      "required": [
+        "action",
+        "http_status",
+        "response_ms"
+      ],
+      "properties": {
+        "action": {
+          "description": "The consumer's answer. null if there was no valid answer before the deadline.",
+          "anyOf": [
+            {
+              "enum": [
+                "stream",
+                "reject"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "http_status": {
+          "description": "HTTP status of the consumer's response. null on timeout or connection failure.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "response_ms": {
+          "description": "Milliseconds from sending the offer to receiving the response. null on timeout or connection failure.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "recording_pending": {
+      "type": "boolean"
+    }
+  }
+}

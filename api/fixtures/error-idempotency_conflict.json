@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "idempotency_conflict",
+    "message": "Idempotency-Key was used with a different body",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "reason": "body_mismatch"
+    }
+  }
+}

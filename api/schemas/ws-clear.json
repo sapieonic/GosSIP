@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: clear",
+  "description": "Direction: consumer to edge only. Drops all audio queued for playback to the trunk (barge-in). The frame being sent at that moment finishes; comfort silence follows. Pending marks are echoed with cleared=true. Strict schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "clear"
+      ]
+    }
+  }
+}
