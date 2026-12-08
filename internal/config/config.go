@@ -64,6 +64,9 @@ type Config struct {
 	ShutdownCallbackFlush time.Duration
 	// NoRTPTimeout ends an answered call when no RTP arrives for this long.
 	NoRTPTimeout time.Duration
+	// StreamReconnectWindow is how long a dropped media socket is redialled before the call
+	// ends as stream_lost (ADR 0027); zero disables reconnect.
+	StreamReconnectWindow time.Duration
 
 	// SpoolDir holds recordings until they are uploaded.
 	SpoolDir string
