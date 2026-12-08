@@ -78,6 +78,23 @@ apply() {
   ' "$work/$1"
 }
 
+# run_tests LOG PKG RUN: go test in the copy; a build that fails without a compile error (seen
+# under memory pressure) is retried once. Returns go test's status; 2 if it never built.
+run_tests() {
+  local out="$1" pkg="$2" run="$3" try
+  for try in 1 2; do
+    if (cd "$work" && go test -count=1 -timeout "$timeout" -run "$run" "$pkg") >"$out" 2>&1; then
+      return 0
+    fi
+    if ! grep -qE '\[(build|setup) failed\]' "$out"; then
+      return 1
+    fi
+    echo "    build failed (attempt $try):" >&2
+    tail -n 20 "$out" | sed 's/^/      /' >&2
+  done
+  return 2
+}
+
 declare -A baseline=()
 results=()
 n=0
@@ -92,7 +109,7 @@ for row in "${rows[@]}"; do
 
   key="$pkg $run"
   if [[ -z "${baseline[$key]:-}" ]]; then
-    if (cd "$work" && go test -count=1 -timeout "$timeout" -run "$run" "$pkg") >"$log/$tag.base" 2>&1; then
+    if run_tests "$log/$tag.base" "$pkg" "$run"; then
       baseline[$key]=ok
     else
       baseline[$key]=fail
@@ -111,10 +128,14 @@ for row in "${rows[@]}"; do
   elif ! (cd "$work" && go vet "$pkg" && go test -count=1 -run '^$' "$pkg") >"$log/$tag.build" 2>&1; then
     verdict="DOES NOT COMPILE"
     sed 's/^/    /' "$log/$tag.build" >&2
-  elif (cd "$work" && go test -count=1 -timeout "$timeout" -run "$run" "$pkg") >"$log/$tag.mut" 2>&1; then
-    verdict="SURVIVED"
   else
-    verdict="killed"
+    rc=0
+    run_tests "$log/$tag.mut" "$pkg" "$run" || rc=$?
+    case $rc in
+      0) verdict="SURVIVED" ;;
+      1) verdict="killed" ;;
+      *) verdict="BUILD ERROR" ;;
+    esac
   fi
   mv "$work/$file.orig" "$work/$file"
   [[ "$verdict" == killed ]] || status=1
