@@ -1,0 +1,40 @@
+# 0024. Session timers: ask to be refreshed, refresh if a trunk insists
+
+- Status: Accepted
+- Date: 2026-12-08
+- Deciders: lead
+
+## Context
+
+RFC 4028 session timers detect dead calls. The brief asks GosSIP to be the refreshed side.
+Some trunks still make the edge the refresher (a 2xx with `refresher=uac` on our outbound call,
+or an inbound INVITE with `refresher=uas`); RFC 4028 then obliges us to refresh, and the trunk
+tears the call down if we do not.
+
+## Decision
+
+- Outbound INVITE: `Supported: timer`, `Session-Expires: 1800;refresher=uas`, `Min-SE: 90`.
+  On 422 with `Min-SE: N`, retry once with N (capped at 7200 s; above that the call fails as
+  `refused`).
+- Inbound INVITE: `Session-Expires` below 90 gets 422 with `Min-SE: 90`; otherwise answer with
+  `refresher=uac` (the trunk refreshes) unless the trunk demands otherwise.
+- **When we are the refreshed side**: every re-INVITE or UPDATE resets the timer; with no refresh,
+  send BYE at expiry − min(32 s, SE/3) and end the call `completed`/`session_expired`.
+- **When a trunk insists that we refresh**: send a refresh at **SE/2** with the **same SDP** —
+  UPDATE if the trunk's `Allow` lists UPDATE, otherwise re-INVITE. A failed refresh (timeout,
+  481, 408) ends the call `completed`/`session_expired`; 491 is retried once after a random
+  2–4 s. We do not reject such calls.
+- No `Session-Expires` in the 200: no timer; the no-RTP timeout and `max_duration` cover dead
+  calls.
+
+## Consequences
+
+- Our dialog layer needs a small refresher (glare handling included), tested with simulated-trunk
+  scripts for both roles.
+- Which role real trunks take, and whether they use UPDATE or re-INVITE, is checked in the
+  phase-0 spike.
+
+## References
+
+- `docs/research/prior-art.md#PA-2` (session timers), `#PA-3` (re-INVITE, glare, 491).
+- `docs/research/library-evaluation.md` §2.6 item 7 (no session timers in sipgo), §8 (spike items).

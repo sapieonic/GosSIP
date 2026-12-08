@@ -11,7 +11,7 @@ it says so and points at the ADR that should record it.
 * **Contracts first.** `api/openapi.yaml`, `api/asyncapi.yaml`, `api/schemas/*.json`,
   `api/signing.md`, `api/failure-mapping.md` and `api/fixtures/` are the source of truth. Code
   follows them; a behaviour change starts as a contract change in the same pull request.
-* **No drift.** `go generate ./...` bundles the OpenAPI document and runs pinned
+* **No drift.** `go generate ./...` bundles the OpenAPI document (Go bundler, ADR 0016) and runs pinned
   `oapi-codegen v2.9.0` into `internal/control/api`; CI runs `go generate ./... && git diff
   --exit-code`. Requests are validated at run time with `libopenapi-validator`; the conformance
   suite validates every response too. Callback and frame encoders are tested against the JSON
@@ -337,7 +337,7 @@ listed are added to the fuzz smoke run (`scripts/fuzz-smoke.sh`).
 | id | title | packages | deps | acceptance criteria | tests that prove it |
 |---|---|---|---|---|---|
 | T1.1 | Module, config and skeleton | `go.mod`, `cmd/gossip`, `internal/config`, `internal/telemetry` (logger only) | — | All pinned deps in `go.mod` (incl. `tool` directive for oapi-codegen). `config.Load` validates every variable and reports all errors at once; refuses a public `ControlAddr`, ΣR_c > G, short secrets, empty token lists. `Secret` redacts. Binary starts and stops cleanly. | Table tests per variable (valid, missing, malformed); test that a `Secret` never appears in `slog` output or `%v`. |
-| T1.2 | Contract pipeline | `api/`, `internal/control/api` (generated), `test/conformance` (fixture part), `Makefile`, CI | — | `go generate` bundles `api/openapi.yaml` (external `$ref`s inlined; tool choice in ADR: Redocly CLI pinned, or a small Go bundler on `pb33f/libopenapi`) and runs oapi-codegen → compiles. CI fails on generate diff. All fixtures in `api/fixtures/index.json` validate with santhosh-tekuri/jsonschema (schemas) and libopenapi (OpenAPI components). OpenAPI passes `ValidateDocument()`. | `TestFixturesValidate` (index ↔ disk, every fixture, negative mutations); `TestOpenAPIDocument`; CI generate-diff step. |
+| T1.2 | Contract pipeline | `api/`, `internal/control/api` (generated), `test/conformance` (fixture part), `Makefile`, CI | — | `go generate` runs our small Go bundler on `pb33f/libopenapi` (ADR 0016; hoists `schemas/*.json` definitions into `components/schemas` with stable names) and then oapi-codegen → compiles. No Node in the build. CI fails on generate diff. All fixtures in `api/fixtures/index.json` validate with santhosh-tekuri/jsonschema (schemas) and libopenapi (OpenAPI components). OpenAPI passes `ValidateDocument()`. | `TestFixturesValidate` (index ↔ disk, every fixture, negative mutations); `TestOpenAPIDocument`; CI generate-diff step. |
 | T1.3 | Signing | `internal/signing` | — | Implements `api/signing.md` exactly. Constant-time compare, ±300 s, nonce cache with TTL ≥ 600 s, up to 5 entries parsed, two secrets signed. | Every vector in `fixtures/signing-vectors.json` both ways; `FuzzVerify` (header parsing never panics, never accepts without a matching HMAC); mutation guard M1 (§4). |
 | T1.4 | Network guard | `internal/netguard` | — | `Classify` covers IPv4/IPv6 private, CGNAT, ULA, loopback, link-local, multicast, unspecified, documentation, own addresses, IPv4-mapped IPv6. `ResolvePublic` refuses if **any** resolved address is not public. `SourceFilter.Allow` is allocation-free with per-IP token buckets. | Table tests per range; DNS via injected resolver; `testing.AllocsPerRun == 0` for `Allow`; `FuzzClassify`; mutation guards M2, M5. |
 | T1.5 | SDP | `internal/sdp` | — | Offer PCMA, PCMU, telephone-event/8000, ptime 20; answer picks by trunk preference; no G.711 → `ErrNoG711`; hold detection (`sendonly`, `inactive`, `c=0.0.0.0`); direction mirroring (PA-3); media-level `c=` wins; static PT without rtpmap. LE §4 `WithCodec` gotcha covered. | Golden SDP tests from real-carrier-like samples; `FuzzParseOffer`. |
@@ -351,7 +351,7 @@ listed are added to the fuzz smoke run (`scripts/fuzz-smoke.sh`).
 
 | id | title | packages | deps | acceptance criteria | tests |
 |---|---|---|---|---|---|
-| T1.8 | Dialog layer (UAC) ‖ | `internal/sip/dialog` | T1.5, T1.7 | INVITE FSM on `TransactionRequest`; own CSeq; 1xx stream to the caller without blocking the FSM; digest retry once (realm check); deferred CANCEL; crossing 200 → ACK+BYE; `Abandon` for not_sent; ACK built by us (correct CSeq after PRACK, LE §2.6 item 2) and re-sent on 2xx retransmission; forked 200s after the first → ACK+BYE (PA-13); in-dialog routing by Call-ID and tags incl. early dialogs; re-INVITE/UPDATE answered with the same SDP (direction mirrored), 2xx retransmitted until ACK, 491 on overlap (PA-3); RFC 4028 as refreshed side, BYE at expiry − min(32, SE/3) (PA-2); PRACK when `Require: 100rel` (PA-15); Reason Q.850 on responses, CANCEL and BYE parsed. Over UDP and TCP. | Against `test/simtrunk` on 127.0.0.1: one test per script in T1.9; >10 provisionals (LE §2.6 item 1); `FuzzDialogEvents` on malformed in-dialog requests. |
+| T1.8 | Dialog layer (UAC) ‖ | `internal/sip/dialog` | T1.5, T1.7 | INVITE FSM on `TransactionRequest`; own CSeq; 1xx stream to the caller without blocking the FSM; digest retry once (realm check); deferred CANCEL; crossing 200 → ACK+BYE; `Abandon` for not_sent; ACK built by us (correct CSeq after PRACK, LE §2.6 item 2) and re-sent on 2xx retransmission; forked 200s after the first → ACK+BYE (PA-13); in-dialog routing by Call-ID and tags incl. early dialogs; re-INVITE/UPDATE answered with the same SDP (direction mirrored), 2xx retransmitted until ACK, 491 on overlap (PA-3); RFC 4028 per ADR 0024 (ask `refresher=uas`, BYE at expiry − min(32, SE/3) when refreshed; refresh at SE/2 with UPDATE or re-INVITE and the same SDP when a trunk insists; 422 retry once); PRACK when `Require: 100rel` (PA-15); Reason Q.850 on responses, CANCEL and BYE parsed. Over UDP and TCP. | Against `test/simtrunk` on 127.0.0.1: one test per script in T1.9; >10 provisionals (LE §2.6 item 1); `FuzzDialogEvents` on malformed in-dialog requests. |
 | T1.10 | Fake consumer ‖ | `test/fakeconsumer` | T1.2, T1.3 | Generated client for the control API; callback receiver that verifies signatures (rejects unsigned), records events in order and checks `sequence`; WS server endpoint that verifies the signed upgrade, records frames, can play audio, send marks and clear, close abruptly, refuse the upgrade, and answer inbound offers (stream, reject, slow, invalid). | Self-tests; replays fixtures. |
 | T1.12 | Trunks ‖ | `internal/trunks` | T1.4, T1.7 | Consumer-scoped registry (same id under two consumers is two trunks); full-replace PUT; resolve and pin; `invalid_trunk_host` details; OPTIONS prober every `interval_s` with jitter: alive on any final response except 408/503 (PA-8); 3 failures → down, 1 success → up; feeds `SourceFilter`; DELETE refused while DIDs reference it (interface). | Registry tables incl. cross-consumer 404; prober with a fake `Probe`; mutation guard M5. |
 | T1.13 | Callbacks ‖ | `internal/callbacks` | T1.3 | Go types for every event; encoder output validates against `api/schemas/callback-*.json`; per-call ordered queue; retry policy; 4xx drop; signing per attempt; `X-Gossip-*` headers; per-call URL resolution (event URL → default → consumer). | Schema validation of encoder output; retry/ordering with `httptest` and a fake clock; signature checked with T1.3 verifier. |
@@ -384,7 +384,7 @@ listed are added to the fuzz smoke run (`scripts/fuzz-smoke.sh`).
 | T2.4 | Metrics and logs | `internal/telemetry`, all packages | T1.1 | ‖ (per package edits are small) | OTel meter with Prometheus exporter on `OpsAddr`; the metric table renders `docs/metrics.md`; every metric has `consumer`; names from brief §3 present; JSON logs with call_id/consumer fields. | Manifest test (rendered == committed, every registered instrument is in the table); scrape test. |
 | T2.5 | Drain and shutdown | `internal/session`, `internal/control`, `cmd/gossip` | T1.17, T1.18 | | `POST /v1/admin/drain` and SIGTERM: refuse new calls (`draining`), inbound 503, wait for calls, end the rest at the deadline (`system_shutdown`), flush callbacks (bounded), exit. Health shows drain. | Unit and e2e (T2.6). |
 | T2.6 | E2E phase 2 | `test/e2e` | T2.3, T2.5 | | Recording upload end to end; upload failure then spool recovery after restart; drain with live calls. | The suite. |
-| T2.7 | Packaging and docs | `deploy/`, `docs/` | T1.21 | ‖ | Multi-stage Dockerfile on distroless; docker-compose with host networking; `docs/operations.md` (ports, security groups, NAT/EIP, drain, alerts); README config table generated from `config` (test-checked); consumer guide; spike checklist; ADRs citing PA-n and LE §n. | `make docker` in CI; README table test. |
+| T2.7 | Packaging and docs | `deploy/`, `docs/` | T1.21 | ‖ | Multi-stage Dockerfile on distroless; docker-compose with host networking; `docs/operations.md` (ports, security groups, NAT/EIP, drain, alerts); README config table generated from `config` (test-checked); consumer guide; spike checklist. (ADRs are already in `docs/adr/`; add new ones for later decisions.) | `make docker` in CI; README table test. |
 
 ### Phase 3: inbound and registration
 
@@ -417,13 +417,24 @@ listed are added to the fuzz smoke run (`scripts/fuzz-smoke.sh`).
 | M4 | DID single ownership in `dids.Put` | control test + e2e "DID ownership conflict" |
 | M5 | `netguard.ResolvePublic` in trunk PUT | control test "private host → 422" |
 
-## 5. Open points for the ADRs
+## 5. Points settled by ADRs
 
-* OpenAPI bundling tool for `go generate` (Redocly CLI pinned vs a Go bundler on libopenapi).
-  Verified on 2026-12-08: Redocly 1.34.5 bundle → oapi-codegen v2.9.0 (models, std-http, strict)
-  → compiles with go1.27.4.
-* Hold timeout: the contract suspends the 30 s no-RTP timer on hold and relies on
-  `max_duration` (lead decision); PA-10 suggested a separate longer hold timeout.
-* Whether to reconnect the media socket after a drop (v1: no; `stream_lost`).
-* Back-pressure frames for the WS (v1: none; PA-11 open point).
-* Session timers when a trunk insists that we refresh (PA-2 open point).
+The open points from the research notes are now decided; see `docs/adr/README.md` for the full
+list.
+
+| Point | Settled by |
+|---|---|
+| OpenAPI bundling for `go generate` | ADR 0016: a small Go bundler on `pb33f/libopenapi`, no Node in the build (Redocly was only used to verify the pipeline on 2026-12-08). |
+| Hold timeout | ADR 0025: hold suspends the 30 s no-RTP timer; `max_duration` always applies. |
+| Reconnect the media socket after a drop | ADR 0025: no reconnect in v1; `stream_lost` / `stream_unavailable`. |
+| Back-pressure frames for the WebSocket | ADR 0025: none in v1; drop oldest both ways, control frames never dropped. |
+| Session timers when a trunk insists that we refresh | ADR 0024: refresh at SE/2 with UPDATE (or re-INVITE) and the same SDP; do not reject. |
+| Channel quota model | ADR 0021: reserved + shared + maximum. |
+| DID existence leak on PUT | ADR 0019: accepted. |
+| Strict latching parameters | ADR 0023. |
+| Recording format and spool | ADR 0026. |
+
+Still to confirm on real trunks (phase-0 spike, `docs/spike-checklist.md`): digest `uri=`
+without URI parameters, session-timer roles and UPDATE vs re-INVITE, Reason header formats,
+`Require: 100rel`, repeated 18x counts, media address changes without re-INVITE
+(LE §8, ADR 0023, ADR 0024).
