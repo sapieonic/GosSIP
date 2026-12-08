@@ -1,5 +1,5 @@
 // Package media is the per-call bridge between the trunk's RTP stream and the consumer's
-// media WebSocket (ADR 0005, ADR 0025, prior-art PA-6, PA-10, PA-11).
+// media WebSocket (ADR 0005, ADR 0025, ADR 0027, prior-art PA-6, PA-10, PA-11).
 //
 // A Bridge moves audio both ways:
 //
@@ -31,6 +31,16 @@
 //
 // The bridge also runs the no-RTP timer (30 s after answer by default), which is suspended
 // while on hold and restarts from zero when the hold ends. max_duration is the session's job.
+//
+// Reconnect (ADR 0027). With BridgeConfig.Reconnect a socket that drops (anything but the
+// edge's own Stop) does not end Run. The bridge flushes the play-out queue, parks the echoes
+// of the marks that were pending (cleared=true), reports the loss on Lost and keeps the
+// trunk side going: the trunk hears comfort silence, trunk audio and digits are dropped and
+// counted, the recorder tap and the no-RTP timer carry on, and the media clock keeps
+// advancing. Resume hands over the next socket: the bridge sends its start frame (timestamp
+// = the media time reached), then the parked echoes, each mark echoed exactly once over the
+// call, then bridges on. Echoes already handed to the old socket are not repeated even if
+// that socket died before writing them.
 //
 // A RecorderTap, attachable at any time, sees one trunk frame per tick (from the stream's
 // play-out) and one consumer frame per tick (each frame pulled by the pacer, silence
