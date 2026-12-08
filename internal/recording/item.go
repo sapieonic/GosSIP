@@ -42,6 +42,10 @@ const (
 	StateClosing ItemState = "closing"
 	// StateClosed: <call_id>.wav is complete and waiting for upload.
 	StateClosed ItemState = "closed"
+	// StateUploaded: the object is stored and the audio deleted; only the metadata is
+	// kept, until the recording callback is delivered or definitively dropped. At
+	// start-up such items are re-emitted with their stored event_id and sequence.
+	StateUploaded ItemState = "uploaded"
 )
 
 // SpoolItem is the metadata of one recording, stored as <spool>/<call_id>.json.
@@ -75,6 +79,8 @@ type SpoolItem struct {
 	// ClosedAt is when the file was completed (closed or repaired); the spool age that
 	// bounds upload retries counts from it.
 	ClosedAt time.Time `json:"closed_at,omitzero"`
+	// UploadedAt is when the object was stored (state uploaded).
+	UploadedAt time.Time `json:"uploaded_at,omitzero"`
 	// Repaired is true when the header was fixed by the start-up scan.
 	Repaired       bool      `json:"repaired,omitempty"`
 	Attempts       int       `json:"attempts"`
@@ -119,7 +125,7 @@ func (m Meta) validate() error {
 func (it SpoolItem) validate() error {
 	if it.Version != itemVersion || !callIDPattern.MatchString(it.CallID) || it.Bucket == "" ||
 		it.Region == "" || it.Key == "" || it.EventID == "" || it.StartedAt.IsZero() ||
-		(it.State != StateRecording && it.State != StateClosed) {
+		(it.State != StateRecording && it.State != StateClosed && it.State != StateUploaded) {
 		return errInvalidMetadata
 	}
 	return nil

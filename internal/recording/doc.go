@@ -49,8 +49,19 @@
 // metadata whose audio is gone, and leaves audio without metadata alone (logged). It
 // then uploads every pending item, and items handed to Enqueue, with exponential
 // back-off, to the key <prefix>yyyy/mm/dd/<call_id>.wav (start date, UTC) with
-// content type audio/wav and a SHA-256 checksum. After a successful upload it queues
-// the recording callback with the stored next sequence number and event id, and only
-// then deletes the local files. An item that still fails after the maximum spool age is
-// moved to the spool's failed/ directory and reported to the Observer.
+// content type audio/wav and a SHA-256 checksum. An item that still fails after the
+// maximum spool age is moved to the spool's failed/ directory and reported to the
+// Observer.
+//
+// After a successful upload the metadata is marked uploaded (durably) and the audio is
+// deleted; the recording callback is then queued with the stored next sequence number
+// and event id through the dispatcher's EmitNotify. The metadata is removed only when
+// the dispatcher reports the callback delivered or definitively dropped (callbacks.
+// Result.Settled). After a transient drop (the endpoint stayed down past the
+// dispatcher's retries, or its queue was full) the callback is re-emitted with back-off;
+// a dispatcher shutdown leaves it for the next start, whose scan re-emits every
+// uploaded item without uploading again. Re-emission stops once the item is
+// MaxSpoolAge old (counted from when the recording closed, as for uploads): the
+// callback is then abandoned, logged, and its metadata moved to failed/. Consumers may
+// therefore receive a recording callback more than once, always with the same event_id.
 package recording

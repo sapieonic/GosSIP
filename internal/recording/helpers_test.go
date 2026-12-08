@@ -111,12 +111,15 @@ type sinkEvent struct {
 // fakeSink emulates the dispatcher's sequencing and validates every body against the
 // contract.
 type fakeSink struct {
-	t      *testing.T
-	mu     sync.Mutex
-	seq    map[string]int64
-	urls   map[string]callbacks.CallbackURLs
-	events []sinkEvent
-	ch     chan sinkEvent
+	t *testing.T
+	// outcome decides each event's result (default: delivered); a nil result pointer
+	// means done is never called (the process dies with the event queued).
+	outcome func(n int, e sinkEvent) *callbacks.Result
+	mu      sync.Mutex
+	seq     map[string]int64
+	urls    map[string]callbacks.CallbackURLs
+	events  []sinkEvent
+	ch      chan sinkEvent
 }
 
 func newFakeSink(t *testing.T) *fakeSink {
@@ -132,7 +135,7 @@ func (s *fakeSink) BeginCall(callID string, cfg callbacks.CallConfig) {
 	s.urls[callID] = cfg.URLs
 }
 
-func (s *fakeSink) Emit(ev callbacks.Event) {
+func (s *fakeSink) EmitNotify(ev callbacks.Event, done func(callbacks.Result)) {
 	s.mu.Lock()
 	h := ev.Header()
 	if s.seq[h.CallID] == 0 {
@@ -150,8 +153,24 @@ func (s *fakeSink) Emit(ev callbacks.Event) {
 	rec, _ := ev.(*callbacks.Recording)
 	e := sinkEvent{Event: rec, Body: body, URLs: s.urls[h.CallID]}
 	s.events = append(s.events, e)
+	n := len(s.events)
+	outcome := s.outcome
 	s.mu.Unlock()
 	s.ch <- e
+	r := &callbacks.Result{Delivered: true}
+	if outcome != nil {
+		r = outcome(n, e)
+	}
+	if r != nil {
+		r.EventID, r.CallID, r.Sequence = h.EventID, h.CallID, h.Sequence
+		done(*r)
+	}
+}
+
+func (s *fakeSink) setOutcome(f func(n int, e sinkEvent) *callbacks.Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outcome = f
 }
 
 func (s *fakeSink) EndCall(callID string) int64 {

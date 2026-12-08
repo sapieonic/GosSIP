@@ -106,6 +106,17 @@ func (s *Spool) load(callID string) (SpoolItem, error) {
 	return it, nil
 }
 
+// removeAudio deletes an uploaded item's audio, keeping its metadata.
+func (s *Spool) removeAudio(callID string) error {
+	if err := removeIfExists(s.wavPath(callID)); err != nil {
+		return err
+	}
+	if err := removeIfExists(s.tmpWavPath(callID)); err != nil {
+		return err
+	}
+	return syncDir(s.dir)
+}
+
 // remove deletes an uploaded item: audio first, then metadata, so a crash in between
 // leaves metadata without audio, which the start-up scan deletes.
 func (s *Spool) remove(callID string) error {
@@ -172,31 +183,29 @@ func (s *Spool) isActive(callID string) bool {
 	return ok
 }
 
-// finalised returns a recording's closed item once its Recorder has finalised it. When
-// the finalisation failed, or the recording has no Recorder in this process, the item
-// is loaded from disk and completed (repaired) as the start-up scan would. A closed item
-// whose audio was truncated by a write error is returned with that error.
-func (s *Spool) finalised(callID string) (SpoolItem, error) {
-	var werr error
-	if r := s.recorder(callID); r != nil {
-		it, err := r.Wait()
-		if it.State == StateClosed {
-			return it, err
-		}
-		werr = err
+// waitFinal waits for the call's Recorder, if it has one in this process, to finalise
+// the recording and returns its result. ok is false when there is no Recorder.
+func (s *Spool) waitFinal(callID string) (it SpoolItem, ok bool, err error) {
+	r := s.recorder(callID)
+	if r == nil {
+		return SpoolItem{}, false, nil
 	}
+	it, err = r.Wait()
+	return it, true, err
+}
+
+// repair loads a recording that is not (known to be) finalised and completes it as the
+// start-up scan would. The caller serialises it with Scan.
+func (s *Spool) repair(callID string) (SpoolItem, error) {
 	it, err := s.load(callID)
 	if err != nil {
-		return it, errors.Join(werr, err)
+		return it, err
 	}
 	it, ok, err := s.recover(it, exists(s.wavPath(callID)), exists(s.tmpWavPath(callID)))
 	if err == nil && !ok {
 		err = errors.New("recording: audio file missing")
 	}
-	if err != nil {
-		return it, errors.Join(werr, err)
-	}
-	return it, nil
+	return it, err
 }
 
 func exists(path string) bool {
@@ -213,6 +222,8 @@ func exists(path string) bool {
 //     renamed to <id>.wav and the metadata marked closed (Repaired);
 //   - completes metadata still marked recording when <id>.wav exists (crash between
 //     the rename and the metadata update at Close);
+//   - returns uploaded items (object stored, callback not yet settled) as they are,
+//     deleting audio left over by a crash just after the upload;
 //   - deletes metadata without audio (an upload finished but deletion was cut short,
 //     or the audio file was never created) and audio temp files without metadata;
 //   - moves unreadable metadata, with its audio, to failed/;
@@ -297,6 +308,13 @@ func (s *Spool) Scan() ([]SpoolItem, error) {
 func (s *Spool) recover(it SpoolItem, hasWAV, hasTmp bool) (SpoolItem, bool, error) {
 	id := it.CallID
 	switch {
+	case it.State == StateUploaded:
+		if hasWAV || hasTmp {
+			if err := s.removeAudio(id); err != nil {
+				return it, false, err
+			}
+		}
+		return it, true, nil
 	case hasWAV:
 		if hasTmp {
 			_ = os.Remove(s.tmpWavPath(id))
