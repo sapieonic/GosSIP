@@ -34,9 +34,10 @@ services:
     restart: unless-stopped
 
     # On SIGTERM GosSIP drains: it refuses new calls, waits for live calls up to
-    # GOSSIP_DRAIN_DEADLINE (600 s in gossip.env.example), ends the rest, flushes callbacks
-    # and exits. Give it the drain deadline plus a margin before Docker sends SIGKILL.
-    # Keep the two values in step.
+    # GOSSIP_DRAIN_DEADLINE (600 s in gossip.env.example), ends the rest, lets uploads finish,
+    # flushes callbacks and exits (docs/operations.md section 5). The grace period must be at
+    # least GOSSIP_DRAIN_DEADLINE + 90 s, plus any increase of GOSSIP_SHUTDOWN_CALLBACK_FLUSH
+    # above 30 s: 600 + 90 s = 11.5 min, so 12m. Keep the values in step.
     stop_signal: SIGTERM
     stop_grace_period: 12m
 
