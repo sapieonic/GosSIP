@@ -449,8 +449,8 @@ func (a *App) buildControl() error {
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)
-	a.controlSrv = &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
-	a.opsSrv = &http.Server{Handler: a.metrics.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
+	a.controlSrv = newHTTPServer(srv.Handler(), controlWriteTimeout(a.cfg.DialResponseTimeout), errLog)
+	a.opsSrv = newHTTPServer(a.metrics.Handler(), opsWriteTimeout, errLog)
 	return nil
 }
 
