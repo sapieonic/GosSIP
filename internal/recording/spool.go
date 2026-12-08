@@ -1,0 +1,363 @@
+package recording
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Spool file name suffixes.
+const (
+	wavSuffix  = ".wav"
+	metaSuffix = ".json"
+	tmpSuffix  = ".tmp"
+	// FailedDir is the spool subdirectory that receives items the uploader gave up on.
+	FailedDir = "failed"
+)
+
+// SpoolOptions configure a Spool. Dir is required.
+type SpoolOptions struct {
+	// Dir is the spool directory; it is created if missing.
+	Dir    string
+	Clock  Clock
+	Logger *slog.Logger
+}
+
+// Spool is the local directory where recordings are written and wait for upload. It is
+// safe for concurrent use.
+type Spool struct {
+	dir   string
+	clock Clock
+	log   *slog.Logger
+
+	mu     sync.Mutex
+	active map[string]struct{} // call ids with an open Recorder in this process
+}
+
+// NewSpool opens (creating if needed) the spool directory.
+func NewSpool(o SpoolOptions) (*Spool, error) {
+	if o.Dir == "" {
+		return nil, errors.New("recording: SpoolOptions.Dir is required")
+	}
+	if err := os.MkdirAll(filepath.Join(o.Dir, FailedDir), 0o750); err != nil {
+		return nil, fmt.Errorf("recording: creating spool: %w", err)
+	}
+	s := &Spool{dir: o.Dir, clock: o.Clock, log: o.Logger, active: map[string]struct{}{}}
+	if s.clock == nil {
+		s.clock = realClock{}
+	}
+	if s.log == nil {
+		s.log = slog.New(slog.DiscardHandler)
+	}
+	return s, nil
+}
+
+// Dir returns the spool directory.
+func (s *Spool) Dir() string { return s.dir }
+
+func (s *Spool) metaPath(callID string) string { return filepath.Join(s.dir, callID+metaSuffix) }
+func (s *Spool) wavPath(callID string) string  { return filepath.Join(s.dir, callID+wavSuffix) }
+func (s *Spool) tmpWavPath(callID string) string {
+	return filepath.Join(s.dir, callID+wavSuffix+tmpSuffix)
+}
+
+// save writes an item's metadata atomically.
+func (s *Spool) save(it SpoolItem) error {
+	b, err := json.MarshalIndent(it, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.metaPath(it.CallID), b)
+}
+
+func (s *Spool) load(callID string) (SpoolItem, error) {
+	b, err := os.ReadFile(s.metaPath(callID))
+	if err != nil {
+		return SpoolItem{}, err
+	}
+	var it SpoolItem
+	if err := json.Unmarshal(b, &it); err != nil {
+		return SpoolItem{}, fmt.Errorf("%w: %w", errInvalidMetadata, err)
+	}
+	if err := it.validate(); err != nil {
+		return SpoolItem{}, err
+	}
+	if it.CallID != callID {
+		return SpoolItem{}, fmt.Errorf("%w: call_id %q in %s", errInvalidMetadata, it.CallID, callID+metaSuffix)
+	}
+	return it, nil
+}
+
+// remove deletes an uploaded item: audio first, then metadata, so a crash in between
+// leaves metadata without audio, which the start-up scan deletes.
+func (s *Spool) remove(callID string) error {
+	if err := removeIfExists(s.wavPath(callID)); err != nil {
+		return err
+	}
+	if err := removeIfExists(s.tmpWavPath(callID)); err != nil {
+		return err
+	}
+	if err := removeIfExists(s.metaPath(callID)); err != nil {
+		return err
+	}
+	return syncDir(s.dir)
+}
+
+// moveFailed moves an item's files to the failed/ subdirectory, out of the scan.
+func (s *Spool) moveFailed(callID string) error {
+	dst := filepath.Join(s.dir, FailedDir)
+	for _, name := range []string{callID + wavSuffix, callID + wavSuffix + tmpSuffix, callID + metaSuffix} {
+		err := os.Rename(filepath.Join(s.dir, name), filepath.Join(dst, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := syncDir(dst); err != nil {
+		return err
+	}
+	return syncDir(s.dir)
+}
+
+func (s *Spool) activate(callID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.active[callID]; ok {
+		return false
+	}
+	s.active[callID] = struct{}{}
+	return true
+}
+
+func (s *Spool) deactivate(callID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, callID)
+}
+
+func (s *Spool) isActive(callID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.active[callID]
+	return ok
+}
+
+// Scan recovers the spool after a restart and returns every item ready for upload,
+// oldest first. Recordings open in this process are skipped. It:
+//
+//   - deletes half-written metadata temp files (<id>.json.tmp);
+//   - completes items whose call never closed: the header of <id>.wav.tmp is fixed from
+//     its data length (cut to whole sample frames), the SHA-256 computed, the file
+//     renamed to <id>.wav and the metadata marked closed (Repaired);
+//   - completes metadata still marked recording when <id>.wav exists (crash between
+//     the rename and the metadata update at Close);
+//   - deletes metadata without audio (an upload finished but deletion was cut short,
+//     or the audio file was never created) and audio temp files without metadata;
+//   - moves unreadable metadata, with its audio, to failed/;
+//   - leaves complete audio without metadata in place, logged, so no audio is lost.
+func (s *Spool) Scan() ([]SpoolItem, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("recording: scanning spool: %w", err)
+	}
+	type files struct{ meta, wav, tmpWav bool }
+	byID := map[string]*files{}
+	get := func(id string) *files {
+		f, ok := byID[id]
+		if !ok {
+			f = &files{}
+			byID[id] = f
+		}
+		return f
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		name := e.Name()
+		switch {
+		case strings.HasSuffix(name, metaSuffix+tmpSuffix):
+			if id := strings.TrimSuffix(name, metaSuffix+tmpSuffix); !s.isActive(id) {
+				s.log.Warn("recording spool: removing half-written metadata", "file", name)
+				_ = os.Remove(filepath.Join(s.dir, name))
+			}
+		case strings.HasSuffix(name, wavSuffix+tmpSuffix):
+			get(strings.TrimSuffix(name, wavSuffix+tmpSuffix)).tmpWav = true
+		case strings.HasSuffix(name, metaSuffix):
+			get(strings.TrimSuffix(name, metaSuffix)).meta = true
+		case strings.HasSuffix(name, wavSuffix):
+			get(strings.TrimSuffix(name, wavSuffix)).wav = true
+		}
+	}
+	var items []SpoolItem
+	for id, f := range byID {
+		if !callIDPattern.MatchString(id) || s.isActive(id) {
+			continue
+		}
+		log := s.log.With("call_id", id)
+		if !f.meta {
+			if f.tmpWav {
+				log.Warn("recording spool: removing audio temp file without metadata")
+				_ = os.Remove(s.tmpWavPath(id))
+			}
+			if f.wav {
+				log.Error("recording spool: audio without metadata left in place; it cannot be uploaded")
+			}
+			continue
+		}
+		it, err := s.load(id)
+		if err != nil {
+			log.Error("recording spool: unreadable metadata, moving to failed/", "err", err)
+			_ = s.moveFailed(id)
+			continue
+		}
+		it, ok, err := s.recover(it, f.wav, f.tmpWav)
+		if err != nil {
+			log.Error("recording spool: recovery failed, moving to failed/", "err", err)
+			_ = s.moveFailed(id)
+			continue
+		}
+		if ok {
+			items = append(items, it)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].CreatedAt.Before(items[j].CreatedAt)
+		}
+		return items[i].CallID < items[j].CallID
+	})
+	return items, nil
+}
+
+// recover brings one item with metadata to the closed state; ok is false when it has no
+// audio and was deleted.
+func (s *Spool) recover(it SpoolItem, hasWAV, hasTmp bool) (SpoolItem, bool, error) {
+	id := it.CallID
+	switch {
+	case hasWAV:
+		if hasTmp {
+			_ = os.Remove(s.tmpWavPath(id))
+		}
+		if it.State == StateClosed && it.SHA256 != "" {
+			st, err := os.Stat(s.wavPath(id))
+			if err != nil {
+				return it, false, err
+			}
+			if st.Size() == it.SizeBytes {
+				return it, true, nil
+			}
+		}
+		// Closed on disk but the metadata was not updated: derive it from the file.
+		if err := s.completeFromFile(&it, s.wavPath(id)); err != nil {
+			return it, false, err
+		}
+		return it, true, s.save(it)
+	case hasTmp:
+		if _, err := finalizeWAV(s.tmpWavPath(id), -1); err != nil {
+			return it, false, err
+		}
+		if err := s.completeFromFile(&it, s.tmpWavPath(id)); err != nil {
+			return it, false, err
+		}
+		if err := os.Rename(s.tmpWavPath(id), s.wavPath(id)); err != nil {
+			return it, false, err
+		}
+		if err := syncDir(s.dir); err != nil {
+			return it, false, err
+		}
+		it.Repaired = true
+		s.log.Warn("recording spool: repaired recording whose call never closed",
+			"call_id", id, "duration_ms", it.DurationMS)
+		return it, true, s.save(it)
+	default:
+		s.log.Warn("recording spool: removing metadata without audio", "call_id", id)
+		return it, false, removeIfExists(s.metaPath(id))
+	}
+}
+
+// completeFromFile fills the size, hash, duration and end time from a finished file.
+func (s *Spool) completeFromFile(it *SpoolItem, path string) error {
+	sum, size, err := hashFile(path)
+	if err != nil {
+		return err
+	}
+	d := durationOf(size - HeaderSize)
+	it.State = StateClosed
+	it.SHA256, it.SizeBytes, it.DurationMS = sum, size, d.Milliseconds()
+	if it.EndedAt.IsZero() {
+		it.EndedAt = it.StartedAt.Add(d)
+	}
+	if it.ClosedAt.IsZero() {
+		it.ClosedAt = s.clock.Now()
+	}
+	return nil
+}
+
+// finalizeWAV writes the final header of a WAV file and fsyncs it. dataLen < 0 means
+// "derive it from the file size": the data is cut to whole sample frames and a file
+// shorter than a header gets an empty data chunk. It returns the data length.
+func finalizeWAV(path string, dataLen int64) (int64, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // G304: path built from a validated call id inside the spool
+	if err != nil {
+		return 0, err
+	}
+	n, err := finalizeOpen(f, dataLen)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return n, err
+}
+
+func finalizeOpen(f *os.File, dataLen int64) (int64, error) {
+	if dataLen < 0 {
+		st, err := f.Stat()
+		if err != nil {
+			return 0, err
+		}
+		dataLen = max(st.Size()-HeaderSize, 0)
+		dataLen -= dataLen % BlockAlign
+		dataLen = min(dataLen, maxDataSize-maxDataSize%BlockAlign)
+	}
+	if err := f.Truncate(HeaderSize + dataLen); err != nil {
+		return 0, err
+	}
+	h := wavHeader(dataLen)
+	if _, err := f.WriteAt(h[:], 0); err != nil {
+		return 0, err
+	}
+	return dataLen, f.Sync()
+}
+
+// hashFile returns the lower-case hex SHA-256 and size of a file.
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: path built from a validated call id inside the spool
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// age is how long the item has been complete in the spool; it bounds upload retries.
+func (it SpoolItem) age(now time.Time) time.Duration {
+	ref := it.ClosedAt
+	if ref.IsZero() {
+		ref = it.CreatedAt
+	}
+	return now.Sub(ref)
+}
