@@ -1,0 +1,108 @@
+package rtp
+
+import (
+	"errors"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/pion/rtcp"
+)
+
+func (s *Stream) readRTCP() {
+	defer s.wg.Done()
+	buf := make([]byte, readBuf)
+	for {
+		n, src, err := s.rtcpConn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			if s.closed() || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		s.handleRTCP(buf[:n], src, s.clock.Now())
+	}
+}
+
+// handleRTCP accepts RTCP only from the latched peer's IP and only about
+// the source we receive (PA-4 rule 6). It never panics on any input.
+func (s *Stream) handleRTCP(b []byte, src netip.AddrPort, now time.Time) {
+	pkts, err := rtcp.Unmarshal(b)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	latched, ok := s.latch.Latched()
+	if !ok || latched.Addr() != src.Addr().Unmap() {
+		return
+	}
+	remoteSSRC, haveSSRC := s.rs.SSRC()
+	s.stats.RTCPIn++
+	s.rtcpPeer = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
+	for _, p := range pkts {
+		switch p := p.(type) {
+		case *rtcp.SenderReport:
+			if !haveSSRC || p.SSRC != remoteSSRC {
+				continue
+			}
+			s.rs.NoteSR(p.NTPTime, now)
+			s.readReports(p.Reports, now)
+		case *rtcp.ReceiverReport:
+			if !haveSSRC || p.SSRC != remoteSSRC {
+				continue
+			}
+			s.readReports(p.Reports, now)
+		}
+	}
+}
+
+func (s *Stream) readReports(reports []rtcp.ReceptionReport, now time.Time) {
+	for _, rr := range reports {
+		if rr.SSRC == s.pk.SSRC {
+			s.stats.Remote = readReport(rr, now)
+		}
+	}
+}
+
+// sendRTCP sends a compound SR+SDES (or SR+BYE when closing) to the peer's
+// RTCP address: where its RTCP comes from, else its RTP port + 1.
+func (s *Stream) sendRTCP(bye bool) {
+	now := s.clock.Now()
+	s.mu.Lock()
+	target := s.rtcpPeer
+	if !target.IsValid() {
+		rtpTarget, ok := s.latch.Target()
+		if !ok || rtpTarget.Port() == 65535 {
+			s.mu.Unlock()
+			return
+		}
+		target = netip.AddrPortFrom(rtpTarget.Addr(), rtpTarget.Port()+1)
+	}
+	sr := &rtcp.SenderReport{
+		SSRC:        s.pk.SSRC,
+		NTPTime:     NTPTime(now),
+		RTPTime:     s.pk.TS,
+		PacketCount: uint32(s.stats.PacketsOut),
+		OctetCount:  uint32(s.stats.OctetsOut),
+	}
+	if rep, ok := s.rs.Report(now); ok {
+		sr.Reports = []rtcp.ReceptionReport{rep}
+	}
+	pkts := []rtcp.Packet{sr, rtcp.NewCNAMESourceDescription(s.pk.SSRC, s.cfg.CNAME)}
+	if bye {
+		pkts = append(pkts, &rtcp.Goodbye{Sources: []uint32{s.pk.SSRC}})
+	}
+	s.mu.Unlock()
+
+	raw, err := rtcp.Marshal(pkts)
+	if err != nil || s.rtcpConn == nil {
+		return
+	}
+	if _, err := s.rtcpConn.WriteToUDPAddrPort(raw, target); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.stats.RTCPOut++
+	s.mu.Unlock()
+}
