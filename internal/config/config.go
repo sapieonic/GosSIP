@@ -1,0 +1,108 @@
+// Package config loads and validates GosSIP's configuration from environment
+// variables prefixed GOSSIP_. Load reports every problem at once, one per
+// line, each naming the variable. Describe returns the variable table used
+// for the README.
+package config
+
+import (
+	"log/slog"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
+)
+
+// PortRange is an inclusive UDP port range for RTP. RTP uses even ports and
+// RTCP the next odd port.
+type PortRange struct {
+	Min, Max int
+}
+
+// Pairs returns how many even/odd RTP/RTCP pairs fit in the range.
+func (r PortRange) Pairs() int {
+	first := r.Min + r.Min%2
+	if r.Max < first+1 {
+		return 0
+	}
+	return (r.Max - first + 1) / 2
+}
+
+// Config is the validated service configuration.
+type Config struct {
+	// ExternalIP is written into Via, Contact and SDP (the AWS EIP).
+	ExternalIP netip.Addr
+	// BindIP is the local address SIP and RTP sockets bind to.
+	BindIP netip.Addr
+	// SIPPortUDP and SIPPortTCP are the SIP listening ports.
+	SIPPortUDP, SIPPortTCP int
+	// RTPPorts is the RTP/RTCP port range.
+	RTPPorts PortRange
+	// ControlAddr is the control API listen address; always private.
+	ControlAddr netip.AddrPort
+	// OpsAddr serves /metrics and /debug; always private.
+	OpsAddr netip.AddrPort
+	// AdminToken authorises /v1/admin/* and the admin view of /v1/health.
+	AdminToken core.Secret
+	// GlobalChannels is the ceiling of simultaneous calls on the edge.
+	GlobalChannels int
+
+	// DialResponseTimeout is how long POST /v1/calls waits for a first 1xx.
+	DialResponseTimeout time.Duration
+	// OfferBudget is how long an inbound call waits for the consumer's offer answer.
+	OfferBudget time.Duration
+	// DrainDeadline is the default time live calls get once draining starts.
+	DrainDeadline time.Duration
+	// NoRTPTimeout ends an answered call when no RTP arrives for this long.
+	NoRTPTimeout time.Duration
+
+	// SpoolDir holds recordings until they are uploaded.
+	SpoolDir string
+	// RecordingPresignTTL is the validity of presigned recording URLs.
+	RecordingPresignTTL time.Duration
+	// RecordingMaxSpoolAge is how long the uploader retries before giving up.
+	RecordingMaxSpoolAge time.Duration
+
+	// ClipsDir holds inbound fallback clips by id; empty disables fallback clips.
+	ClipsDir string
+	// LogLevel is the minimum slog level.
+	LogLevel slog.Level
+	// AllowInsecureURLs permits ws:// and http:// consumer URLs (local development only).
+	AllowInsecureURLs bool
+
+	// Consumers by id.
+	Consumers map[core.ConsumerID]Consumer
+}
+
+// ConsumerIDs returns the configured consumer ids in sorted order.
+func (c Config) ConsumerIDs() []core.ConsumerID {
+	ids := make([]core.ConsumerID, 0, len(c.Consumers))
+	for id := range c.Consumers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Consumer is one product using the edge, with its credentials and quotas.
+type Consumer struct {
+	ID core.ConsumerID
+	// Tokens are the control API bearer tokens (1 or 2, for rotation).
+	Tokens []core.Secret
+	// CallbackSecrets sign callbacks and media WebSocket upgrades (1 or 2, for rotation).
+	CallbackSecrets []core.Secret
+	// CallbackURL is the default callback URL.
+	CallbackURL string
+	// InboundOfferURL is the default inbound offer URL; empty when the consumer takes no inbound calls.
+	InboundOfferURL string
+	// AllowedURLPrefixes bounds every consumer-supplied URL (stream, callbacks, offer).
+	AllowedURLPrefixes []string
+	// ReservedChannels are always available to this consumer.
+	ReservedChannels int
+	// MaxChannels is the consumer's ceiling (reserved plus shared pool).
+	MaxChannels int
+	// CPS is the consumer's budget of new outbound calls per second.
+	CPS float64
+	// Recording destination; RecordingBucket empty disables uploads.
+	RecordingBucket, RecordingPrefix, RecordingRegion string
+}

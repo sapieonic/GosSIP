@@ -1,0 +1,147 @@
+package config
+
+import (
+	"strings"
+
+	"github.com/sapieonic/gossip/internal/core"
+)
+
+// Prefix is the prefix of every configuration variable.
+const Prefix = "GOSSIP_"
+
+// Var documents one configuration variable.
+type Var struct {
+	// Name of the environment variable. Per-consumer variables use the
+	// placeholder <ID> for the upper-cased consumer id with '-' as '_'.
+	Name string
+	// Default value, or "" when there is none.
+	Default string
+	// Description in one sentence.
+	Description string
+	// Required is true when the variable has no default and must be set.
+	Required bool
+}
+
+// globalVar is a variable that sets a Config field.
+type globalVar struct {
+	Var
+	parse func(v string, c *Config) error
+}
+
+// consumerVar is a per-consumer variable; suffix follows GOSSIP_CONSUMER_<ID>_.
+type consumerVar struct {
+	Var
+	suffix string
+	parse  func(v string, cfg *Config, c *Consumer) error
+}
+
+// ConsumerVarName returns the variable name for a consumer and suffix, for
+// example ("voice-core", "TOKENS") → GOSSIP_CONSUMER_VOICE_CORE_TOKENS.
+func ConsumerVarName(id core.ConsumerID, suffix string) string {
+	return Prefix + "CONSUMER_" + strings.ToUpper(strings.ReplaceAll(string(id), "-", "_")) + "_" + suffix
+}
+
+// Describe returns every configuration variable in documentation order:
+// global variables first, then the per-consumer variables with <ID> as the
+// consumer placeholder.
+func Describe() []Var {
+	out := make([]Var, 0, len(globalVars)+len(consumerVars))
+	for _, g := range globalVars {
+		out = append(out, g.Var)
+	}
+	for _, cv := range consumerVars {
+		v := cv.Var
+		v.Name = Prefix + "CONSUMER_<ID>_" + cv.suffix
+		out = append(out, v)
+	}
+	return out
+}
+
+// Name of the variable listing consumers; validation messages refer to it.
+const varConsumers = Prefix + "CONSUMERS"
+
+var globalVars = []globalVar{
+	{Var{Prefix + "EXTERNAL_IP", "", "Public address written into Via, Contact and SDP (the EIP).", true},
+		func(v string, c *Config) (err error) { c.ExternalIP, err = parseHostIP(v); return }},
+	{Var{Prefix + "BIND_IP", "0.0.0.0", "Local address SIP and RTP sockets bind to.", false},
+		func(v string, c *Config) (err error) { c.BindIP, err = parseIP(v); return }},
+	{Var{Prefix + "SIP_UDP_PORT", "5060", "SIP UDP listening port.", false},
+		func(v string, c *Config) (err error) { c.SIPPortUDP, err = parsePort(v); return }},
+	{Var{Prefix + "SIP_TCP_PORT", "5060", "SIP TCP listening port.", false},
+		func(v string, c *Config) (err error) { c.SIPPortTCP, err = parsePort(v); return }},
+	{Var{Prefix + "RTP_PORTS", "10000-19999", "Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs.", false},
+		func(v string, c *Config) (err error) { c.RTPPorts, err = parsePortRange(v); return }},
+	{Var{Prefix + "CONTROL_ADDR", "127.0.0.1:8080", "Control API listen address (IP:port); must be private or loopback.", false},
+		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
+	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Metrics and debug listen address (IP:port); must be private or loopback.", false},
+		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
+	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
+		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
+	{Var{Prefix + "GLOBAL_CHANNELS", "100", "Ceiling of simultaneous calls on the edge.", false},
+		func(v string, c *Config) (err error) { c.GlobalChannels, err = parseInt(v, 1, 100000); return }},
+	{Var{Prefix + "DIAL_RESPONSE_TIMEOUT", "4s", "How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.DialResponseTimeout, err = parseDuration(v); return }},
+	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.OfferBudget, err = parseDuration(v); return }},
+	{Var{Prefix + "DRAIN_DEADLINE", "600s", "Default time live calls get once draining starts (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.DrainDeadline, err = parseDuration(v); return }},
+	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.NoRTPTimeout, err = parseDuration(v); return }},
+	{Var{Prefix + "SPOOL_DIR", "/var/spool/gossip", "Directory where recordings wait for upload.", false},
+		func(v string, c *Config) error { c.SpoolDir = v; return nil }},
+	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds).", false},
+		func(v string, c *Config) (err error) {
+			c.RecordingPresignTTL, err = parseDurationMax(v, maxPresignTTL)
+			return
+		}},
+	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.RecordingMaxSpoolAge, err = parseDuration(v); return }},
+	{Var{Prefix + "CLIPS_DIR", "", "Directory of inbound fallback clips by id; empty disables fallback clips.", false},
+		func(v string, c *Config) (err error) { c.ClipsDir, err = parseDir(v); return }},
+	{Var{Prefix + "LOG_LEVEL", "info", "Minimum log level: debug, info, warn or error.", false},
+		func(v string, c *Config) (err error) { c.LogLevel, err = parseLevel(v); return }},
+	{Var{Prefix + "ALLOW_INSECURE_URLS", "false", "Allow ws:// and http:// consumer URLs; local development only.", false},
+		func(v string, c *Config) (err error) { c.AllowInsecureURLs, err = parseBool(v); return }},
+	{Var{varConsumers, "", "Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core.", true},
+		nil}, // parsed by Load, which then reads the per-consumer variables
+}
+
+var consumerVars = []consumerVar{
+	{Var{Description: "Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "TOKENS",
+		func(v string, _ *Config, c *Consumer) (err error) { c.Tokens, err = parseSecrets(v); return }},
+	{Var{Description: "Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "CALLBACK_SECRETS",
+		func(v string, _ *Config, c *Consumer) (err error) { c.CallbackSecrets, err = parseSecrets(v); return }},
+	{Var{Description: "Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS).", Required: true}, "CALLBACK_URL",
+		func(v string, cfg *Config, c *Consumer) (err error) {
+			c.CallbackURL, err = parseURL(v, cfg.AllowInsecureURLs, httpSchemes)
+			return
+		}},
+	{Var{Description: "Default inbound offer URL; empty when the consumer takes no inbound calls."}, "INBOUND_OFFER_URL",
+		func(v string, cfg *Config, c *Consumer) (err error) {
+			c.InboundOfferURL, err = parseURL(v, cfg.AllowInsecureURLs, httpSchemes)
+			return
+		}},
+	{Var{Description: "Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with.", Required: true}, "ALLOWED_URL_PREFIXES",
+		func(v string, cfg *Config, c *Consumer) (err error) {
+			c.AllowedURLPrefixes, err = parseURLPrefixes(v, cfg.AllowInsecureURLs)
+			return
+		}},
+	{Var{Default: "0", Description: "Channels always available to this consumer; the sum over consumers must not exceed GOSSIP_GLOBAL_CHANNELS."}, "RESERVED_CHANNELS",
+		func(v string, _ *Config, c *Consumer) (err error) {
+			c.ReservedChannels, err = parseInt(v, 0, 100000)
+			return
+		}},
+	{Var{Default: "GOSSIP_GLOBAL_CHANNELS", Description: "Ceiling of simultaneous calls for this consumer (reserved plus shared pool)."}, "MAX_CHANNELS",
+		func(v string, _ *Config, c *Consumer) (err error) {
+			c.MaxChannels, err = parseInt(v, 1, 100000)
+			return
+		}},
+	{Var{Default: "5", Description: "New outbound calls per second for this consumer (token bucket, burst max(1, CPS))."}, "CPS",
+		func(v string, _ *Config, c *Consumer) (err error) { c.CPS, err = parseFloat(v, 0, 1000); return }},
+	{Var{Description: "S3 bucket for recordings; empty disables recording uploads."}, "RECORDING_BUCKET",
+		func(v string, _ *Config, c *Consumer) error { c.RecordingBucket = v; return nil }},
+	{Var{Description: "Key prefix inside the recording bucket."}, "RECORDING_PREFIX",
+		func(v string, _ *Config, c *Consumer) error { c.RecordingPrefix = v; return nil }},
+	{Var{Description: "AWS region of the recording bucket; required with RECORDING_BUCKET."}, "RECORDING_REGION",
+		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
+}
