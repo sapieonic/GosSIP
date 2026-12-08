@@ -273,25 +273,32 @@ func (d *Dispatcher) Emit(ev Event) { d.EmitNotify(ev, nil) }
 // persist events (the recording uploader) use it to forget an event only once it is
 // settled.
 func (d *Dispatcher) EmitNotify(ev Event, done func(Result)) {
-	if o, dropped := d.enqueue(ev, done); dropped && done != nil {
+	o, dropped, late := d.enqueue(ev, done)
+	if late != nil {
+		d.saveLate(late)
+	}
+	if dropped && done != nil {
 		done(o)
 	}
 }
 
-// enqueue queues ev, or drops it and returns its outcome with dropped true.
-func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
+// enqueue queues ev, or drops it and returns its outcome with dropped true. An event
+// emitted after Close that goes through the outbox is returned as late: it is not
+// delivered by this Dispatcher but saved to the Store for the next start's Restore.
+func (d *Dispatcher) enqueue(ev Event, done func(Result)) (o Result, dropped bool, late *item) {
 	h := ev.Header()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	base := Delivery{Consumer: h.Consumer, Event: ev.Name(), CallID: h.CallID, EventID: h.EventID}
-	refuse := func(reason DropReason, err error) (Result, bool) {
+	refuse := func(reason DropReason, err error) (Result, bool, *item) {
 		d.drop(base, reason, err)
-		return Result{Delivery: base, Reason: reason}, true
+		return Result{Delivery: base, Reason: reason}, true, nil
 	}
+	persist := d.store != nil && done == nil
 	if h.CallID == "" {
 		return refuse(DropInvalidEvent, errNoCallID)
 	}
-	if d.closed {
+	if d.closed && !persist {
 		return refuse(DropClosed, nil)
 	}
 	c, ok := d.consumers.Consumer(h.Consumer)
@@ -300,12 +307,17 @@ func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
 	}
 	q := d.calls[h.CallID]
 	switch {
+	case d.closed:
 	case d.maxPend > 0 && d.pending >= d.maxPend,
 		d.pendingBy[h.Consumer] >= d.maxPerCon,
 		q != nil && len(q.items) >= d.maxPerCal:
 		return refuse(DropQueueFull, nil)
 	}
-	q = d.queueLocked(h.CallID)
+	if !d.closed {
+		q = d.queueLocked(h.CallID)
+	} else if q == nil {
+		q = &callQueue{nextSeq: 1} // not kept: nothing more is delivered
+	}
 	if h.EventID == "" {
 		h.EventID = NewEventID()
 	}
@@ -323,11 +335,18 @@ func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
 	if target == "" {
 		return refuse(DropNoURL, nil)
 	}
-	q.items = append(q.items, &item{
+	it := &item{
 		consumer: h.Consumer, event: ev.Name(), callID: h.CallID, eventID: h.EventID,
 		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(), done: done,
-		persist: d.store != nil && done == nil,
-	})
+		persist: persist,
+	}
+	if d.closed {
+		// Emitted after Close (a call force-ended after the grace period): this
+		// process no longer delivers it, but a durable outbox keeps it (SEC-L3).
+		o, dropped, _ = refuse(DropClosed, nil)
+		return o, dropped, it
+	}
+	q.items = append(q.items, it)
 	d.pending++
 	d.pendingBy[h.Consumer]++
 	d.stats.queued.Add(1)
@@ -336,7 +355,7 @@ func (d *Dispatcher) enqueue(ev Event, done func(Result)) (Result, bool) {
 		d.wg.Add(1)
 		go d.run(h.CallID, q)
 	}
-	return Result{}, false
+	return Result{}, false, nil
 }
 
 // Stats returns cumulative counters.
@@ -359,6 +378,9 @@ func (d *Dispatcher) PendingFor(consumer core.ConsumerID) int {
 // Close stops accepting events and waits until every queued event is delivered or
 // abandoned, or until ctx is done. In the latter case in-flight requests and back-off
 // waits are cancelled, the rest is dropped (DropShutdown) and ctx.Err() is returned.
+// Events emitted after Close are dropped (DropClosed); those that go through the outbox
+// Store (Emit, not EmitNotify) are saved to it first, so a durable Store hands them to
+// the next start's Restore.
 func (d *Dispatcher) Close(ctx context.Context) error {
 	d.mu.Lock()
 	d.closed = true
