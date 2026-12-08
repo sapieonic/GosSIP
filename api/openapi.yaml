@@ -235,7 +235,10 @@ paths:
       description: |
         Turns recording on for a live call. Before answer, recording starts at answer; after
         answer it starts at once (the file covers only the part after this request). No body.
-        Recording cannot be stopped early in v1.
+        Recording cannot be stopped early in v1. `409 conflict` with
+        `details.reason: no_recording_bucket` when the consumer has no recording bucket
+        configured (the call exists, so this is a conflict rather than the `400` a dial with
+        `record: true` gets), and with `details.state: ending` once the call is ending.
       responses:
         '202':
           description: Recording was off and is now requested or running.
@@ -586,7 +589,10 @@ webhooks:
         if it has one (answers, plays, hangs up) or sends 480. Redirects are not followed. The
         offer is not retried after the deadline, nor after any HTTP response; a connection
         failure (no response at all) is retried once, at once, if time remains, with the same
-        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`.
+        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`. A stream answer with
+        `record: true` for a consumer that has no recording bucket is an invalid answer
+        (fallback as above), as a dial with `record: true` is refused with `400 invalid_request`
+        (`details.problem: no_recording_bucket`).
       parameters:
         - $ref: '#/components/parameters/SigConsumer'
         - $ref: '#/components/parameters/SigTimestamp'

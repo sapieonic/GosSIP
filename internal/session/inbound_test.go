@@ -521,6 +521,28 @@ func TestInboundRefusals(t *testing.T) {
 			t.Fatalf("status %+v", st)
 		}
 	})
+	t.Run("record without a recording bucket", func(t *testing.T) {
+		// D2: like a dial with record:true, an answer asking to record for a consumer
+		// without a recording bucket is invalid: no answer, so fallback (here 480).
+		r := newInRig(t, func(c *Config, _ *Deps) {
+			a := c.Consumers[agency]
+			a.RecordingBucket = ""
+			c.Consumers[agency] = a
+		})
+		d, oc := r.arrive(testDID(""))
+		ans := streamAnswer()
+		ans.Record = true
+		oc.reply <- offerResult{ans: ans, stats: okStats()}
+		v := r.waitEnded(oc.ev.CallID)
+		if !slices.Equal(d.rejected(), []int{480}) || d.ringing != 0 || v.Record {
+			t.Fatalf("rejects %v ringing %d view %+v", d.rejected(), d.ringing, v)
+		}
+		st := r.oneStatus(oc.ev.CallID)
+		if st.Reason != core.ReasonOfferTimeout || st.Offer.Action != nil || *st.Offer.HTTPStatus != 200 || st.RecordingPending {
+			t.Fatalf("status %+v offer %+v", st, st.Offer)
+		}
+		r.checkReleased()
+	})
 	t.Run("no G.711", func(t *testing.T) {
 		var mt *telemetry.Metrics
 		r := newInRig(t, withMetrics(t, &mt))

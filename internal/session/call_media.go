@@ -193,7 +193,7 @@ func (c *call) startRecording() recordResp {
 		v := c.recordingView()
 		return recordResp{view: v}
 	}
-	if c.cons.RecordingBucket == "" || c.m.d.Recorders == nil {
+	if !c.canRecord() {
 		return recordResp{err: &Error{Code: core.ErrConflict, Message: "recording is not configured for this consumer",
 			Details: map[string]any{"reason": "no_recording_bucket"}}}
 	}
@@ -204,6 +204,11 @@ func (c *call) startRecording() recordResp {
 	}
 	c.publish()
 	return recordResp{view: c.recordingView(), started: true}
+}
+
+// canRecord reports whether the consumer has a recording bucket (and the edge recorders).
+func (c *call) canRecord() bool {
+	return c.cons.RecordingBucket != "" && c.m.d.Recorders != nil
 }
 
 func (c *call) recordingView() RecordingView {

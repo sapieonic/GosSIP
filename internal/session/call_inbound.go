@@ -211,6 +211,11 @@ func (c *call) onOffer(r offerResult) {
 			r.err = &callbacks.OfferError{Kind: callbacks.OfferInvalidAnswer, HTTPStatus: r.stats.HTTPStatus, Err: errors.New("callback_urls not allowed")}
 		}
 	}
+	if r.err == nil && r.ans.Action == callbacks.ActionStream && r.ans.Record && !c.canRecord() {
+		// As for a dial with record:true (400 no_recording_bucket): the answer is invalid.
+		c.log.Warn("inbound offer answer asks to record but the consumer has no recording bucket")
+		r.err = &callbacks.OfferError{Kind: callbacks.OfferInvalidAnswer, HTTPStatus: r.stats.HTTPStatus, Err: errors.New("record without a recording bucket")}
+	}
 	if r.err != nil {
 		c.log.Info("no valid answer to the inbound offer", "error", redactErr(r.err))
 		c.offerFailed(r.err)
@@ -270,13 +275,9 @@ func (c *call) streamInbound(ans callbacks.OfferAnswer) {
 		c.maxDuration = time.Duration(ans.MaxDurationS) * time.Second
 	}
 	c.m.d.Callbacks.BeginCall(c.e.id, callbacks.CallConfig{URLs: ans.CallbackURLs})
-	if ans.Record {
-		if c.cons.RecordingBucket == "" || c.m.d.Recorders == nil {
-			c.log.Warn("offer answer asks to record but the consumer has no recording bucket")
-		} else {
-			c.recordAsked = true
-			c.recView = &RecordingView{CallID: c.e.id, Status: RecordingRequested, RequestedAt: c.now()}
-		}
+	if ans.Record { // checked by onOffer: the consumer can record
+		c.recordAsked = true
+		c.recView = &RecordingView{CallID: c.e.id, Status: RecordingRequested, RequestedAt: c.now()}
 	}
 	if err := c.in2.dlg.Ringing(); err == nil {
 		c.ringingAt = c.now()
