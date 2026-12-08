@@ -296,3 +296,90 @@ func FuzzParseOfferAnswer(f *testing.F) {
 		}
 	})
 }
+
+// failFirst fails the first n round trips with a connection error, then delegates.
+type failFirst struct {
+	n     atomic.Int32
+	calls atomic.Int32
+}
+
+func (f *failFirst) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.calls.Add(1)
+	if f.n.Add(-1) >= 0 {
+		return nil, errors.New("dial tcp: connection refused")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// D3: a connection failure is retried once while the budget lasts, with the same
+// event_id and X-Gossip-Delivery-Attempt 2.
+func TestOfferRetriesConnectionFailureOnce(t *testing.T) {
+	var attempts, eventIDs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := signing.NewVerifier("voice-core", []string{voiceCoreSecret}).VerifyRequest(r, signing.RequestURL(r)); err != nil {
+			t.Errorf("signature: %v", err)
+		}
+		attempts = append(attempts, r.Header.Get(HeaderDeliveryAttempt))
+		eventIDs = append(eventIDs, r.Header.Get(HeaderEventID))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"action":"reject"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Run("one failure", func(t *testing.T) {
+		attempts, eventIDs = nil, nil
+		rt := &failFirst{}
+		rt.n.Store(1)
+		ev := testOffer()
+		ans, stats, err := NewOfferClient(OfferClientOptions{HTTPClient: &http.Client{Transport: rt}}).
+			Offer(context.Background(), voiceCore, srv.URL+"/offer", ev)
+		if err != nil || ans.Action != ActionReject || !stats.Responded {
+			t.Fatalf("ans %+v stats %+v err %v", ans, stats, err)
+		}
+		if rt.calls.Load() != 2 || len(attempts) != 1 || attempts[0] != "2" || eventIDs[0] != ev.EventID {
+			t.Fatalf("calls %d attempts %v event ids %v (want %s)", rt.calls.Load(), attempts, eventIDs, ev.EventID)
+		}
+	})
+	t.Run("two failures", func(t *testing.T) {
+		rt := &failFirst{}
+		rt.n.Store(5)
+		_, stats, err := NewOfferClient(OfferClientOptions{HTTPClient: &http.Client{Transport: rt}}).
+			Offer(context.Background(), voiceCore, srv.URL+"/offer", testOffer())
+		var oe *OfferError
+		if !errors.As(err, &oe) || oe.Kind != OfferTransport || stats.Responded {
+			t.Fatalf("err %v stats %+v", err, stats)
+		}
+		if rt.calls.Load() != 2 {
+			t.Fatalf("%d attempts, want 2", rt.calls.Load())
+		}
+	})
+	t.Run("deadline passed", func(t *testing.T) {
+		rt := &failFirst{}
+		rt.n.Store(5)
+		ctx, cancel := context.WithCancel(context.Background())
+		c := NewOfferClient(OfferClientOptions{HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			cancel() // the budget is gone by the time the first attempt fails
+			return rt.RoundTrip(r)
+		})}})
+		_, _, err := c.Offer(ctx, voiceCore, srv.URL+"/offer", testOffer())
+		if err == nil || rt.calls.Load() != 1 {
+			t.Fatalf("err %v after %d attempts, want 1", err, rt.calls.Load())
+		}
+	})
+	t.Run("HTTP error not retried", func(t *testing.T) {
+		var n atomic.Int32
+		s503 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			n.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(s503.Close)
+		_, _, err := NewOfferClient(OfferClientOptions{}).Offer(context.Background(), voiceCore, s503.URL, testOffer())
+		if err == nil || n.Load() != 1 {
+			t.Fatalf("err %v after %d requests, want 1", err, n.Load())
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

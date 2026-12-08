@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/contract"
@@ -22,10 +23,9 @@ const (
 	// DefaultOfferMaxBody bounds the answer body.
 	DefaultOfferMaxBody = 64 << 10
 	// DefaultRejectStatus is the SIP status of a reject answer without sip_status.
-	DefaultRejectStatus  = 603
-	offerResponseSchema  = "inbound-offer-response.json"
-	contentTypeJSON      = "application/json"
-	firstDeliveryAttempt = "1"
+	DefaultRejectStatus = 603
+	offerResponseSchema = "inbound-offer-response.json"
+	contentTypeJSON     = "application/json"
 )
 
 // OfferClient posts an inbound offer and returns the consumer's answer.
@@ -161,8 +161,10 @@ func NewOfferClient(opts OfferClientOptions) *HTTPOfferClient {
 // Offer signs and posts ev to url and waits for the answer until ctx's deadline
 // (DefaultOfferBudget when ctx has none). It fills ev's envelope in place: event_id when
 // empty, sequence 1 when zero, occurred_at when zero, and offer_deadline_at from the
-// deadline when zero. Any failure (transport, timeout, non-2xx, invalid or unknown-field
-// answer, late answer) returns an *OfferError; the stats are filled as far as they got.
+// deadline when zero. A connection failure (no response at all) is retried once, with
+// the same event_id and X-Gossip-Delivery-Attempt 2, if the deadline has not passed.
+// Any failure (transport, timeout, non-2xx, invalid or unknown-field answer, late
+// answer) returns an *OfferError; the stats are filled as far as they got.
 func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url string, ev *InboundOffer) (OfferAnswer, OfferStats, error) {
 	var stats OfferStats
 	deadline, ok := ctx.Deadline()
@@ -189,29 +191,63 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 	if err != nil {
 		return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
+	var ans OfferAnswer
+	for attempt := 1; ; attempt++ {
+		var req *http.Request
+		req, err = c.request(ctx, url, h.EventID, body, attempt)
+		if err != nil {
+			return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
+		}
+		now := c.now()
+		if attempt == 1 {
+			stats.SentAt = now
+		}
+		signing.SetHeaders(req.Header, consumer.secrets(), http.MethodPost, url, string(consumer.ID), now, body)
+		ans, err = c.roundTrip(ctx, req, &stats)
+		// A connection failure (no response at all) is retried once while the budget
+		// lasts; anything else, or a second failure, is final.
+		if attempt > 1 || !isConnectionFailure(err, &stats) || ctx.Err() != nil {
+			break
+		}
+		c.log.Info("inbound offer: connection failed; retrying once", "consumer", consumer.ID,
+			"call_id", h.CallID, "event_id", h.EventID, "err", redactURL(err).Error())
 	}
-	req.Header.Set("Content-Type", contentTypeJSON)
-	req.Header.Set("Accept", contentTypeJSON)
-	req.Header.Set("User-Agent", c.ua)
-	req.Header.Set(HeaderEvent, string(EventInboundOffer))
-	req.Header.Set(HeaderEventID, h.EventID)
-	req.Header.Set(HeaderDeliveryAttempt, firstDeliveryAttempt)
-	stats.SentAt = c.now()
-	signing.SetHeaders(req.Header, consumer.secrets(), http.MethodPost, url, string(consumer.ID), stats.SentAt, body)
-
-	ans, err := c.roundTrip(ctx, req, &stats)
 	stats.Elapsed = c.now().Sub(stats.SentAt)
-	var oe *OfferError
-	stats.Responded = stats.HTTPStatus != 0 && !(errors.As(err, &oe) && (oe.Kind == OfferTimeout || oe.Kind == OfferTransport))
+	stats.Responded = stats.HTTPStatus != 0 && !noResponse(err)
 	if err != nil {
 		c.log.Info("inbound offer failed", "consumer", consumer.ID, "call_id", h.CallID,
 			"event_id", h.EventID, "err", redactURL(err).Error(), "elapsed", stats.Elapsed)
 		return OfferAnswer{}, stats, err
 	}
 	return ans, stats, nil
+}
+
+// request builds one attempt of the offer; the caller signs it.
+func (c *HTTPOfferClient) request(ctx context.Context, url, eventID string, body []byte, attempt int) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", contentTypeJSON)
+	req.Header.Set("Accept", contentTypeJSON)
+	req.Header.Set("User-Agent", c.ua)
+	req.Header.Set(HeaderEvent, string(EventInboundOffer))
+	req.Header.Set(HeaderEventID, eventID)
+	req.Header.Set(HeaderDeliveryAttempt, strconv.Itoa(attempt))
+	return req, nil
+}
+
+// noResponse reports whether err means no complete response: a timeout or a transport
+// failure.
+func noResponse(err error) bool {
+	var oe *OfferError
+	return errors.As(err, &oe) && (oe.Kind == OfferTimeout || oe.Kind == OfferTransport)
+}
+
+// isConnectionFailure reports whether err is a transport failure before any response.
+func isConnectionFailure(err error, stats *OfferStats) bool {
+	var oe *OfferError
+	return errors.As(err, &oe) && oe.Kind == OfferTransport && stats.HTTPStatus == 0
 }
 
 func (c *HTTPOfferClient) roundTrip(ctx context.Context, req *http.Request, stats *OfferStats) (OfferAnswer, error) {

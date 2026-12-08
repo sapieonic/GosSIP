@@ -591,11 +591,13 @@ webhooks:
       description: |
         Sent to the DID's `offer_url`, else the consumer's configured inbound offer URL, after the
         edge has sent 100 Trying. The consumer must answer within the budget (4 s after the
-        INVITE, see `offer_deadline_at`) with HTTP 200 and a JSON body:
-        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-200 status, an invalid body
-        or no answer in time is treated as no answer: the edge plays the DID's fallback clip if
-        it has one (answers, plays, hangs up) or sends 480. The offer is not retried after the
-        deadline; a connection failure is retried once if time remains.
+        INVITE, see `offer_deadline_at`) with a 2xx status (200 recommended) and a JSON body:
+        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-2xx status, an invalid
+        body or no answer in time is treated as no answer: the edge plays the DID's fallback clip
+        if it has one (answers, plays, hangs up) or sends 480. Redirects are not followed. The
+        offer is not retried after the deadline, nor after any HTTP response; a connection
+        failure (no response at all) is retried once, at once, if time remains, with the same
+        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`.
       parameters:
         - $ref: '#/components/parameters/SigConsumer'
         - $ref: '#/components/parameters/SigTimestamp'
@@ -613,8 +615,8 @@ webhooks:
               offer:
                 externalValue: fixtures/callback-inbound-offer.json
       responses:
-        '200':
-          description: The consumer's decision.
+        '2XX':
+          description: The consumer's decision (any 2xx status; 200 recommended).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/inbound-offer-response'}
