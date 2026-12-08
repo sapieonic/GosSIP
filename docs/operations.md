@@ -293,6 +293,33 @@ Examples:
 * CPS: set each consumer's `CPS` and each trunk's `cps` to what the provider allows. Dials
   above the budget wait up to 1 s, then get `429 quota_exceeded` or `503 capacity_exceeded`.
 
+### Load smoke
+
+`make load` runs `test/load` (build tag `load`, skipped without `sipp` on PATH; install
+`sip-tester`). It starts an edge in-process on 127.0.0.1 with a fake consumer that echoes
+media, and drives it with SIPp 3.7:
+
+* **Outbound**: SIPp is the trunk (`testdata/uas.xml`: 180, 200 with PCMA after 100 ms, RTP
+  echo, waits for BYE). The test POSTs `/v1/calls` at a fixed rate, holds each answered call,
+  then DELETEs it.
+* **Inbound**: SIPp is the carrier (`testdata/uac.xml`) calling a DID at a fixed rate and
+  hanging up after the hold; the consumer streams every offer.
+
+Each run checks that every dial got 201 and every call ended `completed` (outbound
+`ended_by: local`, inbound `remote`), that the fake consumer saw no signature or ordering
+violation, that SIPp exited 0, that `sip_calls_active` returned to 0, that every RTP port is
+free again and that no goroutine leaked. Tune it with `GOSSIP_LOAD_CALLS` (200),
+`GOSSIP_LOAD_INBOUND_CALLS` (100), `GOSSIP_LOAD_CPS` (20) and `GOSSIP_LOAD_HOLD` (2s).
+
+Reference figures (4 vCPU dev container, loopback, so no network latency):
+
+| Profile | Result | POST → 201 p50 / p95 | POST → answer callback p50 / p95 |
+|---|---|---|---|
+| 200 outbound calls, 20 CPS, 2 s hold | 200/200, 0 RTP loss | 1.4 ms / 2.2 ms | 106 ms / 109 ms (100 ms is SIPp's ring) |
+| 1000 outbound calls, 100 CPS (~210 concurrent) | 1000/1000 | 1.3 ms / 66 ms | 108 ms / 175 ms |
+| 100 inbound calls, 20 CPS | 100/100 | offer → WebSocket start 1.2 ms / 4 ms | |
+| 500 inbound calls, 100 CPS | 500/500 | offer → WebSocket start 1.5 ms / 4 ms | |
+
 A second instance needs shared state first; see [`architecture.md`](architecture.md#9-state-and-what-a-second-instance-would-need).
 
 ## 10. Inbound fallback clips
