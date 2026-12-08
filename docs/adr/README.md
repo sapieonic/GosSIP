@@ -40,3 +40,4 @@ All ADRs below are **Accepted** (2026-12-08).
 | [0024](0024-session-timers.md) | Session timers: ask to be refreshed, refresh if a trunk insists |
 | [0025](0025-media-socket-failure-backpressure-hold.md) | Media socket failure, back-pressure and hold |
 | [0026](0026-recording-format-and-spool.md) | Recording format and spool |
+| [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |

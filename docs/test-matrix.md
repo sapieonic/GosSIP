@@ -90,6 +90,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 |---|---|---|
 | `ringing`, `answer`, `hangup` with `sip_status`, `q850`, `ended_by`, `answered`, duration | every e2e call (schemas checked); `test/e2e/outcomes_test.go:TestFailureMapping` checks each field per row | e2e |
 | HMAC-SHA256 over method, URL, timestamp, nonce, body | every e2e callback is verified; `test/e2e/guards_test.go:TestSignatureMismatch`; `internal/signing/vectors_test.go`, `FuzzVerify` | e2e, unit |
+| Callback outbox (ADR 0028): save, delete when settled, replay after a restart with the same `event_id` and `sequence`, store errors non-fatal, Emit never waits | `internal/callbacks/store_test.go:TestStoreReplayAfterRestart`, `TestStoreSettledAndNotifyEvents`, `TestStoreErrorsAreNotFatal`, `TestSlowStoreNeverBlocksEmit`, `TestRestoreOrderAndCleanup`; `internal/app/outbox_test.go:TestCallbackStoreRestoredAtStart` | unit, int |
 | Retry with backoff on 5xx/timeouts, order kept per call | `test/e2e/calls_test.go:TestCalls/callback_retries_after_503_keep_order`, `internal/callbacks/dispatcher_test.go:TestDispatcherOrderingUnderRetries`, `TestDispatcherRetriesTimeoutsAndConnectErrors` | e2e, unit |
 
 ### Limits and trunk health
