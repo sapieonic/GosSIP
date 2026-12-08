@@ -592,3 +592,43 @@ func TestInboundWithSimTrunk(t *testing.T) {
 		})
 	}
 }
+
+func TestBackoff491Ranges(t *testing.T) {
+	for range 200 {
+		if d := backoff491(true); d < 2100*time.Millisecond || d >= 4*time.Second {
+			t.Fatalf("owner back-off %s", d)
+		}
+		if d := backoff491(false); d < 0 || d >= 2*time.Second {
+			t.Fatalf("non-owner back-off %s", d)
+		}
+	}
+}
+
+// On an inbound call we do not own the Call-ID: our refresh answered 491
+// is retried within 2 s (RFC 3261 §14.1).
+func TestInboundRefreshGlareBackoff(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	e, ch := inboundEnv(t, func(c *Config) { c.Clock = clk })
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, callerOffer(),
+		siplib.NewHeader("Supported", "timer"),
+		siplib.NewHeader("Session-Expires", "90;refresher=uas"),
+		siplib.NewHeader("Allow", "INVITE, ACK, BYE, CANCEL, UPDATE"))
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.expectStatus(200)
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	if a := expect[Answered](t, in); !a.Refresher {
+		t.Fatalf("Answered = %+v", a)
+	}
+	clk.Advance(45 * time.Second)
+	upd := r.next(siplib.UPDATE)
+	r.send(r.response(upd, 491, "Request Pending", "", nil))
+	waitFor(t, func() bool { return in.d.retryArmed() })
+	clk.Advance(2 * time.Second)
+	upd = r.next(siplib.UPDATE)
+	r.send(r.response(upd, 200, "OK", "", nil))
+	expectNoEvent(t, in, 50*time.Millisecond)
+}

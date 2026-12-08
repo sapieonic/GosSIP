@@ -196,12 +196,11 @@ func (d *dialog) onRefreshResponse(m txResponse) {
 	switch res.StatusCode {
 	case 491:
 		if !d.sess.tried491 {
-			// RFC 3261 §14.1: we own the Call-ID, so wait 2.1–4 s.
 			d.sess.tried491 = true
 			d.pendingOut = nil
 			d.disarm(tRefreshGuard)
 			d.count(CountGlare)
-			d.arm(tRefreshRetry, backoff491())
+			d.arm(tRefreshRetry, backoff491(d.uac != nil))
 			return
 		}
 	case 422:
@@ -221,12 +220,17 @@ func (d *dialog) onRefreshResponse(m txResponse) {
 	d.refreshFailed(res.StatusCode, nil)
 }
 
-// backoff491 is a random delay in [2.1 s, 4 s).
-func backoff491() time.Duration {
+// backoff491 is the random wait before retrying a request answered 491
+// (RFC 3261 §14.1): [2.1 s, 4 s) when we own the Call-ID (we sent the
+// INVITE), [0, 2 s) otherwise.
+func backoff491(ownCallID bool) time.Duration {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	span := uint64(1900 * time.Millisecond)
-	return 2100*time.Millisecond + time.Duration(binary.BigEndian.Uint64(b[:])%span)
+	n := binary.BigEndian.Uint64(b[:])
+	if ownCallID {
+		return 2100*time.Millisecond + time.Duration(n%uint64(1900*time.Millisecond))
+	}
+	return time.Duration(n % uint64(2*time.Second))
 }
 
 func (d *dialog) onRefreshTimeout() {
