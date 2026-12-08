@@ -296,7 +296,8 @@ func TestCalls(t *testing.T) {
 
 	t.Run("session_timer_refreshed_by_trunk", func(t *testing.T) {
 		t.Parallel()
-		s := answered(50*time.Millisecond, 2500*time.Millisecond)
+		// The BYE falls between two refreshes, never at the same moment as one.
+		s := answered(50*time.Millisecond, 2750*time.Millisecond)
 		s.SessionTimer = &simtrunk.SessionTimer{Expires: 2, Refresher: simtrunk.RefresherTrunk,
 			Method: siplib.UPDATE, RefreshEvery: 500 * time.Millisecond}
 		n := ce.script(s)
