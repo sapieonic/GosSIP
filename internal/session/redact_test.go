@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/ws"
 )
@@ -75,5 +76,39 @@ func TestOfferErrorLoggedRedacted(t *testing.T) {
 	out := logs.String()
 	if !strings.Contains(out, "no valid answer") || strings.Contains(out, "SECRET123") {
 		t.Fatalf("logs:\n%s", out)
+	}
+}
+
+// Every callback_urls entry of an offer answer must be inside the consumer's allowed
+// prefixes (ADR 0022); otherwise the answer is invalid and none of its URLs is applied.
+func TestOfferAnswerCallbackURLsAllowlist(t *testing.T) {
+	for name, urls := range map[string]callbacks.CallbackURLs{
+		"default":        {Default: "https://evil.example/cb"},
+		"ringing":        {Ringing: "https://evil.example/cb"},
+		"answer":         {Answer: "https://evil.example/cb"},
+		"hangup":         {Hangup: "https://evil.example/cb"},
+		"recording":      {Default: "https://agency.internal/cb", Recording: "https://evil.example/cb"},
+		"inbound-status": {InboundStatus: "https://evil.example/cb"},
+		"websocket kind": {Default: "wss://agency.internal/cb"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newInRig(t)
+			d, oc := r.arrive(testDID(""))
+			ans := streamAnswer()
+			ans.CallbackURLs = urls
+			oc.reply <- offerResult{ans: ans, stats: okStats()}
+			r.waitEnded(oc.ev.CallID)
+			if !slices.Equal(d.rejected(), []int{480}) {
+				t.Fatalf("rejects %v", d.rejected())
+			}
+			if got := r.cbs.begun[oc.ev.CallID].URLs; got != (callbacks.CallbackURLs{}) {
+				t.Fatalf("callback URLs applied: %+v", got)
+			}
+			st := r.oneStatus(oc.ev.CallID)
+			if st.Reason != core.ReasonOfferTimeout || st.Offer.Action != nil {
+				t.Fatalf("status %+v", st)
+			}
+			r.checkReleased()
+		})
 	}
 }
