@@ -215,6 +215,7 @@ the tests below to fail; the mutants and their test commands are in
 | OpenAPI document valid; handlers match it | `test/conformance/openapi_test.go:TestOpenAPIDocument`, every e2e control call (validating client) | e2e |
 | Fixtures validate against the schemas | `test/conformance/fixtures_test.go:TestFixturesValidate` | unit |
 | Request fixtures through the real app | `test/conformance/app_test.go:TestRequestFixturesThroughTheApp` | int |
+| AsyncAPI document: 3.0.x, every payload `$ref` resolves to `api/schemas`, the frame set and directions match the edge, examples validate | `test/conformance/asyncapi_test.go:TestAsyncAPIDocument` | unit |
 | Callback and frame schemas | `internal/callbacks/codec_test.go`, `internal/ws/frames_test.go`, and every e2e callback and frame | e2e, unit |
 | Signing spec test vectors | `internal/signing/vectors_test.go` | unit |
 | Failure mapping fixture | `internal/session/classify_test.go:TestMapsMatchFixture`, `test/e2e/outcomes_test.go:TestFailureMapping` | e2e, unit |
