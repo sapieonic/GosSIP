@@ -17,9 +17,9 @@ type Event interface{ isEvent() }
 // Provisional is a 1xx to our INVITE, 100 Trying included (it counts as the
 // first 1xx for POST /v1/calls). Provisionals that arrive after the 2xx are
 // ignored. Consecutive provisionals that the reader has not taken yet are
-// coalesced into the latest one, so a long-ringing trunk repeating 180/183
-// never grows the queue (the first Provisional delivered still marks the
-// first 1xx).
+// coalesced into the latest one (a 100 Trying never replaces a queued 18x),
+// so a long-ringing trunk repeating 180/183 never grows the queue (the first
+// Provisional delivered still marks the first 1xx).
 type Provisional struct {
 	Code   int
 	Reason string
@@ -195,10 +195,15 @@ func (q *eventQueue) push(e Event) {
 	default:
 	}
 	if n := len(q.items); n > 0 {
-		switch e.(type) {
+		switch ev := e.(type) {
 		case Provisional:
-			if _, ok := q.items[n-1].(Provisional); ok {
-				q.items[n-1] = e
+			if last, ok := q.items[n-1].(Provisional); ok {
+				// sipgo handles each datagram on its own goroutine, so a 100 Trying can
+				// be processed after the 180 that followed it; it must not erase the
+				// ringing (the session would never see it).
+				if ev.Code > 100 || last.Code == 100 {
+					q.items[n-1] = e
+				}
 				q.mu.Unlock()
 				return
 			}

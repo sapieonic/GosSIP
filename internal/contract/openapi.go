@@ -18,6 +18,9 @@ import (
 
 // OpenAPI is the bundled control API document, parsed once. It is safe for concurrent use.
 type OpenAPI struct {
+	// mu serialises the builders that render the shared model (libopenapi mutates it while
+	// rendering schemas), so validators can be built from several goroutines.
+	mu     sync.Mutex
 	doc    libopenapi.Document
 	model  *v3.Document
 	schema schema_validation.SchemaValidator
@@ -64,6 +67,8 @@ func (o *OpenAPI) ValidateComponent(name string, doc []byte) error {
 	if !ok || proxy == nil {
 		return fmt.Errorf("contract: unknown component %q", subject)
 	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	sch, err := proxy.BuildSchema()
 	if err != nil || sch == nil {
 		return fmt.Errorf("contract: building component %q: %w", subject, err)
@@ -88,6 +93,8 @@ func ValidateComponent(name string, doc []byte) error {
 // requirements are not checked (authentication is the control layer's job and is answered
 // with 401 before validation), formats are asserted.
 func (o *OpenAPI) NewHTTPValidator() (*HTTPValidator, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	v := validator.NewValidatorFromV3Model(o.model,
 		config.WithFormatAssertions(),
 		config.WithoutSecurityValidation(),

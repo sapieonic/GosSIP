@@ -3,13 +3,14 @@ export GOTOOLCHAIN ?= go1.27.4
 BIN := bin/gossip
 PKGS := ./...
 FUZZTIME ?= 10s
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: all build generate test race e2e lint vet fmt vuln fuzz-smoke check docker clean
 
 all: check build
 
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/gossip
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/gossip
 
 # Bundles api/openapi.yaml and regenerates internal/control/api (oapi-codegen, pinned in go.mod).
 generate:

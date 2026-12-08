@@ -94,7 +94,7 @@ type Stream struct {
 	callID      string
 	frames      []Frame
 	lastSeq     int64
-	lastTS      int64
+	lastTS      int64 // of the last media frame
 	gaps        int64
 	stopped     bool
 	closeStatus websocket.StatusCode
@@ -443,13 +443,18 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 		case f.Sequence > s.lastSeq+1:
 			s.gaps += f.Sequence - s.lastSeq - 1
 		}
-		if f.Timestamp < s.lastTS {
+		// Only media frames share one clock that must not go back: a dtmf frame carries
+		// the time its digit began (it is sent when the digit ends, after later media), and
+		// a mark echo the play-out time of the audio before it (the other direction).
+		if f.Event == "media" && f.Timestamp < s.lastTS {
 			c.violateLocked(where, s.callID, "%s timestamp %d after %d", f.Event, f.Timestamp, s.lastTS)
 		}
 	}
 	if ff.Sequence != nil {
 		s.lastSeq = max(s.lastSeq, f.Sequence)
-		s.lastTS = max(s.lastTS, f.Timestamp)
+		if f.Event == "media" {
+			s.lastTS = max(s.lastTS, f.Timestamp)
+		}
 	}
 	if f.Event == "stop" {
 		s.stopped = true
