@@ -300,7 +300,12 @@ func TestCalls(t *testing.T) {
 			Method: siplib.UPDATE, RefreshEvery: 500 * time.Millisecond}
 		n := ce.script(s)
 		c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
-		hangup(t, e.agency, c.Id, "completed", "", "remote")
+		ev, err := e.agency.WaitHangup(ctxT(t, 20*time.Second), c.Id)
+		if err != nil || ev.Status() != "completed" || ev.String("ended_by") != "remote" {
+			call := waitCall(t, tr, n)
+			st, _ := call.RTP()
+			t.Fatalf("hangup %v %s\ntrunk %+v\nrtp %+v", err, ev.Body, call.State(), st)
+		}
 		var ok int
 		for _, m := range waitCall(t, tr, n).Messages() {
 			if m.Dir == simtrunk.DirIn && m.Response() != nil && m.StatusCode() == 200 && m.Method() == siplib.UPDATE {
