@@ -53,6 +53,7 @@ type dialog struct {
 	confirmed bool
 
 	uac *uacState
+	uas *uasState
 
 	pendingIn  *pendingReInvite // a re-INVITE from the trunk awaiting our ACK
 	pendingOut *pendingRefresh  // our refresh request in progress
@@ -129,6 +130,10 @@ func (d *dialog) handle(m any) {
 		m.reply <- res
 	case inAck:
 		d.onAck(m.req)
+	case callerCancel:
+		d.onCallerCancel(m)
+	case finalSent:
+		d.onFinalSent(m)
 	}
 }
 
@@ -144,6 +149,9 @@ func (d *dialog) finish() {
 	d.send.close()
 	if d.uac != nil && d.uac.tx != nil && !d.uac.final {
 		go d.uac.tx.Terminate()
+	}
+	if d.uas != nil {
+		d.uas.releaseHandler()
 	}
 }
 
@@ -184,6 +192,7 @@ const (
 	tRefreshGuard                   // our refresh got no final response
 	tRetransmit2xx                  // resend our 2xx to a re-INVITE (UDP)
 	tAckWait                        // no ACK for our 2xx to a re-INVITE
+	tAnswerGuard                    // an inbound INVITE was never answered
 	numTimers
 )
 
@@ -231,6 +240,8 @@ func (d *dialog) onTimer(k timerKind) {
 		d.onRetransmit2xx()
 	case tAckWait:
 		d.onAckTimeout()
+	case tAnswerGuard:
+		d.onAnswerTimeout()
 	}
 }
 
@@ -472,12 +483,15 @@ func (d *dialog) onTransportLost(err error) {
 	if d.terminal {
 		return
 	}
-	if d.confirmed {
+	switch {
+	case d.leg != nil:
 		d.sendBye(sip.Q850Reason(41, "transport_error"))
 		d.end(TransportError{Err: err, Answered: true})
-		return
+	case d.uac != nil:
+		d.inviteLost(err)
+	default:
+		d.end(TransportError{Err: err})
 	}
-	d.inviteLost(err)
 }
 
 // --- sender ---

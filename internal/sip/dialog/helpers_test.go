@@ -58,9 +58,16 @@ type env struct {
 
 func newEnv(t *testing.T, mod func(*Config)) *env {
 	t.Helper()
+	return newEnvExt(t, extIP, mod)
+}
+
+// newEnvExt is newEnv with another external IP (127.0.0.1 for peers that
+// follow our Contact).
+func newEnvExt(t *testing.T, ext netip.Addr, mod func(*Config)) *env {
+	t.Helper()
 	f := netguard.NewSourceFilter(netguard.Limits{})
 	f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
-	s, err := sip.New(sip.Config{BindIP: loopback, ExternalIP: extIP, Filter: f, Logger: testLogger()})
+	s, err := sip.New(sip.Config{BindIP: loopback, ExternalIP: ext, Filter: f, Logger: testLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +120,9 @@ func (e *env) invite(t Target) *OutboundDialog {
 
 // --- events ---
 
-func nextEvent(t *testing.T, od *OutboundDialog) Event {
+type eventSource interface{ Events() <-chan Event }
+
+func nextEvent(t *testing.T, od eventSource) Event {
 	t.Helper()
 	select {
 	case ev, ok := <-od.Events():
@@ -129,7 +138,7 @@ func nextEvent(t *testing.T, od *OutboundDialog) Event {
 
 // expect skips provisionals (unless T is Provisional) and returns the
 // next event, which must be a T.
-func expect[T Event](t *testing.T, od *OutboundDialog) T {
+func expect[T Event](t *testing.T, od eventSource) T {
 	t.Helper()
 	for {
 		ev := nextEvent(t, od)
@@ -144,7 +153,7 @@ func expect[T Event](t *testing.T, od *OutboundDialog) T {
 	}
 }
 
-func expectClosed(t *testing.T, od *OutboundDialog) {
+func expectClosed(t *testing.T, od eventSource) {
 	t.Helper()
 	select {
 	case ev, ok := <-od.Events():
@@ -156,7 +165,7 @@ func expectClosed(t *testing.T, od *OutboundDialog) {
 	}
 }
 
-func expectNoEvent(t *testing.T, od *OutboundDialog, d time.Duration) {
+func expectNoEvent(t *testing.T, od eventSource, d time.Duration) {
 	t.Helper()
 	select {
 	case ev, ok := <-od.Events():

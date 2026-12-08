@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	siplib "github.com/emiago/sipgo/sip"
 
@@ -23,9 +24,10 @@ type Layer struct {
 	cfg Config
 	log *slog.Logger
 
-	mu     sync.Mutex
-	table  map[dialogKey]*dialog
-	closed bool
+	mu      sync.Mutex
+	table   map[dialogKey]*dialog
+	closed  bool
+	inbound atomic.Pointer[InboundHandler]
 }
 
 // handledMethods are the methods the layer takes over on the stack.
@@ -36,8 +38,8 @@ var handledMethods = []siplib.RequestMethod{
 
 // New attaches a dialog layer to stack: it registers handlers for INVITE,
 // ACK, BYE, CANCEL, UPDATE, INFO and PRACK and takes over the stack's
-// unhandled-response hook. Initial INVITEs (no To tag) are answered 480
-// until the UAS side is added (T3.2).
+// unhandled-response hook. New INVITEs (no To tag) go to the handler set
+// with SetInbound, and get 480 without one.
 func New(stack *sip.Stack, cfg Config) (*Layer, error) {
 	if stack == nil {
 		return nil, errors.New("dialog: nil stack")
@@ -275,12 +277,6 @@ func (l *Layer) serve(req *siplib.Request, tx siplib.ServerTransaction) {
 			respond(l.log, tx, siplib.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
 		}
 	}
-}
-
-// newInvite handles an INVITE outside any dialog. Inbound calls are phase 3
-// (T3.2); until then they are refused like the stack's default.
-func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
-	respond(l.log, tx, siplib.NewResponseFromRequest(req, 480, "Temporarily Unavailable", nil))
 }
 
 // onUnhandledResponse routes responses that match no client transaction

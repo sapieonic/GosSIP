@@ -74,6 +74,7 @@ const (
 	CountCancelRace     = "cancel_race"      // a 2xx crossed our CANCEL or Abandon (PA-14)
 	CountSessionExpired = "session_expired"  // no refresh arrived, or our refresh failed
 	CountReInviteNoACK  = "reinvite_no_ack"  // our 2xx to a re-INVITE was never ACKed
+	CountInviteNoACK    = "invite_no_ack"    // our 200 to an inbound INVITE was never ACKed
 	CountCodecRejected  = "codec_rejected"   // a re-offer without G.711 got 488
 	CountGlare          = "glare"            // 491 sent or received
 	CountLateResponse   = "late_response"    // a response for an abandoned INVITE
@@ -123,6 +124,10 @@ type Config struct {
 	// TransportError. Default 1 s; negative disables the check (for a trunk
 	// that closes idle connections during long calls).
 	TCPCheckInterval time.Duration
+	// InboundAnswerTimeout is how long a new INVITE may wait for Accept or
+	// Reject before the layer answers 480 itself (a safety net: the inbound
+	// package has its own, shorter budget). Default 2 min.
+	InboundAnswerTimeout time.Duration
 
 	// Count, if set, is told about notable protocol events (Count*
 	// constants), for metrics. It must not block.
@@ -168,6 +173,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.TCPCheckInterval == 0 {
 		c.TCPCheckInterval = time.Second
+	}
+	if c.InboundAnswerTimeout <= 0 {
+		c.InboundAnswerTimeout = 2 * time.Minute
 	}
 	if c.Count == nil {
 		c.Count = func(string) {}
