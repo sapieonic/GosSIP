@@ -265,10 +265,10 @@ func (l *filterListener) admit(c net.Conn) net.Conn {
 		return nil
 	}
 	if !s.conns.acquire(ip) {
-		_ = c.Close()
 		if s.cfg.OnDrop != nil {
 			s.cfg.OnDrop(ip, TCP, ReasonTooManyConnections)
 		}
+		_ = c.Close()
 		return nil
 	}
 	sc := &streamConn{Conn: c, s: s, ip: ip, firstBy: time.Now().Add(s.cfg.TCPFirstMessageTimeout)}

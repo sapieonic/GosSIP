@@ -52,9 +52,7 @@ func TestTCPConnectionsPerIPCapped(t *testing.T) {
 	}
 	extra := dialTCP(t, loopback, s.LocalAddr(TCP))
 	assertNoBytes(t, extra)
-	if n := dropsWith(s, ReasonTooManyConnections); n != 1 {
-		t.Fatalf("%d too_many_connections drops, want 1 (%v)", n, s.drops.snapshot())
-	}
+	waitFor(t, "drop reported", func() bool { return dropsWith(s, ReasonTooManyConnections) == 1 })
 	_ = conns[0].Close()
 	waitFor(t, "slot released", func() bool { return s.conns.open() == 2 })
 	again := dialTCP(t, loopback, s.LocalAddr(TCP))
@@ -81,9 +79,7 @@ func TestTCPConnectionsTotalCapped(t *testing.T) {
 	assertOpen(t, a, 20*time.Millisecond)
 	assertOpen(t, b, 20*time.Millisecond)
 	assertNoBytes(t, dialTCP(t, netip.MustParseAddr("127.0.0.3"), s.LocalAddr(TCP)))
-	if n := dropsWith(s, ReasonTooManyConnections); n != 1 {
-		t.Fatalf("%d too_many_connections drops, want 1", n)
-	}
+	waitFor(t, "drop reported", func() bool { return dropsWith(s, ReasonTooManyConnections) == 1 })
 }
 
 // A connection that sends no complete message within the first-message
@@ -91,7 +87,7 @@ func TestTCPConnectionsTotalCapped(t *testing.T) {
 func TestTCPFirstMessageAndIdleTimeouts(t *testing.T) {
 	s := newTestStack(t, func(c *Config) {
 		c.TCPFirstMessageTimeout = 150 * time.Millisecond
-		c.TCPIdleTimeout = 600 * time.Millisecond
+		c.TCPIdleTimeout = 1200 * time.Millisecond
 	})
 	silent := dialTCP(t, loopback, s.LocalAddr(TCP))
 	partial := dialTCP(t, loopback, s.LocalAddr(TCP))
