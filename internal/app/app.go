@@ -41,11 +41,32 @@ const (
 	// CallEndGrace is how long Stop waits after the drain deadline for the calls ended
 	// with system_shutdown to finish (their CANCEL or BYE transactions).
 	CallEndGrace = 40 * time.Second
-	// CallbackFlushTimeout bounds the flush of queued callbacks.
-	CallbackFlushTimeout = 10 * time.Second
+	// ForceEndGrace is how long Stop waits, once it has ended the calls still live itself
+	// (its ctx ended before they did), for their CANCEL, BYE or reject transactions and
+	// their hangup callbacks to be queued.
+	ForceEndGrace = 5 * time.Second
+	// UploaderStopTimeout is how long uploads in flight may finish at shutdown.
+	UploaderStopTimeout = 10 * time.Second
+	// DefaultCallbackFlush bounds the flush of queued callbacks when
+	// config.ShutdownCallbackFlush is zero.
+	DefaultCallbackFlush = 30 * time.Second
 	// HTTPShutdownTimeout bounds the HTTP servers' graceful shutdown.
 	HTTPShutdownTimeout = 5 * time.Second
 )
+
+// StopTimeout is the longest Stop can take with cfg when its ctx allows the full drain:
+// the drain deadline, the call-end grace, then the bounded steps that follow.
+func StopTimeout(cfg config.Config) time.Duration {
+	return cfg.DrainDeadline + CallEndGrace + ForceEndGrace + UploaderStopTimeout +
+		callbackFlush(cfg) + HTTPShutdownTimeout
+}
+
+func callbackFlush(cfg config.Config) time.Duration {
+	if cfg.ShutdownCallbackFlush > 0 {
+		return cfg.ShutdownCallbackFlush
+	}
+	return DefaultCallbackFlush
+}
 
 // Options are the parts of the edge that are not configuration: the logger, the version,
 // and test hooks. The zero value is the production setup.
@@ -108,6 +129,7 @@ type App struct {
 	dids        *dids.Table
 	limits      *limits.Limiter
 	callbacks   *callbacks.Dispatcher
+	cbDrops     *shutdownDrops
 	register    *register.Manager
 	spool       *recording.Spool
 	store       recording.ObjectStore
@@ -125,7 +147,6 @@ type App struct {
 	stackCtx      context.Context
 	stopStack     context.CancelFunc
 	stopRegister  context.CancelFunc
-	stopUploader  context.CancelFunc
 	registerDone  chan struct{}
 	uploaderDone  chan struct{}
 	httpDone      sync.WaitGroup
@@ -314,9 +335,10 @@ func (a *App) buildTrunks() error {
 	for id, c := range cfg.Consumers {
 		cbs[id] = callbacks.Consumer{ID: id, CallbackSecrets: c.CallbackSecrets, CallbackURL: c.CallbackURL}
 	}
+	a.cbDrops = &shutdownDrops{next: adapters.Callbacks(a.metrics)}
 	disp, err := callbacks.NewDispatcher(callbacks.Options{
 		Consumers: cbs, Retry: a.opts.CallbackRetry,
-		Observer: adapters.Callbacks(a.metrics), Logger: a.log,
+		Observer: a.cbDrops, Logger: a.log,
 	})
 	if err != nil {
 		return err
@@ -449,11 +471,11 @@ func (a *App) start(ctx context.Context) error {
 	a.stopRegister, a.registerDone = stopReg, make(chan struct{})
 	go func() { defer close(a.registerDone); a.register.Run(regCtx) }()
 
-	upCtx, stopUp := context.WithCancel(context.Background())
-	a.stopUploader, a.uploaderDone = stopUp, make(chan struct{})
+	a.uploaderDone = make(chan struct{})
 	go func() {
 		defer close(a.uploaderDone)
-		if err := a.uploader.Run(upCtx); err != nil && !errors.Is(err, context.Canceled) {
+		// Stopped by Stop (uploader.Stop), not by the start-up ctx.
+		if err := a.uploader.Run(context.WithoutCancel(ctx)); err != nil {
 			a.log.Error("recording uploader stopped", "err", err)
 		}
 	}()
@@ -471,6 +493,13 @@ func (a *App) start(ctx context.Context) error {
 			}
 		}()
 	}
+	if a.cfg.AllowInsecureURLs {
+		a.log.Warn("GOSSIP_ALLOW_INSECURE_URLS is set: ws:// and http:// consumer URLs are accepted; local development only")
+	}
+	if a.cfg.AllowPrivateExternalIP {
+		a.log.Warn("GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set: the external address may be non-public; local development only",
+			"external_ip", a.cfg.ExternalIP)
+	}
 	a.log.Info("started",
 		"boot_id", a.bootID,
 		"sip_udp", a.stack.LocalAddr(sip.UDP), "sip_tcp", a.stack.LocalAddr(sip.TCP),
@@ -479,9 +508,14 @@ func (a *App) start(ctx context.Context) error {
 }
 
 // Stop shuts the edge down gracefully (see the package doc). It drains with the
-// configured DrainDeadline unless a drain is already running, whose deadline is kept. ctx
-// bounds the whole stop: when it ends, the remaining steps run without waiting. Stop
-// without Start releases what New bound.
+// configured DrainDeadline, or with the deadline of a drain already running when that is
+// sooner, and waits for the live calls until that deadline plus CallEndGrace, or until ctx
+// ends if sooner. Calls still live then are ended at once with system_shutdown, and Stop
+// waits up to ForceEndGrace for their transactions and callbacks before closing anything.
+// The steps after that have bounds of their own, whatever is left of ctx: the uploader
+// (UploaderStopTimeout), the callback flush (config ShutdownCallbackFlush) and the HTTP
+// servers (HTTPShutdownTimeout); StopTimeout adds them up. Stop without Start releases
+// what New bound.
 func (a *App) Stop(ctx context.Context) error {
 	a.stopOnce.Do(func() {
 		a.stopErr = a.stop(ctx)
@@ -503,30 +537,28 @@ func (a *App) stop(ctx context.Context) error {
 	}
 	var errs []error
 
-	// 1. Drain and wait for the live calls.
-	st, draining := a.calls.DrainStatus()
-	if !draining {
-		st = a.calls.Drain(time.Now().Add(a.cfg.DrainDeadline))
+	// 1. Drain, end the live calls and wait for them, before closing anything they use.
+	if err := a.endCalls(ctx); err != nil {
+		errs = append(errs, err)
 	}
-	a.log.Info("stopping: draining", "deadline", st.DeadlineAt, "active_calls", st.ActiveCalls)
-	waitCtx, cancel := context.WithDeadline(ctx, st.DeadlineAt.Add(CallEndGrace))
-	if err := a.calls.WaitIdle(waitCtx); err != nil {
-		errs = append(errs, fmt.Errorf("app: calls still live at shutdown: %w", err))
-		a.log.Warn("stopping with live calls", "active_calls", a.calls.Active())
-	}
-	cancel()
 	a.calls.Close()
 
-	// 2. Stop uploading: in-flight uploads settle, the rest stays in the spool.
-	a.stopUploader()
+	// 2. Stop uploading: uploads in flight may finish within UploaderStopTimeout, then
+	// they are cancelled; whatever is not uploaded stays in the spool for the next start.
+	upCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), UploaderStopTimeout)
+	if err := a.uploader.Stop(upCtx); err != nil {
+		a.log.Warn("stopping: recording uploads interrupted; they resume from the spool at the next start", "err", err)
+	}
+	cancel()
 	<-a.uploaderDone
 
-	// 3. Flush the queued callbacks (bounded).
-	flushCtx, cancel := context.WithTimeout(ctx, CallbackFlushTimeout)
+	// 3. Flush the queued callbacks, with a budget of its own.
+	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callbackFlush(a.cfg))
 	if err := a.callbacks.Close(flushCtx); err != nil {
 		errs = append(errs, fmt.Errorf("app: callbacks not flushed: %w", err))
 	}
 	cancel()
+	a.cbDrops.report(a.log)
 
 	// 4. REGISTER loops send their un-REGISTER over the stack, so before closing it.
 	a.stopRegister()

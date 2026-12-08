@@ -27,8 +27,16 @@ const (
 	exitShutdown = 3 // shutdown was not clean (calls still live, callbacks not flushed)
 )
 
-// stopSlack is added to the drain deadline and the call-end grace to bound Stop.
+// stopSlack is added to the drain deadline and the call-end grace to bound the wait for
+// live calls in Stop.
 const stopSlack = 30 * time.Second
+
+// stopWait bounds how long Stop waits for live calls to end on their own (Stop's later
+// steps have bounds of their own; app.StopTimeout adds them up). The drain deadline is
+// clamped to config.MaxDrainDeadline, so the sum cannot overflow.
+func stopWait(cfg config.Config) time.Duration {
+	return min(max(cfg.DrainDeadline, 0), config.MaxDrainDeadline) + app.CallEndGrace + stopSlack
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
@@ -69,8 +77,9 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	log.Info("ready", "boot_id", a.BootID(), "control_url", a.ControlURL(), "ops_url", a.OpsURL())
 
 	<-ctx.Done()
-	log.Info("shutdown requested; draining", "drain_deadline", cfg.DrainDeadline)
-	stopCtx, cancel := context.WithTimeout(context.Background(), cfg.DrainDeadline+app.CallEndGrace+stopSlack)
+	log.Info("shutdown requested; draining", "drain_deadline", cfg.DrainDeadline,
+		"stop_timeout", app.StopTimeout(cfg))
+	stopCtx, cancel := context.WithTimeout(context.Background(), stopWait(cfg))
 	defer cancel()
 	if err := a.Stop(stopCtx); err != nil {
 		log.Error("unclean shutdown", "err", err)

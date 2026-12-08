@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -13,10 +14,14 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/app"
+	"github.com/sapieonic/gossip/internal/config"
 )
 
 var validEnv = map[string]string{
 	"GOSSIP_EXTERNAL_IP":                          "127.0.0.1",
+	"GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP":            "true",
 	"GOSSIP_ADMIN_TOKEN":                          "admin-token-0123456789abcdefghijklmnop",
 	"GOSSIP_CONSUMERS":                            "agency",
 	"GOSSIP_CONSUMER_AGENCY_TOKENS":               "agency-token-0123456789abcdefghijklmno",
@@ -32,7 +37,11 @@ func testEnv(t *testing.T) map[string]string {
 	env := maps.Clone(validEnv)
 	env["GOSSIP_SPOOL_DIR"] = t.TempDir()
 	env["GOSSIP_BIND_IP"] = "127.0.0.1"
-	env["GOSSIP_SIP_UDP_PORT"] = fmt.Sprint(freePort(t, "udp"))
+	udp := freePort(t, "udp")
+	for udp >= 47000 && udp <= 47399 { // must lie outside GOSSIP_RTP_PORTS
+		udp = freePort(t, "udp")
+	}
+	env["GOSSIP_SIP_UDP_PORT"] = fmt.Sprint(udp)
 	env["GOSSIP_SIP_TCP_PORT"] = fmt.Sprint(freePort(t, "tcp"))
 	env["GOSSIP_CONTROL_ADDR"] = fmt.Sprintf("127.0.0.1:%d", freePort(t, "tcp"))
 	env["GOSSIP_OPS_ADDR"] = fmt.Sprintf("127.0.0.1:%d", freePort(t, "tcp"))
@@ -85,6 +94,39 @@ func TestRunStopsOnCancel(t *testing.T) {
 	}
 	if strings.Contains(out.String(), validEnv["GOSSIP_ADMIN_TOKEN"]) {
 		t.Error("log contains a secret")
+	}
+}
+
+func TestStopWaitClamped(t *testing.T) {
+	for _, d := range []time.Duration{2 * time.Second, config.MaxDrainDeadline, config.MaxDrainDeadline * 1000, math.MaxInt64, -time.Second} {
+		got := stopWait(config.Config{DrainDeadline: d})
+		if got <= 0 || got > config.MaxDrainDeadline+app.CallEndGrace+stopSlack {
+			t.Errorf("stopWait(%s) = %s", d, got)
+		}
+	}
+	if got := stopWait(config.Config{DrainDeadline: 2 * time.Second}); got != 2*time.Second+app.CallEndGrace+stopSlack {
+		t.Errorf("stopWait(2s) = %s", got)
+	}
+}
+
+// The development-only settings are announced with a warning at start-up.
+func TestRunWarnsInsecureURLs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var out syncBuffer
+	var errOut bytes.Buffer
+	done := make(chan int, 1)
+	env := testEnv(t)
+	env["GOSSIP_ALLOW_INSECURE_URLS"] = "true"
+	go func() { done <- run(ctx, lookup(env), &out, &errOut) }()
+	waitFor(t, &out, `"msg":"ready"`)
+	cancel()
+	if code := <-done; code != exitOK {
+		t.Fatalf("exit %d, stderr %s", code, errOut.String())
+	}
+	for _, w := range []string{`"level":"WARN","msg":"GOSSIP_ALLOW_INSECURE_URLS is set`, `"level":"WARN","msg":"GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set`} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("log lacks %s: %s", w, out.String())
+		}
 	}
 }
 
@@ -142,7 +184,7 @@ func waitFor(t *testing.T, out *syncBuffer, s string) {
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(out.String(), s) {
 		if time.Now().After(deadline) {
-			t.Fatalf("log never had %s: %s", s, out.String())
+			t.Fatalf("log never had %s (a configuration error goes to stderr): %s", s, out.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

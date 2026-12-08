@@ -38,7 +38,7 @@ services:
     # and exits. Give it the drain deadline plus a margin before Docker sends SIGKILL.
     # Keep the two values in step.
     stop_signal: SIGTERM
-    stop_grace_period: 11m
+    stop_grace_period: 12m
 
     read_only: true
     tmpfs:

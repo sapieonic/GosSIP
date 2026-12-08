@@ -75,7 +75,11 @@ puts addresses inside messages, so GosSIP must write the public address itself:
 * `GOSSIP_BIND_IP` = the instance's private address (for example `10.0.1.20`). All SIP and RTP
   sockets bind here. Do not use the EIP: it is not on any interface.
 * `GOSSIP_EXTERNAL_IP` = the Elastic IP (for example `203.0.113.10`). It is written into Via
-  `sent-by`, Contact, SDP `o=` and `c=`, and REGISTER Contact.
+  `sent-by`, Contact, SDP `o=` and `c=`, and REGISTER Contact. It must be a public IPv4
+  address (the edge is IPv4-only): start-up refuses IPv6 and loopback, private, link-local and
+  shared (CGNAT, `100.64.0.0/10`) addresses. `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` lifts the
+  public-address check for local development and tests only; never set it in production (a
+  warning is logged at start-up, as for `GOSSIP_ALLOW_INSECURE_URLS`).
 * GosSIP replies to the source address and port of each request (rport behaviour), never to a
   private address found in a Via or Contact.
 * Give trunk providers the EIP for their allowlists. If the EIP changes, update
@@ -160,7 +164,9 @@ While draining:
    or `sum(sip_calls_active)` in Prometheus.
 4. When `active_calls` is 0 (or the deadline has passed), stop the container:
    `docker compose -f deploy/docker-compose.yml stop`. SIGTERM on an edge that is already
-   draining keeps the current deadline and exits once the calls are gone.
+   draining keeps the current deadline when it is sooner than `GOSSIP_DRAIN_DEADLINE` from
+   now, and otherwise shortens it to that, so a long admin drain (`deadline_s` up to 86400)
+   never outlives the container's stop grace period. It exits once the calls are gone.
    A drain started through the API never stops the process by itself; always finish with
    SIGTERM.
 5. Start the new version: `docker compose -f deploy/docker-compose.yml up -d`.
@@ -169,9 +175,33 @@ While draining:
    and `registration_state: registered` for registering trunks.
 
 You can also skip step 2: `docker compose stop` sends SIGTERM, which starts the same drain with
-`GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (11 minutes) must stay a little
-longer than the drain deadline, or Docker will kill the process (SIGKILL) and cut live calls
-without callbacks.
+`GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (12 minutes) must stay longer
+than the whole shutdown, or Docker will kill the process (SIGKILL) and cut live calls without
+callbacks. On SIGTERM the edge:
+
+1. drains with `GOSSIP_DRAIN_DEADLINE` (or the sooner deadline of a drain already running) and
+   waits for the live calls, at most until that deadline plus 40 s for the BYE/CANCEL
+   transactions of the calls ended with `system_shutdown`;
+2. if calls are still live then, ends them itself (BYE, CANCEL or reject, `system_shutdown`)
+   and waits up to 5 s more for those transactions and their `hangup`/`inbound-status`
+   callbacks, before it closes the SIP layer;
+3. lets recording uploads in flight finish for up to 10 s (the rest stays in the spool and is
+   uploaded after the restart);
+4. flushes queued callbacks for up to `GOSSIP_SHUTDOWN_CALLBACK_FLUSH` (default 30 s);
+5. shuts the HTTP servers down (up to 5 s).
+
+With the defaults that is at most 600 + 40 + 5 + 10 + 30 + 5 s = 11.5 minutes; raise
+`stop_grace_period` with `GOSSIP_DRAIN_DEADLINE` or `GOSSIP_SHUTDOWN_CALLBACK_FLUSH`.
+
+**Known limitation: callbacks are not persisted.** `hangup`, `inbound-status` and the other
+call callbacks live in memory only. Any still queued or being retried when the flush budget
+runs out (for example because a consumer's endpoint is down during the restart) are dropped
+and never retried. The edge then logs, at error level and once per consumer,
+`callbacks dropped at shutdown` with the count per event, and counts them in
+`sip_callbacks_dropped_total{reason="shutdown"}` (or `reason="closed"` for one emitted after
+the flush). Call state is not kept across the restart either, so `GET /v1/calls/{id}` cannot
+fill the gap afterwards: consumers must time calls out on their side. `recording` callbacks
+are the exception: they stay in the spool and are re-emitted after the restart.
 
 Between the restart and the consumers' re-push, dials to unknown trunks get `404 not_found` and
 inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers should poll
