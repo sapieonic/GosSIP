@@ -2,6 +2,7 @@ package trunks
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -152,4 +153,91 @@ func TestQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustPut(t, r, agency, "c", validSpec()) // a slot is free again
+}
+
+// withSources returns validSpec with inbound sources n*32 .. n*32+31 (each a
+// distinct public /16).
+func distinctSources(n int) Spec {
+	s := validSpec()
+	for j := range 32 {
+		k := n*32 + j
+		s.InboundSourceCIDRs = append(s.InboundSourceCIDRs, fmt.Sprintf("%d.%d.0.0/16", 20+k/256, k%256))
+	}
+	return s
+}
+
+// Re-PUTting a trunk with a live call many times keeps one retired entry per
+// trunk and a bounded allowlist (SEC-H1).
+func TestRetiredSourcesBounded(t *testing.T) {
+	res := newResolver("sip.carrier.test", []netip.Addr{pubA})
+	calls := &liveCalls{}
+	r, src := newTestRegistry(t, res, func(c *Config) { c.Channels = calls; c.MaxRetiredSources = 100 })
+	key := core.TrunkKey{Consumer: agency, ID: "main"}
+	mustPut(t, r, agency, "main", distinctSources(0))
+	calls.set(key, 1)
+	for i := 1; i <= 100; i++ {
+		mustPut(t, r, agency, "main", distinctSources(i))
+	}
+	r.mu.RLock()
+	entries := len(r.retired)
+	r.mu.RUnlock()
+	if entries != 1 {
+		t.Fatalf("%d retired entries, want 1", entries)
+	}
+	if n := r.retiredCount(agency); n != 100 {
+		t.Fatalf("%d retired sources, want the cap of 100", n)
+	}
+	// Current 32 CIDRs + pinned address + 100 retired.
+	if n := len(src.last()); n != 133 {
+		t.Fatalf("allowlist of %d prefixes, want 133", n)
+	}
+	// The newest retired generation is the one kept in full.
+	allow := src.last()
+	for _, c := range distinctSources(99).InboundSourceCIDRs {
+		if !slices.Contains(allow, netip.MustParsePrefix(c)) {
+			t.Fatalf("newest retired source %s dropped", c)
+		}
+	}
+	if slices.Contains(allow, netip.MustParsePrefix(distinctSources(1).InboundSourceCIDRs[0])) {
+		t.Fatal("oldest retired source kept over the cap")
+	}
+}
+
+// Re-PUTting the same sources retires nothing; sources the new generation
+// has again leave the retired set; another consumer's cap is separate.
+func TestRetiredSourcesMerged(t *testing.T) {
+	res := newResolver("sip.carrier.test", []netip.Addr{pubA})
+	calls := &liveCalls{}
+	r, _ := newTestRegistry(t, res, func(c *Config) { c.Channels = calls; c.MaxRetiredSources = 40 })
+	key := core.TrunkKey{Consumer: agency, ID: "main"}
+	mustPut(t, r, agency, "main", distinctSources(0))
+	calls.set(key, 1)
+	for range 5 {
+		mustPut(t, r, agency, "main", distinctSources(0))
+	}
+	if n := r.retiredCount(agency); n != 0 {
+		t.Fatalf("%d retired after identical re-PUTs", n)
+	}
+	mustPut(t, r, agency, "main", distinctSources(1)) // gen 0 retires
+	if n := r.retiredCount(agency); n != 32 {
+		t.Fatalf("%d retired, want 32", n)
+	}
+	mustPut(t, r, agency, "main", distinctSources(0)) // gen 0 is current again, gen 1 retires
+	if n := r.retiredCount(agency); n != 32 {
+		t.Fatalf("%d retired after swapping back, want 32", n)
+	}
+	other := core.TrunkKey{Consumer: voiceCore, ID: "x"}
+	mustPut(t, r, voiceCore, "x", distinctSources(5))
+	calls.set(other, 1)
+	mustPut(t, r, voiceCore, "x", distinctSources(6))
+	if a, v := r.retiredCount(agency), r.retiredCount(voiceCore); a != 32 || v != 32 {
+		t.Fatalf("retired agency=%d voice-core=%d, want 32 each", a, v)
+	}
+	if err := r.Delete(agency, "main"); err != nil {
+		t.Fatal(err)
+	}
+	// gen 0 retires again: gen 1 and gen 0 merge in one entry, capped at 40.
+	if n := r.retiredCount(agency); n != 40 {
+		t.Fatalf("%d retired after delete, want 40", n)
+	}
 }

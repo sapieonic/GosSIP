@@ -74,10 +74,10 @@ func (r *Registry) rebuildSourcesLocked() {
 			seen[p] = true
 		}
 		for _, rs := range r.retired {
-			for _, p := range rs.sources {
-				if p = p.Masked(); !seen[p] {
-					seen[p] = true
-					prefixes = append(prefixes, p)
+			for _, e := range rs.sources {
+				if !seen[e.p] {
+					seen[e.p] = true
+					prefixes = append(prefixes, e.p)
 				}
 			}
 		}
