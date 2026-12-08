@@ -90,7 +90,10 @@ info:
 
     ## Idempotency
     `POST /v1/calls` accepts an `Idempotency-Key` **header** (not a body field), 1–255 printable
-    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory.
+    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory, at most
+    100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
+    beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
+    dials again.
     * Same key, same body (compared as a SHA-256 of the canonical JSON) → the stored response is
       replayed byte for byte with `Idempotent-Replayed: true`.
     * Same key, different body → `409 idempotency_conflict`, `details.reason = body_mismatch`.
@@ -142,8 +145,11 @@ paths:
       description: |
         Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
         outcomes" in the API description. Checks run in this order, and the first failure is
-        returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-        trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        without a recording bucket is `400 invalid_request`, `details.field = record`,
+        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+        draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+        (channels, CPS).
         CPS checks wait up to 1 s for a token before failing.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -354,6 +360,14 @@ paths:
         documentation ranges and the edge's own addresses are refused with
         `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
         use the new settings. Changing `register` restarts registration.
+
+        Per-consumer caps, set by the operator: creating one trunk more than
+        `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+        `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+        entries over all the consumer's trunks, is `400 invalid_request` with
+        `details.problem = limit_reached` (`details.field` is `trunk_id` or
+        `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+        replacement that does not add source CIDRs always passes.
       requestBody:
         required: true
         content:
@@ -471,7 +485,10 @@ paths:
         (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
         number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
         number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-        only.
+        only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+        operator setting) is `400 invalid_request` with `details.field = number`,
+        `details.problem = limit_reached`; updating a number the consumer already owns is
+        always allowed.
       requestBody:
         required: true
         content:

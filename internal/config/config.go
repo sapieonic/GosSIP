@@ -78,6 +78,9 @@ type Config struct {
 	CallRetention time.Duration
 	// EndedCallsPerConsumer caps the ended calls kept per consumer; the oldest go first.
 	EndedCallsPerConsumer int
+	// IdempotencyKeysPerConsumer caps the completed Idempotency-Keys kept per consumer; the
+	// oldest go first.
+	IdempotencyKeysPerConsumer int
 
 	// ClipsDir holds inbound fallback clips by id; empty disables fallback clips.
 	ClipsDir string

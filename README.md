@@ -155,6 +155,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
 | `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
 | `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
+| `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
 | `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up). |

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
 )
 
@@ -35,5 +36,20 @@ func TestIdemStoreBoundIsPerConsumer(t *testing.T) {
 	s.begin(core.ConsumerID("x"), "k", h)
 	if got := s.len(); got != 1 {
 		t.Fatalf("after expiry the store holds %d keys, want 1", got)
+	}
+}
+
+// TestIdempotencyKeysPerConsumerFromConfig: GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER reaches the
+// store.
+func TestIdempotencyKeysPerConsumerFromConfig(t *testing.T) {
+	opts := OptionsFromConfig(config.Config{IdempotencyKeysPerConsumer: 7})
+	opts.BootID, opts.Calls, opts.Trunks = testBootID, newFakeCalls(t, newFakeTrunks(t)), newFakeTrunks(t)
+	opts.DIDs, opts.Drainer = newFakeDIDs(newFakeTrunks(t)), &fakeDrainer{now: time.Now}
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.idem.max != 7 {
+		t.Errorf("store bound %d, want 7", s.idem.max)
 	}
 }

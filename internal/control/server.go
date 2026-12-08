@@ -62,10 +62,11 @@ func OptionsFromConfig(cfg config.Config) Options {
 		cs = append(cs, c)
 	}
 	return Options{
-		Consumers:         cs,
-		AdminToken:        cfg.AdminToken,
-		AllowInsecureURLs: cfg.AllowInsecureURLs,
-		DrainDeadline:     cfg.DrainDeadline,
+		Consumers:          cs,
+		AdminToken:         cfg.AdminToken,
+		AllowInsecureURLs:  cfg.AllowInsecureURLs,
+		DrainDeadline:      cfg.DrainDeadline,
+		IdempotencyMaxKeys: cfg.IdempotencyKeysPerConsumer,
 	}
 }
 

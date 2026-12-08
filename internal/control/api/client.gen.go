@@ -124,8 +124,11 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes any type of body and a specified content type.
@@ -137,8 +140,11 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes a body of the `application/json` content type.
@@ -245,7 +251,10 @@ type ClientInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -258,7 +267,10 @@ type ClientInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -305,6 +317,14 @@ type ClientInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -319,6 +339,14 @@ type ClientInterface interface {
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
+	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -392,8 +420,11 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes any type of body and a specified content type.
@@ -415,8 +446,11 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes a body of the `application/json` content type.
@@ -623,7 +657,10 @@ func (c *Client) GetDid(ctx context.Context, number DidNumber, reqEditors ...Req
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes any type of body and a specified content type.
 //
@@ -646,7 +683,10 @@ func (c *Client) PutDidWithBody(ctx context.Context, number DidNumber, contentTy
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -743,6 +783,14 @@ func (c *Client) GetTrunk(ctx context.Context, trunkId TrunkId, reqEditors ...Re
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -767,6 +815,14 @@ func (c *Client) PutTrunkWithBody(ctx context.Context, trunkId TrunkId, contentT
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
+//
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1596,8 +1652,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -1609,8 +1668,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -1731,7 +1793,10 @@ type ClientWithResponsesInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1744,7 +1809,10 @@ type ClientWithResponsesInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1799,6 +1867,14 @@ type ClientWithResponsesInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -1813,6 +1889,14 @@ type ClientWithResponsesInterface interface {
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
+	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3237,8 +3321,11 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -3256,8 +3343,11 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -3438,7 +3528,10 @@ func (c *ClientWithResponses) GetDidWithResponse(ctx context.Context, number Did
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3457,7 +3550,10 @@ func (c *ClientWithResponses) PutDidWithBodyWithResponse(ctx context.Context, nu
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3542,6 +3638,14 @@ func (c *ClientWithResponses) GetTrunkWithResponse(ctx context.Context, trunkId 
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -3562,6 +3666,14 @@ func (c *ClientWithResponses) PutTrunkWithBodyWithResponse(ctx context.Context, 
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
+//
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

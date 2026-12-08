@@ -86,6 +86,7 @@ func TestLoadDefaults(t *testing.T) {
 		"EndedCalls":           200000,
 		"AllowPrivateExtIP":    false,
 		"CallbackFlush":        30 * time.Second,
+		"IdempotencyKeys":      100000,
 	}
 	got := map[string]any{
 		"ExternalIP": cfg.ExternalIP, "BindIP": cfg.BindIP, "SIPPortUDP": cfg.SIPPortUDP,
@@ -98,6 +99,7 @@ func TestLoadDefaults(t *testing.T) {
 		"ClipsDir": cfg.ClipsDir, "LogLevel": cfg.LogLevel, "AllowInsecureURLs": cfg.AllowInsecureURLs,
 		"CallRetention": cfg.CallRetention, "EndedCalls": cfg.EndedCallsPerConsumer,
 		"AllowPrivateExtIP": cfg.AllowPrivateExternalIP, "CallbackFlush": cfg.ShutdownCallbackFlush,
+		"IdempotencyKeys": cfg.IdempotencyKeysPerConsumer,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -245,6 +247,9 @@ func TestLoadVariables(t *testing.T) {
 		{name: "ended calls per consumer", set: map[string]string{"GOSSIP_ENDED_CALLS_PER_CONSUMER": "5000"},
 			check: func(t *testing.T, c Config) { want(t, c.EndedCallsPerConsumer, 5000) }},
 		{name: "ended calls per consumer zero", set: map[string]string{"GOSSIP_ENDED_CALLS_PER_CONSUMER": "0"}, wantErr: "GOSSIP_ENDED_CALLS_PER_CONSUMER: 0 is out of range"},
+		{name: "idempotency keys per consumer", set: map[string]string{"GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER": "5000"},
+			check: func(t *testing.T, c Config) { want(t, c.IdempotencyKeysPerConsumer, 5000) }},
+		{name: "idempotency keys per consumer zero", set: map[string]string{"GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER": "0"}, wantErr: "GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER: 0 is out of range"},
 		// per-consumer store limits
 		{name: "store limits default", check: func(t *testing.T, c Config) {
 			a := c.Consumers["agency"]
