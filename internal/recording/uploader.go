@@ -27,9 +27,11 @@ const (
 // (*callbacks.Dispatcher implements it). Before each recording callback it re-applies
 // the call's stored URLs and next sequence with BeginCall, so the callback carries the
 // stored sequence even after a restart, and releases the call with EndCall afterwards.
+// EmitNotify must call done exactly once with the event's final outcome; the item's
+// metadata stays in the spool until that outcome is settled.
 type CallbackSink interface {
 	BeginCall(callID string, cfg callbacks.CallConfig)
-	Emit(ev callbacks.Event)
+	EmitNotify(ev callbacks.Event, done func(callbacks.Result))
 	EndCall(callID string) int64
 }
 
@@ -39,7 +41,12 @@ type UploaderOptions struct {
 	Store     ObjectStore
 	Callbacks CallbackSink
 	// MaxSpoolAge is how long after a recording closed its upload is retried before it
-	// is given up (default 168 h; config RecordingMaxSpoolAge).
+	// is given up (default 168 h; config RecordingMaxSpoolAge). It also bounds the
+	// recording callback, across restarts: once the object is stored, the callback is
+	// re-emitted (same event_id and sequence) after each transient drop (retries
+	// exhausted, queue full) and at every start-up until it is settled, but not after the
+	// item's age reaches MaxSpoolAge; it is then abandoned and its metadata moved to
+	// failed/. Each process emits a pending callback at least once whatever its age.
 	MaxSpoolAge time.Duration
 	// InitialBackoff and MaxBackoff bound the exponential back-off between attempts of
 	// one item (default 1 s doubling to 5 min, with jitter).
@@ -73,6 +80,12 @@ type entry struct {
 	item     SpoolItem
 	due      time.Time
 	inFlight bool
+	// finalising: a closing item waiting for its recorder's finalisation.
+	finalising bool
+	// awaiting: the recording callback is in the dispatcher, waiting for its outcome.
+	awaiting bool
+	// emits counts recording callback emissions in this process.
+	emits int
 }
 
 type outcome int
@@ -81,6 +94,8 @@ const (
 	outcomeDone outcome = iota
 	outcomeRetry
 	outcomeCancelled
+	// outcomeCallback: the callback was emitted; the entry waits for its outcome.
+	outcomeCallback
 )
 
 type result struct {
@@ -126,23 +141,49 @@ func NewUploader(o UploaderOptions) (*Uploader, error) {
 	return &Uploader{o: o, log: o.Logger, entries: map[string]*entry{}, wake: make(chan struct{}, 1)}, nil
 }
 
-// Enqueue persists a closed recording's metadata (picking up a NextSequence set after
-// Close) and queues it for upload. It may be called before Run. An item already queued
-// keeps its place; only its NextSequence is raised.
+// Enqueue queues a recording for upload. It may be called before Run.
+//
+// A closing item (straight from Recorder.Close) costs no disk I/O here, so the call actor
+// can enqueue it: the Uploader waits for the recorder's finalisation on its own
+// goroutine, then persists the final metadata with the NextSequence given here and
+// uploads it. If the finalisation failed the file is repaired as at start-up, or given
+// up (GaveUp) when that fails too.
+//
+// A closed item has its metadata persisted (picking up a NextSequence set after Close)
+// before Enqueue returns. An item already queued keeps its place; only its NextSequence
+// is raised.
 func (u *Uploader) Enqueue(it SpoolItem) error {
-	if err := it.validate(); err != nil || it.State != StateClosed {
+	closing := it.State == StateClosing
+	check := it
+	if closing {
+		check.State = StateClosed
+	}
+	if err := check.validate(); err != nil || check.State != StateClosed {
 		return fmt.Errorf("recording: enqueue %s: not a closed spool item", it.CallID)
+	}
+	if closing {
+		u.mu.Lock()
+		if e, ok := u.entries[it.CallID]; ok {
+			e.item.NextSequence = max(e.item.NextSequence, it.NextSequence)
+			u.mu.Unlock()
+			return nil
+		}
+		u.entries[it.CallID] = &entry{item: it, finalising: true}
+		u.mu.Unlock()
+		go u.awaitFinal(it.CallID)
+		return nil
 	}
 	u.diskMu.Lock()
 	defer u.diskMu.Unlock()
 	u.mu.Lock()
 	if e, ok := u.entries[it.CallID]; ok {
 		defer u.mu.Unlock()
-		if !e.inFlight && it.NextSequence > e.item.NextSequence {
+		if !e.inFlight && !e.finalising && it.NextSequence > e.item.NextSequence {
 			// Saved under the lock: Run cannot hand the item to a worker meanwhile.
 			e.item.NextSequence = it.NextSequence
 			return u.o.Spool.save(e.item)
 		}
+		e.item.NextSequence = max(e.item.NextSequence, it.NextSequence)
 		return nil
 	}
 	u.mu.Unlock()
@@ -155,7 +196,76 @@ func (u *Uploader) Enqueue(it SpoolItem) error {
 	return nil
 }
 
-// Uploading reports whether a recording is waiting for, or being, uploaded.
+// awaitFinal waits for a closing recording to be finalised, persists its metadata with
+// the latest NextSequence and makes it ready for upload.
+func (u *Uploader) awaitFinal(callID string) {
+	log := u.log.With("call_id", callID)
+	final, _, err := u.o.Spool.waitFinal(callID)
+	if final.State != StateClosed {
+		// Finalisation failed, or finished before Enqueue: (re)load and complete it from
+		// disk, serialised with the start-up scan, which may have done it already.
+		u.diskMu.Lock()
+		repaired, rerr := u.o.Spool.repair(callID)
+		u.diskMu.Unlock()
+		if rerr == nil {
+			if err != nil {
+				log.Warn("recording: finalisation failed; recording repaired", "err", err)
+			}
+			final, err = repaired, nil
+		} else {
+			final, err = repaired, errors.Join(err, rerr)
+		}
+	}
+	if err != nil && final.State != StateClosed {
+		log.Error("recording: could not complete the recording file, giving up", "err", err)
+		u.mu.Lock()
+		e := u.entries[callID]
+		delete(u.entries, callID)
+		u.mu.Unlock()
+		if e != nil {
+			if final.CallID == "" {
+				final = e.item
+			}
+			u.diskMu.Lock()
+			u.giveUp(final, err)
+			u.diskMu.Unlock()
+		}
+		u.reportSize()
+		return
+	}
+	if err != nil {
+		log.Warn("recording: uploading truncated audio", "err", err)
+	}
+	u.diskMu.Lock()
+	defer u.diskMu.Unlock()
+	for {
+		u.mu.Lock()
+		e := u.entries[callID]
+		if e == nil {
+			u.mu.Unlock()
+			return
+		}
+		seq := max(final.NextSequence, e.item.NextSequence)
+		u.mu.Unlock()
+		final.NextSequence = seq
+		if serr := u.o.Spool.save(final); serr != nil {
+			log.Error("recording: saving metadata", "err", serr)
+		}
+		u.mu.Lock()
+		if e.item.NextSequence > seq { // raised by Enqueue meanwhile: save again
+			u.mu.Unlock()
+			continue
+		}
+		e.item, e.finalising, e.due = final, false, u.o.Clock.Now()
+		u.mu.Unlock()
+		break
+	}
+	u.reportSize()
+	u.signal()
+}
+
+// Uploading reports whether a recording is waiting for, or being, uploaded, or its
+// recording callback is not yet settled.
 func (u *Uploader) Uploading(callID string) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -163,7 +273,8 @@ func (u *Uploader) Uploading(callID string) bool {
 	return ok
 }
 
-// Pending returns the number of items waiting for, or being, uploaded.
+// Pending returns the number of items waiting for, or being, uploaded, or whose
+// recording callback is not yet settled.
 func (u *Uploader) Pending() int {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -190,9 +301,12 @@ func (u *Uploader) reportSize() {
 		return
 	}
 	u.mu.Lock()
-	n, size := len(u.entries), int64(0)
+	n, size := 0, int64(0)
 	for _, e := range u.entries {
-		size += e.item.SizeBytes
+		if e.item.State != StateUploaded {
+			n++
+			size += e.item.SizeBytes
+		}
 	}
 	u.mu.Unlock()
 	u.o.Observer.SpoolSize(n, size)
@@ -270,7 +384,7 @@ func (u *Uploader) next(now time.Time, dueOnly bool) *entry {
 	defer u.mu.Unlock()
 	var best *entry
 	for _, e := range u.entries {
-		if e.inFlight || (dueOnly && e.due.After(now)) {
+		if e.inFlight || e.finalising || e.awaiting || (dueOnly && e.due.After(now)) {
 			continue
 		}
 		if best == nil || e.due.Before(best.due) ||
@@ -288,7 +402,7 @@ func (u *Uploader) settle(r result) {
 	switch r.outcome {
 	case outcomeDone:
 		delete(u.entries, r.item.CallID)
-	case outcomeRetry, outcomeCancelled:
+	case outcomeRetry, outcomeCancelled, outcomeCallback:
 		if e != nil {
 			seq := max(e.item.NextSequence, r.item.NextSequence)
 			e.item, e.inFlight = r.item, false
@@ -299,15 +413,19 @@ func (u *Uploader) settle(r result) {
 		}
 	}
 	u.mu.Unlock()
-	if r.outcome == outcomeDone {
+	if r.outcome == outcomeDone || r.outcome == outcomeCallback {
 		u.reportSize()
 	}
 }
 
-// attempt makes one upload attempt for it.
+// attempt makes one upload attempt for it, or emits the recording callback of an item
+// already uploaded.
 func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	s := u.o.Spool
 	log := u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key)
+	if it.State == StateUploaded {
+		return u.emitCallback(it)
+	}
 	f, err := os.Open(s.wavPath(it.CallID))
 	if err != nil {
 		log.Error("recording upload: audio file missing, giving up", "err", err)
@@ -347,19 +465,108 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		return result{item: it, outcome: outcomeRetry, due: now.Add(delay)}
 	}
 
-	// Stored: queue the callback with the stored sequence, then delete local files.
-	u.o.Callbacks.BeginCall(it.CallID, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
-	u.o.Callbacks.Emit(it.callback(now))
-	u.o.Callbacks.EndCall(it.CallID)
-	if err := s.remove(it.CallID); err != nil {
-		log.Error("recording upload: removing local files", "err", err)
-	}
+	// Stored: mark the metadata uploaded first, so a crash from here on re-emits the
+	// callback instead of re-uploading, then delete the audio and emit the callback.
 	attempts := it.Attempts + 1
+	it.State, it.UploadedAt = StateUploaded, now
+	if err := s.save(it); err != nil {
+		// Keep the audio: after a restart the item, still closed on disk, is uploaded
+		// again rather than losing its callback.
+		log.Error("recording upload: saving metadata; audio kept", "err", err)
+	} else if err := s.removeAudio(it.CallID); err != nil {
+		log.Error("recording upload: removing audio", "err", err)
+	}
 	log.Info("recording uploaded", "attempts", attempts, "size_bytes", it.SizeBytes)
 	if u.o.Observer != nil {
 		u.o.Observer.Uploaded(it, attempts, it.age(now))
 	}
-	return result{item: it, outcome: outcomeDone}
+	return u.emitCallback(it)
+}
+
+// emitCallback queues the recording callback of an uploaded item with its stored event
+// id and sequence. The entry waits for the dispatcher's outcome (callbackDone).
+func (u *Uploader) emitCallback(it SpoolItem) result {
+	u.mu.Lock()
+	if e := u.entries[it.CallID]; e != nil {
+		e.awaiting = true
+		e.emits++
+	}
+	u.mu.Unlock()
+	ev := it.callback(u.o.Clock.Now())
+	u.o.Callbacks.BeginCall(it.CallID, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
+	u.o.Callbacks.EmitNotify(ev, func(r callbacks.Result) { go u.callbackDone(it.CallID, r) })
+	u.o.Callbacks.EndCall(it.CallID)
+	// The dispatcher numbers the event; it differs from the stored sequence only when it
+	// still had events of this call queued. Keep what was sent, for a re-emission.
+	if seq := ev.Sequence; seq > 0 && seq != it.NextSequence {
+		u.diskMu.Lock()
+		u.mu.Lock()
+		e := u.entries[it.CallID]
+		if e != nil {
+			it.NextSequence = seq
+			e.item.NextSequence = seq
+		}
+		u.mu.Unlock()
+		if e != nil {
+			if err := u.o.Spool.save(it); err != nil {
+				u.log.Error("recording callback: saving metadata", "call_id", it.CallID, "err", err)
+			}
+		}
+		u.diskMu.Unlock()
+	}
+	return result{item: it, outcome: outcomeCallback}
+}
+
+// callbackDone applies the dispatcher's outcome for a recording callback: a settled one
+// (delivered, or dropped for good) removes the item; a transient drop schedules a
+// re-emission, unless the item is past MaxSpoolAge (abandoned, metadata to failed/) or
+// the dispatcher is shutting down (left in the spool for the next start).
+func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
+	u.diskMu.Lock()
+	defer u.diskMu.Unlock()
+	u.mu.Lock()
+	e := u.entries[callID]
+	if e == nil || !e.awaiting {
+		u.mu.Unlock()
+		return
+	}
+	it, emits := e.item, e.emits
+	u.mu.Unlock()
+	now := u.o.Clock.Now()
+	log := u.log.With("consumer", it.Consumer, "call_id", callID, "event_id", it.EventID)
+	forget := func() {
+		u.mu.Lock()
+		delete(u.entries, callID)
+		u.mu.Unlock()
+	}
+	switch {
+	case r.Settled():
+		if !r.Delivered {
+			log.Warn("recording callback dropped by the consumer; not retried", "reason", r.Reason)
+		}
+		if err := u.o.Spool.remove(callID); err != nil {
+			log.Error("recording callback: removing metadata", "err", err)
+		}
+		forget()
+	case r.Reason == callbacks.DropClosed || r.Reason == callbacks.DropShutdown:
+		log.Info("recording callback not delivered before shutdown; kept for the next start")
+		forget()
+	case it.age(now) >= u.o.MaxSpoolAge:
+		log.Error("recording callback abandoned after maximum spool age",
+			"reason", r.Reason, "emissions", emits, "age", it.age(now))
+		if err := u.o.Spool.moveFailed(callID); err != nil {
+			log.Error("recording callback: moving to failed/", "err", err)
+		}
+		forget()
+	default:
+		delay := u.backoff(emits)
+		log.Warn("recording callback not delivered; will re-emit", "reason", r.Reason, "retry_in", delay)
+		u.mu.Lock()
+		e.awaiting, e.due = false, now.Add(delay)
+		u.mu.Unlock()
+		u.signal()
+	}
+	u.reportSize()
 }
 
 func (u *Uploader) giveUp(it SpoolItem, err error) {

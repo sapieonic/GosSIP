@@ -79,7 +79,7 @@ func testMeta(callID string) Meta {
 
 func newTestSpool(t *testing.T, dir string, clk Clock) *Spool {
 	t.Helper()
-	s, err := NewSpool(SpoolOptions{Dir: dir, Clock: clk})
+	s, err := NewSpool(SpoolOptions{Dir: dir, Clock: clk, TapQueue: 4096}) // tests tap faster than real time
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +111,15 @@ type sinkEvent struct {
 // fakeSink emulates the dispatcher's sequencing and validates every body against the
 // contract.
 type fakeSink struct {
-	t      *testing.T
-	mu     sync.Mutex
-	seq    map[string]int64
-	urls   map[string]callbacks.CallbackURLs
-	events []sinkEvent
-	ch     chan sinkEvent
+	t *testing.T
+	// outcome decides each event's result (default: delivered); a nil result pointer
+	// means done is never called (the process dies with the event queued).
+	outcome func(n int, e sinkEvent) *callbacks.Result
+	mu      sync.Mutex
+	seq     map[string]int64
+	urls    map[string]callbacks.CallbackURLs
+	events  []sinkEvent
+	ch      chan sinkEvent
 }
 
 func newFakeSink(t *testing.T) *fakeSink {
@@ -132,7 +135,7 @@ func (s *fakeSink) BeginCall(callID string, cfg callbacks.CallConfig) {
 	s.urls[callID] = cfg.URLs
 }
 
-func (s *fakeSink) Emit(ev callbacks.Event) {
+func (s *fakeSink) EmitNotify(ev callbacks.Event, done func(callbacks.Result)) {
 	s.mu.Lock()
 	h := ev.Header()
 	if s.seq[h.CallID] == 0 {
@@ -150,8 +153,24 @@ func (s *fakeSink) Emit(ev callbacks.Event) {
 	rec, _ := ev.(*callbacks.Recording)
 	e := sinkEvent{Event: rec, Body: body, URLs: s.urls[h.CallID]}
 	s.events = append(s.events, e)
+	n := len(s.events)
+	outcome := s.outcome
 	s.mu.Unlock()
 	s.ch <- e
+	r := &callbacks.Result{Delivered: true}
+	if outcome != nil {
+		r = outcome(n, e)
+	}
+	if r != nil {
+		r.EventID, r.CallID, r.Sequence = h.EventID, h.CallID, h.Sequence
+		done(*r)
+	}
+}
+
+func (s *fakeSink) setOutcome(f func(n int, e sinkEvent) *callbacks.Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outcome = f
 }
 
 func (s *fakeSink) EndCall(callID string) int64 {
@@ -230,11 +249,36 @@ func recordCall(t *testing.T, s *Spool, clk *fakeClock, m Meta, n int) SpoolItem
 		r.Consumer(patternFrame(i + 1000))
 	}
 	clk.Set(start.Add(time.Duration(n) * rtp.FrameDuration))
-	it, err := r.Close()
+	return closeAndWait(t, r)
+}
+
+// closeAndWait closes a recorder and waits for its finalisation.
+func closeAndWait(t *testing.T, r *Recorder) SpoolItem {
+	t.Helper()
+	if it, err := r.Close(); err != nil || it.State != StateClosing {
+		t.Fatalf("Close = %+v, %v", it, err)
+	}
+	it, err := r.Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return it
+}
+
+// waitWritten waits until the writer has taken n frames from the tap queue.
+func waitWritten(t *testing.T, r *Recorder, n int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := r.Stats()
+		if st.Frames[0]+st.Frames[1] >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("writer took %d frames, want %d", st.Frames[0]+st.Frames[1], n)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func readMeta(t *testing.T, dir, callID string) SpoolItem {
@@ -248,11 +292,6 @@ func readMeta(t *testing.T, dir, callID string) SpoolItem {
 		t.Fatal(err)
 	}
 	return it
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func parseFile(t *testing.T, path string) WAV {

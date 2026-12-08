@@ -4,12 +4,23 @@
 // A Recorder is the media bridge's recorder tap. It decodes the two A-law sides of a
 // call to 16-bit linear PCM and writes a stereo WAV file (channel 0: audio from the
 // trunk, channel 1: audio the consumer sent, as played to the trunk) at 8 kHz into the
-// spool as <call_id>.wav.tmp. On Close the RIFF header is fixed, the file is fsynced and
-// renamed to <call_id>.wav. Its metadata, <call_id>.json, is written atomically
-// (temp file, fsync, rename) when recording starts and again when it closes. The
-// SHA-256 covers the whole file, header included; because the header's sizes are only
-// known at the end, it is computed in one sequential read-back pass at Close (from the
-// page cache) rather than incrementally during the call.
+// spool as <call_id>.wav.tmp. Its metadata, <call_id>.json, is written atomically
+// (temp file, fsync, rename) when recording starts and again when it is finalised.
+//
+// No disk I/O happens on the media path or on the call actor. The taps stamp each frame
+// with the media clock and hand it to the recorder's own writer goroutine through a
+// bounded queue (SpoolOptions.TapQueue); when the disk stalls long enough to fill it,
+// frames are dropped and counted (RecorderStats.Overflow) instead of delaying RTP.
+// Close only signals the writer and returns an item in state closing with an estimated
+// duration; the writer then finalises the file: it pads both sides, flushes, fixes the
+// RIFF header, fsyncs, renames to <call_id>.wav, fsyncs the directory, computes the
+// SHA-256 and saves the metadata as closed. Recorder.Wait returns that result, and
+// Uploader.Enqueue accepts the closing item and waits for it before uploading, so a
+// caller that does "Close, then Enqueue" needs no change. Until the metadata says
+// closed, a crash leaves a recording the start-up scan repairs. The SHA-256 covers the
+// whole file, header included; because the header's sizes are only known at the end,
+// it is computed in one sequential read-back pass at finalisation (from the page cache)
+// rather than incrementally during the call.
 //
 // # Alignment
 //
@@ -27,7 +38,9 @@
 //   - a side running more than [MaxAhead] slots ahead of the clock drops frames;
 //   - on Close both sides are padded to the elapsed duration.
 //
-// Recording that starts mid-call simply anchors slot 0 at that moment.
+// Frames are placed by the time they were tapped, not the time the writer reaches them,
+// so a writer that falls behind does not shift the alignment. Recording that starts
+// mid-call simply anchors slot 0 at that moment.
 //
 // # Spool and upload
 //
@@ -36,8 +49,19 @@
 // metadata whose audio is gone, and leaves audio without metadata alone (logged). It
 // then uploads every pending item, and items handed to Enqueue, with exponential
 // back-off, to the key <prefix>yyyy/mm/dd/<call_id>.wav (start date, UTC) with
-// content type audio/wav and a SHA-256 checksum. After a successful upload it queues
-// the recording callback with the stored next sequence number and event id, and only
-// then deletes the local files. An item that still fails after the maximum spool age is
-// moved to the spool's failed/ directory and reported to the Observer.
+// content type audio/wav and a SHA-256 checksum. An item that still fails after the
+// maximum spool age is moved to the spool's failed/ directory and reported to the
+// Observer.
+//
+// After a successful upload the metadata is marked uploaded (durably) and the audio is
+// deleted; the recording callback is then queued with the stored next sequence number
+// and event id through the dispatcher's EmitNotify. The metadata is removed only when
+// the dispatcher reports the callback delivered or definitively dropped (callbacks.
+// Result.Settled). After a transient drop (the endpoint stayed down past the
+// dispatcher's retries, or its queue was full) the callback is re-emitted with back-off;
+// a dispatcher shutdown leaves it for the next start, whose scan re-emits every
+// uploaded item without uploading again. Re-emission stops once the item is
+// MaxSpoolAge old (counted from when the recording closed, as for uploads): the
+// callback is then abandoned, logged, and its metadata moved to failed/. Consumers may
+// therefore receive a recording callback more than once, always with the same event_id.
 package recording
