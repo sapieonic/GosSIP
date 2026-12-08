@@ -29,6 +29,11 @@ type Conn struct {
 	mu       sync.Mutex
 	err      error
 	stopping atomic.Bool
+	// writeDeadline is the deadline (Unix nanoseconds) of the write in progress, 0 when
+	// no write is in flight. When a blocked write times out the library closes the socket,
+	// and the reader may see that first; it uses this to report ErrWriteFailed rather
+	// than ErrPeerClosed, so the cause does not depend on goroutine scheduling.
+	writeDeadline atomic.Int64
 
 	sent, received, invalid atomic.Uint64
 }
@@ -203,7 +208,11 @@ func (c *Conn) writeLoop() {
 				continue
 			}
 			wctx, cancel := context.WithTimeout(c.ctx, c.opts.WriteTimeout)
+			if dl, ok := wctx.Deadline(); ok {
+				c.writeDeadline.Store(dl.UnixNano())
+			}
 			err = c.ws.Write(wctx, websocket.MessageText, b)
+			c.writeDeadline.Store(0)
 			cancel()
 			if err != nil {
 				c.fail(fmt.Errorf("%w: %w", ErrWriteFailed, err))
@@ -224,6 +233,11 @@ func (c *Conn) readLoop() {
 	for {
 		typ, data, err := c.ws.Read(c.ctx)
 		if err != nil {
+			if d := c.writeDeadline.Load(); d != 0 && time.Now().UnixNano() >= d {
+				// A blocked write timed out and the library closed the socket under us.
+				c.fail(fmt.Errorf("%w: %w", ErrWriteFailed, err))
+				return
+			}
 			c.fail(fmt.Errorf("%w: %w", ErrPeerClosed, err))
 			return
 		}
