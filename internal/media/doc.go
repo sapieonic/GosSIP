@@ -18,7 +18,10 @@
 // not held back). This is the rule stated in api/asyncapi.yaml.
 //
 // Marks are queued in band, after the audio received before them; they do not count towards
-// the cap and are never dropped. A mark is echoed with cleared=false as soon as the pacer has
+// the audio cap and are never dropped. At most 128 marks may be pending: a further mark
+// first echoes the oldest pending one at once with cleared=true (as a clear would), so every
+// mark is still echoed exactly once and in order, memory per call stays bounded and a clear
+// emits at most 128 echoes, well within the ws control queue (512). A mark is echoed with cleared=false as soon as the pacer has
 // pulled the last frame queued before it, which is the frame being sent to the trunk at that
 // moment. A mark whose preceding audio was dropped by the cap is echoed when the pacer
 // reaches its position; a mark received while no audio is queued is echoed at once. A clear
