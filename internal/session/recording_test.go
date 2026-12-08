@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 type countingObserver struct{ uploaded, failed, gaveUp, sizes int }
@@ -212,4 +214,51 @@ func TestRecordingNeverStarted(t *testing.T) {
 			return v.Recording.Status == RecordingFailed
 		})
 	})
+}
+
+// D1: the hangup announced recording_pending, so when the uploader cannot take the
+// recording (Enqueue fails, or there is no uploader) the recording callback still
+// follows, with status failed, after the hangup and with the next sequence.
+func TestRecordingNotQueuedSendsFailedCallback(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		mod  func(*Config, *Deps)
+	}{
+		{"enqueue fails", func(_ *Config, d *Deps) { d.Uploads.(*fakeUploads).err = errors.New("disk full") }},
+		{"no uploader", func(_ *Config, d *Deps) { d.Uploads = nil }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var mt *telemetry.Metrics
+			r := newRig(t, withMetrics(t, &mt), tt.mod)
+			req := baseReq()
+			req.Record = true
+			id, d := r.connect(req)
+			r.answer(d)
+			r.clock.Advance(2 * time.Second)
+			d.push(dialog.RemoteBye{})
+			v := r.waitEnded(id)
+			if !r.oneHangup(id).RecordingPending {
+				t.Fatal("recording_pending false")
+			}
+			evs := r.cbs.forCall(id)
+			last, ok := evs[len(evs)-1].(*callbacks.Recording)
+			if !ok || evs[len(evs)-2].Name() != callbacks.EventHangup {
+				t.Fatalf("events %v", r.cbs.names(id))
+			}
+			if rec := last.Recording; rec.Status != callbacks.RecordingFailed || rec.FailureReason != callbacks.RecordingSpoolError ||
+				rec.Bucket != "agency-rec" || last.Direction != core.DirectionOutbound {
+				t.Fatalf("recording callback %+v", last)
+			}
+			if cfg := r.cbs.begun[id]; cfg.NextSequence != 4 {
+				t.Fatalf("recording callback next sequence %d, want 4 (after ringing, answer, hangup)", cfg.NextSequence)
+			}
+			validateEvents(t, evs)
+			if v, _ = r.m.Get(agency, id); v.Recording.Status != RecordingFailed {
+				t.Fatalf("recording status %s", v.Recording.Status)
+			}
+			if n := counterSum(t, mt, "sip_recording_give_ups_total", map[string]string{"consumer": "agency"}); n != 1 {
+				t.Fatalf("sip_recording_give_ups_total = %v", n)
+			}
+		})
+	}
 }

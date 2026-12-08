@@ -152,6 +152,15 @@ func ObjectKey(prefix, callID string, startedAt time.Time) string {
 	return prefix + startedAt.UTC().Format("2006/01/02") + "/" + callID + ".wav"
 }
 
+// FailedCallback builds the recording callback with status failed for an item that never
+// reached the Uploader (Enqueue failed): it carries the item's stored event_id, so a
+// consumer that also gets a later callback for the same recording drops it as a
+// duplicate.
+func (it SpoolItem) FailedCallback(reason callbacks.RecordingFailureReason, occurredAt time.Time) *callbacks.Recording {
+	it.State, it.FailureReason = StateFailed, reason
+	return it.callback(occurredAt)
+}
+
 // callback builds the recording callback for an uploaded or failed item.
 func (it SpoolItem) callback(occurredAt time.Time) *callbacks.Recording {
 	if it.State == StateFailed {
