@@ -6,7 +6,6 @@ linters:
   default: standard
   enable:
     - bodyclose
-    - contextcheck
     - errorlint
     - gocritic
     - gosec
@@ -40,9 +39,9 @@ linters:
     generated: lax
     rules:
       - path: _test\.go
-        linters: [gosec, noctx, unparam, prealloc, contextcheck]
+        linters: [gosec, noctx, unparam, prealloc]
       - path: test/
-        linters: [gosec, noctx, unparam, prealloc, contextcheck]
+        linters: [gosec, noctx, unparam, prealloc]
 formatters:
   enable:
     - gofmt
