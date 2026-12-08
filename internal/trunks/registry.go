@@ -94,6 +94,10 @@ type Config struct {
 	// OnStateChange is called after a trunk's state changes (up, down,
 	// unknown), outside the registry lock. It must not block.
 	OnStateChange func(key core.TrunkKey, change StateChange)
+	// OnPut is called after a trunk is created or replaced, outside the
+	// registry lock, for example to start or restart its REGISTER loop
+	// (register.Manager.Kick). It must not block.
+	OnPut func(key core.TrunkKey, created bool)
 	// OnDelete is called after a trunk is deleted, for example
 	// limits.Limiter.ForgetTrunk.
 	OnDelete func(key core.TrunkKey)
@@ -262,6 +266,9 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 	view := rec.view(r.active(key))
 	r.mu.Unlock()
 
+	if r.cfg.OnPut != nil {
+		r.cfg.OnPut(key, !exists)
+	}
 	r.log.Info("trunk stored", "consumer", c, "trunk", id, "created", !exists,
 		"host", s.Host, "addresses", addrs, "transport", s.Transport)
 	return view, !exists, nil
