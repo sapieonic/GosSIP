@@ -140,9 +140,7 @@ func TestCalls(t *testing.T) {
 		t.Parallel()
 		n := ce.script(simtrunk.Script{Provisionals: []simtrunk.Provisional{{Code: 180}}, AnswerOnCancel: true})
 		c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
-		if _, err := e.agency.WaitEvent(ctxT(t, 5*time.Second), c.Id, "ringing"); err != nil {
-			t.Fatal(err)
-		}
+		waitRinging(t, tr, n)
 		if _, err := e.agencyCtl.Hangup(context.Background(), c.Id); err != nil {
 			t.Fatal(err)
 		}
@@ -510,19 +508,38 @@ func TestCalls(t *testing.T) {
 		if _, err := e.agency.WaitEvent(ctxT(t, 5*time.Second), c.Id, "answer"); err != nil {
 			t.Fatal(err)
 		}
-		text := e.metrics(t)
-		if v := metricValue(text, "sip_calls_active", `consumer="agency"`); v < 1 {
+		if v := metricValue(e.metrics(t), "sip_calls_active", `consumer="agency"`); v < 1 {
 			t.Errorf("sip_calls_active = %v", v)
 		}
+		_, _ = e.agencyCtl.Hangup(context.Background(), c.Id)
+		hangup(t, e.agency, c.Id, "completed", "", "local")
+		// Outcomes are counted when a call ends.
+		text := e.metrics(t)
 		if v := metricValue(text, "sip_invites_total", `consumer="agency"`); v < 1 {
 			t.Errorf("sip_invites_total = %v", v)
 		}
-		for _, name := range []string{"sip_drain_state", "sip_final_responses_total", "sip_control_requests_total"} {
+		for _, name := range []string{"sip_drain_state", "sip_control_requests_total", "sip_callbacks_delivered_total"} {
 			if !strings.Contains(text, name) {
 				t.Errorf("metrics lack %s", name)
 			}
 		}
-		_, _ = e.agencyCtl.Hangup(context.Background(), c.Id)
-		hangup(t, e.agency, c.Id, "completed", "", "local")
 	})
+}
+
+// waitRinging waits until the trunk has sent 180 for number (and a little more, so the edge
+// has handled it).
+func waitRinging(t testing.TB, tr *simtrunk.Trunk, number string) {
+	t.Helper()
+	call := waitCall(t, tr, number)
+	if _, err := call.WaitState(ctxT(t, 5*time.Second), func(s simtrunk.CallState) bool {
+		for _, p := range s.Provisionals {
+			if p == 180 {
+				return true
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
 }
