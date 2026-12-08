@@ -5,7 +5,7 @@ How the edge turns what happened on the SIP leg into the `status`, `reason`, `en
 typed errors for `POST /v1/calls`.
 
 The machine-readable version is [`fixtures/failure-mapping.json`](fixtures/failure-mapping.json):
-the maps (`q850_map`, `sip_map`, `sip_class_default`, `error_http_status`) and 121 test rows
+the maps (`q850_map`, `sip_map`, `sip_class_default`, `error_http_status`) and 125 test rows
 (`call_outcomes`, `pre_1xx_errors`). The Go tests in `internal/session` (classifier) and
 `test/e2e` run those rows as tables. If this text and the JSON disagree, fix whichever is wrong
 and add a row.
@@ -137,13 +137,16 @@ new INVITEs get 503 with Retry-After and no callback.
 | Streamed, then trunk BYE | `completed` | `null` | `remote` | true | `null` |
 | Streamed, then consumer `DELETE` | `completed` | `null` | `local` | true | `null` |
 | Consumer answered `{"action":"reject","sip_status":N}` | `canceled` | `declined` | `local` | false | N (default 603) |
-| No valid answer by the deadline (timeout, non-200, bad JSON, schema failure), no fallback clip | `no_answer` | `offer_timeout` | `system` | false | 480 |
+| No valid answer by the deadline (timeout, non-2xx, bad JSON, schema failure), no fallback clip | `no_answer` | `offer_timeout` | `system` | false | 480 |
 | Same, with a fallback clip: answer, play the clip, BYE | `completed` | `fallback_played` | `system` | true | `null` |
 | Caller hung up while the clip played | `completed` | `fallback_played` | `remote` | true | `null` |
+| Consumer `DELETE` while the clip played (edge sends BYE) | `completed` | `fallback_played` | `local` | true | `null` |
 | Caller sent CANCEL while the offer was pending (edge answers 487) | `canceled` | `null` | `remote` | false | 487 |
 | Caller's offer had no G.711, or was malformed (edge answers 488, or 400) | `failed` | `media_not_acceptable` | `system` | false | 488 (400) |
 | Consumer `DELETE` while the offer is pending (edge answers 603) | `canceled` | `declined` | `local` | false | 603 |
-| `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, drain deadline, `transport_error`, `internal_error` | as in rule 1 | | | | |
+| Consumer `DELETE` after the edge's 200 OK, before the caller's ACK (edge sends BYE) | `canceled` | `null` | `local` | false | `null` |
+| Drain deadline while the offer is pending, or before the edge's 200 (edge answers 503 with Retry-After) | `canceled` | `system_shutdown` | `system` | false | 503 |
+| After answer: `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, drain deadline, `transport_error`, `internal_error` | as in rule 1 | | | | |
 
 An answer that arrives after the deadline is ignored (the HTTP request is cancelled at the
 deadline).

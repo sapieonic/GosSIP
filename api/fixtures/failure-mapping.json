@@ -1397,6 +1397,42 @@
       "expect_ended_by": "system",
       "expect_answered": false,
       "note": "caller offered no G.711; edge answered 488"
+    },
+    {
+      "id": "in_consumer_delete_before_ack",
+      "context": "consumer_delete_before_answer",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "consumer DELETE after the edge's 200 OK but before the caller's ACK: BYE once the ACK arrives (or times out); no final non-2xx, so sip_status is null"
+    },
+    {
+      "id": "in_fallback_consumer_delete",
+      "context": "inbound_fallback_consumer_delete",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "fallback_played",
+      "expect_ended_by": "local",
+      "expect_answered": true,
+      "note": "consumer DELETE while the fallback clip plays: BYE"
+    },
+    {
+      "id": "in_drain_offering",
+      "context": "drain_deadline_unanswered",
+      "direction": "inbound",
+      "sip_status": 503,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "system_shutdown",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "drain deadline reached while the offer was pending (or before our 200): the edge answers 503 with Retry-After"
     }
   ],
   "pre_1xx_errors": [

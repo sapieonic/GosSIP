@@ -423,9 +423,12 @@ func (c *call) onInput(msg any) {
 		c.onTimer(msg.kind)
 	case hangupReq:
 		if c.replied && !c.decided {
-			if c.answered {
+			switch {
+			case c.answered && c.in2 != nil && c.in2.fallback:
+				c.applyLocal(EndInboundFallbackConsumerDelete)
+			case c.answered:
 				c.applyLocal(EndConsumerDeleteAfterAnswer)
-			} else {
+			default:
 				c.applyLocal(EndConsumerDeleteBeforeAnswer)
 			}
 		} else if !c.replied && c.pending == "" {
@@ -488,18 +491,19 @@ type localEnd struct {
 }
 
 var localEnds = map[Ending]localEnd{
-	EndConsumerDeleteBeforeAnswer: {16, "consumer_hangup", ws.StopConsumerHangup},
-	EndConsumerDeleteAfterAnswer:  {16, "consumer_hangup", ws.StopConsumerHangup},
-	EndRingTimeout:                {19, "ring_timeout", ws.StopSystemShutdown},
-	EndMaxDuration:                {16, "max_duration", ws.StopMaxDuration},
-	EndMediaTimeout:               {16, "media_timeout", ws.StopMediaTimeout},
-	EndStreamLost:                 {16, "stream_lost", ws.StopSystemShutdown},
-	EndStreamUnavailable:          {16, "stream_unavailable", ws.StopSystemShutdown},
-	EndDrainAnswered:              {41, "system_shutdown", ws.StopSystemShutdown},
-	EndDrainUnanswered:            {41, "system_shutdown", ws.StopSystemShutdown},
-	EndInternalErrorBeforeAnswer:  {41, "internal_error", ws.StopSystemShutdown},
-	EndInternalErrorAfterAnswer:   {41, "internal_error", ws.StopSystemShutdown},
-	EndInboundOfferFallback:       {16, "fallback_played", ws.StopSystemShutdown},
+	EndConsumerDeleteBeforeAnswer:    {16, "consumer_hangup", ws.StopConsumerHangup},
+	EndConsumerDeleteAfterAnswer:     {16, "consumer_hangup", ws.StopConsumerHangup},
+	EndInboundFallbackConsumerDelete: {16, "consumer_hangup", ws.StopConsumerHangup},
+	EndRingTimeout:                   {19, "ring_timeout", ws.StopSystemShutdown},
+	EndMaxDuration:                   {16, "max_duration", ws.StopMaxDuration},
+	EndMediaTimeout:                  {16, "media_timeout", ws.StopMediaTimeout},
+	EndStreamLost:                    {16, "stream_lost", ws.StopSystemShutdown},
+	EndStreamUnavailable:             {16, "stream_unavailable", ws.StopSystemShutdown},
+	EndDrainAnswered:                 {41, "system_shutdown", ws.StopSystemShutdown},
+	EndDrainUnanswered:               {41, "system_shutdown", ws.StopSystemShutdown},
+	EndInternalErrorBeforeAnswer:     {41, "internal_error", ws.StopSystemShutdown},
+	EndInternalErrorAfterAnswer:      {41, "internal_error", ws.StopSystemShutdown},
+	EndInboundOfferFallback:          {16, "fallback_played", ws.StopSystemShutdown},
 }
 
 // applyLocal ends the call the edge's way: CANCEL before answer, BYE after. The outcome is

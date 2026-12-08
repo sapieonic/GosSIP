@@ -350,6 +350,43 @@ var inScenarios = map[Ending]inScenario{
 		d.push(dialog.ByeCompleted{Code: 200})
 		return oc.ev.CallID, &reason, ""
 	},
+	EndConsumerDeleteBeforeAnswer: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		// DELETE after our 200 OK, before the caller's ACK.
+		d, oc := r.arrive(testDID(""))
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(r.t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		if _, err := r.m.Hangup(agency, oc.ev.CallID); err != nil {
+			r.t.Fatal(err)
+		}
+		eventually(r.t, "BYE", func() bool { return len(d.byeReasons()) == 1 })
+		reason := d.byeReasons()[0]
+		d.push(dialog.ByeCompleted{Code: 200})
+		if len(d.rejected()) != 0 || len(r.socks.all()) != 0 {
+			r.t.Fatalf("rejects %v, %d media sockets", d.rejected(), len(r.socks.all()))
+		}
+		return oc.ev.CallID, &reason, ""
+	},
+	EndInboundFallbackConsumerDelete: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		d, oc := r.arrive(testDID("closed"))
+		oc.reply <- offerResult{err: &callbacks.OfferError{Kind: callbacks.OfferTimeout}}
+		eventually(r.t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		d.push(answered(sdp.PCMA, false))
+		eventually(r.t, "clip source", func() bool { return r.alloc.last().source() != nil })
+		if _, err := r.m.Hangup(agency, oc.ev.CallID); err != nil {
+			r.t.Fatal(err)
+		}
+		eventually(r.t, "BYE", func() bool { return len(d.byeReasons()) == 1 })
+		reason := d.byeReasons()[0]
+		d.push(dialog.ByeCompleted{Code: 200})
+		return oc.ev.CallID, &reason, ""
+	},
+	EndDrainUnanswered: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		// The drain deadline passes while the offer is pending: 503 with Retry-After.
+		d, oc := r.arrive(testDID(""))
+		r.m.Drain(r.clock.Now())
+		eventually(r.t, "503", func() bool { return slices.Equal(d.rejected(), []int{503}) })
+		return oc.ev.CallID, nil, ""
+	},
 	EndDrainAnswered: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
 		d, oc := r.arrive(testDID(""))
 		r.stream(d, oc, streamAnswer())
@@ -361,7 +398,10 @@ var inScenarios = map[Ending]inScenario{
 	},
 }
 
-func init() { wantSent[EndInboundOfferFallback] = `Q.850;cause=16;text="fallback_played"` }
+func init() {
+	wantSent[EndInboundOfferFallback] = `Q.850;cause=16;text="fallback_played"`
+	wantSent[EndInboundFallbackConsumerDelete] = `Q.850;cause=16;text="consumer_hangup"`
+}
 
 // TestInboundOutcomes runs every inbound call_outcomes row of the failure-mapping fixture.
 func TestInboundOutcomes(t *testing.T) {
@@ -409,7 +449,9 @@ func TestInboundOutcomes(t *testing.T) {
 			if (q != 0) != (st.Q850 != nil) {
 				t.Fatalf("q850 %v, want %d", st.Q850, q)
 			}
-			if want := wantSent[row.Context]; want != "" && (sent == nil || sent.String() != want) {
+			// An unanswered inbound call ends with a final response, not a CANCEL: no
+			// Reason is sent for the drain 503.
+			if want := wantSent[row.Context]; want != "" && row.Context != EndDrainUnanswered && (sent == nil || sent.String() != want) {
 				t.Fatalf("sent Reason %v, want %s", sent, want)
 			}
 			if want := wantStop[row.Context]; want != "" && stop != want {
