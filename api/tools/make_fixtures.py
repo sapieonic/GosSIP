@@ -172,6 +172,15 @@ write("ws-start-inbound.json", {
     "media_format": {"encoding": "audio/x-alaw", "sample_rate": 8000, "channels": 1, "frame_ms": 20},
     "stream_params": {"agent_id": "support-hi-v3", "language": "hi-IN"}, "record": True},
     "schemas/ws-start.json", kind="ws_frame", direction="edge_to_consumer")
+write("ws-start-resumed.json", {
+    "event": "start", "sequence": 1, "timestamp": 48260, "stream_id": "str_" + ulid(32), "call_id": CALL_OUT,
+    "consumer": "agency", "direction": "outbound", "from": FROM, "to": TO, "did": None, "trunk_id": TRUNK,
+    "client_ref": "lead-48213", "codec": "pcma",
+    "media_format": {"encoding": "audio/x-alaw", "sample_rate": 8000, "channels": 1, "frame_ms": 20},
+    "stream_params": {"campaign": "diwali-2026", "agent_queue": "sales-hi"}, "record": True,
+    "resumed": True, "previous_stream_id": "str_" + ulid(30)},
+    "schemas/ws-start.json", kind="ws_frame", direction="edge_to_consumer",
+    note="start on a socket the edge reopened after the previous one dropped mid-call (ADR 0027)")
 write("ws-media-from-edge.json", {"event": "media", "sequence": 2, "timestamp": 0, "payload": tone},
       "schemas/ws-media.json#/$defs/from_edge", kind="ws_frame", direction="edge_to_consumer")
 write("ws-media-from-consumer.json", {"event": "media", "payload": base64.b64encode(bytes([0xD5]) * 480).decode()},

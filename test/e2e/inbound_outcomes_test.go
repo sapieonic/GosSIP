@@ -129,6 +129,7 @@ func TestInboundOutcomes(t *testing.T) {
 		t.Parallel()
 		n := "+918000000205"
 		setup(t, n, "lost", nil, e.agency.Stream(fakeconsumer.StreamOptions{Label: "in-lost"}))
+		e.agency.SetStreamBehaviour("in-lost", fakeconsumer.StreamBehaviour{RefuseReconnectStatus: http.StatusServiceUnavailable})
 		c := call(t, n, simtrunk.Script{})
 		acked(t, c)
 		s, err := e.agency.WaitStream(ctxT(t, 5*time.Second), "in-lost")

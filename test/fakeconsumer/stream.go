@@ -41,6 +41,10 @@ type StreamBehaviour struct {
 	Echo bool
 	// OnStart is called (in its own goroutine) when the start frame arrives.
 	OnStart func(s *Stream)
+	// RefuseReconnectStatus, when not zero, answers with this HTTP status every (verified)
+	// upgrade for a call that already had a socket here: the edge's reconnects after a drop
+	// (ADR 0027) fail and the call ends stream_lost when the window passes.
+	RefuseReconnectStatus int
 }
 
 // SetStreamBehaviour sets the behaviour for connections to StreamURL(label). Use label ""
@@ -101,6 +105,25 @@ type Stream struct {
 	readErr     error
 	sent        int  // consumer → edge frames sent
 	localClose  bool // the test closed the socket
+	streamID    string
+	resumed     bool
+	previousID  string
+	startTS     int64
+}
+
+// StreamID returns the stream_id of the start frame ("" before it arrives).
+func (s *Stream) StreamID() string {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.streamID
+}
+
+// Resumed reports whether the start frame said resumed (the edge reconnected after the
+// previous socket of the call dropped), and returns its previous_stream_id and timestamp.
+func (s *Stream) Resumed() (resumed bool, previousStreamID string, startTS int64) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.resumed, s.previousID, s.startTS
 }
 
 // CallID returns the call id from the start frame (or, before it arrives, the unsigned
@@ -299,6 +322,10 @@ func (c *Consumer) handleStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(b.RefuseStatus)
 		return
 	}
+	if b.RefuseReconnectStatus != 0 && len(c.CallStreams(r.Header.Get("X-Gossip-Call-Id"))) > 0 {
+		w.WriteHeader(b.RefuseReconnectStatus)
+		return
+	}
 	offered := false
 	for _, p := range websocketProtocols(r) {
 		offered = offered || p == Subprotocol
@@ -381,6 +408,9 @@ func (s *Stream) readLoop(ctx context.Context) {
 
 type frameFields struct {
 	Event     string `json:"event"`
+	StreamID  string `json:"stream_id"`
+	Resumed   bool   `json:"resumed"`
+	Previous  string `json:"previous_stream_id"`
 	Sequence  *int64 `json:"sequence"`
 	Timestamp *int64 `json:"timestamp"`
 	Name      string `json:"name"`
@@ -420,7 +450,7 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
-	case len(s.frames) == 0 && (f.Event != "start" || f.Sequence != 1 || f.Timestamp != 0):
+	case len(s.frames) == 0 && (f.Event != "start" || f.Sequence != 1 || (f.Timestamp != 0 && !ff.Resumed)):
 		c.violateLocked(where, s.callID, "first frame is %s seq %d ts %d, want start seq 1 ts 0", f.Event, f.Sequence, f.Timestamp)
 	case len(s.frames) > 0 && f.Event == "start":
 		c.violateLocked(where, s.callID, "second start frame")
@@ -435,6 +465,7 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 		if ff.Consumer != c.id {
 			c.violateLocked(where, s.callID, "start consumer %q, want %q", ff.Consumer, c.id)
 		}
+		s.checkStartLocked(ff, f.Timestamp)
 	}
 	if ff.Sequence != nil && len(s.frames) > 0 {
 		switch {
@@ -446,7 +477,7 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 		// Only media frames share one clock that must not go back: a dtmf frame carries
 		// the time its digit began (it is sent when the digit ends, after later media), and
 		// a mark echo the play-out time of the audio before it (the other direction).
-		if f.Event == "media" && f.Timestamp < s.lastTS {
+		if f.Event == "media" && f.Timestamp < max(s.lastTS, s.startTS) {
 			c.violateLocked(where, s.callID, "%s timestamp %d after %d", f.Event, f.Timestamp, s.lastTS)
 		}
 	}
@@ -462,6 +493,63 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 	s.frames = append(s.frames, f)
 	c.notifyLocked()
 	return f, true
+}
+
+// checkStartLocked checks a start frame against the call's earlier sockets: a stream_id is
+// never reused; a first socket is not resumed; a resumed one names the call's previous
+// socket and does not go back in media time.
+func (s *Stream) checkStartLocked(ff frameFields, ts int64) {
+	c, where := s.c, "stream "+s.Label
+	s.streamID, s.resumed, s.previousID, s.startTS = ff.StreamID, ff.Resumed, ff.Previous, ts
+	var prev *Stream
+	for _, o := range c.streams {
+		if o == s {
+			continue
+		}
+		if o.streamID == ff.StreamID {
+			c.violateLocked(where, s.callID, "stream_id %s reused", ff.StreamID)
+		}
+		if o.callID == s.callID && o.streamID != "" {
+			prev = o // the latest earlier socket of the call
+		}
+	}
+	switch {
+	case !ff.Resumed && prev != nil:
+		c.violateLocked(where, s.callID, "second socket of the call without resumed")
+	case ff.Resumed && prev == nil:
+		c.violateLocked(where, s.callID, "resumed start without an earlier socket")
+	case ff.Resumed && prev.streamID != ff.Previous:
+		c.violateLocked(where, s.callID, "previous_stream_id %s, want %s", ff.Previous, prev.streamID)
+	case ff.Resumed && ts < prev.lastTS:
+		c.violateLocked(where, s.callID, "resumed start at %d ms, before the previous socket's media at %d", ts, prev.lastTS)
+	}
+}
+
+// CallStreams returns the sockets of callID (start frame or upgrade header), in connection
+// order: more than one after the edge reconnected.
+func (c *Consumer) CallStreams(callID string) []*Stream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*Stream
+	for _, s := range c.streams {
+		if callID != "" && s.callID == callID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// WaitStreamN waits for the n-th connection (0 is the first) on StreamURL(label).
+func (c *Consumer) WaitStreamN(ctx context.Context, label string, n int) (*Stream, error) {
+	var out *Stream
+	err := c.waitFor(ctx, fmt.Sprintf("stream %s #%d", label, n), func() bool {
+		if l := c.byLabel[label]; len(l) > n {
+			out = l[n]
+			return true
+		}
+		return false
+	})
+	return out, err
 }
 
 // Streams returns every accepted stream, in connection order.

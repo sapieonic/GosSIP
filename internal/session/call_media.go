@@ -66,6 +66,10 @@ func (c *call) dialSocket() {
 
 // onSocket handles the outcome of the socket dial.
 func (c *call) onSocket(r socketResult) {
+	if c.reconnecting {
+		c.onRedial(r)
+		return
+	}
 	if r.err != nil {
 		if !c.decided {
 			c.log.Info("media socket unavailable", "stream_url", urlpolicy.Redact(c.req.StreamURL), "error", redactErr(r.err))
@@ -79,8 +83,31 @@ func (c *call) onSocket(r socketResult) {
 		return
 	}
 	c.sock = r.sock
-	start := &ws.Start{
-		StreamID:     newStreamID(),
+	c.streamID = newStreamID()
+	start := c.startFrame(c.streamID)
+	var tap media.RecorderTap
+	if c.rec != nil {
+		tap = c.rec
+	}
+	c.bridge = c.m.d.Bridges.NewBridge(c.stream, c.sock, tap, media.BridgeConfig{
+		NoRTPTimeout: c.m.cfg.NoRTPTimeout,
+		Start:        start,
+		Reconnect:    c.m.cfg.StreamReconnectWindow > 0,
+		Logger:       c.log,
+		Hooks:        adapters.MediaHooks(c.m.d.Metrics, c.cons.ID),
+	})
+	if c.neg.Hold {
+		c.bridge.SetHold(true)
+	}
+	b, ctx := c.bridge, c.mediaCtx
+	c.bridgeOn = true
+	go func() { c.bridgeRes <- b.Run(ctx) }()
+}
+
+// startFrame is the start frame of a socket with the given stream id (not resumed).
+func (c *call) startFrame(streamID string) *ws.Start {
+	return &ws.Start{
+		StreamID:     streamID,
 		CallID:       c.e.id,
 		Consumer:     string(c.cons.ID),
 		Direction:    c.dir,
@@ -93,22 +120,6 @@ func (c *call) onSocket(r socketResult) {
 		StreamParams: c.req.StreamParams,
 		Record:       c.recordAsked,
 	}
-	var tap media.RecorderTap
-	if c.rec != nil {
-		tap = c.rec
-	}
-	c.bridge = c.m.d.Bridges.NewBridge(c.stream, c.sock, tap, media.BridgeConfig{
-		NoRTPTimeout: c.m.cfg.NoRTPTimeout,
-		Start:        start,
-		Logger:       c.log,
-		Hooks:        adapters.MediaHooks(c.m.d.Metrics, c.cons.ID),
-	})
-	if c.neg.Hold {
-		c.bridge.SetHold(true)
-	}
-	b, ctx := c.bridge, c.mediaCtx
-	c.bridgeOn = true
-	go func() { c.bridgeRes <- b.Run(ctx) }()
 }
 
 // onMedia handles the end of bridge.Run.
@@ -123,7 +134,8 @@ func (c *call) onMedia(err error) {
 		c.log.Error("RTP stream closed under the bridge", "error", err)
 		c.applyLocal(EndInternalErrorAfterAnswer)
 	default:
-		// ErrStreamLost, a failed start frame, or a socket stopped by someone else.
+		// ErrStreamLost (reconnect disabled), a failed start frame, or a socket stopped by
+		// someone else.
 		c.log.Info("media socket lost", "error", redactErr(err))
 		c.applyLocal(EndStreamLost)
 	}
@@ -148,6 +160,7 @@ func (c *call) stopMedia() {
 		return
 	}
 	c.mediaStopped = true
+	c.stopReconnect()
 	c.mediaCancel()
 	if c.bridgeOn {
 		if err := <-c.bridgeRes; err != nil {

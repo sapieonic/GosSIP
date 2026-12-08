@@ -1072,7 +1072,7 @@
       "expect_reason": "stream_lost",
       "expect_ended_by": "system",
       "expect_answered": true,
-      "note": ""
+      "note": "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)"
     },
     {
       "id": "stream_unavailable",
@@ -1360,7 +1360,7 @@
       "expect_reason": "stream_lost",
       "expect_ended_by": "system",
       "expect_answered": true,
-      "note": ""
+      "note": "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)"
     },
     {
       "id": "in_stream_unavailable",

@@ -450,6 +450,13 @@
       "direction": "edge_to_consumer"
     },
     {
+      "fixture": "ws-start-resumed.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-start.json",
+      "direction": "edge_to_consumer",
+      "note": "start on a socket the edge reopened after the previous one dropped mid-call (ADR 0027)"
+    },
+    {
       "fixture": "ws-start.json",
       "kind": "ws_frame",
       "schema": "schemas/ws-start.json",

@@ -152,6 +152,20 @@ func parseDuration(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// maxStreamReconnectWindow caps GOSSIP_STREAM_RECONNECT_WINDOW.
+const maxStreamReconnectWindow = 300 * time.Second
+
+// parseDurationOrZero is parseDurationMax that also accepts zero ("0", "0s").
+func parseDurationOrZero(v string, maxD time.Duration) (time.Duration, error) {
+	if d, err := time.ParseDuration(v); err == nil && d == 0 {
+		return 0, nil
+	}
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n == 0 {
+		return 0, nil
+	}
+	return parseDurationMax(v, maxD)
+}
+
 func parseDurationMax(v string, maxD time.Duration) (time.Duration, error) {
 	d, err := parseDuration(v)
 	if err == nil && d > maxD {

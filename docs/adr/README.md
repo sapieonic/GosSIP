@@ -5,7 +5,8 @@ Decision, Consequences and References. References cite `docs/research/prior-art.
 `docs/research/library-evaluation.md` §n.
 
 ADRs 0001–0014 record the agreed decisions of the product brief (§2); they are not re-opened.
-ADRs 0015–0026 record choices made since, from the research notes and lead decisions.
+ADRs 0015–0027 record choices made since, from the research notes and lead and product
+decisions.
 
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
@@ -38,6 +39,7 @@ All ADRs below are **Accepted** (2026-12-08).
 | [0022](0022-consumer-url-allowlist.md) | Consumer URLs must match configured prefixes |
 | [0023](0023-strict-rtp-latching.md) | Strict symmetric RTP latching |
 | [0024](0024-session-timers.md) | Session timers: ask to be refreshed, refresh if a trunk insists |
-| [0025](0025-media-socket-failure-backpressure-hold.md) | Media socket failure, back-pressure and hold |
+| [0025](0025-media-socket-failure-backpressure-hold.md) | Media socket failure, back-pressure and hold (reconnect part superseded by 0027) |
 | [0026](0026-recording-format-and-spool.md) | Recording format and spool |
+| [0027](0027-reconnect-media-websocket.md) | Reconnect the media WebSocket |
 | [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |

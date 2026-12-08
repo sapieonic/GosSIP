@@ -43,6 +43,8 @@ const (
 	timerRing
 	timerMaxDuration
 	timerDrain
+	timerReconnectWindow
+	timerRedial
 )
 
 // inboxSize bounds the actor's inbox. Posters block only while it is full and the actor
@@ -112,6 +114,15 @@ type call struct {
 	bridgeOn     bool       // bridge.Run is running
 	mediaStopped bool
 	rtpReport    *adapters.RTPReporter
+	streamID     string // stream_id of the current (or last) socket
+
+	// Reconnect (ADR 0027).
+	reconnecting   bool   // the socket dropped; redialling within the window
+	reconnects     int    // reconnects started in this call
+	redials        int    // failed dials in the current reconnect
+	lostStreamID   string // stream_id of the socket that dropped
+	reconnectTimer Timer  // the reconnect window
+	redialTimer    Timer  // back-off before the next dial
 
 	// Recording.
 	recordAsked bool
@@ -214,6 +225,8 @@ func (c *call) run() {
 		case err := <-c.bridgeRes:
 			c.bridgeOn = false
 			c.onMedia(err)
+		case err := <-c.lostSockets():
+			c.onStreamLost(err)
 		case r := <-c.offerResults():
 			c.in2.offerPending = false
 			c.onOffer(r)
@@ -445,6 +458,13 @@ func (c *call) onTimer(kind timerKind) {
 	case timerMaxDuration:
 		if c.answered && !c.decided {
 			c.applyLocal(EndMaxDuration)
+		}
+	case timerReconnectWindow:
+		c.onReconnectWindow()
+	case timerRedial:
+		c.redialTimer = nil
+		if c.reconnecting && !c.decided && !c.mediaStopped {
+			c.dialSocket()
 		}
 	case timerDrain:
 		switch {

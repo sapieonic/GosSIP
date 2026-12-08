@@ -186,6 +186,10 @@ type Bridge interface {
 	Run(ctx context.Context) error
 	SetHold(hold bool)
 	SetRecorder(tap media.RecorderTap)
+	// Lost reports sockets lost while Run carries on (BridgeConfig.Reconnect).
+	Lost() <-chan error
+	// Resume hands Run the next socket after a loss, with its start frame.
+	Resume(consumer media.ConsumerMedia, start *ws.Start) error
 }
 
 // BridgeFactory creates bridges. MediaBridges uses media.NewBridge.

@@ -88,6 +88,7 @@ const (
 	mRTPUnderruns
 	mMediaWSDropped
 	mMediaWSInvalid
+	mMediaWSReconnects
 	mRecordingUploads
 	mRecordingUploadFailures
 	mRecordingSpoolFiles
@@ -159,10 +160,13 @@ var table = [numMetrics]Def{
 		"Silence frames played for lack of audio (jitter buffer underruns).", nil},
 	mMediaWSDropped: {"sip_media_ws_dropped_frames_total", Counter, "{frame}",
 		[]string{LabelConsumer, LabelDirection},
-		"Media frames dropped on a full queue (to_consumer: WebSocket send queue; to_trunk: play-out queue).", nil},
+		"Media frames dropped (to_consumer: full WebSocket send queue, or no socket while reconnecting; to_trunk: full play-out queue).", nil},
 	mMediaWSInvalid: {"sip_media_ws_invalid_frames_total", Counter, "{frame}",
 		[]string{LabelConsumer, LabelReason},
 		"Frames from the consumer's media WebSocket dropped as invalid.", nil},
+	mMediaWSReconnects: {"sip_media_ws_reconnects_total", Counter, "{reconnect}",
+		[]string{LabelConsumer, LabelResult},
+		"Media WebSocket reconnects after a mid-call drop (result: ok, or failed when the reconnect window passed).", nil},
 	mRecordingUploads: {"sip_recording_uploads_total", Counter, "{upload}",
 		[]string{LabelConsumer},
 		"Recordings uploaded to object storage.", nil},

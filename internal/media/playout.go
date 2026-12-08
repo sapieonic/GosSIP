@@ -178,11 +178,22 @@ func (p *playout) mark(name string) (dropped int) {
 }
 
 // clear drops all queued audio and the partial frame and moves every pending mark to the
-// outbox with cleared=true, in order.
+// outbox with cleared=true, in order (a consumer clear).
 func (p *playout) clear() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stats.clears++
+	p.dropAllLocked()
+}
+
+// flush is clear for a lost socket: the same effect, without counting a consumer clear.
+func (p *playout) flush() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dropAllLocked()
+}
+
+func (p *playout) dropAllLocked() {
 	p.stats.cleared += uint64(p.n)
 	p.popped += uint64(p.n)
 	p.head, p.n, p.remLen = 0, 0, 0

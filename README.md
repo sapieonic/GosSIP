@@ -149,6 +149,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s). |
 | `GOSSIP_SHUTDOWN_CALLBACK_FLUSH` | `30s` | no | How long shutdown waits for queued callbacks to be delivered before dropping them (duration or seconds, at most 600s). |
 | `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds). |
+| `GOSSIP_STREAM_RECONNECT_WINDOW` | `10s` | no | How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect). |
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
 | `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
 | `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |

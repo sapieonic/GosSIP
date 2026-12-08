@@ -387,15 +387,16 @@ func (a *App) buildRecording() error {
 func (a *App) buildCalls() error {
 	cfg := a.cfg
 	m, err := session.New(session.Config{
-		ExternalIP:          cfg.ExternalIP,
-		Consumers:           session.ConsumersFromConfig(cfg.Consumers),
-		DialResponseTimeout: cfg.DialResponseTimeout,
-		NoRTPTimeout:        cfg.NoRTPTimeout,
-		OfferBudget:         cfg.OfferBudget,
-		Retention:           cfg.CallRetention,
-		MaxEndedPerConsumer: cfg.EndedCallsPerConsumer,
-		DrainRetryAfter:     a.opts.DrainRetryAfter,
-		AllowInsecureURLs:   cfg.AllowInsecureURLs,
+		ExternalIP:            cfg.ExternalIP,
+		Consumers:             session.ConsumersFromConfig(cfg.Consumers),
+		DialResponseTimeout:   cfg.DialResponseTimeout,
+		NoRTPTimeout:          cfg.NoRTPTimeout,
+		StreamReconnectWindow: cfg.StreamReconnectWindow,
+		OfferBudget:           cfg.OfferBudget,
+		Retention:             cfg.CallRetention,
+		MaxEndedPerConsumer:   cfg.EndedCallsPerConsumer,
+		DrainRetryAfter:       a.opts.DrainRetryAfter,
+		AllowInsecureURLs:     cfg.AllowInsecureURLs,
 	}, session.Deps{
 		Trunks: a.trunks, Limits: a.limits, UAC: session.LayerUAC(a.layer),
 		Streams: &session.RTPAllocator{Pool: a.ports, Config: a.rtpConfig()},

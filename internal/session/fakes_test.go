@@ -66,6 +66,19 @@ func (t *fakeTimer) Stop() bool {
 	return was
 }
 
+// hasTimer reports whether a timer is pending exactly d from now.
+func (c *fakeClock) hasTimer(d time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := c.now.Add(d)
+	for _, t := range c.timers {
+		if !t.stopped && !t.fired && t.at.Equal(at) {
+			return true
+		}
+	}
+	return false
+}
+
 // Advance moves the clock and runs the timers that became due, in time order.
 func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Lock()
@@ -298,6 +311,7 @@ func (s *fakeSocket) stopReasons() []ws.StopReason {
 type fakeSockets struct {
 	err  error
 	gate chan struct{} // when set, Dial waits for it (or ctx)
+	errs []error       // when set, the next dials' outcomes in order (nil: success); then err
 
 	mu      sync.Mutex
 	opts    []ws.Options
@@ -309,7 +323,10 @@ func (f *fakeSockets) Dial(ctx context.Context, url string, opts ws.Options) (Me
 	f.mu.Lock()
 	f.opts = append(f.opts, opts)
 	f.urls = append(f.urls, url)
-	gate := f.gate
+	gate, err := f.gate, f.err
+	if len(f.errs) > 0 {
+		err, f.errs = f.errs[0], f.errs[1:]
+	}
 	f.mu.Unlock()
 	if gate != nil {
 		select {
@@ -318,14 +335,32 @@ func (f *fakeSockets) Dial(ctx context.Context, url string, opts ws.Options) (Me
 			return nil, ctx.Err()
 		}
 	}
-	if f.err != nil {
-		return nil, f.err
+	if err != nil {
+		return nil, err
 	}
 	s := newFakeSocket()
 	f.mu.Lock()
 	f.sockets = append(f.sockets, s)
 	f.mu.Unlock()
 	return s, nil
+}
+
+func (f *fakeSockets) dials() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.urls)
+}
+
+func (f *fakeSockets) dialLog() ([]string, []ws.Options) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.urls), slices.Clone(f.opts)
+}
+
+func (f *fakeSockets) script(gate chan struct{}, errs ...error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gate, f.errs = gate, errs
 }
 
 func (f *fakeSockets) all() []*fakeSocket {
@@ -335,8 +370,11 @@ func (f *fakeSockets) all() []*fakeSocket {
 }
 
 type fakeBridge struct {
-	cfg    media.BridgeConfig
-	result chan error
+	cfg     media.BridgeConfig
+	result  chan error
+	lost    chan error      // the test reports a lost socket here
+	resumed chan fakeResume // what Resume was handed
+	resumeE error           // Resume's error
 
 	mu    sync.Mutex
 	holds []bool
@@ -351,6 +389,21 @@ func (b *fakeBridge) Run(ctx context.Context) error {
 	case err := <-b.result:
 		return err
 	}
+}
+
+type fakeResume struct {
+	sock  media.ConsumerMedia
+	start ws.Start
+}
+
+func (b *fakeBridge) Lost() <-chan error { return b.lost }
+
+func (b *fakeBridge) Resume(c media.ConsumerMedia, st *ws.Start) error {
+	if b.resumeE != nil {
+		return b.resumeE
+	}
+	b.resumed <- fakeResume{sock: c, start: *st}
+	return nil
 }
 
 func (b *fakeBridge) SetHold(h bool) { b.mu.Lock(); b.holds = append(b.holds, h); b.mu.Unlock() }
@@ -376,7 +429,8 @@ func (b *fakeBridge) tapList() []media.RecorderTap {
 type fakeBridges struct{ made chan *fakeBridge }
 
 func (f *fakeBridges) NewBridge(_ media.TrunkMedia, _ media.ConsumerMedia, tap media.RecorderTap, cfg media.BridgeConfig) Bridge {
-	b := &fakeBridge{cfg: cfg, result: make(chan error, 1), tap: tap}
+	b := &fakeBridge{cfg: cfg, result: make(chan error, 1), tap: tap, lost: make(chan error, 1),
+		resumed: make(chan fakeResume, 16)}
 	f.made <- b
 	return b
 }

@@ -35,7 +35,12 @@
 //   - Answer → answer callback, RTP SetRemote and Start, recorder (if asked), media socket
 //     dialled in the background; when it is up the bridge runs with the start frame. A
 //     socket that cannot be opened ends the call completed/stream_unavailable (BYE).
-//   - Bridge results: ErrMediaTimeout → media_timeout, a lost socket → stream_lost.
+//   - Bridge results: ErrMediaTimeout → media_timeout. A lost socket (ADR 0027): with
+//     StreamReconnectWindow > 0 the bridge keeps the trunk leg up and the actor redials
+//     stream_url with back-off (0, 0.25, 0.5, 1, 2, 2 … s) until a socket opens (resumed
+//     start, the bridge carries on) or the window passes (BYE, stream_lost); at most
+//     StreamReconnectMax reconnects per call. With a zero window a lost socket ends the
+//     call stream_lost at once.
 //   - MediaUpdate (re-INVITE/UPDATE) → new RTP target and bridge hold state.
 //
 // An ending decided by the edge (rule 1) stops the media at once (stop frame with the

@@ -31,6 +31,7 @@ const (
 	DefaultRecordingRetryAfter = 10 * time.Second
 	DefaultOfferBudget         = 4 * time.Second
 	DefaultDrainRetryAfter     = 60 * time.Second
+	DefaultStreamReconnectMax  = 5
 )
 
 // Consumer is what the session needs to know about a consumer.
@@ -90,6 +91,14 @@ type Config struct {
 	// DrainRetryAfter is the Retry-After of the 503 to inbound INVITEs while draining
 	// (default 60 s).
 	DrainRetryAfter time.Duration
+	// StreamReconnectWindow is how long the edge keeps redialling stream_url after the
+	// media socket drops mid-call before it ends the call completed/stream_lost (ADR 0027;
+	// config GOSSIP_STREAM_RECONNECT_WINDOW, default 10 s there). 0 disables reconnect: a
+	// drop ends the call at once.
+	StreamReconnectWindow time.Duration
+	// StreamReconnectMax caps the reconnects of one call (default 5); the drop after the
+	// last one ends the call at once.
+	StreamReconnectMax int
 	// AllowInsecureURLs allows ws:// stream URLs (local development only).
 	AllowInsecureURLs bool
 	// WSHTTPClient performs the media socket upgrade; nil is a plain client.
@@ -113,6 +122,12 @@ func (c *Config) withDefaults() {
 	set(&c.DrainRetryAfter, DefaultDrainRetryAfter)
 	if c.MaxEndedPerConsumer <= 0 {
 		c.MaxEndedPerConsumer = DefaultMaxEndedPerConsumer
+	}
+	if c.StreamReconnectMax <= 0 {
+		c.StreamReconnectMax = DefaultStreamReconnectMax
+	}
+	if c.StreamReconnectWindow < 0 {
+		c.StreamReconnectWindow = 0
 	}
 }
 

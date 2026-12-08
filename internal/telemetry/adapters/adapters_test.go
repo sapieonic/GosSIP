@@ -94,7 +94,8 @@ func TestMediaAndWSHooks(t *testing.T) {
 	h.OnDropped(3)
 	h.OnInvalid(ws.InvalidJSON)
 	MediaHooks(m, "acme").OnPlayoutDrop(2)
-	expect(t, m, "sip_media_ws_dropped_frames_total", map[string]string{"consumer": "acme", "direction": "to_consumer"}, 3)
+	MediaHooks(m, "acme").OnGapDrop(4)
+	expect(t, m, "sip_media_ws_dropped_frames_total", map[string]string{"consumer": "acme", "direction": "to_consumer"}, 7)
 	expect(t, m, "sip_media_ws_dropped_frames_total", map[string]string{"consumer": "acme", "direction": "to_trunk"}, 2)
 	expect(t, m, "sip_media_ws_invalid_frames_total", map[string]string{"reason": "malformed_json"}, 1)
 }

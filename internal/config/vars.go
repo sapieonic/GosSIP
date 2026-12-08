@@ -97,6 +97,11 @@ var globalVars = []globalVar{
 		}},
 	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds).", false},
 		func(v string, c *Config) (err error) { c.NoRTPTimeout, err = parseDuration(v); return }},
+	{Var{Prefix + "STREAM_RECONNECT_WINDOW", "10s", "How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect).", false},
+		func(v string, c *Config) (err error) {
+			c.StreamReconnectWindow, err = parseDurationOrZero(v, maxStreamReconnectWindow)
+			return
+		}},
 	{Var{Prefix + "SPOOL_DIR", "/var/spool/gossip", "Directory where recordings wait for upload.", false},
 		func(v string, c *Config) error { c.SpoolDir = v; return nil }},
 	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds).", false},

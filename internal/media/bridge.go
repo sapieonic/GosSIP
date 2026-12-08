@@ -19,12 +19,15 @@ var (
 	// ends completed/media_timeout (BYE with Q.850 cause 16).
 	ErrMediaTimeout = errors.New("media: no RTP from trunk")
 	// ErrStreamLost means the media socket closed or failed mid-call; it wraps the socket's
-	// error. The call ends completed/stream_lost.
+	// error. Without BridgeConfig.Reconnect the call ends completed/stream_lost; with it the
+	// loss is reported on Lost instead and Run carries on.
 	ErrStreamLost = errors.New("media: media socket lost")
 	// ErrTrunkClosed means the RTP stream was closed while the bridge was running.
 	ErrTrunkClosed = errors.New("media: RTP stream closed")
 	// ErrAlreadyRunning is returned by a second call to Run.
 	ErrAlreadyRunning = errors.New("media: bridge already running")
+	// ErrResumePending is returned by Resume while an earlier socket has not been taken up.
+	ErrResumePending = errors.New("media: a resume is already pending")
 )
 
 // Defaults for BridgeConfig.
@@ -79,6 +82,9 @@ type Hooks struct {
 	// OnPlayoutDrop is called with the number of consumer frames dropped because the
 	// play-out queue was full (sip_media_ws_dropped_frames_total{direction="to_trunk"}).
 	OnPlayoutDrop func(n int)
+	// OnGapDrop is called for every trunk frame dropped because no socket was connected
+	// (between a loss and Resume; sip_media_ws_dropped_frames_total{direction="to_consumer"}).
+	OnGapDrop func(n int)
 }
 
 // BridgeConfig configures a Bridge. The zero value uses the defaults.
@@ -93,6 +99,12 @@ type BridgeConfig struct {
 	// Start, if set, is sent to the consumer when Run begins, before any other frame. If
 	// nil, the caller must have sent the start frame already.
 	Start *ws.Start
+	// Reconnect keeps Run going when the socket is lost (ADR 0027): the loss is reported
+	// on Lost, the play-out queue is flushed (pending marks are held, to be echoed cleared on
+	// the next socket), trunk audio and digits are dropped and counted, the trunk hears
+	// comfort silence, and the no-RTP timer and recorder tap carry on, until Resume hands
+	// over a new socket. Without it Run returns ErrStreamLost.
+	Reconnect bool
 	// Clock supplies time and the timer ticker; nil is the system clock. Use the same clock
 	// as the rtp.Stream, whose LastRTP the timer compares with.
 	Clock rtp.Clock
@@ -117,6 +129,10 @@ type Stats struct {
 	Clears           uint64 // clear frames received
 	DTMF             uint64 // digits sent to the consumer
 	SendErrors       uint64 // frames the socket refused (closed, not started, invalid)
+	GapFrames        uint64 // trunk frames dropped while no socket was connected
+	GapDTMF          uint64 // digits dropped while no socket was connected
+	Losses           uint64 // sockets lost and reported on Lost (Reconnect only)
+	Resumes          uint64 // sockets taken over by Resume
 }
 
 // Bridge connects one call's RTP stream to its media socket. Create it with NewBridge and
@@ -139,7 +155,21 @@ type Bridge struct {
 
 	echoes []echo // scratch for draining the outbox (bridge goroutine only)
 
+	// Reconnect (Run's goroutine only, except the channels): consumer is nil between a loss
+	// and a resume; parked are the echoes waiting for the next socket; mediaMS is the media
+	// time since the first start.
+	lost    chan error
+	resume  chan resumeReq
+	parked  []echo
+	mediaMS int64
+
 	toConsumer, heldFrames, dtmf, sendErrors atomic.Uint64
+	gapFrames, gapDTMF, losses, resumes      atomic.Uint64
+}
+
+type resumeReq struct {
+	consumer ConsumerMedia
+	start    ws.Start
 }
 
 // NewBridge returns a bridge between trunk (an *rtp.Stream) and consumer (a *ws.Conn). tap
@@ -164,6 +194,8 @@ func NewBridge(trunk TrunkMedia, consumer ConsumerMedia, tap RecorderTap, cfg Br
 		log:      cfg.Logger,
 		clock:    cfg.Clock,
 		echoes:   make([]echo, 0, 8),
+		lost:     make(chan error, 1),
+		resume:   make(chan resumeReq, 1),
 	}
 	b.play = newPlayout(cfg.PlayoutFrames, &b.tap)
 	b.SetRecorder(tap)
@@ -210,6 +242,29 @@ func (b *Bridge) Stats() Stats {
 		Clears:           ps.clears,
 		DTMF:             b.dtmf.Load(),
 		SendErrors:       b.sendErrors.Load(),
+		GapFrames:        b.gapFrames.Load(),
+		GapDTMF:          b.gapDTMF.Load(),
+		Losses:           b.losses.Load(),
+		Resumes:          b.resumes.Load(),
+	}
+}
+
+// Lost delivers the error (wrapping ErrStreamLost) of every socket lost while Run carries
+// on (BridgeConfig.Reconnect). At most one loss is outstanding: the next can only follow a
+// Resume.
+func (b *Bridge) Lost() <-chan error { return b.lost }
+
+// Resume hands Run a new socket after a loss. Run sends start on it (a copy, with
+// MediaTimeMS set to the call's media time; the caller sets Resumed and PreviousStreamID),
+// then every mark echo held since the loss (cleared=true), and bridges on. It does not
+// block; it fails with ErrResumePending if an earlier socket was not taken up yet. If Run
+// has returned the socket is never used; stopping it is the caller's job either way.
+func (b *Bridge) Resume(consumer ConsumerMedia, start *ws.Start) error {
+	select {
+	case b.resume <- resumeReq{consumer: consumer, start: *start}:
+		return nil
+	default:
+		return ErrResumePending
 	}
 }
 
@@ -217,7 +272,8 @@ func (b *Bridge) Stats() Stats {
 //
 //   - ctx.Err() when ctx is cancelled (a normal hang-up; the session then stops the socket);
 //   - ErrMediaTimeout when no RTP arrived for NoRTPTimeout while not on hold;
-//   - ErrStreamLost (wrapping the socket's error) when the socket closed or failed;
+//   - ErrStreamLost (wrapping the socket's error) when the socket closed or failed, unless
+//     BridgeConfig.Reconnect is set (then the loss goes to Lost and Run carries on);
 //   - nil when the socket was stopped deliberately (ws.ErrStopped);
 //   - ErrTrunkClosed when the RTP stream was closed.
 //
@@ -246,16 +302,26 @@ func (b *Bridge) Run(ctx context.Context) error {
 	inbound := b.trunk.Inbound()
 	digits := b.trunk.DTMF()
 	recv := b.consumer.Recv()
+	done := b.consumer.Done()
+	var resume <-chan resumeReq // set while no socket is connected
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-b.consumer.Done():
+		case <-done:
 			err := b.consumer.Err()
 			if errors.Is(err, ws.ErrStopped) {
 				return nil
 			}
-			return fmt.Errorf("%w: %w", ErrStreamLost, err)
+			lost := fmt.Errorf("%w: %w", ErrStreamLost, err)
+			if !b.cfg.Reconnect {
+				return lost
+			}
+			b.enterGap(recv, lost)
+			recv, done, resume = nil, nil, b.resume
+		case r := <-resume:
+			b.leaveGap(r)
+			recv, done, resume = b.consumer.Recv(), b.consumer.Done(), nil
 		case f, ok := <-inbound:
 			if !ok {
 				return ErrTrunkClosed
@@ -301,9 +367,68 @@ func (b *Bridge) timedOut() bool {
 	return b.clock.Now().Sub(ref) >= b.cfg.NoRTPTimeout
 }
 
+// enterGap handles a lost socket under Reconnect: the frames the consumer sent before the
+// loss are taken in, the play-out queue is flushed (its marks are parked as cleared echoes
+// for the next socket) and the loss is reported.
+func (b *Bridge) enterGap(recv <-chan ws.InFrame, lost error) {
+	var pending []ws.InFrame
+	for recv != nil {
+		select {
+		case f, ok := <-recv:
+			if !ok {
+				recv = nil
+				continue
+			}
+			pending = append(pending, f)
+		default:
+			recv = nil
+		}
+	}
+	b.consumer = nil // from here echoes are parked and trunk audio is dropped
+	for _, f := range pending {
+		b.onConsumerFrame(f)
+	}
+	b.play.flush()
+	b.trunk.Flush()
+	b.flushEchoes()
+	b.losses.Add(1)
+	b.log.Info("media socket lost; bridging on without it", "err", lost, "parked_marks", len(b.parked))
+	select {
+	case b.lost <- lost:
+	default: // unreachable: one loss per resume
+		b.log.Warn("media socket loss not reported: an earlier one is pending")
+	}
+}
+
+// leaveGap takes over the socket handed to Resume: start, then the parked echoes.
+func (b *Bridge) leaveGap(r resumeReq) {
+	b.consumer = r.consumer
+	b.resumes.Add(1)
+	r.start.MediaTimeMS = b.mediaMS
+	if err := b.consumer.Send(&r.start); err != nil {
+		// The new socket is already gone; its Done follows and the echoes stay parked.
+		b.log.Info("sending resumed start", "err", err)
+		return
+	}
+	for _, e := range b.parked {
+		b.send(&ws.MarkEcho{Name: e.name, Cleared: e.cleared})
+	}
+	clear(b.parked)
+	b.parked = b.parked[:0]
+	b.flushEchoes()
+}
+
 func (b *Bridge) onTrunkFrame(f *rtp.Frame) {
 	if t := b.tap.Load(); t != nil {
 		t.tap.Trunk(*f)
+	}
+	b.mediaMS += int64(rtp.FrameDuration / time.Millisecond)
+	if b.consumer == nil {
+		b.gapFrames.Add(1)
+		if b.cfg.Hooks.OnGapDrop != nil {
+			b.cfg.Hooks.OnGapDrop(1)
+		}
+		return
 	}
 	if b.held.Load() {
 		b.heldFrames.Add(1)
@@ -319,6 +444,10 @@ func (b *Bridge) onTrunkFrame(f *rtp.Frame) {
 }
 
 func (b *Bridge) onDTMF(ev rtp.DTMFEvent) {
+	if b.consumer == nil {
+		b.gapDTMF.Add(1)
+		return
+	}
 	ms := min(max(ev.Duration.Milliseconds(), 0), ws.MaxDTMFDuration)
 	if b.send(&ws.DTMF{Digit: string(rune(ev.Digit)), DurationMS: int(ms)}) {
 		b.dtmf.Add(1)
@@ -345,9 +474,15 @@ func (b *Bridge) dropped(n int) {
 	}
 }
 
-// flushEchoes sends the queued mark echoes in order.
+// flushEchoes sends the queued mark echoes in order (parks them while no socket is
+// connected).
 func (b *Bridge) flushEchoes() {
 	b.echoes = b.play.drainOut(b.echoes)
+	if b.consumer == nil {
+		b.parked = append(b.parked, b.echoes...)
+		clear(b.echoes)
+		return
+	}
 	for i := range b.echoes {
 		b.send(&ws.MarkEcho{Name: b.echoes[i].name, Cleared: b.echoes[i].cleared})
 	}

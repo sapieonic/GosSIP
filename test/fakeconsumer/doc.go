@@ -23,7 +23,10 @@
 //     socket order rules (start first with sequence 1, increasing sequence, non-decreasing
 //     timestamp, nothing after stop, close code 1000) are checked. A Stream can play audio,
 //     send marks and clear, echo, close (abruptly or not); StreamBehaviour can refuse or delay
-//     the upgrade, skip the sub-protocol or never read (back-pressure).
+//     the upgrade, skip the sub-protocol, never read (back-pressure) or refuse the edge's
+//     reconnects. After a drop the edge reconnects (ADR 0027): the next socket of the call
+//     must start resumed, naming the previous socket's stream_id, never going back in media
+//     time (CallStreams, WaitStreamN, Stream.Resumed).
 //
 // Violations and Rejections fail the test at cleanup unless Options.NoAutoFail is set or the
 // test takes them with TakeViolations / TakeRejections.

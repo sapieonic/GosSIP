@@ -37,8 +37,10 @@ const (
 	CodecPCMU Codec = "pcmu"
 )
 
-// Start is the first frame on every socket (ws-start.json). Its sequence is always 1 and its
-// timestamp 0.
+// Start is the first frame on every socket (ws-start.json). Its sequence is always 1. Its
+// timestamp is 0 on the first socket of a call; on a resumed socket (Resumed set, after the
+// previous socket dropped and the edge reconnected) it is MediaTimeMS, the call's media time
+// at the moment the new socket starts, and the socket's media clock continues from there.
 type Start struct {
 	StreamID     string            // str_<ULID>
 	CallID       string            // call_<ULID>
@@ -51,6 +53,14 @@ type Start struct {
 	Codec        Codec             // pcma or pcmu
 	StreamParams map[string]string // nil is sent as {}
 	Record       bool
+	// Resumed marks the start of a socket that replaces one that dropped mid-call (same
+	// call_id, new stream_id). PreviousStreamID is then the stream_id of the socket that
+	// dropped, and MediaTimeMS the media time the new socket starts at. All three are zero
+	// on the first socket of a call (and resumed/previous_stream_id are left out of the
+	// frame).
+	Resumed          bool
+	PreviousStreamID string
+	MediaTimeMS      int64
 }
 
 // Media is 20 ms of A-law audio from the trunk (ws-media.json#/$defs/from_edge). Payload
@@ -135,6 +145,8 @@ type (
 		MediaFormat  mediaFormatWire   `json:"media_format"`
 		StreamParams map[string]string `json:"stream_params"`
 		Record       bool              `json:"record"`
+		Resumed      bool              `json:"resumed,omitempty"`
+		PreviousID   string            `json:"previous_stream_id,omitempty"`
 	}
 	mediaOutWire struct {
 		Event     string `json:"event"`
@@ -197,6 +209,12 @@ func CheckOutFrame(f OutFrame) error {
 		if v.Codec != CodecPCMA && v.Codec != CodecPCMU {
 			return fmt.Errorf("ws: start: invalid codec %q", v.Codec)
 		}
+		if v.Resumed != (v.PreviousStreamID != "") {
+			return errors.New("ws: start: previous_stream_id is required exactly when resumed")
+		}
+		if v.MediaTimeMS < 0 || (!v.Resumed && v.MediaTimeMS != 0) {
+			return errors.New("ws: start: media time must be 0, or >= 0 when resumed")
+		}
 	case *Media:
 		if v == nil || len(v.Payload) != FrameBytes {
 			return fmt.Errorf("ws: media payload must be %d bytes", FrameBytes)
@@ -242,7 +260,8 @@ func validMarkName(n string) bool {
 }
 
 // EncodeEdgeFrame encodes an edge → consumer frame with the given sequence and timestamp.
-// A start frame is always encoded with sequence 1 and timestamp 0, whatever is passed.
+// A start frame is always encoded with sequence 1 and timestamp MediaTimeMS (0 unless
+// resumed), whatever is passed.
 func EncodeEdgeFrame(f OutFrame, seq, ts int64) ([]byte, error) {
 	if err := CheckOutFrame(f); err != nil {
 		return nil, err
@@ -254,10 +273,11 @@ func EncodeEdgeFrame(f OutFrame, seq, ts int64) ([]byte, error) {
 			params = map[string]string{}
 		}
 		return json.Marshal(startWire{
-			Event: "start", Sequence: 1, Timestamp: 0,
+			Event: "start", Sequence: 1, Timestamp: v.MediaTimeMS,
 			StreamID: v.StreamID, CallID: v.CallID, Consumer: v.Consumer, Direction: v.Direction,
 			From: v.From, To: v.To, DID: v.DID, TrunkID: v.TrunkID, ClientRef: v.ClientRef,
 			Codec: v.Codec, MediaFormat: alawFormat, StreamParams: params, Record: v.Record,
+			Resumed: v.Resumed, PreviousID: v.PreviousStreamID,
 		})
 	case *Media:
 		return json.Marshal(mediaOutWire{Event: "media", Sequence: seq, Timestamp: ts,
@@ -297,9 +317,14 @@ func DecodeEdgeFrame(data []byte) (EdgeFrame, error) {
 	case "start":
 		var w startWire
 		err = json.Unmarshal(data, &w)
-		out.Frame = &Start{StreamID: w.StreamID, CallID: w.CallID, Consumer: w.Consumer, Direction: w.Direction,
+		st := &Start{StreamID: w.StreamID, CallID: w.CallID, Consumer: w.Consumer, Direction: w.Direction,
 			From: w.From, To: w.To, DID: w.DID, TrunkID: w.TrunkID, ClientRef: w.ClientRef, Codec: w.Codec,
-			StreamParams: w.StreamParams, Record: w.Record}
+			StreamParams: w.StreamParams, Record: w.Record,
+			Resumed: w.Resumed, PreviousStreamID: w.PreviousID}
+		if w.Resumed {
+			st.MediaTimeMS = head.Timestamp
+		}
+		out.Frame = st
 	case "media":
 		var w mediaOutWire
 		if err = json.Unmarshal(data, &w); err == nil {
