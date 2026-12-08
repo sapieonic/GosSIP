@@ -8,8 +8,9 @@
 // media timeout, drain), digest, CANCEL races, re-INVITE/UPDATE, session timers, DTMF,
 // marks and clear, back-pressure, callback retries, quota isolation, trunk health, the
 // destination and SSRF guards, idempotent replay, recording upload and spool recovery
-// across a restart, and drain.
+// across a restart, drain, and inbound calls (routing, offers, fallback clips, unknown
+// sources, DID ownership, REGISTER mode).
 //
 // Run with `make e2e` (go test -race ./test/e2e/...). Set GOSSIP_E2E_LOG=1 to see the
-// edge's logs.
+// edge's logs and GOSSIP_E2E_SIP_DEBUG=1 to print every SIP message.
 package e2e
