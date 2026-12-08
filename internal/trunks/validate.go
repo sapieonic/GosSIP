@@ -38,10 +38,11 @@ const (
 	ProblemInvalidCursor = "invalid_cursor"
 )
 
-// MinSourcePrefixBits is the shortest inbound source prefix accepted. Every
-// non-public IPv4 range is /16 or wider, so with this floor checking a
-// prefix's first and last address is enough to keep private, loopback and
-// link-local sources out of the SIP allowlist.
+// MinSourcePrefixBits is the shortest inbound source prefix accepted, so one
+// entry cannot open the SIP allowlist to a large part of the Internet.
+// Keeping non-public addresses out is the HostGuard's job: PublicGuard
+// refuses a prefix that overlaps any non-public range, including ranges
+// narrower than this floor (such as 192.0.2.0/24 inside 192.0.0.0/16).
 const MinSourcePrefixBits = 16
 
 // FieldError is one invalid field: Field and Problem become the details of
