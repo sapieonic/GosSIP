@@ -139,42 +139,25 @@ type App struct {
 }
 
 // New builds the edge and binds its sockets. Nothing is served until Start.
-func New(cfg config.Config, opts Options) (a *App, err error) {
+func New(cfg config.Config, opts Options) (*App, error) {
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	a = &App{
+	a := &App{
 		cfg: cfg, opts: opts, log: log,
 		bootID:        "boot_" + ulid.Make().String(),
 		startedAt:     time.Now(),
 		stoppedSignal: make(chan struct{}),
 	}
-	defer func() {
-		if err != nil {
+	for _, build := range []func() error{
+		a.buildMetrics, a.buildSIP, a.buildTrunks, a.buildRecording, a.buildCalls,
+		a.buildControl, a.setupInbound,
+	} {
+		if err := build(); err != nil {
 			a.undo()
+			return nil, err
 		}
-	}()
-	if err := a.buildMetrics(); err != nil {
-		return nil, err
-	}
-	if err := a.buildSIP(); err != nil {
-		return nil, err
-	}
-	if err := a.buildTrunks(); err != nil {
-		return nil, err
-	}
-	if err := a.buildRecording(); err != nil {
-		return nil, err
-	}
-	if err := a.buildCalls(); err != nil {
-		return nil, err
-	}
-	if err := a.buildControl(); err != nil {
-		return nil, err
-	}
-	if err := a.setupInbound(); err != nil {
-		return nil, err
 	}
 	return a, nil
 }
