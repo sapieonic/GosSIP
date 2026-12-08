@@ -46,6 +46,11 @@ const (
 	// kept, until the recording callback is delivered or definitively dropped. At
 	// start-up such items are re-emitted with their stored event_id and sequence.
 	StateUploaded ItemState = "uploaded"
+	// StateFailed: the recording was given up (FailureReason says why); its audio, if
+	// any, is in failed/. Only the metadata stays in the spool, until the failed
+	// recording callback is delivered or definitively dropped; it then joins the audio
+	// in failed/. At start-up such items are re-emitted like uploaded ones.
+	StateFailed ItemState = "failed"
 )
 
 // SpoolItem is the metadata of one recording, stored as <spool>/<call_id>.json.
@@ -86,6 +91,12 @@ type SpoolItem struct {
 	Attempts       int       `json:"attempts"`
 	FirstFailureAt time.Time `json:"first_failure_at,omitzero"`
 	LastError      string    `json:"last_error,omitempty"`
+	// FailureReason and FailedAt are set when the item is given up (state failed).
+	FailureReason callbacks.RecordingFailureReason `json:"failure_reason,omitempty"`
+	FailedAt      time.Time                        `json:"failed_at,omitzero"`
+
+	// givenUp: this process gave the item up (markFailed), so the Observer is told once.
+	givenUp bool
 }
 
 const itemVersion = 1
@@ -125,7 +136,7 @@ func (m Meta) validate() error {
 func (it SpoolItem) validate() error {
 	if it.Version != itemVersion || !callIDPattern.MatchString(it.CallID) || it.Bucket == "" ||
 		it.Region == "" || it.Key == "" || it.EventID == "" || it.StartedAt.IsZero() ||
-		(it.State != StateRecording && it.State != StateClosed && it.State != StateUploaded) {
+		(it.State != StateRecording && it.State != StateClosed && it.State != StateUploaded && it.State != StateFailed) {
 		return errInvalidMetadata
 	}
 	return nil
@@ -141,8 +152,30 @@ func ObjectKey(prefix, callID string, startedAt time.Time) string {
 	return prefix + startedAt.UTC().Format("2006/01/02") + "/" + callID + ".wav"
 }
 
-// callback builds the recording callback for an uploaded item.
+// callback builds the recording callback for an uploaded or failed item.
 func (it SpoolItem) callback(occurredAt time.Time) *callbacks.Recording {
+	if it.State == StateFailed {
+		return &callbacks.Recording{
+			Envelope: callbacks.Envelope{
+				EventID:    it.EventID,
+				CallID:     it.CallID,
+				Consumer:   it.Consumer,
+				Direction:  it.Direction,
+				OccurredAt: callbacks.At(occurredAt),
+				ClientRef:  it.ClientRef,
+			},
+			Recording: callbacks.RecordingInfo{
+				Status:        callbacks.RecordingFailed,
+				FailureReason: it.FailureReason,
+				Bucket:        it.Bucket,
+				Key:           it.Key,
+				Region:        it.Region,
+				ContentType:   ContentType,
+				Format:        callbacks.StereoWAV(),
+				StartedAt:     callbacks.At(it.StartedAt),
+			},
+		}
+	}
 	return &callbacks.Recording{
 		Envelope: callbacks.Envelope{
 			EventID:    it.EventID,
@@ -153,7 +186,7 @@ func (it SpoolItem) callback(occurredAt time.Time) *callbacks.Recording {
 			ClientRef:  it.ClientRef,
 		},
 		Recording: callbacks.RecordingInfo{
-			Status:      "uploaded",
+			Status:      callbacks.RecordingUploaded,
 			Bucket:      it.Bucket,
 			Key:         it.Key,
 			Region:      it.Region,

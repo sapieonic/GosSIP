@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -171,5 +172,48 @@ func TestUploaderCallbackAbandonedAfterMaxSpoolAge(t *testing.T) {
 	}
 	if _, _, gaveUp := e.obs.snapshot(); len(gaveUp) != 0 {
 		t.Fatal("an uploaded recording was reported as given up")
+	}
+}
+
+// D1: a failed recording callback is as durable as an uploaded one: when the process dies
+// before it is delivered, the next start re-emits it (same event_id and sequence) from
+// the metadata kept in the spool, then moves the metadata to failed/.
+func TestUploaderFailedCallbackSurvivesCrash(t *testing.T) {
+	dir := t.TempDir()
+	clk := newFakeClock()
+	p1 := newUploaderEnv(t, dir, clk, func(o *UploaderOptions) { o.MaxSpoolAge = time.Minute })
+	p1.store.FailWith(func(Object) error { return errors.New("access denied") })
+	p1.sink.setOutcome(func(int, sinkEvent) *callbacks.Result { return nil }) // never settles
+	it := recordCall(t, p1.spool, clk, testMeta(testCallA), 5)
+	it.NextSequence = 6
+	if err := p1.up.Enqueue(it); err != nil {
+		t.Fatal(err)
+	}
+	stop1 := p1.run(t)
+	first := p1.sink.wait(t)
+	_ = stop1()
+	if first.Event.Recording.Status != callbacks.RecordingFailed || first.Event.Sequence != 6 {
+		t.Fatalf("first callback %+v", first.Event)
+	}
+	if meta := readMeta(t, dir, testCallA); meta.State != StateFailed || meta.FailureReason != callbacks.RecordingUploadGaveUp {
+		t.Fatalf("metadata %+v", meta)
+	}
+
+	p2 := newUploaderEnv(t, dir, clk, nil)
+	p2.run(t)
+	again := p2.sink.wait(t)
+	if again.Event.EventID != first.Event.EventID || again.Event.Sequence != 6 ||
+		!reflect.DeepEqual(again.Event.Recording, first.Event.Recording) {
+		t.Fatalf("re-emitted %+v, first %+v", again.Event, first.Event)
+	}
+	eventually(t, "item settled", func() bool { return p2.up.Pending() == 0 })
+	if !exists(filepath.Join(dir, FailedDir, testCallA+".json")) || exists(filepath.Join(dir, testCallA+".json")) {
+		t.Fatal("metadata not moved to failed/")
+	}
+	if p2.store.Puts() != 0 {
+		t.Fatal("uploaded a given-up recording")
+	}
+	if _, _, gave := p2.obs.snapshot(); len(gave) != 0 {
+		t.Errorf("process 2 reported the give-up again: %v", gave)
 	}
 }
