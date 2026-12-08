@@ -394,6 +394,9 @@ func (d *dialog) resendInvite(auth siplib.Header) {
 	d.localCSeq++
 	u.seq = d.localCSeq
 	u.tx = nil
+	// The new transaction may only be cancelled after its own first 1xx
+	// (RFC 3261 §9.1).
+	u.gotProvisional = false
 	req := d.buildInvite(u.seq, d.payload, auth)
 	u.invite = req.Clone()
 	d.startTx(kindInvite, req)

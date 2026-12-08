@@ -771,3 +771,34 @@ func TestAbandonAfterProvisionalAndAnswer(t *testing.T) {
 		od.Cancel(sip.Reason{})
 	})
 }
+
+// A 1xx to the first INVITE does not allow a CANCEL of the authenticated
+// retry: that one gets its CANCEL only after its own first 1xx (RFC 3261
+// §9.1).
+func TestCancelWaitsForProvisionalOfRetry(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	r := newRawPeer(t, e)
+	tg := e.target(r.addr(), sip.UDP)
+	tg.Auth = &Digest{Username: "alice", Password: "s3cret"}
+	od := e.invite(tg)
+	first := r.next(siplib.INVITE)
+	r.send(r.response(first, 100, "Trying", "", nil))
+	r.send(r.response(first, 407, "Proxy Authentication Required", "t1", nil, challenge(407, "carrier.example")))
+	retry := r.next(siplib.INVITE, siplib.INVITE, siplib.ACK)
+	if retry.CSeq().SeqNo != first.CSeq().SeqNo+1 {
+		t.Fatalf("retry CSeq %d", retry.CSeq().SeqNo)
+	}
+	od.Cancel(sip.Q850Reason(19, "ring_timeout"))
+	r.quiet(300*time.Millisecond, siplib.INVITE, siplib.ACK) // no CANCEL before a 1xx to the retry
+	r.send(r.response(retry, 180, "Ringing", "t2", nil))
+	c := r.next(siplib.CANCEL, siplib.INVITE, siplib.ACK)
+	if c.CSeq().SeqNo != retry.CSeq().SeqNo {
+		t.Errorf("CANCEL CSeq %d, want %d", c.CSeq().SeqNo, retry.CSeq().SeqNo)
+	}
+	r.send(r.response(c, 200, "OK", "", nil))
+	r.send(r.response(retry, 487, "Request Terminated", "t2", nil))
+	if ev := expect[Canceled](t, od); ev.Code != 487 {
+		t.Errorf("Canceled = %+v", ev)
+	}
+}
