@@ -1,0 +1,9 @@
+# oapi-codegen v2 configuration: models, std-http server and strict server.
+# Run through `go generate ./internal/control/api` (see doc.go).
+package: api
+output: server.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: false
