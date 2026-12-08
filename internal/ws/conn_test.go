@@ -233,6 +233,27 @@ func TestFramesOnTheWire(t *testing.T) {
 	c.Stop(StopRemoteHangup) // idempotent
 }
 
+func TestResumedStartContinuesMediaTime(t *testing.T) {
+	cs := newConsumerServer(t)
+	c, p := cs.dial(testOptions())
+	defer c.Stop(StopRemoteHangup)
+	for _, f := range []OutFrame{resumedStart(48260), &MarkEcho{Name: "m1", Cleared: true}, &Media{Payload: silence(FrameBytes)},
+		&Media{Payload: silence(FrameBytes)}} {
+		if err := c.Send(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ef := readEdge(t, p)
+	if st, ok := ef.Frame.(*Start); !ok || !st.Resumed || ef.Sequence != 1 || ef.Timestamp != 48260 {
+		t.Fatalf("start: %+v", ef)
+	}
+	for i, want := range []int64{48260, 48260, 48280} {
+		if ef := readEdge(t, p); ef.Sequence != int64(i)+2 || ef.Timestamp != want {
+			t.Fatalf("frame %d: %+v", i+2, ef)
+		}
+	}
+}
+
 func TestSendErrors(t *testing.T) {
 	cs := newConsumerServer(t)
 	c, _ := cs.dial(testOptions())

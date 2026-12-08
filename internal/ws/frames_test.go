@@ -51,6 +51,8 @@ func TestEncodeEdgeFrameMatchesSchema(t *testing.T) {
 		{"start outbound", testStart(), 1, 0},
 		{"start inbound nulls", inbound, 1, 0},
 		{"start value", *testStart(), 7, 99}, // seq/ts forced to 1/0
+		{"start resumed", resumedStart(48260), 7, 99},
+		{"start resumed at 0", resumedStart(0), 1, 0},
 		{"media", &Media{Payload: silence(FrameBytes)}, 2, 0},
 		{"media value", Media{Payload: silence(FrameBytes)}, 9, 140},
 		{"dtmf", &DTMF{Digit: "#", DurationMS: 160}, 3, 20},
@@ -94,7 +96,45 @@ func TestStartForcesSequenceOne(t *testing.T) {
 	}
 }
 
+func resumedStart(ms int64) *Start {
+	s := testStart()
+	s.StreamID = "str_01KBZ3S8EWHHHHHHHHHHHHHHHH"
+	s.Resumed, s.PreviousStreamID, s.MediaTimeMS = true, "str_01KBZ3VVYVHHHHHHHHHHHHHHHH", ms
+	return s
+}
+
+func TestResumedStartEncoding(t *testing.T) {
+	b, err := EncodeEdgeFrame(resumedStart(48260), 42, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateEdge(t, b)
+	ef, err := DecodeEdgeFrame(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := ef.Frame.(*Start)
+	if !ok || ef.Sequence != 1 || ef.Timestamp != 48260 || !st.Resumed ||
+		st.PreviousStreamID != "str_01KBZ3VVYVHHHHHHHHHHHHHHHH" || st.MediaTimeMS != 48260 {
+		t.Fatalf("decoded %+v %+v", ef, st)
+	}
+	first, err := EncodeEdgeFrame(testStart(), 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(first), "resumed") || strings.Contains(string(first), "previous_stream_id") {
+		t.Fatalf("first start carries resume fields: %s", first)
+	}
+}
+
 func TestCheckOutFrameRejects(t *testing.T) {
+	noPrev := resumedStart(20)
+	noPrev.PreviousStreamID = ""
+	prevOnly := testStart()
+	prevOnly.PreviousStreamID = "str_01KBZ3VVYVHHHHHHHHHHHHHHHH"
+	timeNotResumed := testStart()
+	timeNotResumed.MediaTimeMS = 20
+	negTime := resumedStart(-20)
 	bad := testStart()
 	bad.Codec = "opus"
 	badDir := testStart()
@@ -105,6 +145,10 @@ func TestCheckOutFrameRejects(t *testing.T) {
 	}{
 		{"start codec", bad},
 		{"start direction", badDir},
+		{"resumed without previous", noPrev},
+		{"previous without resumed", prevOnly},
+		{"media time when not resumed", timeNotResumed},
+		{"negative media time", negTime},
 		{"media short", &Media{Payload: silence(159)}},
 		{"media long", &Media{Payload: silence(161)}},
 		{"dtmf digit", &DTMF{Digit: "E"}},
@@ -156,7 +200,7 @@ func jsonEqual(t *testing.T, a, b []byte) {
 }
 
 func TestEdgeFixturesRoundTrip(t *testing.T) {
-	for _, name := range []string{"ws-start.json", "ws-start-inbound.json", "ws-media-from-edge.json", "ws-dtmf.json",
+	for _, name := range []string{"ws-start.json", "ws-start-inbound.json", "ws-start-resumed.json", "ws-media-from-edge.json", "ws-dtmf.json",
 		"ws-mark-from-edge.json", "ws-mark-from-edge-cleared.json", "ws-stop.json"} {
 		t.Run(name, func(t *testing.T) {
 			raw := readFixture(t, name)

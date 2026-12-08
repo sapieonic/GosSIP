@@ -57,8 +57,10 @@ func (q *outQueue) push(f OutFrame) (dropped int, err error) {
 			return 0, ErrAlreadyStarted
 		}
 		q.started = true
-		// Start is always first: nothing else can be queued before it.
-		q.ctrl = append(q.ctrl, queued{frame: v, ts: 0})
+		// Start is always first: nothing else can be queued before it. A resumed start
+		// carries on the call's media time.
+		q.clock = v.MediaTimeMS
+		q.ctrl = append(q.ctrl, queued{frame: v, ts: v.MediaTimeMS})
 	case *Media:
 		if !q.started {
 			return 0, ErrNotStarted

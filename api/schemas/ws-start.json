@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Media frame: start",
-  "description": "Direction: edge to consumer only. First frame on every media WebSocket, sent right after the upgrade succeeds and before any media frame. Open schema: consumers must ignore unknown fields.",
+  "description": "Direction: edge to consumer only. First frame on every media WebSocket, sent right after the upgrade succeeds and before any media frame. A call has one socket at a time; if it drops mid-call the edge reconnects (ADR 0027) and the new socket starts with a start frame whose `resumed` is true (same call_id, new stream_id, `previous_stream_id` set, `timestamp` = media time since the call's first start). Open schema: consumers must ignore unknown fields.",
   "type": "object",
   "required": [
     "event",
@@ -28,14 +28,15 @@
       ]
     },
     "sequence": {
+      "description": "Always 1: sequence is per socket and restarts on a resumed socket.",
       "enum": [
         1
       ]
     },
     "timestamp": {
-      "enum": [
-        0
-      ]
+      "description": "Media time in ms. 0 on the first socket of a call; on a resumed socket, the media time since the call's first start at which the new socket begins (frames on it continue from there).",
+      "type": "integer",
+      "minimum": 0
     },
     "stream_id": {
       "$ref": "common.json#/$defs/StreamId"
@@ -87,6 +88,45 @@
     },
     "record": {
       "type": "boolean"
+    },
+    "resumed": {
+      "description": "true on a socket that replaces one that dropped mid-call (ADR 0027). Absent (meaning false) on the first socket of a call.",
+      "type": "boolean"
+    },
+    "previous_stream_id": {
+      "description": "Present exactly when resumed is true: the stream_id of the socket that dropped.",
+      "$ref": "common.json#/$defs/StreamId"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "resumed": {
+            "const": true
+          }
+        },
+        "required": [
+          "resumed"
+        ]
+      },
+      "then": {
+        "required": [
+          "previous_stream_id"
+        ]
+      },
+      "else": {
+        "properties": {
+          "timestamp": {
+            "const": 0
+          }
+        },
+        "not": {
+          "required": [
+            "previous_stream_id"
+          ]
+        }
+      }
+    }
+  ]
 }
