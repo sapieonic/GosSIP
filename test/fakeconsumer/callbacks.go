@@ -119,7 +119,7 @@ func (c *Consumer) receive(w http.ResponseWriter, r *http.Request, offer bool) (
 
 	c.mu.Lock()
 	c.checkEnvelopeLocked(where, r, env, body)
-	done := c.beginLocked(where, env)
+	done := c.beginLocked(where, env, offer)
 	c.mu.Unlock()
 
 	return &received{
@@ -158,10 +158,16 @@ func (c *Consumer) checkEnvelopeLocked(where string, r *http.Request, env envelo
 	}
 }
 
-// beginLocked tracks the delivery as in flight; the edge must not send the next event of a
-// call before the previous one is answered or abandoned.
-func (c *Consumer) beginLocked(where string, env envelope) func() {
+// beginLocked tracks the delivery as in flight; the edge must not send the next callback of
+// a call before the previous one is answered or abandoned. The inbound offer comes from a
+// separate client and is tracked on its own: when the edge gives up on a slow offer, the
+// server notices the dropped connection a little later, and the inbound-status callback
+// may legitimately arrive in that window (per-call sequence order is still checked).
+func (c *Consumer) beginLocked(where string, env envelope, offer bool) func() {
 	k := env.CallID
+	if offer {
+		k += "/offer"
+	}
 	if other, ok := c.inflight[k]; ok && other != env.EventID {
 		c.violateLocked(where, env.CallID, "event %s delivered while %s is still in flight", env.EventID, other)
 		return func() {}
