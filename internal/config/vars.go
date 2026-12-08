@@ -96,6 +96,10 @@ var globalVars = []globalVar{
 		}},
 	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds).", false},
 		func(v string, c *Config) (err error) { c.RecordingMaxSpoolAge, err = parseDuration(v); return }},
+	{Var{Prefix + "CALL_RETENTION", "24h", "How long GET /v1/calls/{id} still finds an ended call (duration or seconds).", false},
+		func(v string, c *Config) (err error) { c.CallRetention, err = parseDuration(v); return }},
+	{Var{Prefix + "ENDED_CALLS_PER_CONSUMER", "200000", "Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early.", false},
+		func(v string, c *Config) (err error) { c.EndedCallsPerConsumer, err = parseInt(v, 1, 10000000); return }},
 	{Var{Prefix + "CLIPS_DIR", "", "Directory of inbound fallback clips by id; empty disables fallback clips.", false},
 		func(v string, c *Config) (err error) { c.ClipsDir, err = parseDir(v); return }},
 	{Var{Prefix + "LOG_LEVEL", "info", "Minimum log level: debug, info, warn or error.", false},
@@ -144,4 +148,6 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) error { c.RecordingPrefix = v; return nil }},
 	{Var{Description: "AWS region of the recording bucket; required with RECORDING_BUCKET."}, "RECORDING_REGION",
 		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
+	{Var{Description: "Comma-separated E.164 prefixes (e.g. +9180456) of the numbers this consumer may claim as DIDs; must not overlap another consumer's. Empty: any number no other consumer's prefixes cover. Set it for every consumer in production."}, "DID_PREFIXES",
+		func(v string, _ *Config, c *Consumer) (err error) { c.DIDPrefixes, err = parseDIDPrefixes(v); return }},
 }

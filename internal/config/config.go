@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -63,6 +64,11 @@ type Config struct {
 	// RecordingMaxSpoolAge is how long the uploader retries before giving up.
 	RecordingMaxSpoolAge time.Duration
 
+	// CallRetention is how long an ended call stays readable through GET /v1/calls/{id}.
+	CallRetention time.Duration
+	// EndedCallsPerConsumer caps the ended calls kept per consumer; the oldest go first.
+	EndedCallsPerConsumer int
+
 	// ClipsDir holds inbound fallback clips by id; empty disables fallback clips.
 	ClipsDir string
 	// LogLevel is the minimum slog level.
@@ -105,4 +111,36 @@ type Consumer struct {
 	CPS float64
 	// Recording destination; RecordingBucket empty disables uploads.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
+	// DIDPrefixes are the E.164 prefixes of the numbers the consumer may claim as DIDs;
+	// empty means any number no other consumer's prefixes cover (see Config.DIDAllowed).
+	DIDPrefixes []string
+}
+
+// DIDAllowed reports whether consumer c may claim number as a DID: the number must start
+// with one of c's DID prefixes or, when c has none, with none of another consumer's. Load
+// refuses overlapping prefixes, so a number is in at most one consumer's range. An
+// unknown consumer may claim nothing. Pass it as dids.Config.Allowed.
+func (c Config) DIDAllowed(id core.ConsumerID, number string) bool {
+	cons, ok := c.Consumers[id]
+	if !ok {
+		return false
+	}
+	if len(cons.DIDPrefixes) > 0 {
+		return hasAnyPrefix(number, cons.DIDPrefixes)
+	}
+	for oid, o := range c.Consumers {
+		if oid != id && hasAnyPrefix(number, o.DIDPrefixes) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }

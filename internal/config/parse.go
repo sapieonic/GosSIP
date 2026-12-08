@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -272,4 +273,17 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// didPrefixPattern is an E.164 prefix: '+', then 1 to 15 digits, the first not 0.
+var didPrefixPattern = regexp.MustCompile(`^\+[1-9][0-9]{0,14}$`)
+
+func parseDIDPrefixes(v string) ([]string, error) {
+	parts := splitList(v)
+	for _, p := range parts {
+		if !didPrefixPattern.MatchString(p) {
+			return nil, fmt.Errorf("%q is not an E.164 prefix ('+' then 1 to 15 digits, the first not 0)", p)
+		}
+	}
+	return parts, nil
 }

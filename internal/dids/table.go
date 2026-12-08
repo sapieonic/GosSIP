@@ -35,6 +35,7 @@ const (
 	PutOwnedByOther  PutResult = "owned_by_other"
 	PutTrunkNotFound PutResult = "trunk_not_found"
 	PutInvalid       PutResult = "invalid"
+	PutNotAllowed    PutResult = "not_allowed"
 )
 
 // Config configures a Table. Every field but Trunks is optional.
@@ -44,6 +45,10 @@ type Config struct {
 	// Clips checks fallback_clip_id. nil: no clips are installed, so any
 	// fallback_clip_id is refused.
 	Clips ClipChecker
+	// Allowed says whether consumer c may claim number (its configured DID prefixes,
+	// config.Config.DIDAllowed). nil allows every number: ownership is then first-come,
+	// bounded only by the single-owner check.
+	Allowed func(c core.ConsumerID, number string) bool
 	// OnPut is called after every Put of a valid consumer, outside the
 	// lock (a counter per consumer and result). It must not block.
 	OnPut func(c core.ConsumerID, result PutResult)
@@ -89,6 +94,8 @@ func New(cfg Config) *Table {
 // created is true for a new DID. Errors:
 //   - *ValidationError: number or spec do not match the schema, or the
 //     fallback clip is not installed (400 invalid_request);
+//   - ErrNumberNotAllowed (as a *ValidationError on field number, problem
+//     not_allowed): the number is outside c's DID prefixes (400);
 //   - ErrTrunkNotFound: spec.TrunkID is not one of c's trunks (404);
 //   - ErrOwnedByOther: another consumer owns the number (409).
 //
@@ -112,6 +119,9 @@ func (t *Table) Put(c core.ConsumerID, number string, spec Spec) (DID, bool, err
 func (t *Table) put(c core.ConsumerID, number string, spec Spec) (DID, bool, PutResult, error) {
 	if err := validate(number, spec); err != nil {
 		return DID{}, false, PutInvalid, err
+	}
+	if t.cfg.Allowed != nil && !t.cfg.Allowed(c, number) { // guard:M4-prefix a DID range belongs to one consumer
+		return DID{}, false, PutNotAllowed, notAllowedError()
 	}
 	d := DID{Number: number, Consumer: c, TrunkID: spec.TrunkID}
 	if spec.OfferURL != nil {

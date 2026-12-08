@@ -149,6 +149,8 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
 | `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
 | `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
+| `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
+| `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
 | `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only. |
@@ -164,6 +166,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET` | — | no | S3 bucket for recordings; empty disables recording uploads. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_PREFIX` | — | no | Key prefix inside the recording bucket. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_REGION` | — | no | AWS region of the recording bucket; required with RECORDING_BUCKET. |
+| `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` | — | no | Comma-separated E.164 prefixes (e.g. +9180456) of the numbers this consumer may claim as DIDs; must not overlap another consumer's. Empty: any number no other consumer's prefixes cover. Set it for every consumer in production. |
 <!-- config-table:end -->
 
 ## Licence
