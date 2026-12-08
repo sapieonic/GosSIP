@@ -117,6 +117,11 @@ type Negotiated struct {
 	// DTMFPT is the peer's telephone-event/8000 payload type, 0 when the peer
 	// offered none (PT 0 is PCMU, so it can never be telephone-event).
 	DTMFPT uint8
+	// OfferedDTMFPT is the telephone-event payload type of our own offer
+	// when the peer's answer (ApplyAnswer) named another one, 0 otherwise.
+	// RFC 3264 §6.1 lets the answer renumber it; the peer should then send
+	// DTMF with ours, but some send with theirs: receive both.
+	OfferedDTMFPT uint8
 	// Remote is the peer's RTP address from c= and m=. On an old-style hold
 	// (c=0.0.0.0) the address is unspecified: keep the previous RTP target.
 	Remote netip.AddrPort

@@ -463,6 +463,27 @@ func TestStreamDTMFNotBuffered(t *testing.T) {
 	}
 }
 
+// The answer renumbered telephone-event (96) while our offer said 101: DTMF
+// under either number is received (RFC 3264 §6.1).
+func TestStreamDTMFBothPayloadTypes(t *testing.T) {
+	for _, pt := range []uint8{96, 101} {
+		s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+		s.SetRemote(Remote{Addr: sdpAddr, PT: 8, DTMFPT: 96, AltDTMFPT: 101})
+		end := []byte{5, 0x8a, 0x02, 0x80}
+		for i := range 3 {
+			s.handleRTP(rawRTP(pt, uint16(1+i), 8000, 5, end), sdpAddr, at(20*i))
+		}
+		select {
+		case d := <-s.DTMF():
+			if d.Digit != '5' {
+				t.Fatalf("PT %d: %+v", pt, d)
+			}
+		default:
+			t.Fatalf("PT %d: no DTMF event (stats %+v)", pt, s.Stats())
+		}
+	}
+}
+
 func TestStreamInvalidPackets(t *testing.T) {
 	clk := newFakeClock()
 	s := newStream(withDefaults(Config{Clock: clk}))

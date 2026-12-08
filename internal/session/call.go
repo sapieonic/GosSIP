@@ -278,6 +278,8 @@ func (c *call) onEvent(ev dialog.Event) {
 		c.countFinal(ev.Code, ev.Err)
 		c.decideRemote(EndFinalResponse, ws.StopRemoteHangup)
 		c.finish()
+	case dialog.AnswerUnusable:
+		c.onAnswerUnusable()
 	case dialog.Canceled:
 		if ev.ByCaller {
 			c.onCallerCancel(ev)
@@ -317,6 +319,16 @@ func (c *call) onEvent(ev dialog.Event) {
 	}
 }
 
+// onAnswerUnusable ends a call answered without a usable SDP answer (the
+// layer has sent BYE): failed / media_not_acceptable / system, answered
+// false, sip_status null. It counts as a codec rejection, not as a final
+// response (no 488 was received or sent).
+func (c *call) onAnswerUnusable() {
+	c.m.d.Metrics.CodecReject(string(c.cons.ID), string(c.dir))
+	c.decideRemote(EndAnswerUnusable, ws.StopSystemShutdown)
+	c.finish()
+}
+
 // onEventPre1xx handles the first dialog event, before Dial has its answer.
 func (c *call) onEventPre1xx(ev dialog.Event) {
 	switch ev := ev.(type) {
@@ -335,6 +347,10 @@ func (c *call) onEventPre1xx(ev dialog.Event) {
 			p.RetryAfter, p.HasRetryAfter = int(ev.RetryAfter/time.Second), true
 		}
 		c.endPre1xx(p)
+	case dialog.AnswerUnusable:
+		// A 2xx before any 1xx: the call exists (201), then ends at once.
+		c.firstResponse(nil)
+		c.onAnswerUnusable()
 	case dialog.TransportError:
 		c.endPre1xx(Pre1xx{Transport: TransportError})
 	default:
@@ -555,6 +571,8 @@ func eventName(ev dialog.Event) string {
 		return "answered"
 	case dialog.Failed:
 		return "failed"
+	case dialog.AnswerUnusable:
+		return "answer_unusable"
 	case dialog.Canceled:
 		return "cancelled"
 	case dialog.RemoteBye:

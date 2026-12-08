@@ -282,7 +282,7 @@ func (c *call) remoteOf(n sdp.Negotiated) rtp.Remote {
 	if n.Codec == sdp.PCMU {
 		enc = rtp.ULaw
 	}
-	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT, AllowedSourceIPs: c.mediaSources()}
+	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT, AltDTMFPT: n.OfferedDTMFPT, AllowedSourceIPs: c.mediaSources()}
 }
 
 // mediaSources are the trunk addresses media may come from besides the SDP address.

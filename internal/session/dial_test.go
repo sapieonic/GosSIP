@@ -111,6 +111,24 @@ func TestDialFirstResponse(t *testing.T) {
 			t.Fatalf("events %v", names)
 		}
 	})
+	t.Run("unusable 2xx before any 1xx", func(t *testing.T) {
+		// The 200 counts as the first 1xx: the call exists (201), then ends at once as
+		// failed/media_not_acceptable without a sip_status (it is not a 488 refusal).
+		r := newRig(t)
+		d, out := r.startDial(baseReq())
+		d.push(dialog.AnswerUnusable{Err: dialog.ErrAnswerSDP})
+		o := waitOutcome(t, out)
+		if o.err != nil {
+			t.Fatalf("dial: %v", o.err)
+		}
+		v := r.waitEnded(o.view.ID)
+		if v.Status != core.StatusFailed || v.Reason != core.ReasonMediaNotAcceptable || v.EndedBy != core.EndedBySystem || v.Answered || v.SIPStatus != 0 {
+			t.Fatalf("view %+v", v)
+		}
+		if names := r.cbs.names(o.view.ID); len(names) != 1 || names[0] != "hangup" {
+			t.Fatalf("events %v", names)
+		}
+	})
 	t.Run("2xx before any 1xx", func(t *testing.T) {
 		r := newRig(t)
 		d, out := r.startDial(baseReq())

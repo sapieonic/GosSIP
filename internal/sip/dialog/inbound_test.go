@@ -581,14 +581,100 @@ func TestInboundWithSimTrunk(t *testing.T) {
 			}
 
 			if tr == "TCP" {
+				// The trunk (an SBC) closes its connection after the ACK: the
+				// call goes on, and our BYE opens a new connection to the
+				// trunk's Contact port.
 				c, in = dial()
 				if err := c.CloseTCP(); err != nil {
 					t.Fatal(err)
 				}
-				if te := expect[TransportError](t, in); !te.Answered || !errors.Is(te.Err, ErrConnectionLost) {
-					t.Errorf("TransportError = %+v", te)
+				expectNoEvent(t, in, 200*time.Millisecond)
+				if err := in.Bye(sip.Q850Reason(16, "consumer_hangup")); err != nil {
+					t.Fatal(err)
+				}
+				if bc := expect[ByeCompleted](t, in); bc.Code != 200 {
+					t.Errorf("ByeCompleted = %+v", bc)
+				}
+				if st, err := c.WaitEnded(ctx); err != nil || st.EndReason == "" {
+					t.Errorf("trunk end = %+v, %v", st, err)
+				}
+
+				// Same, and the trunk's BYE arrives on a new connection.
+				c, in = dial()
+				if err := c.CloseTCP(); err != nil {
+					t.Fatal(err)
+				}
+				expectNoEvent(t, in, 200*time.Millisecond)
+				if err := c.Bye(ctx, 16); err != nil {
+					t.Fatal(err)
+				}
+				if rb := expect[RemoteBye](t, in); rb.Q850 != 16 {
+					t.Errorf("RemoteBye = %+v", rb)
 				}
 			}
 		})
 	}
+}
+
+func TestBackoff491Ranges(t *testing.T) {
+	for range 200 {
+		if d := backoff491(true); d < 2100*time.Millisecond || d >= 4*time.Second {
+			t.Fatalf("owner back-off %s", d)
+		}
+		if d := backoff491(false); d < 0 || d >= 2*time.Second {
+			t.Fatalf("non-owner back-off %s", d)
+		}
+	}
+}
+
+// On an inbound call we do not own the Call-ID: our refresh answered 491
+// is retried within 2 s (RFC 3261 §14.1).
+func TestInboundRefreshGlareBackoff(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	e, ch := inboundEnv(t, func(c *Config) { c.Clock = clk })
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, callerOffer(),
+		siplib.NewHeader("Supported", "timer"),
+		siplib.NewHeader("Session-Expires", "90;refresher=uas"),
+		siplib.NewHeader("Allow", "INVITE, ACK, BYE, CANCEL, UPDATE"))
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.expectStatus(200)
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	if a := expect[Answered](t, in); !a.Refresher {
+		t.Fatalf("Answered = %+v", a)
+	}
+	clk.Advance(45 * time.Second)
+	upd := r.next(siplib.UPDATE)
+	r.send(r.response(upd, 491, "Request Pending", "", nil))
+	waitFor(t, func() bool { return in.d.retryArmed() })
+	clk.Advance(2 * time.Second)
+	upd = r.next(siplib.UPDATE)
+	r.send(r.response(upd, 200, "OK", "", nil))
+	expectNoEvent(t, in, 50*time.Millisecond)
+}
+
+// An offerless INVITE whose ACK carries no usable answer: BYE, and the
+// stream ends with AnswerUnusable (no final non-2xx response exists).
+func TestInboundOfferlessUnusableAnswer(t *testing.T) {
+	t.Parallel()
+	e, ch := inboundEnv(t, nil)
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, nil)
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.expectStatus(200)
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	bye := r.next(siplib.BYE)
+	if got := header(bye, "Reason"); got != `Q.850;cause=88;text="media_not_acceptable"` {
+		t.Errorf("BYE Reason %q", got)
+	}
+	r.send(r.response(bye, 200, "OK", "", nil))
+	if au := expect[AnswerUnusable](t, in); !errors.Is(au.Err, ErrAnswerSDP) {
+		t.Errorf("AnswerUnusable = %+v", au)
+	}
+	expectClosed(t, in)
 }

@@ -311,6 +311,13 @@ var inScenarios = map[Ending]inScenario{
 		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
 		return oc.ev.CallID, nil, ""
 	},
+	EndAnswerUnusable: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
+		d, oc := r.arrive(testDID(""))
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(r.t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		d.push(dialog.AnswerUnusable{Err: dialog.ErrAnswerSDP}) // the ACK's answer to our offer
+		return oc.ev.CallID, nil, ""
+	},
 	EndMaxDuration: func(r *inRig, _, _ int) (string, *sip.Reason, ws.StopReason) {
 		d, oc := r.arrive(testDID(""))
 		ans := streamAnswer()

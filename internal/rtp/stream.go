@@ -38,6 +38,9 @@ type Remote struct {
 	Encoding Encoding
 	// DTMFPT is the telephone-event payload type, 0 for none.
 	DTMFPT uint8
+	// AltDTMFPT is a second telephone-event payload type accepted on
+	// receive (our offer's, when the answer renumbered it), 0 for none.
+	AltDTMFPT uint8
 	// AllowedSourceIPs are the IPs besides Addr's that media may come from
 	// on any port: the trunk's pinned addresses and the INVITE's source. A
 	// source on no such IP never latches (ADR 0023). nil keeps the set of
@@ -451,7 +454,8 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 		s.stats.ForeignDrops++ // early media: dropped, never latched
 		return nil
 	}
-	isDTMF := s.remote.DTMFPT != 0 && h.PayloadType == s.remote.DTMFPT
+	isDTMF := s.remote.DTMFPT != 0 && (h.PayloadType == s.remote.DTMFPT ||
+		(s.remote.AltDTMFPT != 0 && h.PayloadType == s.remote.AltDTMFPT))
 	isAudio := h.PayloadType == s.remote.PT
 	valid := (isAudio && len(payload) > 0 && len(payload) <= maxAudioBytes) || (isDTMF && len(payload) >= 4)
 	prev, _ := s.latch.Latched()

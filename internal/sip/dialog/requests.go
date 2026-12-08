@@ -24,6 +24,9 @@ type leg struct {
 	target siplib.Uri
 	routes []siplib.Uri
 	dest   netip.AddrPort
+	// redial is where requests go once the connection to dest is closed:
+	// set on inbound TCP calls only (sendDest).
+	redial netip.AddrPort
 
 	// remote CSeq of requests received on this leg (RFC 3261 §12.2.2)
 	remoteCSeq    uint32
@@ -46,6 +49,20 @@ func (d *dialog) legFromResponse(res *siplib.Response) *leg {
 	}
 	lg.dest = d.destFor(lg)
 	return lg
+}
+
+// refreshTarget applies a target refresh (RFC 3261 §12.2.1.2 and §12.2.2,
+// RFC 3311 §5): the Contact of m, a re-INVITE or UPDATE from the trunk we
+// accept or the 2xx to ours, becomes the remote target, the Request-URI of
+// the next requests on the leg. Where they are sent does not change: the
+// destination stays pinned (PA-1).
+func (d *dialog) refreshTarget(m interface{ Contact() *siplib.ContactHeader }) {
+	if d.leg == nil {
+		return
+	}
+	if c := m.Contact(); c != nil && c.Address.Host != "" {
+		d.leg.target = *c.Address.Clone()
+	}
 }
 
 // destFor picks where requests on lg go: the next hop (first route, else
@@ -201,14 +218,27 @@ func (d *dialog) newRequestOn(lg *leg, method siplib.RequestMethod) *siplib.Requ
 	req.AppendHeader(&cid)
 	req.AppendHeader(&siplib.CSeqHeader{SeqNo: d.localCSeq, MethodName: method})
 	req.SetBody(nil)
-	setDest(req, d.transport, lg.dest)
+	setDest(req, d.transport, d.sendDest(lg))
 	return req
 }
 
-// buildAck2xx builds the ACK for a 2xx to the INVITE with CSeq seq on lg
-// (RFC 3261 §13.2.2.4). Its CSeq is the INVITE's, whatever was sent in
-// between (PRACK): LE §2.6 item 2.
-func (d *dialog) buildAck2xx(lg *leg, seq uint32) *siplib.Request {
+// sendDest is where a request on lg goes now. An inbound TCP call uses the
+// caller's connection while it is open; a caller (an SBC) may close it
+// after the INVITE transaction, and then our requests open a new
+// connection to the caller's IP at its Contact port (RFC 3261 §18.2.1:
+// a request is not tied to the connection of an earlier one).
+func (d *dialog) sendDest(lg *leg) netip.AddrPort {
+	if !lg.redial.IsValid() || d.l.net.connAlive(d.transport, lg.dest) {
+		return lg.dest
+	}
+	return lg.redial
+}
+
+// buildAck2xx builds the ACK for a 2xx to inv, our INVITE with CSeq seq,
+// on lg (RFC 3261 §13.2.2.4): its CSeq is the INVITE's, whatever was sent
+// in between (PRACK, LE §2.6 item 2), and it carries the INVITE's
+// credentials.
+func (d *dialog) buildAck2xx(lg *leg, seq uint32, inv *siplib.Request) *siplib.Request {
 	ack := siplib.NewRequest(siplib.ACK, *lg.target.Clone())
 	ack.AppendHeader(d.newVia())
 	ack.AppendHeader(maxForwards())
@@ -220,6 +250,7 @@ func (d *dialog) buildAck2xx(lg *leg, seq uint32) *siplib.Request {
 	cid := siplib.CallIDHeader(d.key.callID)
 	ack.AppendHeader(&cid)
 	ack.AppendHeader(&siplib.CSeqHeader{SeqNo: seq, MethodName: siplib.ACK})
+	copyCredentials(ack, inv)
 	ack.SetBody(nil)
 	setDest(ack, d.transport, lg.dest)
 	return ack
