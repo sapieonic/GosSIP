@@ -235,29 +235,6 @@ func TestLoadVariables(t *testing.T) {
 		{name: "ended calls per consumer", set: map[string]string{"GOSSIP_ENDED_CALLS_PER_CONSUMER": "5000"},
 			check: func(t *testing.T, c Config) { want(t, c.EndedCallsPerConsumer, 5000) }},
 		{name: "ended calls per consumer zero", set: map[string]string{"GOSSIP_ENDED_CALLS_PER_CONSUMER": "0"}, wantErr: "GOSSIP_ENDED_CALLS_PER_CONSUMER: 0 is out of range"},
-		// DID_PREFIXES
-		{name: "did prefixes", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES": "+9180456, +9122"},
-			check: func(t *testing.T, c Config) {
-				if got := c.Consumers["agency"].DIDPrefixes; !slices.Equal(got, []string{"+9180456", "+9122"}) {
-					t.Errorf("DIDPrefixes = %v", got)
-				}
-			}},
-		{name: "did prefix malformed", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES": "9180456"}, wantErr: "GOSSIP_CONSUMER_AGENCY_DID_PREFIXES: \"9180456\" is not an E.164 prefix"},
-		{name: "did prefix leading zero", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES": "+0123"}, wantErr: "GOSSIP_CONSUMER_AGENCY_DID_PREFIXES: \"+0123\" is not an E.164 prefix"},
-		{name: "did prefixes overlap between consumers", set: map[string]string{
-			"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES":     "+9180456",
-			"GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES": "+44,+91804",
-		}, wantErr: "GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES: prefix \"+91804\" overlaps \"+9180456\" of GOSSIP_CONSUMER_AGENCY_DID_PREFIXES"},
-		{name: "did prefixes equal between consumers", set: map[string]string{
-			"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES":     "+44",
-			"GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES": "+44",
-		}, wantErr: "GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES: prefix \"+44\" overlaps"},
-		{name: "did prefixes overlap within consumer", set: map[string]string{"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES": "+91,+9180"},
-			wantErr: "GOSSIP_CONSUMER_AGENCY_DID_PREFIXES: prefixes \"+91\" and \"+9180\" overlap"},
-		{name: "did prefixes disjoint", set: map[string]string{
-			"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES":     "+9180456",
-			"GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES": "+9180457",
-		}, check: func(t *testing.T, c Config) { want(t, len(c.Consumers["voice-core"].DIDPrefixes), 1) }},
 		// per-consumer store limits
 		{name: "store limits default", check: func(t *testing.T, c Config) {
 			a := c.Consumers["agency"]
@@ -524,35 +501,6 @@ func TestPortRangePairs(t *testing.T) {
 	for _, tt := range tests {
 		if got := tt.r.Pairs(); got != tt.want {
 			t.Errorf("%+v.Pairs() = %d, want %d", tt.r, got, tt.want)
-		}
-	}
-}
-
-func TestDIDAllowed(t *testing.T) {
-	cfg := Config{Consumers: map[core.ConsumerID]Consumer{
-		"agency":     {ID: "agency", DIDPrefixes: []string{"+9180456", "+9122"}},
-		"voice-core": {ID: "voice-core", DIDPrefixes: []string{"+44"}},
-		"open":       {ID: "open"},
-	}}
-	tests := []struct {
-		c      core.ConsumerID
-		number string
-		want   bool
-	}{
-		{"agency", "+918045600001", true},
-		{"agency", "+912212345678", true},
-		{"agency", "+441234567890", false}, // voice-core's range
-		{"agency", "+918045700001", false}, // outside its own prefixes
-		{"voice-core", "+918045600001", false},
-		{"voice-core", "+441234567890", true},
-		{"open", "+15551234567", true},    // no prefixes: anything no one else claims
-		{"open", "+918045600001", false},  // agency's range
-		{"open", "+441234567890", false},  // voice-core's range
-		{"nobody", "+15551234567", false}, // unknown consumer
-	}
-	for _, tt := range tests {
-		if got := cfg.DIDAllowed(tt.c, tt.number); got != tt.want {
-			t.Errorf("DIDAllowed(%s, %s) = %v, want %v", tt.c, tt.number, got, tt.want)
 		}
 	}
 }

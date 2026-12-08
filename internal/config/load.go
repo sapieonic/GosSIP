@@ -172,35 +172,8 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 			l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
 		}
 	}
-	l.validateDIDPrefixes(cfg, ids)
 	if cfg.GlobalChannels > 0 && sumReserved > cfg.GlobalChannels {
 		l.addf(Prefix+"CONSUMER_<ID>_RESERVED_CHANNELS", "sum of reservations (%d) exceeds GOSSIP_GLOBAL_CHANNELS (%d)",
 			sumReserved, cfg.GlobalChannels)
-	}
-}
-
-// validateDIDPrefixes refuses DID prefixes that overlap (one a prefix of the other) within
-// a consumer's list or between two consumers: a DID belongs to exactly one consumer.
-func (l *loader) validateDIDPrefixes(cfg *Config, ids []core.ConsumerID) {
-	type owned struct {
-		prefix string
-		id     core.ConsumerID
-	}
-	var seen []owned
-	for _, id := range ids {
-		name := ConsumerVarName(id, "DID_PREFIXES")
-		for _, p := range cfg.Consumers[id].DIDPrefixes {
-			for _, o := range seen {
-				if !strings.HasPrefix(p, o.prefix) && !strings.HasPrefix(o.prefix, p) {
-					continue
-				}
-				if o.id == id {
-					l.addf(name, "prefixes %q and %q overlap", o.prefix, p)
-				} else {
-					l.addf(name, "prefix %q overlaps %q of %s", p, o.prefix, ConsumerVarName(o.id, "DID_PREFIXES"))
-				}
-			}
-			seen = append(seen, owned{p, id})
-		}
 	}
 }

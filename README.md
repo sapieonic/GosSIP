@@ -169,7 +169,6 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET` | — | no | S3 bucket for recordings; empty disables recording uploads. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_PREFIX` | — | no | Key prefix inside the recording bucket. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_REGION` | — | no | AWS region of the recording bucket; required with RECORDING_BUCKET. |
-| `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` | — | no | Comma-separated E.164 prefixes (e.g. +9180456) of the numbers this consumer may claim as DIDs; must not overlap another consumer's. Empty: any number no other consumer's prefixes cover. Set it for every consumer in production. |
 | `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` | `50` | no | Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_DIDS` | `10000` | no | Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` | `256` | no | Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached). |
