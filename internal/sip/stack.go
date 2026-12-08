@@ -23,6 +23,18 @@ import (
 	siplib "github.com/emiago/sipgo/sip"
 )
 
+// MaxUDPMessage is the largest SIP message the stack sends over UDP. sipgo
+// refuses to send a UDP message within 200 bytes of its package-level
+// UDPMTUSize (1500 by default), which would make every 200 OK to a large
+// inbound INVITE, or any INVITE with a large SDP, fail to go out. GosSIP
+// pins each trunk to one transport and never switches to TCP for a large
+// request (RFC 3261 §18.1.1), so it lets the IP layer fragment instead and
+// raises sipgo's limit, a process-wide setting, once when this package is
+// initialised (before any transport can read it).
+const MaxUDPMessage = 65000 - 200
+
+func init() { siplib.UDPMTUSize = MaxUDPMessage + 200 }
+
 // Stack is the edge's SIP endpoint. Create it with New, attach handlers with
 // Handle, then Start it. It is safe for concurrent use.
 type Stack struct {
@@ -37,9 +49,11 @@ type Stack struct {
 	udpConn *net.UDPConn
 	tcpLn   *filterListener
 	streams tcpStreams     // framing state of TCP connections (readFilter)
+	conns   connLimiter    // accepted TCP connections per source IP
 	udpAddr netip.AddrPort // bound
 	tcpAddr netip.AddrPort // bound
 
+	known     func(callID []byte) bool   // cfg.KnownDialog on bytes; nil without it
 	handlers  [8]atomic.Pointer[Handler] // indexed like Methods
 	unhandled atomic.Pointer[func(*siplib.Response)]
 
@@ -62,8 +76,13 @@ func New(cfg Config) (*Stack, error) {
 	s := &Stack{
 		cfg:     cfg,
 		log:     slog.New(NewLogHandler(cfg.Logger.Handler())).With("component", "sip"),
+		conns:   connLimiter{maxPerIP: cfg.MaxTCPConnsPerIP, max: cfg.MaxTCPConns},
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
+	}
+	if kd := cfg.KnownDialog; kd != nil {
+		s.known = func(id []byte) bool { return kd(string(id)) }
+		s.streams.known = s.known
 	}
 	if err := s.listen(); err != nil {
 		return nil, err
@@ -97,6 +116,7 @@ func (s *Stack) build() error {
 	logger := s.log
 	bind := s.cfg.BindIP
 	tcp := &siplib.TransportTCP{
+		ReadTimeout:  s.cfg.TCPIdleTimeout,
 		WriteTimeout: s.cfg.TCPWriteTimeout,
 		DialerCreate: func(laddr net.Addr) net.Dialer {
 			d := net.Dialer{Timeout: s.cfg.TCPDialTimeout, LocalAddr: &net.TCPAddr{IP: bind.AsSlice()}}

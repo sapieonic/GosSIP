@@ -152,6 +152,12 @@ func parseDuration(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// Caps of the SIP TCP connection timeouts.
+const (
+	maxSIPTCPIdleTimeout         = 24 * time.Hour
+	maxSIPTCPFirstMessageTimeout = 10 * time.Minute
+)
+
 // maxStreamReconnectWindow caps GOSSIP_STREAM_RECONNECT_WINDOW.
 const maxStreamReconnectWindow = 300 * time.Second
 

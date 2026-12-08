@@ -2,6 +2,8 @@ package netguard
 
 import (
 	"net/netip"
+	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +53,12 @@ func (v Verdict) String() string {
 // own client transactions, and dropping them is what tears down live
 // calls. See ClassifySIP.
 //
+// With a dialog lookup (ClassifySIPKnown, ADR 0007), requests of a dialog
+// the edge knows are not counted either (TrafficKnown) and in-dialog-looking
+// requests of an unknown dialog take from the tight bucket, so a spoofed
+// source cannot starve a trunk's real in-dialog requests; the large bucket
+// is then left to keep-alives and partial TCP reads.
+//
 // The defaults suit a dialler or AI-call platform where one carrier IP (a
 // shared SBC) carries many consumers' calls: 100 new requests/s with a
 // burst of 200 is far above a carrier's inbound call rate, while in-dialog
@@ -85,8 +93,8 @@ func (l Limits) withDefaults() Limits {
 // SourceFilter decides whether a packet or connection from a source IP is
 // processed at all. It holds an atomically swapped snapshot of the allowed
 // prefixes (fed by the trunk registry) and token buckets per allowed source
-// IP. Unknown sources cost one map lookup and a short prefix scan, take no
-// lock and create no state. Check and Allow do not allocate for an IP that
+// IP. Unknown sources cost one map lookup and a binary search over the
+// merged prefix ranges, take no lock and create no state. Check and Allow do not allocate for an IP that
 // has been seen before. A SourceFilter is safe for concurrent use.
 type SourceFilter struct {
 	lim       Limits
@@ -106,21 +114,53 @@ type rate struct {
 	perNano float64 // tokens per nanosecond
 }
 
+// allowSet is an immutable allowlist: single addresses in a map and wider
+// prefixes as sorted, merged address ranges, so a lookup costs one map probe
+// and a binary search however many prefixes the trunks contribute.
 type allowSet struct {
-	hosts    map[netip.Addr]struct{}
-	prefixes []netip.Prefix
+	hosts  map[netip.Addr]struct{}
+	ranges []addrRange // sorted by lo, disjoint
 }
+
+// addrRange is an inclusive range of addresses of one family.
+type addrRange struct{ lo, hi netip.Addr }
 
 func (s *allowSet) contains(ip netip.Addr) bool {
 	if _, ok := s.hosts[ip]; ok {
 		return true
 	}
-	for _, p := range s.prefixes {
-		if p.Contains(ip) {
-			return true
+	// The first range starting after ip; the one before it is the only
+	// candidate.
+	i := sort.Search(len(s.ranges), func(i int) bool { return s.ranges[i].lo.Compare(ip) > 0 })
+	return i > 0 && ip.Compare(s.ranges[i-1].hi) <= 0
+}
+
+// mergeRanges sorts rs and merges overlapping ranges. Ranges of different
+// families never overlap: every IPv4 address sorts before every IPv6 one.
+func mergeRanges(rs []addrRange) []addrRange {
+	slices.SortFunc(rs, func(a, b addrRange) int { return a.lo.Compare(b.lo) })
+	out := rs[:0]
+	for _, r := range rs {
+		if n := len(out); n > 0 && out[n-1].lo.BitLen() == r.lo.BitLen() && r.lo.Compare(out[n-1].hi) <= 0 {
+			if r.hi.Compare(out[n-1].hi) > 0 {
+				out[n-1].hi = r.hi
+			}
+			continue
 		}
+		out = append(out, r)
 	}
-	return false
+	return out
+}
+
+// LastAddr returns the highest address of prefix p (masked first).
+func LastAddr(p netip.Prefix) netip.Addr {
+	p = p.Masked()
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }
 
 // bucket is one token bucket.
@@ -191,8 +231,9 @@ func (f *SourceFilter) Update(prefixes []netip.Prefix) {
 			s.hosts[p.Addr()] = struct{}{}
 			continue
 		}
-		s.prefixes = append(s.prefixes, p)
+		s.ranges = append(s.ranges, addrRange{lo: p.Addr(), hi: LastAddr(p)})
 	}
+	s.ranges = mergeRanges(s.ranges)
 	f.set.Store(s)
 
 	f.mu.Lock()
@@ -234,14 +275,14 @@ func (f *SourceFilter) Allow(ip netip.Addr, t Traffic, now time.Time) bool {
 // Check decides on one packet (or one accepted connection) of kind t from
 // ip at now. Every kind, responses included, must come from an allowed
 // source. An allowed source then takes one token from the bucket of t
-// (responses take none); without a token the packet is dropped as
-// DropRateLimited.
+// (responses and requests of a known dialog take none); without a token the
+// packet is dropped as DropRateLimited.
 func (f *SourceFilter) Check(ip netip.Addr, t Traffic, now time.Time) Verdict {
 	ip = ip.WithZone("").Unmap()
 	if !f.set.Load().contains(ip) { // guard:M2
 		return DropUnknown
 	}
-	if t == TrafficResponse {
+	if t == TrafficResponse || t == TrafficKnown {
 		return Allowed
 	}
 	ns := now.UnixNano()

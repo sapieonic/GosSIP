@@ -22,11 +22,17 @@ const MaxSIPMessage = 65535
 // closes it too. A message is charged when its header section is complete, before sipgo
 // can act on it, because the read that completes it passes Feed first.
 type SIPStream struct {
+	// Known, when set, sorts every message as ClassifySIPKnown does: a
+	// request of a known dialog is charged as TrafficKnown, any other
+	// in-dialog-looking request as TrafficNew. Set it before the first Feed.
+	Known func(callID []byte) bool
+
 	carry   []byte // the current message from its first byte (CRLFs skipped) while its header section is incomplete
 	off     int    // offset in carry of the first header line not yet parsed (0: start line not parsed)
 	clen    int    // Content-Length of the current message so far; -1 if none yet
 	skipped int    // CRLF bytes skipped before the current message (count towards its size)
 	body    int    // body bytes of the last message still to come
+	msgs    uint64 // messages whose header section completed
 	broken  bool
 }
 
@@ -98,10 +104,11 @@ func (s *SIPStream) feed(b []byte, charge func(Traffic) bool) bool {
 		if s.clen < 0 || s.skipped+end+s.clen > MaxSIPMessage || rest > len(b) {
 			return s.breakStream()
 		}
-		if !charge(classifyOne(buf[:end])) {
+		if !charge(classifyKnown(buf[:end], s.Known)) {
 			return false
 		}
 		s.body, s.skipped = s.clen, 0
+		s.msgs++
 		b = b[len(b)-rest:]
 		if cap(s.carry) > 4096 {
 			s.carry = nil // do not hold a large buffer for an idle connection
@@ -240,3 +247,7 @@ func parseUint32(b []byte) (int, bool) {
 // pending and not broken. An idle SIPStream may be dropped and replaced by a zero one
 // without changing how later reads are framed.
 func (s *SIPStream) Idle() bool { return !s.broken && len(s.carry) == 0 && s.body == 0 }
+
+// Messages returns how many messages have completed their header section so
+// far. A connection whose count stays 0 has not yet sent a single message.
+func (s *SIPStream) Messages() uint64 { return s.msgs }
