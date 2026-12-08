@@ -85,14 +85,14 @@ func (g PublicGuard) ResolveHost(ctx context.Context, host string) ([]netip.Addr
 	return v4, nil
 }
 
-// SourceProblem implements HostGuard: the first and the last address of p
-// must be acceptable (enough with MinSourcePrefixBits, see there), and p
+// SourceProblem implements HostGuard: no address of p may be unacceptable,
+// so p must overlap no non-public range (netguard.NonPublicOverlaps) and
 // must not contain one of the edge's own addresses.
 func (g PublicGuard) SourceProblem(p netip.Prefix) string {
 	p = p.Masked()
-	for _, a := range []netip.Addr{p.Addr(), lastAddr(p)} {
-		if !g.accepted(a) {
-			return netguard.ClassifyOwn(a, g.Own).Problem()
+	for _, c := range netguard.NonPublicOverlaps(p) {
+		if !slices.Contains(g.testClasses, c) {
+			return c.Problem()
 		}
 	}
 	for _, o := range g.Own {
@@ -101,14 +101,4 @@ func (g PublicGuard) SourceProblem(p netip.Prefix) string {
 		}
 	}
 	return ""
-}
-
-// lastAddr returns the highest address of the masked prefix p.
-func lastAddr(p netip.Prefix) netip.Addr {
-	b := p.Addr().AsSlice()
-	for i := p.Bits(); i < len(b)*8; i++ {
-		b[i/8] |= 0x80 >> (i % 8)
-	}
-	a, _ := netip.AddrFromSlice(b)
-	return a
 }

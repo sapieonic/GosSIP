@@ -23,7 +23,9 @@ const (
 )
 
 // HostError says why a trunk host was refused. It maps onto the
-// invalid_trunk_host API error: Host, Addresses and Problem are its details.
+// invalid_trunk_host API error, whose details are Host and Problem only;
+// Addresses is for the edge's own logs and checks and never goes into an
+// API response.
 type HostError struct {
 	Host      string
 	Addresses []netip.Addr // every address the host resolved to (empty when unresolvable)

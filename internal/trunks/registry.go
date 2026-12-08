@@ -108,6 +108,11 @@ type Config struct {
 	// generation that still carries live calls are re-checked, so they
 	// leave the allowlist soon after its last call ends. Default 2 s.
 	RetireRecheck time.Duration
+	// MaxRetiredSources bounds, per consumer, the inbound sources of deleted
+	// or replaced trunk generations kept in the allowlist for their live
+	// calls; beyond it the oldest are dropped (and logged). Default
+	// DefaultMaxRetiredSources.
+	MaxRetiredSources int
 	// Clock defaults to the system clock.
 	Clock Clock
 	// Jitter returns the wait before the next scheduled probe. first is true
@@ -151,8 +156,9 @@ type Registry struct {
 	// retired are the sources of deleted or replaced generations that still
 	// carry live calls; they stay in the allowlist (not in BySource) so the
 	// calls' in-dialog requests and responses still pass the source filter.
-	retired  []retiredSources
-	sweeping bool // a retire sweep loop runs
+	retired   map[core.TrunkKey]*retiredSources
+	retireSeq uint64 // orders retired sources, oldest first
+	sweeping  bool   // a retire sweep loop runs
 
 	sources atomic.Pointer[sourceIndex]
 }
@@ -186,6 +192,9 @@ func New(cfg Config) *Registry {
 	if cfg.Jitter == nil {
 		cfg.Jitter = defaultJitter
 	}
+	if cfg.MaxRetiredSources <= 0 {
+		cfg.MaxRetiredSources = DefaultMaxRetiredSources
+	}
 	if cfg.RetireRecheck <= 0 {
 		cfg.RetireRecheck = 2 * time.Second
 	}
@@ -200,6 +209,7 @@ func New(cfg Config) *Registry {
 		log:      cfg.Logger.With("component", "trunks"),
 		trunks:   make(map[core.TrunkKey]*record),
 		deleting: make(map[core.TrunkKey]int),
+		retired:  make(map[core.TrunkKey]*retiredSources),
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.sources.Store(&sourceIndex{})
@@ -280,7 +290,7 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 	if exists {
 		rec.created = old.created
 		r.stopLocked(old)
-		r.retireLocked(old)
+		r.retireLocked(old, rec)
 	}
 	r.gen++
 	rec.gen = r.gen
@@ -352,7 +362,7 @@ func (r *Registry) Delete(c core.ConsumerID, id string) error {
 	}
 	r.stopLocked(rec)
 	delete(r.trunks, key)
-	r.retireLocked(rec)
+	r.retireLocked(rec, nil)
 	r.rebuildSourcesLocked()
 	r.mu.Unlock()
 

@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -192,6 +193,75 @@ func FuzzClassify(f *testing.F) {
 		}
 		if ClassifyOwn(a, []netip.Addr{a}) != ClassOwn {
 			t.Fatalf("ClassifyOwn(%s, itself) is not own", a)
+		}
+	})
+}
+
+func TestNonPublicOverlaps(t *testing.T) {
+	tests := []struct {
+		in   string
+		want []Class
+	}{
+		{"81.2.0.0/16", nil},
+		{"203.0.0.0/16", []Class{ClassDocumentation}},
+		{"192.0.0.0/16", []Class{ClassReserved, ClassDocumentation}},
+		{"172.0.0.0/8", []Class{ClassPrivate}},
+		{"0.0.0.0/0", []Class{ClassUnspecified, ClassReserved, ClassPrivate, ClassCGNAT, ClassLoopback, ClassLinkLocal, ClassDocumentation, ClassMulticast}},
+		{"::ffff:10.0.0.0/104", []Class{ClassPrivate}},
+		{"2600:1f18::/32", nil},
+		{"2001:db8::/48", []Class{ClassDocumentation}},
+		{"::/0", []Class{ClassUnspecified, ClassLoopback, ClassPrivate, ClassReserved, ClassDocumentation, ClassLinkLocal, ClassMulticast}},
+		{"2002::/24", []Class{ClassReserved}},
+		{"fe80::/64", []Class{ClassLinkLocal, ClassReserved}},
+	}
+	for _, tt := range tests {
+		got := NonPublicOverlaps(netip.MustParsePrefix(tt.in))
+		if !sameClasses(got, tt.want) {
+			t.Errorf("NonPublicOverlaps(%s) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+	if got := NonPublicOverlaps(netip.Prefix{}); len(got) != 1 || got[0] != ClassInvalid {
+		t.Errorf("invalid prefix: %v", got)
+	}
+}
+
+func sameClasses(a, b []Class) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, c := range a {
+		if !slices.Contains(b, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// FuzzNonPublicOverlaps checks NonPublicOverlaps against Classify: a prefix
+// reported as all-public has only public addresses (sampled), and an
+// address of the prefix that is not public is always reported.
+func FuzzNonPublicOverlaps(f *testing.F) {
+	f.Add([]byte{203, 0, 0, 0}, uint8(16), uint32(113<<8))
+	f.Add([]byte{81, 2, 0, 0}, uint8(16), uint32(7))
+	f.Fuzz(func(t *testing.T, addr []byte, bits uint8, off uint32) {
+		a, ok := netip.AddrFromSlice(addr)
+		if !ok || !a.Is4() {
+			return
+		}
+		p := netip.PrefixFrom(a, int(bits%33)).Masked()
+		// Pick an address inside p from off.
+		host := uint32(0)
+		if p.Bits() < 32 {
+			host = off & (1<<(32-p.Bits()) - 1)
+		}
+		b := p.Addr().As4()
+		v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3]) | host
+		in := netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+		got := NonPublicOverlaps(p)
+		for _, x := range []netip.Addr{p.Addr(), LastAddr(p), in} {
+			if c := Classify(x); c != ClassPublic && !slices.Contains(got, c) {
+				t.Fatalf("%s holds %s (%s), NonPublicOverlaps = %v", p, x, c, got)
+			}
 		}
 	})
 }

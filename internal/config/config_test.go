@@ -87,6 +87,10 @@ func TestLoadDefaults(t *testing.T) {
 		"AllowPrivateExtIP":    false,
 		"CallbackFlush":        30 * time.Second,
 		"IdempotencyKeys":      100000,
+		"TCPIdle":              10 * time.Minute,
+		"TCPFirstMessage":      30 * time.Second,
+		"TCPMaxPerIP":          32,
+		"TCPMax":               4096,
 	}
 	got := map[string]any{
 		"ExternalIP": cfg.ExternalIP, "BindIP": cfg.BindIP, "SIPPortUDP": cfg.SIPPortUDP,
@@ -100,6 +104,8 @@ func TestLoadDefaults(t *testing.T) {
 		"CallRetention": cfg.CallRetention, "EndedCalls": cfg.EndedCallsPerConsumer,
 		"AllowPrivateExtIP": cfg.AllowPrivateExternalIP, "CallbackFlush": cfg.ShutdownCallbackFlush,
 		"IdempotencyKeys": cfg.IdempotencyKeysPerConsumer,
+		"TCPIdle":         cfg.SIPTCPIdleTimeout, "TCPFirstMessage": cfg.SIPTCPFirstMessageTimeout,
+		"TCPMaxPerIP": cfg.SIPTCPMaxConnsPerIP, "TCPMax": cfg.SIPTCPMaxConns,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -173,6 +179,20 @@ func TestLoadVariables(t *testing.T) {
 		{name: "sip tcp port", set: map[string]string{"GOSSIP_SIP_TCP_PORT": "5061"},
 			check: func(t *testing.T, c Config) { want(t, c.SIPPortTCP, 5061) }},
 		{name: "sip tcp port zero", set: map[string]string{"GOSSIP_SIP_TCP_PORT": "0"}, wantErr: "GOSSIP_SIP_TCP_PORT: 0 is out of range"},
+		// SIP TCP connection bounds
+		{name: "sip tcp limits", set: map[string]string{"GOSSIP_SIP_TCP_IDLE_TIMEOUT": "120", "GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT": "5s",
+			"GOSSIP_SIP_TCP_MAX_CONNS_PER_IP": "8", "GOSSIP_SIP_TCP_MAX_CONNS": "100"},
+			check: func(t *testing.T, c Config) {
+				want(t, c.SIPTCPIdleTimeout, 2*time.Minute)
+				want(t, c.SIPTCPFirstMessageTimeout, 5*time.Second)
+				want(t, c.SIPTCPMaxConnsPerIP, 8)
+				want(t, c.SIPTCPMaxConns, 100)
+			}},
+		{name: "sip tcp idle timeout zero", set: map[string]string{"GOSSIP_SIP_TCP_IDLE_TIMEOUT": "0"}, wantErr: "GOSSIP_SIP_TCP_IDLE_TIMEOUT: \"0\" must be positive"},
+		{name: "sip tcp idle timeout too long", set: map[string]string{"GOSSIP_SIP_TCP_IDLE_TIMEOUT": "25h"}, wantErr: "GOSSIP_SIP_TCP_IDLE_TIMEOUT: 25h0m0s exceeds the maximum"},
+		{name: "sip tcp first message too long", set: map[string]string{"GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT": "11m"}, wantErr: "GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT: 11m0s exceeds the maximum"},
+		{name: "sip tcp max conns per ip zero", set: map[string]string{"GOSSIP_SIP_TCP_MAX_CONNS_PER_IP": "0"}, wantErr: "GOSSIP_SIP_TCP_MAX_CONNS_PER_IP: 0 is out of range"},
+		{name: "sip tcp max conns malformed", set: map[string]string{"GOSSIP_SIP_TCP_MAX_CONNS": "lots"}, wantErr: "GOSSIP_SIP_TCP_MAX_CONNS: \"lots\" is not an integer"},
 		// RTP_PORTS
 		{name: "rtp ports", set: map[string]string{"GOSSIP_RTP_PORTS": "20000-20399"},
 			check: func(t *testing.T, c Config) {

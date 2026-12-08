@@ -139,6 +139,10 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_BIND_IP` | `0.0.0.0` | no | Local address SIP and RTP sockets bind to. |
 | `GOSSIP_SIP_UDP_PORT` | `5060` | no | SIP UDP listening port. |
 | `GOSSIP_SIP_TCP_PORT` | `5060` | no | SIP TCP listening port. |
+| `GOSSIP_SIP_TCP_IDLE_TIMEOUT` | `10m` | no | A SIP TCP connection, accepted or dialled, on which nothing arrives for this long is closed (duration or seconds, at most 24h). |
+| `GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT` | `30s` | no | An accepted SIP TCP connection that has not sent a complete SIP message this long after accept is closed (duration or seconds, at most 600s). |
+| `GOSSIP_SIP_TCP_MAX_CONNS_PER_IP` | `32` | no | Most SIP TCP connections accepted from one source IP at once; more are closed at accept (sip_unknown_source_drops_total reason too_many_connections). |
+| `GOSSIP_SIP_TCP_MAX_CONNS` | `4096` | no | Most SIP TCP connections accepted at once in total; more are closed at accept. |
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |

@@ -23,6 +23,11 @@ const (
 	TrafficResponse
 	// TrafficConn is a new TCP connection. It takes from the tight bucket.
 	TrafficConn
+	// TrafficKnown is a request whose Call-ID belongs to a dialog the edge
+	// knows (live or being set up); see ClassifySIPKnown. Like a response it
+	// must come from an allowed source but takes no token: forged in-dialog
+	// requests cannot drain a bucket that the trunk's real requests need.
+	TrafficKnown
 )
 
 // String returns a short name for the kind.
@@ -36,6 +41,8 @@ func (t Traffic) String() string {
 		return "response"
 	case TrafficConn:
 		return "conn"
+	case TrafficKnown:
+		return "known_dialog"
 	}
 	return "unknown"
 }
@@ -57,8 +64,18 @@ func (t Traffic) String() string {
 // that could amplify. BYE, PRACK, UPDATE, INFO and INVITE are TrafficDialog
 // only with a tag parameter on the first To header (RFC 3261 §12.2); a
 // forged tag merely moves the request to the larger bucket and draws a 481.
-func ClassifySIP(b []byte) Traffic {
-	worst := classifyOne(b)
+func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
+
+// ClassifySIPKnown is ClassifySIP with a dialog lookup (ADR 0007, lead
+// decision D4). When known is not nil, a request whose single Call-ID
+// header (SIPCallID) known reports as a live or pending dialog is
+// TrafficKnown, and any other request that ClassifySIP would put in the
+// dialog bucket is TrafficNew: a spoofed source can then neither drain the
+// bucket a trunk's real in-dialog requests take from, nor get in-dialog
+// treatment for a dialog that does not exist. Responses and keep-alives are
+// sorted as by ClassifySIP. known must not retain its argument.
+func ClassifySIPKnown(b []byte, known func(callID []byte) bool) Traffic {
+	worst := classifyKnown(b, known)
 	for {
 		b = skipCRLF(b)
 		off, clen := 0, -1
@@ -70,8 +87,45 @@ func ClassifySIP(b []byte) Traffic {
 		if len(bytes.Trim(b, "\r\n")) == 0 {
 			return worst // trailing keep-alive
 		}
-		worst = min(worst, classifyOne(b)) // TrafficNew < TrafficDialog < TrafficResponse
+		worst = stricter(worst, classifyKnown(b, known))
 	}
+}
+
+// rank orders kinds from the strictest (lowest) to the most lenient.
+func rank(t Traffic) int {
+	switch t {
+	case TrafficDialog:
+		return 1
+	case TrafficKnown:
+		return 2
+	case TrafficResponse:
+		return 3
+	}
+	return 0 // TrafficNew, TrafficConn
+}
+
+// stricter returns the stricter of two kinds.
+func stricter(a, b Traffic) Traffic {
+	if rank(b) < rank(a) {
+		return b
+	}
+	return a
+}
+
+// classifyKnown sorts the message at the start of b, applying known as
+// ClassifySIPKnown describes.
+func classifyKnown(b []byte, known func([]byte) bool) Traffic {
+	k := classifyOne(b)
+	if known == nil || !isRequest(b) {
+		return k // no lookup, a response, a keep-alive or garbage
+	}
+	if id, ok := SIPCallID(b); ok && known(id) {
+		return TrafficKnown
+	}
+	if k == TrafficDialog {
+		return TrafficNew
+	}
+	return k
 }
 
 func skipCRLF(b []byte) []byte {
@@ -91,7 +145,7 @@ func classifyOne(b []byte) Traffic {
 		return TrafficDialog
 	}
 	line, rest := cutLine(b)
-	p0, _, p2, ok := split3(line)
+	p0, p2, ok := split3(line)
 	if !ok {
 		return TrafficNew
 	}
@@ -102,6 +156,14 @@ func classifyOne(b []byte) Traffic {
 		return TrafficResponse
 	}
 	return TrafficNew
+}
+
+// isRequest reports whether the message at the start of b has a request
+// start line, as classifyOne (and sipgo) tell one.
+func isRequest(b []byte) bool {
+	line, _ := cutLine(skipCRLF(b))
+	_, p2, ok := split3(line)
+	return ok && isRequestTail(p2)
 }
 
 func classifyRequest(method, headers []byte) Traffic {
@@ -130,18 +192,19 @@ func cutLine(b []byte) (line, rest []byte) {
 	return b, nil
 }
 
-// split3 splits a start line at its first two spaces, as sipgo does.
-func split3(line []byte) (p0, p1, p2 []byte, ok bool) {
+// split3 splits a start line at its first two spaces, as sipgo does, and
+// returns the first and the third part.
+func split3(line []byte) (p0, p2 []byte, ok bool) {
 	i := bytes.IndexByte(line, ' ')
 	if i < 0 {
-		return nil, nil, nil, false
+		return nil, nil, false
 	}
 	p0, line = line[:i], line[i+1:]
 	i = bytes.IndexByte(line, ' ')
 	if i < 0 {
-		return nil, nil, nil, false
+		return nil, nil, false
 	}
-	return p0, line[:i], line[i+1:], true
+	return p0, line[i+1:], true
 }
 
 // isRequestTail mirrors sipgo's request test on the third start-line part.

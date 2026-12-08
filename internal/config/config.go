@@ -40,6 +40,14 @@ type Config struct {
 	BindIP netip.Addr
 	// SIPPortUDP and SIPPortTCP are the SIP listening ports.
 	SIPPortUDP, SIPPortTCP int
+	// SIPTCPIdleTimeout closes a SIP TCP connection idle for this long (sip.Config.TCPIdleTimeout).
+	SIPTCPIdleTimeout time.Duration
+	// SIPTCPFirstMessageTimeout closes an accepted SIP TCP connection that sent no complete
+	// message this long after accept (sip.Config.TCPFirstMessageTimeout).
+	SIPTCPFirstMessageTimeout time.Duration
+	// SIPTCPMaxConnsPerIP and SIPTCPMaxConns bound accepted SIP TCP connections per source
+	// IP and in total (sip.Config.MaxTCPConnsPerIP, MaxTCPConns).
+	SIPTCPMaxConnsPerIP, SIPTCPMaxConns int
 	// RTPPorts is the RTP/RTCP port range.
 	RTPPorts PortRange
 	// ControlAddr is the control API listen address; always private.
