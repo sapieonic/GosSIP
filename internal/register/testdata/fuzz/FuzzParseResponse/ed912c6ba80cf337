@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("SIP 423 0\r\nMin-EXpires:9227000000\r\n\r\n")
