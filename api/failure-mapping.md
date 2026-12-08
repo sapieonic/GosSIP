@@ -41,7 +41,7 @@ that answers our CANCEL).
 | `max_duration_s` reached (we BYE) | `completed` | `max_duration` | `system` | true | BYE: `Q.850;cause=16;text="max_duration"` |
 | No RTP for 30 s after answer (we BYE). The timer is suspended while the trunk has the call on hold (`a=sendonly` or `a=inactive` towards us); `max_duration` still applies on hold. | `completed` | `media_timeout` | `system` | true | BYE: `Q.850;cause=16;text="media_timeout"` |
 | RFC 4028 session expired without a refresh from the trunk (we BYE) | `completed` | `session_expired` | `system` | true | BYE: `Q.850;cause=16;text="session_expired"` |
-| Media WebSocket closed by the consumer (any close code) or failed mid-call (we BYE) | `completed` | `stream_lost` | `system` | true | BYE: `Q.850;cause=16;text="stream_lost"` |
+| Media WebSocket closed by the consumer (any close code) or failed mid-call, and the edge could not reconnect within the reconnect window (`GOSSIP_STREAM_RECONNECT_WINDOW`, default 10 s; at once when reconnect is disabled or the call already reconnected 5 times) (we BYE) | `completed` | `stream_lost` | `system` | true | BYE: `Q.850;cause=16;text="stream_lost"` |
 | Media WebSocket could not be opened at answer: connect error, upgrade refused, 401, 3 s timeout (we BYE at once; talk time about 0) | `completed` | `stream_unavailable` | `system` | true | BYE: `Q.850;cause=16;text="stream_unavailable"` |
 | Drain deadline reached, call answered (we BYE) | `completed` | `system_shutdown` | `system` | true | BYE: `Q.850;cause=41;text="system_shutdown"` |
 | Drain deadline reached, call not answered (we CANCEL) | `canceled` | `system_shutdown` | `system` | false | CANCEL: `Q.850;cause=41;text="system_shutdown"` |
@@ -55,8 +55,13 @@ Notes:
   did not pick up.
 * When a 200 OK crosses our CANCEL we must ACK it and then BYE (RFC 3261 §9.1). The call was
   never connected to the consumer, so `answered` stays `false` and no `answer` callback is sent.
-* "Consumer hung up" always means `DELETE /v1/calls/{id}`. Closing the media socket is treated
-  as a lost stream (`stream_lost`, `ended_by: system`), so a deliberate hang-up must use DELETE.
+* "Consumer hung up" always means `DELETE /v1/calls/{id}`. Closing the media socket (any close
+  code, 1000 included) is treated as a dropped stream: the edge keeps the call up and redials
+  `stream_url` (ADR 0027). Only when no new socket opens within the window does the call end
+  as `stream_lost` (`ended_by: system`). A deliberate hang-up must use DELETE.
+* A drop that is followed by a successful reconnect does not end the call and changes nothing
+  in its outcome. Hang-ups during a reconnect (DELETE, the trunk's BYE, max_duration, the
+  no-RTP timer, drain) end the call as they would otherwise.
 
 ### Rule 2. The far end hung up after answer
 

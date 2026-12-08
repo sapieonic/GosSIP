@@ -1,6 +1,7 @@
 # 0025. Media socket failure, back-pressure and hold
 
-- Status: Accepted
+- Status: Accepted; the "no reconnect" decision is superseded by
+  [0027](0027-reconnect-media-websocket.md)
 - Date: 2026-12-08
 - Deciders: lead
 

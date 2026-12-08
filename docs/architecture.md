@@ -255,7 +255,7 @@ flowchart LR
         DE["dialog events<br/>Provisional, Answered, Failed,<br/>RemoteBye, ReInvite, SessionExpired"]
         API["control commands<br/>Hangup, StartRecording<br/>(with reply channel)"]
         TM["timers<br/>ring_timeout, max_duration,<br/>drain deadline"]
-        MD["media state changes<br/>media timeout, stream lost, hold"]
+        MD["media state changes<br/>media timeout, stream lost (reconnect), hold"]
     end
 
     Q(["one event channel"])
@@ -333,7 +333,7 @@ flowchart LR
     TAP --> REC
 ```
 
-Key points (ADR 0005, 0023, 0025):
+Key points (ADR 0005, 0023, 0025, 0027):
 
 * **Latching.** Before the first packet the edge sends to the SDP address. During a 5 s window
   from answer, a packet from the exact SDP address latches at once; any other source needs four
@@ -348,6 +348,12 @@ Key points (ADR 0005, 0023, 0025):
   the queue and echoes pending marks with `cleared: true`.
 * **Hold.** `sendonly`, `inactive` or `c=0.0.0.0` towards us suspends the no-RTP timer and the
   flow of media frames to the consumer; `max_duration` still applies.
+* **Socket drop.** A socket that drops mid-call (anything but the edge's own `stop`) does not end
+  the call: the bridge flushes the play-out queue, holds the pending marks, keeps the trunk on
+  comfort silence and drops (and counts) trunk audio, while the call actor redials `stream_url`
+  with back-off for `GOSSIP_STREAM_RECONNECT_WINDOW` (default 10 s, at most 5 reconnects per
+  call). A new socket gets a `start` with `resumed: true` and `previous_stream_id`, then the
+  held marks echoed `cleared: true`; if the window passes the call ends `stream_lost`.
 * **Recorder tap.** Sees one trunk frame and one consumer frame (as played, silence included)
   per 20 ms tick, so the two channels stay aligned.
 

@@ -84,7 +84,8 @@ calls for 24 h) to reconcile, not to poll.
 
 **Hang up** with `DELETE /v1/calls/{id}`: `202` with `state: ending`; the `hangup` callback
 follows. `404` means the call has already ended. Closing the media socket is **not** a hang-up:
-it ends the call as `stream_lost`.
+GosSIP keeps the call up and reconnects (section 7); only if that fails does the call end as
+`stream_lost`.
 
 **Recording**: `record: true` at dial time, or `POST /v1/calls/{id}/recording` during the call
 (covers only the rest of the call; cannot be stopped early). After the call the `hangup`
@@ -196,8 +197,8 @@ Every message is one JSON text frame. Audio is **G.711 A-law**, 8000 Hz, mono, b
 
 | Frame | Direction | Content |
 |---|---|---|
-| `start` | GosSIP → you | First frame: `call_id`, `stream_id`, `consumer`, `direction`, `from`, `to`, `did`, `trunk_id`, `client_ref`, `media_format`, your `stream_params`, `record`. |
-| `media` | GosSIP → you | Exactly 160 bytes (20 ms) per frame, with `sequence` and `timestamp` (ms of media time). |
+| `start` | GosSIP → you | First frame: `call_id`, `stream_id`, `consumer`, `direction`, `from`, `to`, `did`, `trunk_id`, `client_ref`, `media_format`, your `stream_params`, `record`. On a reconnected socket also `resumed: true` and `previous_stream_id`. |
+| `media` | GosSIP → you | Exactly 160 bytes (20 ms) per frame, with `sequence` (per socket) and `timestamp` (ms of media time since the call's first `start`). |
 | `media` | you → GosSIP | `{"event":"media","payload":"<base64>"}`, 1–16000 bytes; any length, any pace up to 2 s ahead. |
 | `mark` | you → GosSIP | `{"event":"mark","name":"utterance-17"}` after some audio. |
 | `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` (`cleared: true`). |
@@ -226,9 +227,29 @@ Rules:
   (gaps in `sequence`); `start`, `dtmf`, mark echoes and `stop` are never dropped. If you send
   more than 2 s ahead, the oldest queued audio is dropped.
 * Keep the socket healthy: GosSIP pings every 5 s and treats 10 s without a pong as a dead socket.
-* **No reconnect.** If your side closes or the socket dies, GosSIP hangs up the trunk
-  (`completed` / `stream_lost`). If the upgrade fails at answer (refused, 401, 3 s timeout) the
-  call ends at once (`completed` / `stream_unavailable`, `answered: true`).
+* **Reconnect** (ADR 0027). If the socket drops mid-call (your side closes it with any code, it
+  dies, or pings go unanswered), GosSIP keeps the call up and opens your `stream_url` again:
+  at once, then after 0.25 s, 0.5 s, 1 s and every 2 s, for up to the operator's reconnect
+  window (`GOSSIP_STREAM_RECONNECT_WINDOW`, default 10 s). Each attempt is a normal, freshly
+  signed upgrade. Only if none succeeds does GosSIP hang up the trunk (`completed` /
+  `stream_lost`). A call reconnects at most 5 times; the next drop ends it. If the upgrade
+  fails at answer (refused, 401, 3 s timeout) the call ends at once (`completed` /
+  `stream_unavailable`, `answered: true`): the first socket is not retried.
+* **Handling a resumed `start`.** The new socket's `start` has the same `call_id` and call
+  fields, a new `stream_id`, `resumed: true`, `previous_stream_id` (the socket that dropped) and
+  `timestamp` = the media time reached (`sequence` restarts at 1; `timestamp` continues, with a
+  gap for the time without a socket). Right after it, every mark that was still pending when
+  the socket dropped is echoed with `cleared: true`; each mark is echoed exactly once per call,
+  so do not wait for echoes the old socket may have lost: treat the drop as a `clear`. What
+  you do:
+  * key per-call state by `call_id`, not by connection, and attach the new connection to the
+    live call (the upgrade carries `X-Gossip-Call-Id`, but trust the signed `start` frame);
+  * handle it idempotently: a resumed `start` for a call you still run continues it (re-send
+    any prompt that was cut off); one for a call you have already finished or do not know
+    should be refused (any non-101 answer) or followed by `DELETE /v1/calls/{id}`;
+  * during the gap the caller hears silence and their audio and DTMF are lost;
+  * the operator can turn reconnect off (window 0): then a drop ends the call at once as
+    `stream_lost`.
 * On hold (the trunk sends `sendonly`/`inactive`) no media frames arrive; the call stays up.
 * To hang up, use `DELETE /v1/calls/{id}`. Never send `stop`.
 
@@ -377,7 +398,7 @@ and run them through your adapter:
 * **Offer answers:** `inbound-offer-response-stream.json`, `inbound-offer-response-reject.json`:
   what your offer handler must produce (validate yours against
   `schemas/inbound-offer-response.json`).
-* **Frames:** `ws-start.json`, `ws-start-inbound.json`, `ws-media-from-edge.json`, `ws-dtmf.json`,
+* **Frames:** `ws-start.json`, `ws-start-inbound.json`, `ws-start-resumed.json`, `ws-media-from-edge.json`, `ws-dtmf.json`,
   `ws-mark-from-edge.json`, `ws-mark-from-edge-cleared.json`, `ws-stop.json` (parse), and
   `ws-media-from-consumer.json`, `ws-mark-from-consumer.json`, `ws-clear.json` (what you send).
 * **Control API:** `call-create-request.json`, `call-create-response.json`, `trunk-put-request.json`,
@@ -400,7 +421,8 @@ v1, so do not compare edge-to-consumer payloads strictly.
   synchronously), and a host crash loses the `hangup` of live calls. Time calls out on your side.
 * **Early media or AMD:** early audio is dropped; 200 OK is trusted as answer, even if it is
   voicemail or an announcement.
-* **Reconnecting the media socket:** there is none in v1.
+* **One socket per call:** after a drop GosSIP reconnects with a resumed `start`; closing the
+  socket never hangs up.
 * **DTMF towards the trunk, in-band DTMF detection, SIP INFO:** not supported.
 * **Codecs other than A-law on the socket:** never sent.
 * **Exact timing of `answer` versus `start`:** either can come first.

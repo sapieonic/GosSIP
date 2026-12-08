@@ -82,7 +82,8 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | Drop oldest when the socket backs up; count drops | `test/e2e/calls_test.go:TestCalls/ws_back_pressure_drops_counted`, `internal/ws/conn_test.go:TestBackPressureDropsOldestMediaAndKeepsControl` | e2e, unit |
 | `mark` echoed after play-out, `clear` flushes | `test/e2e/calls_test.go:TestCalls/marks_and_clear`, `internal/media/playout_test.go` | e2e, unit |
 | Upgrade signed; refused upgrade → `stream_unavailable` | `test/e2e/guards_test.go:TestSignatureMismatch` (wrong secret → 401 → `stream_unavailable`), `test/e2e/calls_test.go:TestCalls/stream_unavailable` (503), `internal/ws/conn_test.go:TestDialSignedUpgrade` | e2e, unit |
-| Socket lost mid-call → `stream_lost` | `TestCalls/stream_lost`, `TestInboundOutcomes/in_stream_lost` | e2e |
+| Socket lost mid-call → reconnect, resumed `start`, pending marks echoed cleared, media flows again (ADR 0027) | `TestCalls/stream_reconnect`, `internal/session/reconnect_test.go`, `internal/media/reconnect_test.go`, `internal/ws/conn_test.go:TestResumedStartContinuesMediaTime` | e2e, unit |
+| Socket lost and reconnects refused → `stream_lost` after the window; reconnect cap; hang-up during reconnect | `TestCalls/stream_lost`, `TestInboundOutcomes/in_stream_lost`, `internal/session/reconnect_test.go:TestReconnectWindowExpires`, `TestReconnectLimit`, `TestHangupDuringReconnect` | e2e, unit |
 
 ### Callbacks
 

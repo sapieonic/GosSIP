@@ -202,7 +202,7 @@ func Probe(ctx context.Context, t Target, kind ProbeKind) ProbeResult // OPTIONS
 func Dial(ctx context.Context, url string, signer Signer, callID string) (*Conn, error) // 3 s; ErrUnavailable
 func (c *Conn) Send(f OutFrame)           // non-blocking; media drops oldest, control frames priority lane
 func (c *Conn) Recv() <-chan InFrame      // media, mark, clear (strictly decoded; invalid dropped+counted)
-func (c *Conn) Done() <-chan struct{}     // closed by peer or failed (→ stream_lost)
+func (c *Conn) Done() <-chan struct{}     // closed by peer or failed (→ reconnect, ADR 0027)
 func (c *Conn) Stop(reason StopReason)    // sends stop, closes 1000
 ```
 
@@ -426,7 +426,7 @@ list.
 |---|---|
 | OpenAPI bundling for `go generate` | ADR 0016: a small Go bundler on `pb33f/libopenapi`, no Node in the build (Redocly was only used to verify the pipeline on 2026-12-08). |
 | Hold timeout | ADR 0025: hold suspends the 30 s no-RTP timer; `max_duration` always applies. |
-| Reconnect the media socket after a drop | ADR 0025: no reconnect in v1; `stream_lost` / `stream_unavailable`. |
+| Reconnect the media socket after a drop | ADR 0027 (supersedes 0025's "no reconnect"): redial within `GOSSIP_STREAM_RECONNECT_WINDOW` (10 s), resumed `start`; `stream_lost` only if that fails; the first dial is not retried (`stream_unavailable`). |
 | Back-pressure frames for the WebSocket | ADR 0025: none in v1; drop oldest both ways, control frames never dropped. |
 | Session timers when a trunk insists that we refresh | ADR 0024: refresh at SE/2 with UPDATE (or re-INVITE) and the same SDP; do not reject. |
 | Channel quota model | ADR 0021: reserved + shared + maximum. |

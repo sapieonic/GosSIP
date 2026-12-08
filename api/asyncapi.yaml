@@ -7,7 +7,8 @@ info:
 
     **Who connects.** The edge is the WebSocket **client**. When a call is answered (outbound:
     the trunk's 200 OK has been ACKed; inbound: the edge's 200 OK has been ACKed after a
-    `stream` answer to the inbound offer) the edge opens `stream_url`. One socket per call.
+    `stream` answer to the inbound offer) the edge opens `stream_url`. One socket at a time
+    per call; if it drops mid-call the edge opens a new one (see **Reconnect**).
     The upgrade request is signed exactly like a callback, with method `GET`, the full
     `stream_url` and an empty body (see `api/signing.md` section 6). The edge offers the
     sub-protocol `gossip.media.v1`; the consumer should select it, but the edge also accepts an
@@ -26,10 +27,12 @@ info:
     | `clear` | consumer → edge | `schemas/ws-clear.json` |
     | `stop` | edge → consumer | `schemas/ws-stop.json` |
 
-    **Order.** `start` is always first (sequence 1, timestamp 0). Then `media`, `dtmf` and
-    `mark` echoes interleave in sequence order. `stop` is always last, then the edge closes
-    with code 1000. Every edge → consumer frame carries `sequence` (per socket, +1 per frame
-    sent) and `timestamp` (ms of media time since `start`, from the 8 kHz sample clock).
+    **Order.** `start` is always first (sequence 1; timestamp 0 on the call's first socket).
+    Then `media`, `dtmf` and `mark` echoes interleave in sequence order. `stop` is always last,
+    then the edge closes with code 1000. Every edge → consumer frame carries `sequence` (per
+    socket, +1 per frame sent; it restarts at 1 on a resumed socket) and `timestamp` (ms of
+    media time since the call's first `start`, from the 8 kHz sample clock; it carries on
+    across a reconnect).
 
     **Compatibility.** Edge → consumer frames are open: consumers must ignore unknown fields
     and unknown `event` values. Consumer → edge frames are strict
@@ -70,12 +73,42 @@ info:
     * The call ends for any reason → the edge sends `stop` with a reason, then closes with
       code 1000.
     * The consumer wants to hang up → it calls `DELETE /v1/calls/{id}`. It does not send `stop`.
-    * The socket closes (any close code, from the consumer) or fails (no pong for 10 s, TCP
-      reset) in the middle of a call → the edge sends BYE to the trunk; the call ends
-      `completed` / `stream_lost` / `ended_by: system`. There is no reconnect in v1.
+    * The socket closes (any close code, from the consumer, 1000 included) or fails (no pong
+      for 10 s, a write blocked 5 s, TCP reset) in the middle of a call → the edge reconnects
+      (see **Reconnect**). Only if that fails within the window does it send BYE to the trunk;
+      the call then ends `completed` / `stream_lost` / `ended_by: system`.
     * The socket cannot be opened at answer (connect error, upgrade refused, 401 from the
       signature check, 3 s timeout) → the edge sends BYE at once; the call ends `completed` /
       `stream_unavailable` / `ended_by: system`, `answered: true`, talk time about 0.
+
+    **Reconnect** (ADR 0027). When the socket drops mid-call for any reason other than the
+    edge's own `stop`, the call stays up:
+    * The trunk leg and RTP keep running. The trunk hears comfort silence. Trunk audio and
+      DTMF during the gap are dropped (counted in
+      `sip_media_ws_dropped_frames_total{direction="to_consumer"}`). The play-out queue is
+      flushed at the drop. The no-RTP timer, `max_duration` and recording carry on (the
+      recording's consumer channel holds silence during the gap).
+    * The edge redials the same `stream_url` with a freshly signed upgrade: at once, then
+      after 0.25 s, 0.5 s, 1 s and every 2 s, until a socket opens or the reconnect window
+      passes (operator setting `GOSSIP_STREAM_RECONNECT_WINDOW`, default 10 s; 0 turns
+      reconnect off). Each attempt has the usual 3 s upgrade timeout. A refused upgrade (any
+      status) is just a failed attempt.
+    * On success the new socket starts with a `start` frame with the same `call_id` and the
+      same call fields, a new `stream_id`, `resumed: true`, `previous_stream_id` (the
+      `stream_id` of the socket that dropped) and `timestamp` = the media time reached; its
+      `sequence` restarts at 1. Right after `start`, every mark that was still pending at the
+      drop is echoed with `cleared: true`, in order. Each mark is echoed exactly once over the
+      call; an echo the edge had already written to the dropped socket is not repeated, even
+      if the consumer never read it. Then media flows as before.
+    * If the window passes without a socket, the edge sends BYE (`stream_lost`). A call
+      reconnects at most 5 times; the next drop ends it at once (`stream_lost`).
+    * A hang-up during the gap (DELETE, the trunk's BYE, `max_duration`, no RTP, drain)
+      cancels the reconnect and ends the call as usual.
+    * The socket that cannot be opened at answer is not retried (`stream_unavailable`).
+    Consumers should key their per-call state by `call_id`, not by connection, and treat a
+    resumed `start` idempotently (for example a duplicate or late one for a call they have
+    already ended can be closed). To end a call, use `DELETE /v1/calls/{id}`; closing the
+    socket only makes the edge reconnect.
 
     **Keep-alive.** The edge sends a WebSocket ping every 5 s and treats 10 s without a pong as
     a failed socket.
@@ -246,6 +279,27 @@ components:
             media_format: { encoding: audio/x-alaw, sample_rate: 8000, channels: 1, frame_ms: 20 }
             stream_params: { campaign: diwali-2026, agent_queue: sales-hi }
             record: true
+        - name: resumed
+          summary: Start of a socket that replaces one that dropped mid-call (ADR 0027).
+          payload:
+            event: start
+            sequence: 1
+            timestamp: 48260
+            stream_id: str_01KBZ3S8EWHHHHHHHHHHHHHHHH
+            call_id: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
+            consumer: agency
+            direction: outbound
+            from: '+918045671234'
+            to: '+919812345678'
+            did: null
+            trunk_id: vobiz-mumbai-1
+            client_ref: lead-48213
+            codec: pcma
+            media_format: { encoding: audio/x-alaw, sample_rate: 8000, channels: 1, frame_ms: 20 }
+            stream_params: { campaign: diwali-2026, agent_queue: sales-hi }
+            record: true
+            resumed: true
+            previous_stream_id: str_01KBZ3VB1C2D3E4F5G6H7J8K9M
     mediaFromEdge:
       name: media
       title: media (edge → consumer)
