@@ -59,12 +59,25 @@
 // deadline every live call is ended with system_shutdown. WaitIdle waits for the last
 // call.
 //
-// # Inbound calls (extension point, T3.4)
+// # Inbound calls (T3.4)
 //
-// The actor is written for outbound calls today. Inbound calls will add an
-// AcceptInbound(dialog, route) method that registers an entry with direction inbound, skips
-// the pre-1xx phase (there is no Dial waiting) and enters the actor in the answered state
-// through the same onAnswered → dialSocket → onSocket → bridge path, finishing through
-// finish with an inbound-status callback instead of hangup. The inbound dialog needs an
-// adapter to the Dialog interface (Bye; Cancel and Abandon become reject/no-ops).
+// AcceptInbound takes an INVITE the router (internal/inbound) matched to a DID. While
+// draining, or without a channel lease (limits.AcquireInbound) or RTP ports, it answers 503
+// with Retry-After and creates no call. Otherwise the actor starts in state offering and
+// posts the signed inbound offer (sequence 1) to the DID's offer_url or the consumer's
+// inbound offer URL, bounded by OfferBudget from the INVITE. The answer decides:
+//
+//   - stream (with a stream_url inside the consumer's allowed prefixes): 180, 200 with our
+//     SDP (488 inbound_codec_reject when the caller offered no G.711), and at the ACK the
+//     same path as an outbound answer (RTP, recorder if record, media socket, bridge,
+//     max_duration from the answer). There is no answer callback for inbound calls.
+//   - reject: the consumer's SIP status (canceled/declined, ended_by local).
+//   - no valid answer (timeout, transport error, non-2xx, invalid or unsigned answer, a
+//     stream_url outside the allowlist): the DID's fallback clip if loaded (200, play the
+//     clip once through the RTP pacer, BYE: completed/fallback_played) else 480
+//     (no_answer/offer_timeout). sip_inbound_offer_timeouts_total is counted.
+//
+// A caller CANCEL before our final response always wins (canceled, ended_by remote, 487).
+// DELETE while offering rejects with 603; the drain deadline while offering rejects with
+// 503. The call ends with exactly one inbound-status callback (sequence 2, or later).
 package session

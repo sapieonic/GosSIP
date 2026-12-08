@@ -24,9 +24,15 @@ func (c *call) onAnswered(a dialog.Answered) {
 	stopTimer(&c.ringTimer)
 	c.maxTimer = c.after(c.maxDuration, timerMaxDuration)
 	c.stream.SetRemote(remoteOf(a.Negotiated))
+	if c.in2 != nil && c.in2.fallback {
+		c.startFallback()
+		return
+	}
 	c.stream.Start()
 	c.publish()
-	c.emitAnswer()
+	if c.dir == core.DirectionOutbound {
+		c.emitAnswer() // inbound calls have no answer callback
+	}
 	if c.recordAsked {
 		c.startRecorder()
 		c.publish()
@@ -73,7 +79,8 @@ func (c *call) onSocket(r socketResult) {
 		StreamID:     newStreamID(),
 		CallID:       c.e.id,
 		Consumer:     string(c.cons.ID),
-		Direction:    core.DirectionOutbound,
+		Direction:    c.dir,
+		DID:          c.didPtr(),
 		From:         c.req.From,
 		To:           c.req.To,
 		TrunkID:      c.req.TrunkID,
@@ -197,7 +204,7 @@ func (c *call) startRecorder() {
 	r, err := c.m.d.Recorders.Start(recording.Meta{
 		CallID:       c.e.id,
 		Consumer:     c.cons.ID,
-		Direction:    core.DirectionOutbound,
+		Direction:    c.dir,
 		ClientRef:    c.req.ClientRef,
 		CallbackURLs: c.req.CallbackURLs,
 		Bucket:       c.cons.RecordingBucket,

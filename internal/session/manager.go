@@ -28,6 +28,8 @@ const (
 	DefaultGCInterval          = time.Minute
 	DefaultTrunkDownRetryAfter = 30 * time.Second
 	DefaultRecordingRetryAfter = 10 * time.Second
+	DefaultOfferBudget         = 4 * time.Second
+	DefaultDrainRetryAfter     = 60 * time.Second
 )
 
 // Consumer is what the session needs to know about a consumer.
@@ -36,6 +38,8 @@ type Consumer struct {
 	// Secrets are the consumer's signing secrets (one, or two while rotating), used to sign
 	// the media socket upgrade.
 	Secrets []core.Secret
+	// InboundOfferURL is the default inbound offer URL (a DID's offer_url overrides it).
+	InboundOfferURL string
 	// Recording destination; an empty bucket means the consumer cannot record.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
 }
@@ -45,7 +49,7 @@ func ConsumersFromConfig(cs map[core.ConsumerID]config.Consumer) map[core.Consum
 	out := make(map[core.ConsumerID]Consumer, len(cs))
 	for id, c := range cs {
 		out[id] = Consumer{
-			ID: id, Secrets: c.CallbackSecrets,
+			ID: id, Secrets: c.CallbackSecrets, InboundOfferURL: c.InboundOfferURL,
 			RecordingBucket: c.RecordingBucket, RecordingPrefix: c.RecordingPrefix, RecordingRegion: c.RecordingRegion,
 		}
 	}
@@ -75,6 +79,12 @@ type Config struct {
 	// RecordingRetryAfter is retry_after_s of GET recording while it is not uploaded yet
 	// (default 10 s).
 	RecordingRetryAfter time.Duration
+	// OfferBudget is how long after the INVITE the inbound offer may take (default 4 s;
+	// config GOSSIP_OFFER_BUDGET).
+	OfferBudget time.Duration
+	// DrainRetryAfter is the Retry-After of the 503 to inbound INVITEs while draining
+	// (default 60 s).
+	DrainRetryAfter time.Duration
 	// AllowInsecureURLs allows ws:// stream URLs (local development only).
 	AllowInsecureURLs bool
 	// WSHTTPClient performs the media socket upgrade; nil is a plain client.
@@ -94,6 +104,8 @@ func (c *Config) withDefaults() {
 	set(&c.GCInterval, DefaultGCInterval)
 	set(&c.TrunkDownRetryAfter, DefaultTrunkDownRetryAfter)
 	set(&c.RecordingRetryAfter, DefaultRecordingRetryAfter)
+	set(&c.OfferBudget, DefaultOfferBudget)
+	set(&c.DrainRetryAfter, DefaultDrainRetryAfter)
 }
 
 // Deps are the Manager's building blocks. Trunks, Limits, UAC, Streams, Sockets, Bridges
@@ -111,6 +123,12 @@ type Deps struct {
 	Recorders RecorderStarter
 	Uploads   UploadQueue
 	Presigner Presigner
+
+	// Inbound calls: Offers is required for AcceptInbound; Clips (fallback clips) and URLs
+	// (stream_url allowlist; nil refuses every inbound stream_url) are optional.
+	Offers OfferClient
+	Clips  ClipSource
+	URLs   URLChecker
 
 	// Metrics may be nil.
 	Metrics *telemetry.Metrics
@@ -492,7 +510,7 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 		cl.releaseResources()
 		return CallView{}, err
 	}
-	m.d.Metrics.CallsActive(string(c), telemetry.DirectionOutbound, 1)
+	m.d.Metrics.CallsActive(string(c), string(core.DirectionOutbound), 1)
 	go cl.run()
 	r := <-cl.dialReply
 	return r.view, r.err
