@@ -24,8 +24,9 @@ type Layer struct {
 	cfg Config
 	log *slog.Logger
 
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	table   map[dialogKey]*dialog
+	callIDs map[string]int // live entries of table per Call-ID (HasCallID)
 	closed  bool
 	inbound atomic.Pointer[InboundHandler]
 }
@@ -50,10 +51,11 @@ func New(stack *sip.Stack, cfg Config) (*Layer, error) {
 func newLayer(n network, cfg Config) (*Layer, error) {
 	cfg.withDefaults()
 	l := &Layer{
-		net:   n,
-		cfg:   cfg,
-		log:   cfg.Logger.With("component", "sip_dialog"),
-		table: make(map[dialogKey]*dialog),
+		net:     n,
+		cfg:     cfg,
+		log:     cfg.Logger.With("component", "sip_dialog"),
+		table:   make(map[dialogKey]*dialog),
+		callIDs: make(map[string]int),
 	}
 	for _, m := range handledMethods {
 		if err := n.handle(m, l.serve); err != nil {
@@ -94,9 +96,24 @@ func (l *Layer) Close() {
 // Len returns the number of entries in the routing table, lingering ones
 // included.
 func (l *Layer) Len() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return len(l.table)
+}
+
+// HasCallID reports whether a dialog with this Call-ID is in the routing
+// table: an outbound call from Invite on, an inbound one from the moment
+// its INVITE passed the layer's checks (before Accept), answered or not,
+// until it leaves the table after its linger time. It only takes a read
+// lock and a map lookup, so the SIP stack's read filter may call it for
+// every packet (sip.Config.KnownDialog).
+func (l *Layer) HasCallID(callID string) bool {
+	if callID == "" {
+		return false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.callIDs[callID] > 0
 }
 
 func (l *Layer) register(d *dialog) error {
@@ -109,6 +126,7 @@ func (l *Layer) register(d *dialog) error {
 		return fmt.Errorf("%w: duplicate Call-ID", ErrInvalidTarget)
 	}
 	l.table[d.key] = d
+	l.callIDs[d.key.callID]++
 	return nil
 }
 
@@ -116,13 +134,18 @@ func (l *Layer) unregister(d *dialog) {
 	l.mu.Lock()
 	if l.table[d.key] == d {
 		delete(l.table, d.key)
+		if n := l.callIDs[d.key.callID] - 1; n > 0 {
+			l.callIDs[d.key.callID] = n
+		} else {
+			delete(l.callIDs, d.key.callID)
+		}
 	}
 	l.mu.Unlock()
 }
 
 func (l *Layer) lookup(callID, localTag string) *dialog {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return l.table[dialogKey{callID: callID, localTag: localTag}]
 }
 
