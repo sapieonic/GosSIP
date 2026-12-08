@@ -1,6 +1,7 @@
 # GosSIP build plan, phases 1–3
 
-Status: draft for review, 2026-12-08. Inputs: the product brief, `api/` (the v1 contracts),
+Status: implemented (phases 1–3 built and tested; the phase-0 spike on real trunks is still to
+be run, see `docs/spike-checklist.md`), 2026-12-08. Inputs: the product brief, `api/` (the v1 contracts),
 `docs/research/prior-art.md` (anchors `PA-n`) and `docs/research/library-evaluation.md` (`LE §n`).
 
 This plan does not re-open any agreed decision. Where it makes a choice the brief leaves open,
