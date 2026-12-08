@@ -20,7 +20,11 @@ import (
 
 func newLoopbackStream(t *testing.T) *rtp.Stream {
 	t.Helper()
-	s, err := rtp.NewStream(rtp.Config{BindIP: netip.MustParseAddr("127.0.0.1")})
+	s, err := rtp.NewStream(rtp.Config{
+		BindIP: netip.MustParseAddr("127.0.0.1"),
+		// The default policy refuses loopback peers (SSRF guard).
+		RemoteAllowed: func(a netip.Addr) bool { return a.IsLoopback() },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,22 @@
 //     consumer (PA-6), a drift-free 20 ms paced sender towards the trunk,
 //     RFC 4733 telephone-event reception (PA-7) and basic RTCP.
 //
+// # Media address policy (SSRF guard)
+//
+// The peer's media address comes from SDP, which an attacker can shape, and
+// the RTP payload we send is audio from the consumer. A Stream therefore
+// sends RTP and RTCP only to an address that Config.RemoteAllowed accepts,
+// and only sources it accepts may latch. When RemoteAllowed is nil the
+// default policy (DefaultRemotePolicy) allows public unicast addresses only,
+// refusing loopback, private, CGNAT, link-local (cloud metadata),
+// multicast, documentation and reserved addresses and the host's own
+// addresses. The application MUST set Config.OwnAddrs to the edge's own
+// addresses (bind, advertised/external and interface IPs). Tests and e2e
+// setups that run on loopback or private networks MUST set RemoteAllowed
+// explicitly (for example to allow loopback); with the default policy their
+// streams send nothing. Refused SDP addresses are counted in
+// Stats.RemoteRefused, refused sources in Stats.ForeignDrops.
+//
 // Internally all audio is A-law, 8 kHz, in 20 ms frames of 160 bytes; PCMU
 // trunks are converted at the edge of the Stream. The jitter buffer,
 // latching, DTMF and pacing logic are plain structs driven by explicit time

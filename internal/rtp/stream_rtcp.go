@@ -25,33 +25,37 @@ func (s *Stream) readRTCP() {
 }
 
 // handleRTCP accepts RTCP only from the latched peer's IP and only about
-// the source we receive (PA-4 rule 6). It never panics on any input.
+// the source we receive (PA-4 rule 6). The port our RTCP goes to is learnt
+// only from an SR or RR whose sender is the latched source's SSRC. It never
+// panics on any input.
 func (s *Stream) handleRTCP(b []byte, src netip.AddrPort, now time.Time) {
 	pkts, err := rtcp.Unmarshal(b)
 	if err != nil {
 		return
 	}
+	src = normAddrPort(src)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	latched, ok := s.latch.Latched()
-	if !ok || latched.Addr() != src.Addr().Unmap() {
+	if !ok || latched.Addr() != src.Addr() || !s.cfg.RemoteAllowed(src.Addr()) {
 		return
 	}
 	remoteSSRC, haveSSRC := s.rs.SSRC()
 	s.stats.RTCPIn++
-	s.rtcpPeer = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 	for _, p := range pkts {
 		switch p := p.(type) {
 		case *rtcp.SenderReport:
 			if !haveSSRC || p.SSRC != remoteSSRC {
 				continue
 			}
+			s.rtcpPeer = src
 			s.rs.NoteSR(p.NTPTime, now)
 			s.readReports(p.Reports, now)
 		case *rtcp.ReceiverReport:
 			if !haveSSRC || p.SSRC != remoteSSRC {
 				continue
 			}
+			s.rtcpPeer = src
 			s.readReports(p.Reports, now)
 		}
 	}

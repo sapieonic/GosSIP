@@ -112,7 +112,8 @@ type Stats struct {
 	ClearedFrames    uint64 // consumer frames flushed by clear
 	Marks            uint64 // marks received
 	MarksPlayed      uint64 // marks echoed with cleared=false
-	MarksCleared     uint64 // marks echoed with cleared=true
+	MarksCleared     uint64 // marks echoed with cleared=true (includes MarksEvicted)
+	MarksEvicted     uint64 // marks echoed early, cleared, over the 128 pending-mark cap
 	Clears           uint64 // clear frames received
 	DTMF             uint64 // digits sent to the consumer
 	SendErrors       uint64 // frames the socket refused (closed, not started, invalid)
@@ -205,6 +206,7 @@ func (b *Bridge) Stats() Stats {
 		Marks:            ps.marks,
 		MarksPlayed:      ps.marksPlayed,
 		MarksCleared:     ps.marksCleared,
+		MarksEvicted:     ps.marksEvicted,
 		Clears:           ps.clears,
 		DTMF:             b.dtmf.Load(),
 		SendErrors:       b.sendErrors.Load(),

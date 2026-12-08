@@ -9,6 +9,9 @@ import (
 const (
 	DefaultLearnWindow = 5 * time.Second
 	DefaultProbation   = 4
+	// DefaultReplaceSilence is how long the latched source must have been
+	// silent before a probation candidate may replace it.
+	DefaultReplaceSilence = 200 * time.Millisecond
 	// minProbationGap is the least spacing between probation packets that
 	// still counts as a believable pace (Asterisk uses about 9 ms for 20 ms
 	// audio). A burst faster than this restarts the probation.
@@ -16,13 +19,21 @@ const (
 )
 
 // Latcher decides which source address may feed a stream: strict symmetric
-// latching with probation (PA-4).
+// latching with probation (PA-4, ADR 0023).
 //
 //   - Nothing is accepted before SetRemote (early media is dropped).
+//   - Sources whose IP fails Allowed are never accepted, never latched and
+//     never a send target; neither is an SDP address failing it.
 //   - SetRemote opens a learning window (5 s). Inside it, a packet from the
-//     exact SDP address is latched at once; any other source must first send
-//     Probation packets with consecutive sequence numbers, the same SSRC and
-//     a believable pace, and any other source interleaving resets its count.
+//     exact SDP address is latched at once. Once the exact SDP address has
+//     latched, no other source can replace it until SetRemote names a
+//     different address.
+//   - Any other source must first send Probation packets with consecutive
+//     sequence numbers, the same SSRC and a believable pace. If a source is
+//     already latched, the candidate may only replace it after the latched
+//     source has been silent for Silence (200 ms), and any packet from the
+//     latched source cancels the candidate entirely; so does a packet from
+//     a third source.
 //   - After the window, only the latched source is accepted. If nothing was
 //     latched during the window, learning stays open until the first source
 //     latches and closes right after.
@@ -33,11 +44,17 @@ const (
 type Latcher struct {
 	Window    time.Duration // 0 means DefaultLearnWindow
 	Probation int           // 0 means DefaultProbation
+	Silence   time.Duration // 0 means DefaultReplaceSilence
+	// Allowed is the address policy for sources and the SDP address. nil
+	// allows every address; Stream always sets it.
+	Allowed func(netip.Addr) bool
 
 	sdp       netip.AddrPort
+	sdpOK     bool // the SDP address is usable: specified and allowed
 	hasRemote bool
 	latched   netip.AddrPort
 	isLatched bool
+	lastSeen  time.Time // last packet from the latched source
 	windowEnd time.Time
 	learning  bool
 
@@ -48,12 +65,23 @@ type Latcher struct {
 	candLast  time.Time
 }
 
-// SetRemote sets the SDP address of the peer and (re)opens learning.
-func (l *Latcher) SetRemote(sdp netip.AddrPort, now time.Time) {
+// SetRemote sets the SDP address of the peer and (re)opens learning. It
+// reports whether the address passed the policy; an unspecified address
+// (c=0.0.0.0 hold) counts as passing, as nothing is ever sent to it.
+func (l *Latcher) SetRemote(sdp netip.AddrPort, now time.Time) (allowed bool) {
 	l.sdp, l.hasRemote = normAddrPort(sdp), true
+	a := l.sdp.Addr()
+	specified := a.IsValid() && !a.IsUnspecified() && l.sdp.Port() != 0
+	allowed = !specified || l.allowed(a)
+	l.sdpOK = specified && allowed
 	l.learning = true
 	l.windowEnd = now.Add(l.window())
 	l.candCount = 0
+	return allowed
+}
+
+func (l *Latcher) allowed(a netip.Addr) bool {
+	return l.Allowed == nil || l.Allowed(a)
 }
 
 func (l *Latcher) window() time.Duration {
@@ -70,6 +98,19 @@ func (l *Latcher) probation() int {
 	return DefaultProbation
 }
 
+func (l *Latcher) silence() time.Duration {
+	if l.Silence > 0 {
+		return l.Silence
+	}
+	return DefaultReplaceSilence
+}
+
+// sdpLocked reports whether the exact SDP address is the latched source:
+// then nothing else may replace it for this remote.
+func (l *Latcher) sdpLocked() bool {
+	return l.isLatched && l.sdpOK && l.latched == l.sdp
+}
+
 // Accept reports whether a packet from src may be used. valid says whether
 // the packet looks like our media (known payload type, sane size); invalid
 // packets never latch a new source.
@@ -82,15 +123,14 @@ func (l *Latcher) Accept(src netip.AddrPort, ssrc uint32, seq uint16, valid bool
 		l.learning = false
 	}
 	if l.isLatched && src == l.latched {
-		if l.learning && src != l.cand {
-			l.candCount = 0 // the current source interleaves: reset the candidate
-		}
+		l.lastSeen = now
+		l.candCount = 0 // the current source is alive: cancel any candidate
 		return true
 	}
-	if !l.learning || !valid {
+	if !l.learning || !valid || l.sdpLocked() || !l.allowed(src.Addr()) {
 		return false
 	}
-	if src == l.sdp && l.sdp.Addr().IsValid() && !l.sdp.Addr().IsUnspecified() {
+	if l.sdpOK && src == l.sdp {
 		l.latch(src, now)
 		return true
 	}
@@ -100,15 +140,21 @@ func (l *Latcher) Accept(src netip.AddrPort, ssrc uint32, seq uint16, valid bool
 		l.cand, l.candSSRC, l.candCount = src, ssrc, 1
 	}
 	l.candSeq, l.candLast = seq, now
-	if l.candCount >= l.probation() {
-		l.latch(src, now)
-		return true
+	if l.candCount < l.probation() {
+		return false
 	}
-	return false
+	if l.isLatched && now.Sub(l.lastSeen) < l.silence() {
+		// The current source spoke too recently; keep the candidate's
+		// count so it latches once the current source has gone quiet.
+		return false
+	}
+	l.latch(src, now)
+	return true
 }
 
 func (l *Latcher) latch(src netip.AddrPort, now time.Time) {
 	l.latched, l.isLatched = src, true
+	l.lastSeen = now
 	l.candCount = 0
 	if !now.Before(l.windowEnd) {
 		l.learning = false
@@ -116,13 +162,13 @@ func (l *Latcher) latch(src netip.AddrPort, now time.Time) {
 }
 
 // Target returns where to send RTP: the latched source, else the SDP
-// address. ok is false before SetRemote or while the SDP address is
-// unspecified (c=0.0.0.0) and nothing is latched.
+// address. ok is false before SetRemote, while the SDP address is
+// unspecified (c=0.0.0.0) or refused by the policy and nothing is latched.
 func (l *Latcher) Target() (netip.AddrPort, bool) {
 	if l.isLatched {
 		return l.latched, true
 	}
-	if !l.hasRemote || !l.sdp.Addr().IsValid() || l.sdp.Addr().IsUnspecified() || l.sdp.Port() == 0 {
+	if !l.hasRemote || !l.sdpOK {
 		return netip.AddrPort{}, false
 	}
 	return l.sdp, true

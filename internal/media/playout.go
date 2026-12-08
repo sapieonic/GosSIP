@@ -10,6 +10,13 @@ import (
 // DefaultPlayoutFrames is the play-out queue cap: 2 s of 20 ms frames (ADR 0025).
 const DefaultPlayoutFrames = 100
 
+// maxPendingMarks caps the marks waiting behind queued audio, so a consumer cannot grow
+// memory without bound. When a new mark would exceed it, the oldest pending mark is echoed
+// at once with cleared=true (as if a clear had reached it): every mark is still echoed
+// exactly once and in order, and the cap also bounds the echoes a single clear emits, well
+// below the ws control queue (ws.DefaultControlQueue, 512).
+const maxPendingMarks = 128
+
 // pendingMark is a consumer mark waiting in the play-out queue. It is reached once popped
 // (the count of frames pulled, dropped or cleared) is at least after.
 type pendingMark struct {
@@ -27,6 +34,7 @@ type echo struct {
 type playoutStats struct {
 	played, silence, dropped, cleared uint64
 	marks, marksPlayed, marksCleared  uint64
+	marksEvicted                      uint64 // echoed early (cleared) over maxPendingMarks
 	clears                            uint64
 }
 
@@ -135,6 +143,7 @@ func (p *playout) push(b []byte) (dropped int) {
 
 // mark queues a mark after the audio received so far, padding a partial frame first. If no
 // audio is queued before it, it (and any other reached mark) is moved to the outbox at once.
+// With maxPendingMarks already pending, the oldest is first moved to the outbox as cleared.
 // It returns how many frames were dropped by queueing the padded partial frame.
 func (p *playout) mark(name string) (dropped int) {
 	p.mu.Lock()
@@ -145,8 +154,17 @@ func (p *playout) mark(name string) (dropped int) {
 		dropped = p.enqueueLocked(&p.rem)
 	}
 	p.stats.marks++
-	if p.mHead > 0 && p.mHead >= len(p.marks)/2 {
-		// Compact the reached prefix so a long run of marks does not grow the slice.
+	if len(p.marks)-p.mHead >= maxPendingMarks {
+		// Over the cap: echo the oldest pending mark now, as cleared.
+		p.out = append(p.out, echo{name: p.marks[p.mHead].name, cleared: true})
+		p.marks[p.mHead] = pendingMark{}
+		p.mHead++
+		p.stats.marksCleared++
+		p.stats.marksEvicted++
+	}
+	if p.mHead > 0 && (p.mHead >= len(p.marks)/2 || len(p.marks) == cap(p.marks)) {
+		// Compact the reached prefix (also rather than growing a full slice) so a long run of
+		// marks does not grow it.
 		k := copy(p.marks, p.marks[p.mHead:])
 		clear(p.marks[k:])
 		p.marks = p.marks[:k]

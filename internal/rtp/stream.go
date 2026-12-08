@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/pion/rtp"
+
+	"github.com/sapieonic/gossip/internal/netguard"
 )
 
 // Encoding is the G.711 law used on the wire towards the trunk.
@@ -54,7 +56,22 @@ type Config struct {
 
 	LearnWindow time.Duration // latching window, default 5 s
 	Probation   int           // packets a non-SDP source must send in sequence, default 4
-	Jitter      JitterConfig
+	// ReplaceSilence is how long a latched non-SDP source must be silent
+	// before a probation candidate may replace it (default 200 ms).
+	ReplaceSilence time.Duration
+
+	// RemoteAllowed is the address policy for media peers: the SDP address
+	// (RTP and RTCP are only sent to an address it allows) and every source
+	// that may latch. nil means the default policy: only public unicast
+	// addresses that are not one of OwnAddrs or BindIP
+	// (netguard.ClassifyOwn(addr, own).IsPublic()). Tests and e2e setups on
+	// loopback or private networks must set it explicitly.
+	RemoteAllowed func(netip.Addr) bool
+	// OwnAddrs are this host's own addresses (bind, external/advertised and
+	// interface addresses), refused as media peers by the default policy.
+	// The application must set it; BindIP is always included.
+	OwnAddrs []netip.Addr
+	Jitter   JitterConfig
 
 	// SendQueue is the capacity, in frames, of the queue behind Send
 	// (default 100, 2 s); the oldest frame is dropped when it is full.
@@ -71,7 +88,8 @@ type Stats struct {
 	PacketsOut, OctetsOut uint64
 	Lost                  int64         // RFC 3550 cumulative loss of the current source
 	Jitter                time.Duration // RFC 3550 interarrival jitter
-	ForeignDrops          uint64        // packets from a source latching refused
+	ForeignDrops          uint64        // packets from a source latching (or the address policy) refused
+	RemoteRefused         uint64        // SDP addresses refused by the address policy (nothing is sent to them)
 	InvalidDrops          uint64        // not RTP, wrong version, unknown payload type or size
 	Late, Duplicates      uint64
 	Underruns             uint64 // silence frames played for lack of audio
@@ -144,12 +162,6 @@ func NewStream(cfg Config) (*Stream, error) {
 	if !cfg.BindIP.IsValid() {
 		return nil, errors.New("rtp: bind IP required")
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = slog.New(slog.DiscardHandler)
-	}
-	if cfg.Clock == nil {
-		cfg.Clock = SystemClock{}
-	}
 	if cfg.SendQueue <= 0 {
 		cfg.SendQueue = 100
 	}
@@ -175,13 +187,27 @@ func NewStream(cfg Config) (*Stream, error) {
 
 // newStream builds the stream state without sockets (used by fuzz tests).
 func newStream(cfg Config) *Stream {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = SystemClock{}
+	}
+	if cfg.RemoteAllowed == nil {
+		cfg.RemoteAllowed = DefaultRemotePolicy(cfg.BindIP, cfg.OwnAddrs)
+	}
 	s := &Stream{
 		cfg:     cfg,
 		log:     cfg.Logger,
 		clock:   cfg.Clock,
 		inbound: make(chan Frame, cfg.InboundQueue),
 		dtmfCh:  make(chan DTMFEvent, dtmfQueue),
-		latch:   Latcher{Window: cfg.LearnWindow, Probation: cfg.Probation},
+		latch: Latcher{
+			Window:    cfg.LearnWindow,
+			Probation: cfg.Probation,
+			Silence:   cfg.ReplaceSilence,
+			Allowed:   cfg.RemoteAllowed,
+		},
 		jb:      NewJitterBuffer(cfg.Jitter),
 		dtmfOut: make([]DTMFEvent, 0, 2),
 		queue:   make([]Frame, cfg.SendQueue),
@@ -196,6 +222,20 @@ func newStream(cfg Config) *Stream {
 		PT:   8,
 	}
 	return s
+}
+
+// DefaultRemotePolicy is the media peer policy used when
+// Config.RemoteAllowed is nil: an address is allowed only if it is public
+// unicast and not one of the host's own addresses (bind plus own). It
+// refuses loopback, private, CGNAT, link-local (169.254.169.254 metadata),
+// multicast, documentation and reserved addresses.
+func DefaultRemotePolicy(bind netip.Addr, own []netip.Addr) func(netip.Addr) bool {
+	all := make([]netip.Addr, 0, len(own)+1)
+	all = append(all, own...)
+	if bind.IsValid() && !bind.IsUnspecified() {
+		all = append(all, bind)
+	}
+	return func(a netip.Addr) bool { return netguard.ClassifyOwn(a, all).IsPublic() }
 }
 
 // LocalAddr returns the bound RTP address.
@@ -234,6 +274,8 @@ func (s *Stream) LastRTP() time.Time {
 // a re-INVITE that moved media, including c=0.0.0.0 hold) re-opens the
 // latching window (PA-4); a re-INVITE with the same address does not.
 // Packets that arrive before the first SetRemote are dropped (early media).
+// An address the RemoteAllowed policy refuses is kept as the remote but
+// never sent to nor latched (counted in Stats.RemoteRefused).
 func (s *Stream) SetRemote(r Remote) {
 	now := s.clock.Now()
 	s.mu.Lock()
@@ -245,7 +287,11 @@ func (s *Stream) SetRemote(r Remote) {
 	s.remote, s.hasRemote = r, true
 	s.pk.PT = r.PT
 	if moved {
-		s.latch.SetRemote(r.Addr, now)
+		s.rtcpPeer = netip.AddrPort{}
+		if !s.latch.SetRemote(r.Addr, now) {
+			s.stats.RemoteRefused++
+			s.log.Warn("rtp remote address refused by policy", "addr", r.Addr.Addr())
+		}
 	}
 }
 
@@ -395,9 +441,13 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	isDTMF := s.remote.DTMFPT != 0 && h.PayloadType == s.remote.DTMFPT
 	isAudio := h.PayloadType == s.remote.PT
 	valid := (isAudio && len(payload) > 0 && len(payload) <= maxAudioBytes) || (isDTMF && len(payload) >= 4)
+	prev, _ := s.latch.Latched()
 	if !s.latch.Accept(src, h.SSRC, h.SequenceNumber, valid, now) {
 		s.stats.ForeignDrops++
 		return nil
+	}
+	if cur, _ := s.latch.Latched(); cur != prev {
+		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
 	}
 	if !valid {
 		s.stats.InvalidDrops++ // comfort noise, unknown payload type, bad size
