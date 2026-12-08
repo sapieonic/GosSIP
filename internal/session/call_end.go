@@ -106,10 +106,7 @@ func (c *call) finishResources() {
 // retire marks the actor finished and the call no longer live.
 func (c *call) retire() {
 	c.finished = true
-	c.e.mu.Lock()
-	c.e.actor = nil
-	c.e.mu.Unlock()
-	c.m.ended()
+	c.m.retire(c.e)
 	c.m.d.Metrics.CallsActive(string(c.cons.ID), string(c.dir), -1)
 }
 

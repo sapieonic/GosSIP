@@ -10,20 +10,33 @@ func recordingLocation(r *RecordingView) recording.Location {
 	return recording.Location{Region: r.Region, Bucket: r.Bucket, Key: r.Key}
 }
 
-// setRecordingStatus updates the recording of an ended call (upload outcome). It never
-// moves a recording back from a final state.
+// setRecordingStatus updates the recording of a call (upload outcome), live or ended. It
+// never moves a recording back from a final state.
 func (m *Manager) setRecordingStatus(callID string, st RecordingStatus, it *recording.SpoolItem) {
-	m.mu.RLock()
-	e, ok := m.calls[callID]
-	m.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.calls[callID]; ok {
+		// Still being retired: retire reads e.view under m.mu, after this.
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if nr := nextRecording(e.view.Recording, st, it); nr != nil {
+			e.view.Recording = nr
+		}
+		return
+	}
+	ec, ok := m.ended.byID[callID]
 	if !ok {
 		return // from an earlier boot, or no longer retained
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	r := e.view.Recording
+	if nr := nextRecording(ec.view.Recording, st, it); nr != nil {
+		ec.view.Recording = nr // copy-on-write: readers cloned the old one
+	}
+}
+
+// nextRecording returns r moved to st, or nil when r is absent or final.
+func nextRecording(r *RecordingView, st RecordingStatus, it *recording.SpoolItem) *RecordingView {
 	if r == nil || r.Status == RecordingUploaded || r.Status == RecordingFailed {
-		return
+		return nil
 	}
 	nr := *r
 	nr.Status = st
@@ -34,7 +47,7 @@ func (m *Manager) setRecordingStatus(callID string, st RecordingStatus, it *reco
 		}
 		nr.DurationMS, nr.HasDuration = it.DurationMS, true
 	}
-	e.view.Recording = &nr
+	return &nr
 }
 
 // RecordingObserver returns a recording.Observer for the Uploader that keeps the calls'

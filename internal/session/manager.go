@@ -26,6 +26,7 @@ const (
 	DefaultMaxDuration         = time.Hour
 	DefaultRetention           = 24 * time.Hour
 	DefaultGCInterval          = time.Minute
+	DefaultMaxEndedPerConsumer = 200000
 	DefaultTrunkDownRetryAfter = 30 * time.Second
 	DefaultRecordingRetryAfter = 10 * time.Second
 	DefaultOfferBudget         = 4 * time.Second
@@ -70,9 +71,13 @@ type Config struct {
 	DefaultRingTimeout, DefaultMaxDuration time.Duration
 	// NoRTPTimeout is the bridge's no-RTP timeout (0: media.DefaultNoRTPTimeout).
 	NoRTPTimeout time.Duration
-	// Retention keeps ended calls for GET (default 24 h); GCInterval is how often they are
-	// swept (default 1 min).
+	// Retention keeps ended calls for GET (default 24 h; config GOSSIP_CALL_RETENTION);
+	// GCInterval is how often they are swept (default 1 min).
 	Retention, GCInterval time.Duration
+	// MaxEndedPerConsumer caps the ended calls kept per consumer (default 200 000; config
+	// GOSSIP_ENDED_CALLS_PER_CONSUMER): beyond it that consumer's oldest are dropped before
+	// Retention, so a busy consumer bounds the memory it uses and never another's.
+	MaxEndedPerConsumer int
 	// TrunkDownRetryAfter is retry_after_s of trunk_down when the trunk's probe interval is
 	// unknown (default 30 s).
 	TrunkDownRetryAfter time.Duration
@@ -106,6 +111,9 @@ func (c *Config) withDefaults() {
 	set(&c.RecordingRetryAfter, DefaultRecordingRetryAfter)
 	set(&c.OfferBudget, DefaultOfferBudget)
 	set(&c.DrainRetryAfter, DefaultDrainRetryAfter)
+	if c.MaxEndedPerConsumer <= 0 {
+		c.MaxEndedPerConsumer = DefaultMaxEndedPerConsumer
+	}
 }
 
 // Deps are the Manager's building blocks. Trunks, Limits, UAC, Streams, Sockets, Bridges
@@ -152,8 +160,9 @@ type DialRequest struct {
 	ClientRef                *string
 }
 
-// Manager runs calls: one actor goroutine per call (ADR 0020), a registry of live calls and
-// of ended ones for Retention, and drain mode (ADR 0013). It is safe for concurrent use.
+// Manager runs calls: one actor goroutine per call (ADR 0020), a registry of live calls, a
+// store of compact ended-call records kept for Retention (at most MaxEndedPerConsumer per
+// consumer), and drain mode (ADR 0013). It is safe for concurrent use.
 type Manager struct {
 	cfg   Config
 	d     Deps
@@ -161,7 +170,8 @@ type Manager struct {
 	clock Clock
 
 	mu      sync.RWMutex
-	calls   map[string]*entry
+	calls   map[string]*entry // live calls
+	ended   *endedStore
 	live    int
 	idle    chan struct{} // closed while no call is live
 	drain   *drainState
@@ -171,8 +181,9 @@ type Manager struct {
 	bg sync.WaitGroup // socket stops
 }
 
-// entry is one call in the registry. view is guarded by mu; actor is nil once the call
-// has ended.
+// entry is one live call in the registry. view and actor are guarded by mu; when the call
+// ends, retire replaces the entry with an endedCall and sets actor to nil (for holders of
+// the entry that raced with the end).
 type entry struct {
 	id       string
 	consumer core.ConsumerID
@@ -212,7 +223,7 @@ func New(cfg Config, d Deps) (*Manager, error) {
 	close(idle)
 	m := &Manager{
 		cfg: cfg, d: d, log: d.Logger.With("component", "session"), clock: d.Clock,
-		calls: map[string]*entry{}, idle: idle,
+		calls: map[string]*entry{}, ended: newEndedStore(cfg.MaxEndedPerConsumer), idle: idle,
 	}
 	m.mu.Lock()
 	m.scheduleGC()
@@ -236,25 +247,30 @@ func (m *Manager) Close() {
 func newCallID() string   { return "call_" + ulid.Make().String() }
 func newStreamID() string { return "str_" + ulid.Make().String() }
 
-// lookup returns the consumer's call; another consumer's call is not found (ADR 0019).
-func (m *Manager) lookup(c core.ConsumerID, id string) *entry {
+// lookup returns the consumer's call and its actor (nil once ended); another consumer's
+// call is not found (ADR 0019), nor is one that ended Retention ago or was evicted.
+func (m *Manager) lookup(c core.ConsumerID, id string) (CallView, *call, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	e, ok := m.calls[id]
-	if !ok || e.consumer != c {
-		return nil
+	if e, ok := m.calls[id]; ok {
+		if e.consumer != c {
+			return CallView{}, nil, false
+		}
+		v, act := e.snapshot()
+		return v, act, true
 	}
-	return e
+	ec, ok := m.ended.get(c, id)
+	if !ok || m.clock.Now().Sub(ec.storedAt) >= m.cfg.Retention {
+		return CallView{}, nil, false
+	}
+	return ec.view.clone(), nil, true
 }
 
-// Get returns a live call, or one that ended less than Retention ago.
+// Get returns a live call, or one that ended less than Retention ago (and was not evicted
+// by the consumer's MaxEndedPerConsumer).
 func (m *Manager) Get(c core.ConsumerID, id string) (CallView, bool) {
-	e := m.lookup(c, id)
-	if e == nil {
-		return CallView{}, false
-	}
-	v, _ := e.snapshot()
-	return v, true
+	v, _, ok := m.lookup(c, id)
+	return v, ok
 }
 
 // Active returns the number of live calls.
@@ -285,11 +301,7 @@ func (m *Manager) WaitIdle(ctx context.Context) error {
 // the call in state ending; a call already ending is returned again; an ended call is not
 // found ("already gone").
 func (m *Manager) Hangup(c core.ConsumerID, id string) (CallView, error) {
-	e := m.lookup(c, id)
-	if e == nil {
-		return CallView{}, notFound("call", id)
-	}
-	_, act := e.snapshot()
+	_, act, _ := m.lookup(c, id)
 	if act == nil {
 		return CallView{}, notFound("call", id)
 	}
@@ -314,11 +326,10 @@ func (m *Manager) Hangup(c core.ConsumerID, id string) (CallView, error) {
 // started is true when recording was off. An ended (or ending) call gives conflict, as
 // does a consumer without a recording bucket.
 func (m *Manager) StartRecording(c core.ConsumerID, id string) (RecordingView, bool, error) {
-	e := m.lookup(c, id)
-	if e == nil {
+	_, act, ok := m.lookup(c, id)
+	if !ok {
 		return RecordingView{}, false, notFound("call", id)
 	}
-	_, act := e.snapshot()
 	ended := &Error{Code: core.ErrConflict, Message: "the call has ended", Details: map[string]any{"state": string(core.StateEnded)}}
 	if act == nil {
 		return RecordingView{}, false, ended
@@ -344,11 +355,10 @@ func (m *Manager) StartRecording(c core.ConsumerID, id string) (RecordingView, b
 // (GET /v1/calls/{id}/recording): not_found when the call is unknown or was never
 // recorded, conflict with details.recording_status while it is not uploaded.
 func (m *Manager) RecordingURL(ctx context.Context, c core.ConsumerID, id string) (string, error) {
-	e := m.lookup(c, id)
-	if e == nil {
+	v, _, ok := m.lookup(c, id)
+	if !ok {
 		return "", notFound("recording", id)
 	}
-	v, _ := e.snapshot()
 	r := v.Recording
 	if r == nil {
 		return "", notFound("recording", id)
@@ -387,10 +397,21 @@ func (m *Manager) register(e *entry) error {
 	return nil
 }
 
-// ended marks a call ended: it stays in the registry for Retention.
-func (m *Manager) ended() {
+// retire replaces a live call that has ended with its compact ended record, kept for
+// Retention, and counts it no longer live. The view is read here, under m.mu, so a
+// recording status set concurrently (setRecordingStatus) is not lost.
+func (m *Manager) retire(e *entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	e.mu.Lock()
+	v := e.view.clone()
+	e.actor = nil
+	e.mu.Unlock()
+	delete(m.calls, e.id)
+	if n := m.ended.add(v, m.clock.Now()); n > 0 {
+		m.log.Debug("ended-call cap reached; dropped the consumer's oldest ended calls",
+			"consumer", string(e.consumer), "dropped", n)
+	}
 	m.live--
 	if m.live == 0 {
 		close(m.idle)
@@ -401,7 +422,7 @@ func (m *Manager) ended() {
 func (m *Manager) liveCalls() []*call {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]*call, 0, m.live)
+	out := make([]*call, 0, len(m.calls))
 	for _, e := range m.calls {
 		if _, act := e.snapshot(); act != nil {
 			out = append(out, act)
@@ -426,13 +447,22 @@ func (m *Manager) gc() {
 	m.mu.Unlock()
 }
 
-func (m *Manager) sweep(now time.Time) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, e := range m.calls {
-		v, act := e.snapshot()
-		if act == nil && v.Ended() && now.Sub(v.EndedAt) >= m.cfg.Retention {
-			delete(m.calls, id)
+// sweepBatch bounds how many ended calls one hold of m.mu removes, so a large expiry does
+// not block Dial and Get for long.
+const sweepBatch = 1024
+
+// sweep removes the ended calls stored Retention or more before now, oldest first, taking
+// m.mu once per batch. It returns how many records it looked at: the number removed plus
+// at most one per batch, never the number kept.
+func (m *Manager) sweep(now time.Time) (examined int) {
+	cutoff := now.Add(-m.cfg.Retention)
+	for {
+		m.mu.Lock()
+		n, more := m.ended.expire(cutoff, sweepBatch)
+		m.mu.Unlock()
+		examined += n
+		if !more {
+			return examined
 		}
 	}
 }

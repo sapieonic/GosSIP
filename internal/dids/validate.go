@@ -18,12 +18,26 @@ type FieldError = trunks.FieldError
 const (
 	// ProblemUnknownClip: fallback_clip_id names no installed clip.
 	ProblemUnknownClip = "unknown_clip"
+	// ProblemNotAllowed: the number is outside the consumer's DID prefixes.
+	ProblemNotAllowed = "not_allowed"
 )
 
 // ValidationError lists every invalid field of a request, in field order
 // (400 invalid_request).
 type ValidationError struct {
 	Fields []*FieldError
+	// cause is a sentinel the error also matches with errors.Is (ErrNumberNotAllowed).
+	cause error
+}
+
+// Unwrap returns the sentinel this error stands for, if any.
+func (e *ValidationError) Unwrap() error { return e.cause }
+
+func notAllowedError() *ValidationError {
+	return &ValidationError{cause: ErrNumberNotAllowed, Fields: []*FieldError{{
+		Field: "number", Problem: ProblemNotAllowed,
+		Message: "number is outside the DID prefixes configured for this consumer",
+	}}}
 }
 
 func (e *ValidationError) Error() string {

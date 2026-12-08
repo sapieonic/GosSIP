@@ -14,8 +14,10 @@
 // No callback is ever sent for a pre-1xx failure, but the call stays readable with Get.
 //
 // Get, Hangup (DELETE), StartRecording (POST recording) and RecordingURL (GET recording)
-// are scoped to the consumer: another consumer's call is not found (ADR 0019). Ended calls
-// are kept for Retention (24 h) for Get.
+// are scoped to the consumer: another consumer's call is not found (ADR 0019). When a call
+// ends its live entry is replaced by a compact record of its view, kept for Retention
+// (24 h) for Get and at most MaxEndedPerConsumer per consumer (the consumer's oldest go
+// first). Ended records are kept in end order, so the sweep only looks at expired ones.
 //
 // # The call actor (ADR 0020)
 //
