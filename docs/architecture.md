@@ -32,8 +32,8 @@ flowchart LR
     S3[("Consumers' S3 buckets")]
     B["Agent browser / app"]
 
-    T1 <-- "SIP UDP/TCP 5060<br/>RTP 10000-19999 (G.711)" --> G
-    T2 <-- "SIP + REGISTER<br/>RTP" --> G
+    T1 <-->|"SIP UDP/TCP 5060<br/>RTP 10000-19999 (G.711)"| G
+    T2 <-->|"SIP + REGISTER<br/>RTP"| G
     A -- "REST control API<br/>(bearer token)" --> G
     V -- "REST control API" --> G
     G -- "signed callbacks,<br/>inbound offers (HTTPS)" --> A
