@@ -174,6 +174,7 @@ func (d *dialog) onRefreshResponse(m txResponse) {
 		d.pendingOut = nil
 		d.disarm(tRefreshGuard)
 		d.sess.tried491, d.sess.tried422 = false, false
+		d.refreshTarget(res)
 		if p.method == siplib.INVITE {
 			lg := *d.leg
 			ack := d.buildAck2xx(&lg, p.seq, p.req)

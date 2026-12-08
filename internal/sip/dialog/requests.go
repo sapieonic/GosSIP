@@ -48,6 +48,20 @@ func (d *dialog) legFromResponse(res *siplib.Response) *leg {
 	return lg
 }
 
+// refreshTarget applies a target refresh (RFC 3261 §12.2.1.2 and §12.2.2,
+// RFC 3311 §5): the Contact of m, a re-INVITE or UPDATE from the trunk we
+// accept or the 2xx to ours, becomes the remote target, the Request-URI of
+// the next requests on the leg. Where they are sent does not change: the
+// destination stays pinned (PA-1).
+func (d *dialog) refreshTarget(m interface{ Contact() *siplib.ContactHeader }) {
+	if d.leg == nil {
+		return
+	}
+	if c := m.Contact(); c != nil && c.Address.Host != "" {
+		d.leg.target = *c.Address.Clone()
+	}
+}
+
 // destFor picks where requests on lg go: the next hop (first route, else
 // the remote target) when it is an IP literal among the trunk's pinned
 // addresses, otherwise the address the INVITE went to. Hostnames are never

@@ -573,3 +573,64 @@ func TestRefreshFromTrunkSessionTimer(t *testing.T) {
 		})
 	}
 }
+
+// Target refresh: the Contact of the trunk's re-INVITE or UPDATE, or of the
+// 2xx to our refresh, becomes the Request-URI of the next requests; they
+// still go to the pinned address.
+func TestTargetRefresh(t *testing.T) {
+	moved := func(p *peer, user string) *siplib.ContactHeader {
+		c := p.contact()
+		c.Address.User = user
+		return c
+	}
+	t.Run("trunk re-INVITE and UPDATE", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		od, ic, _ := answered(t, e, p)
+		req := ic.request(siplib.INVITE, ic.answerSDP())
+		req.ReplaceHeader(moved(p, "moved1"))
+		res := p.do(req)
+		ic.ack(req, res, nil)
+		expect[MediaUpdate](t, od)
+		upd := ic.request(siplib.UPDATE, nil)
+		upd.ReplaceHeader(moved(p, "moved2"))
+		if res := p.do(upd); res.StatusCode != 200 {
+			t.Fatalf("UPDATE %d", res.StatusCode)
+		}
+		if err := od.Bye(sip.Reason{}); err != nil {
+			t.Fatal(err)
+		}
+		if bye := p.nextReq(siplib.BYE); bye.Recipient.User != "moved2" {
+			t.Errorf("BYE Request-URI %s", bye.Recipient.String())
+		}
+		expect[ByeCompleted](t, od)
+	})
+	t.Run("2xx to our refresh", func(t *testing.T) {
+		t.Parallel()
+		e, clk := timerEnv(t)
+		p := newPeer(t, e, sip.UDP)
+		p.on(siplib.INVITE, func(req *siplib.Request) *siplib.Response {
+			ans, _, err := sdpAnswer(req.Body())
+			if err != nil {
+				return siplib.NewResponseFromRequest(req, 488, "Not Acceptable Here", nil)
+			}
+			res := siplib.NewSDPResponseFromRequest(req, ans)
+			res.AppendHeader(moved(p, "moved"))
+			return res
+		})
+		od, _, _ := answered(t, e, p, siplib.NewHeader("Session-Expires", "90;refresher=uac"))
+		clk.Advance(45 * time.Second)
+		p.nextReq(siplib.INVITE)
+		if ack := p.nextReq(siplib.ACK); ack.Recipient.User != "moved" {
+			t.Errorf("ACK Request-URI %s", ack.Recipient.String())
+		}
+		expect[MediaUpdate](t, od)
+		if err := od.Bye(sip.Reason{}); err != nil {
+			t.Fatal(err)
+		}
+		if bye := p.nextReq(siplib.BYE); bye.Recipient.User != "moved" {
+			t.Errorf("BYE Request-URI %s", bye.Recipient.String())
+		}
+	})
+}

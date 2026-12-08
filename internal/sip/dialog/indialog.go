@@ -167,6 +167,7 @@ func (d *dialog) onReInvite(req *siplib.Request, tx siplib.ServerTransaction, lg
 	}
 	res := d.okWithSDP(req, body)
 	d.refreshedBy(req, res)
+	d.refreshTarget(req)
 	d.pendingIn = &pendingReInvite{seq: req.CSeq().SeqNo, res: res, tx: tx, offerless: offerless, interval: d.l.cfg.T1}
 	d.arm(tAckWait, 64*d.l.cfg.T1)
 	if d.transport == sip.UDP {
@@ -217,6 +218,7 @@ func (d *dialog) onUpdate(req *siplib.Request, lg *leg) *siplib.Response {
 	}
 	res := d.okUpdate(req, body)
 	d.refreshedBy(req, res)
+	d.refreshTarget(req)
 	if body != nil {
 		d.emit(MediaUpdate{Method: string(siplib.UPDATE), Negotiated: neg})
 	}
