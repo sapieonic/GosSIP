@@ -9,7 +9,8 @@ import (
 // Script describes how the trunk behaves on one call. For a call the trunk
 // receives (it is the UAS), the phases run in this order:
 //
-//  1. Admission: NoResponse, Challenge, Require100rel, SessionTimer.MinSE.
+//  1. Admission: NoResponse, Challenge, RequireHeaders, Require100rel,
+//     SessionTimer.MinSE.
 //  2. 100 Trying (unless NoTrying), then each Provisional in order.
 //  3. Final: a final response after Final.After, or none when Final.Code is 0.
 //  4. After a 2xx: Media, InDialog requests, SessionTimer refreshes, ByeAfter,
@@ -29,6 +30,14 @@ type Script struct {
 
 	// Challenge answers INVITEs without valid credentials with 401 or 407.
 	Challenge *Challenge
+
+	// RequireHeaders are headers every INVITE must carry (for example
+	// P-Asserted-Identity). An INVITE without one of them gets
+	// MissingHeader (default 403) after any challenge.
+	RequireHeaders []string
+	// MissingHeader is the final response for an INVITE that lacks one of
+	// RequireHeaders (Code 0: 403).
+	MissingHeader Final
 
 	// Require100rel sends every 18x reliably (Require: 100rel, RSeq) and
 	// waits for its PRACK before the next response. An INVITE that does not

@@ -141,6 +141,17 @@ func (c *Call) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 			return
 		}
 	}
+	for _, name := range s.RequireHeaders {
+		if firstHeader(req, name) == nil {
+			f := s.MissingHeader
+			if f.Code == 0 {
+				f.Code = 403
+			}
+			f.After = 0
+			c.finalResponse(req, tx, f)
+			return
+		}
+	}
 	if s.Require100rel && !hasToken(req, "Supported", "100rel") && !hasToken(req, "Require", "100rel") {
 		c.update(func(st *CallState) { st.FinalCode = 421 })
 		t.respond(tx, req, 421, "", nil, sip.NewHeader("Require", "100rel"))

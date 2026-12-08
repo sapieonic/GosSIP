@@ -28,6 +28,10 @@ type DialOptions struct {
 	// RequestURIHost overrides the Request-URI and To host (default: the
 	// target IP).
 	RequestURIHost string
+	// RequestURIUser overrides the Request-URI user only (default: To).
+	// A registrar-style trunk sends calls to the registered Contact, whose
+	// user is the account, while To carries the dialled number.
+	RequestURIUser string
 	// Script supplies Codec, Media, InDialog, SessionTimer, ByeAfter and
 	// ReinviteResponse for the call.
 	Script Script
@@ -71,7 +75,11 @@ func (t *Trunk) Dial(ctx context.Context, o DialOptions) (*Call, error) {
 	if host == "" {
 		host = target.Addr().String()
 	}
-	ruri := sip.Uri{Scheme: "sip", User: o.To, Host: host, Port: int(target.Port())}
+	ruriUser := o.RequestURIUser
+	if ruriUser == "" {
+		ruriUser = o.To
+	}
+	ruri := sip.Uri{Scheme: "sip", User: ruriUser, Host: host, Port: int(target.Port())}
 	if transport == "TCP" {
 		ruri.UriParams = sip.NewParams()
 		ruri.UriParams.Add("transport", "tcp")

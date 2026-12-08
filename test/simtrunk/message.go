@@ -41,7 +41,8 @@ type Message struct {
 	// read-only: it is shared by every accessor.
 	Msg sip.Message
 	// Dropped is true for a received message the trunk discarded on purpose
-	// (no-response scripts, an OPTIONS policy, a drop filter).
+	// (no-response scripts, an OPTIONS policy, a drop filter, a source
+	// outside Options.AllowedSources).
 	Dropped bool
 	// SendErr is set on a sent message whose write failed.
 	SendErr string

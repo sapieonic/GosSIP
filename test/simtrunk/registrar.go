@@ -3,6 +3,7 @@ package simtrunk
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -308,4 +309,20 @@ func (t *Trunk) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 		hdrs = append(hdrs, sip.NewHeader("Expires", strconv.Itoa(granted)))
 	}
 	finish(200, hdrs...)
+}
+
+// ContactTarget returns the "ip:port" and user part of the binding's Contact
+// URI: where a registrar-style trunk delivers calls for this binding, and the
+// Request-URI user it uses (DialOptions.Target and RequestURIUser). A Contact
+// without a port means 5060.
+func (b Binding) ContactTarget() (target, user string, err error) {
+	var u sip.Uri
+	if err := sip.ParseUri(b.Contact, &u); err != nil {
+		return "", "", fmt.Errorf("simtrunk: contact %q: %w", b.Contact, err)
+	}
+	port := u.Port
+	if port == 0 {
+		port = 5060
+	}
+	return net.JoinHostPort(u.Host, strconv.Itoa(port)), u.User, nil
 }

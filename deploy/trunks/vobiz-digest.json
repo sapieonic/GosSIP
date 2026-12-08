@@ -1,0 +1,27 @@
+{
+  "host": "REPLACE-ME.vobiz-trunk-domain.invalid",
+  "port": 5060,
+  "transport": "udp",
+  "auth": {
+    "mode": "digest",
+    "username": "REPLACE_ME_vobiz_username",
+    "password": "REPLACE_ME_vobiz_password"
+  },
+  "register": {
+    "enabled": false,
+    "expires_s": 3600,
+    "contact_user": "REPLACE_ME_vobiz_contact_user"
+  },
+  "number_format": "e164_plus",
+  "country_code": "91",
+  "caller_id_header": "p_asserted_identity",
+  "allowed_prefixes": ["+91"],
+  "inbound_source_cidrs": ["192.0.2.10/32"],
+  "max_channels": 10,
+  "cps": 1,
+  "codecs": ["pcma", "pcmu"],
+  "options": {
+    "enabled": true,
+    "interval_s": 30
+  }
+}

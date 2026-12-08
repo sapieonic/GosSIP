@@ -5,6 +5,11 @@ by the owner; called *Trunk A* and *Trunk B* below). Each check confirms an assu
 code or the ADRs, or records a per-trunk setting that consumers must push. Copy the results
 table (section 5) once per trunk and keep the captures.
 
+The recommended pair is **VoBiz** (aggregator, digest) and **a direct Indian telco trunk with IP
+authentication**, with **Plivo Zentrunk** as the fallback for the second; section 6 lists, per
+provider, what to request, which example in [`deploy/trunks/`](../deploy/trunks/README.md) to
+fill in, and which checks matter most.
+
 Open questions this spike closes: digest `uri=` form, session-timer roles and UPDATE versus
 re-INVITE, Reason header formats, `Require: 100rel`, how many 18x responses arrive, media moving
 without a re-INVITE (LE §8, ADR 0023, ADR 0024), plus the two disputed G.711 table entries
@@ -253,7 +258,11 @@ exact header lines into the results table and note the pcap file and time.
 * Put the working trunk settings (format, header, auth, register, codecs, limits, source CIDRs)
   in each consumer's trunk configuration.
 * Add rows for every new SIP/Q.850 combination to `api/fixtures/failure-mapping.json`.
-* Add a simulated-trunk script for every behaviour not yet covered (`test/simtrunk`).
+* Add a simulated-trunk script for every behaviour not yet covered (`test/simtrunk`), and
+  correct the profile that approximates the trunk's shape (`simtrunk.ProfileAggregatorDigest`,
+  `simtrunk.ProfileTelcoIPAuth` in `test/simtrunk/profile.go`) so that
+  `test/e2e/profiles_test.go` runs against what was observed. Update the example in
+  `deploy/trunks/` (format, header, register, transport) and its README.
 * Write an ADR for any decision that changes (for example a looser latching rule).
 
 ## 4. G.711 table check (desk check, no trunk needed)
@@ -326,3 +335,128 @@ Settings to push for this trunk:
   "options": {"enabled": true, "interval_s": 30}
 }
 ```
+
+## 6. Per-provider checklists
+
+Nothing below about a provider has been confirmed with the provider. Statements marked with a
+source come from public pages found by web search on 2026-12-08; the pages could not be opened
+from our build environment, so each is **to confirm**. Everything else is a question to ask.
+The examples' placeholders (`REPLACE-ME.*.invalid`, `192.0.2.x`, `REPLACE_ME_*`) are refused
+by the edge, so an unfilled file cannot be pushed by mistake.
+
+Before the session, run the simulated version of the shape to make sure the build is sane:
+
+```sh
+go test -race -count=1 -run 'TestProfile|TestDeployTrunkExamples' ./test/e2e/ ./test/conformance/
+```
+
+### 6.1 VoBiz (aggregator, digest)
+
+**Example:** [`deploy/trunks/vobiz-digest.json`](../deploy/trunks/vobiz-digest.json).
+**Simulated shape:** `simtrunk.ProfileAggregatorDigest` (an approximation, not VoBiz).
+
+What public pages say (to confirm):
+
+* Each outbound trunk has its own SIP domain, `<unique>.sip.vobiz.ai`, shown in the VoBiz
+  console; use the full domain, not the generic one [L, E].
+* Outbound calls use digest credentials from the console (Trunks, Authentication & Linking);
+  credentials are case-sensitive [E].
+* Inbound calls go to an origination URI given as host and port without `sip:` [L]; nothing
+  we found mentions REGISTER.
+* G.711 PCMA and PCMU [L]; one guide also lists G.722 [E] (GosSIP offers G.711 only).
+* Numbers in E.164 with `+` [L].
+* One guide's troubleshooting says to use TCP [E]; another mentions TLS on 5061 for secure
+  trunking [L]. GosSIP v1 has UDP and TCP, no TLS.
+
+Request from VoBiz (and record the answers in the results table):
+
+| # | Question | Fills / decides |
+|---|---|---|
+| V1 | The trunk's SIP domain and port; UDP, TCP or both; is UDP accepted at all? | `host`, `port`, `transport` (2.17) |
+| V2 | Digest username, password and realm; 401 or 407; MD5 or SHA-256; is OPTIONS or BYE challenged? | `auth` (2.1) |
+| V3 | Is REGISTER required or supported? If yes: AOR, Contact user, expiry, Min-Expires | `register` (2.2) |
+| V4 | Inbound: do calls come to an origination URI (our EIP:5060) or to a registered Contact? From which IP addresses (all of them, including failover)? | `inbound_source_cidrs` (2.16) |
+| V5 | Number format of the Request-URI and To outbound, of the DID and caller inbound (`+91…`, `91…`, `0…`) | `number_format` (2.4, 2.16) |
+| V6 | Caller ID: which header (From, P-Asserted-Identity), which numbers are allowed, what happens with others | `caller_id_header` (2.4) |
+| V7 | Codecs, `telephone-event` payload type, ptime; RTP media IP ranges | `codecs`, security groups (2.11, 2.13) |
+| V8 | Session timers: do they send/require them, who refreshes, UPDATE or re-INVITE | ADR 0024 (2.9) |
+| V9 | Channel and CPS limits; response when exceeded; Retry-After | `max_channels`, `cps` (2.15) |
+| V10 | Do they send `Reason: Q.850` on failures and BYE? Do they use 100rel? | failure mapping (2.6, 2.14) |
+| V11 | Do they answer OPTIONS from us? How often may we send them? | `options` (2.3) |
+
+Checks to run first: 2.1 (digest), 2.2 (only if V3 says yes), 2.4, 2.16, 2.11, 2.17 if TCP,
+then the rest. The profile assumes 407 with a realm, REGISTER with Min-Expires 120, PCMA only,
+PAI required, `refresher=uac`, no Reason on failures: correct each assumption the spike
+disproves.
+
+### 6.2 Direct telco trunk, IP authentication (Tata Tele Business Services, Airtel, Jio, …)
+
+**Example:** [`deploy/trunks/telco-ip-auth.json`](../deploy/trunks/telco-ip-auth.json).
+**Simulated shape:** `simtrunk.ProfileTelcoIPAuth` (an approximation, not any carrier).
+
+We found no public SIP-trunk technical documentation for these carriers: every value comes
+from the carrier's onboarding sheet or interop call. Expect session timers, Q.850 causes,
+early media and number formats to vary between carriers and even between circles.
+
+Request from the carrier:
+
+| # | Question | Fills / decides |
+|---|---|---|
+| T1 | SBC signalling address(es) and port for our outbound calls; UDP or TCP | `host`, `port`, `transport` |
+| T2 | Every address their SBCs send inbound INVITEs from (primary, secondary, DR) | `inbound_source_cidrs` (2.16) |
+| T3 | Media IP ranges (for our security group) | operations |
+| T4 | Confirm IP authentication of our EIP (`GOSSIP_EXTERNAL_IP`) for signalling and our RTP range | `auth.mode: ip` (2.1, 2.5) |
+| T5 | Number format they expect outbound and send inbound (`0` + national, national, `91…`, `+91…`) | `number_format` (2.4, 2.16) |
+| T6 | Caller-ID screening: allotted pilot / DID numbers, which header (From, PAI, PPI) and format | `caller_id_header` (2.4) |
+| T7 | Session timers: Session-Expires, Min-SE, refresher, UPDATE or re-INVITE | ADR 0024 (2.9) |
+| T8 | Early media: 183 with SDP before 200? Announcements? 100rel required? | (2.6) |
+| T9 | Reason / Q.850 on failures and BYE; their no-answer timer | failure mapping (2.14) |
+| T10 | Channels (PRI-equivalent count) and CPS; response when exceeded | `max_channels`, `cps` (2.15) |
+| T11 | Do they answer OPTIONS? Do they send 503 to OPTIONS when overloaded or in maintenance? | `options` (2.3) |
+| T12 | Codecs: A-law only, or μ-law too; `telephone-event` payload type | `codecs` (2.11, 2.13) |
+
+Checks to run first: 2.5 (EIP everywhere, or the carrier drops us), 2.4, 2.16 (from each
+inbound SBC address), 2.9, 2.14, 2.6, then the rest. The profile assumes strict source, 183
+with SDP before 200, Min-SE 90 with `refresher=uas`, Q.850 on every failure, 503 to OPTIONS
+when overloaded.
+
+### 6.3 Plivo Zentrunk (fallback for 6.2)
+
+**Example:** [`deploy/trunks/plivo-zentrunk.json`](../deploy/trunks/plivo-zentrunk.json).
+**Simulated shape:** none yet; the telco profile is the closest. Add a profile if Plivo
+becomes a production trunk.
+
+What public pages say (to confirm):
+
+* Outbound trunks authenticate with an IP access control list, a credentials list, or both;
+  created in the console (Zentrunk, Outbound Trunks) or the API [P1].
+* The termination SIP domain is shown on the trunk's page after creation; one guide gives
+  `<trunk id>.zt.plivo.com` [V].
+* Signalling on 5060 (UDP/TCP) and 5061 (TLS); media ports 10000–30000; G.711 μ-law and
+  A-law; DTMF RFC 2833; SIP OPTIONS pings should go to the outbound trunk URI only [P2].
+* Inbound trunks have no CPS limit [P2]. One guide says inbound calls carry `+` E.164 [E2].
+
+Request from Plivo:
+
+| # | Question | Fills / decides |
+|---|---|---|
+| P1 | Termination domain of our outbound trunk | `host` |
+| P2 | IP ACL with our EIP (preferred) or a credentials list | `auth` (2.1) |
+| P3 | Signalling addresses that deliver inbound calls (origination) | `inbound_source_cidrs` (2.16) |
+| P4 | Number format both ways; caller-ID rules for Indian destinations (DLT/CLI rules, allowed numbers) | `number_format`, `caller_id_header` (2.4) |
+| P5 | Outbound CPS and channel limits on our account | `cps`, `max_channels` (2.15) |
+| P6 | Do they send Reason / Q.850 on failures? Session timers? | (2.9, 2.14) |
+
+Checks to run first: 2.1, 2.4, 2.16, 2.3, 2.14.
+
+### 6.4 Sources
+
+* [L] LiveKit, *Vobiz SIP trunk*: <https://docs.livekit.io/telephony/start/providers/vobiz/>
+* [E] ElevenLabs, *Vobiz*: <https://elevenlabs.io/docs/eleven-agents/phone-numbers/telephony/vobiz>
+* [P1] Plivo, *SIP trunking*: <https://plivo.com/docs/sip-trunking>
+* [P2] Plivo, *Technical specifications*:
+  <https://plivo.com/docs/sip-trunking/concepts/technical-specifications>
+* [V] Vapi, *Plivo SIP integration*: <https://docs.vapi.ai/advanced/sip/plivo>
+* [E2] ElevenLabs, *Plivo*: <https://elevenlabs.io/docs/eleven-agents/phone-numbers/telephony/plivo>
+
+None of these is VoBiz's own documentation; ask VoBiz for theirs.
