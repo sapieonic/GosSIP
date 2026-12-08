@@ -398,3 +398,45 @@ checklist (section 3) says what to record. If a trunk needs one, write an ADR.
   1:1 Elastic IP (section 3) our source port is the Via port, so replies arrive either way.
 * **No per-trunk media address list.** Media is only latched from the trusted addresses listed
   in section 2 ("RTP sources").
+* **In-dialog challenges are answered once.** A BYE, re-INVITE or UPDATE that the trunk
+  challenges (401/407) is sent again once with credentials; a second challenge, `stale=true`
+  included, is not answered and the request fails. Only the initial INVITE answers a
+  `stale=true` challenge once more with the new nonce.
+
+## 12. SIP transport and session timers
+
+**UDP message size.** SIP messages up to about 64 KB are sent over UDP; anything above the
+path MTU (about 1500 bytes) leaves the host as IP fragments. This lets the edge answer large
+INVITEs (long Via/Record-Route chains, big SDP) instead of failing them. A carrier or firewall
+that drops IP fragments will lose such messages; push that trunk with `transport: tcp`.
+
+**SIP over TCP.** Connections are bounded so a client cannot exhaust file descriptors:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `GOSSIP_SIP_TCP_IDLE_TIMEOUT` | `10m` | a connection, accepted or dialled, with nothing received for this long is closed |
+| `GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT` | `30s` | an accepted connection that has not sent a complete SIP message by then is closed |
+| `GOSSIP_SIP_TCP_MAX_CONNS_PER_IP` | `32` | more connections from one source IP are closed at accept |
+| `GOSSIP_SIP_TCP_MAX_CONNS` | `4096` | more connections in total are closed at accept |
+
+Connections refused by the caps are counted in
+`sip_unknown_source_drops_total{transport="tcp",reason="too_many_connections"}`; a steady rate
+from a trunk IP means the trunk opens more parallel connections than allowed (raise the per-IP
+cap) or leaks them. Requests of a live dialog take no rate-limit token, so a flood from a
+spoofed trunk address cannot cut its live calls (ADR 0007).
+
+**Inbound TCP calls do not depend on the INVITE's connection.** Some SBCs close the connection
+after the INVITE transaction. The call stays up: requests we send in the dialog (BYE,
+re-INVITE, UPDATE) use the caller's connection while it is open and otherwise open a new one to
+the caller's source IP at its Contact port (5060 when the Contact has none). Open TCP 5060
+outbound to those addresses (section 1). Outbound TCP calls still end if their connection
+fails.
+
+**Session timers (ADR 0024, RFC 4028).** Outbound INVITEs ask the trunk to refresh
+(`Session-Expires: 1800;refresher=uas`, `Min-SE: 90`). For every request from the trunk (the
+initial INVITE and later re-INVITEs and UPDATEs) RFC 4028 §9 applies: a trunk that does not list
+`timer` in `Supported` gets no `Require: timer` and `refresher=uas`, so the edge refreshes at
+half the interval (UPDATE if the trunk allows it, else re-INVITE, same SDP); a refresh without
+`Session-Expires` keeps the running timer and the edge echoes it in its 2xx. A call whose
+refresh fails, or that is not refreshed in time, ends `completed` / `session_expired`.
+

@@ -217,6 +217,11 @@ Notes:
   the attempt is abandoned (a late 1xx gets CANCEL, a late 200 gets ACK then BYE).
 * `DELETE /v1/calls/{id}` before answer sends CANCEL (deferred until a 1xx has arrived); after
   answer it sends BYE. A 200 that crosses our CANCEL is ACKed and BYEd inside the dialog layer.
+* A 2xx whose SDP has no usable G.711 answer (inbound: an ACK with no usable answer to our
+  offer) is ACKed and BYEd by the edge and ends `failed` / `media_not_acceptable` /
+  `ended_by: system`, `answered: false`, `sip_status` and `q850` null (failure-mapping context
+  `answer_unusable`). It is the edge's decision, not a 488 from the trunk; before any 1xx the
+  dial still returns 201 and the call then ends.
 * Every ending goes through one pure function, `session.Classify`, which implements
   [`api/failure-mapping.md`](../api/failure-mapping.md) and is tested with every row of
   `api/fixtures/failure-mapping.json`.

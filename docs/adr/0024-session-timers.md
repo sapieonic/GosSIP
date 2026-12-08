@@ -26,6 +26,12 @@ tears the call down if we do not.
   2–4 s. We do not reject such calls.
 - No `Session-Expires` in the 200: no timer; the no-RTP timeout and `max_duration` cover dead
   calls.
+- **RFC 4028 §9 for every request from the trunk**, the initial INVITE and its later re-INVITEs
+  and UPDATEs alike: a trunk that does not list `timer` in `Supported` (or `Require`) gets no
+  `Require: timer` in our 2xx and `refresher=uas`, so **we** refresh (a proxy inserted the
+  header; the trunk cannot). A refresh from the trunk without `Session-Expires` keeps the
+  running timer and echoes it in our 2xx (interval at least the request's `Min-SE`, same
+  refresher); answering without it would turn the timer off at the trunk (§7.4).
 
 ## Consequences
 

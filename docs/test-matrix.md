@@ -70,7 +70,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | RFC 4733 receive → `dtmf` frames | `test/e2e/calls_test.go:TestCalls/dtmf_frames`, `internal/rtp/dtmf_test.go` | e2e, unit |
 | 30 s no-RTP timeout after answer | `test/e2e/calls_test.go:TestCalls/media_timeout_silent_trunk`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_media_timeout`, `internal/media/bridge_test.go:TestBridgeMediaTimeout*` | e2e, unit |
 | G.711 only, PCMA preferred, PCMU accepted (μ-law ↔ A-law by table) | `test/e2e/calls_test.go:TestCalls/completed_remote_bye_tcp_with_media` (PCMA), `test/e2e/wire_test.go:TestPCMUTrunk` (μ-law on the trunk, A-law frames to the consumer, levels checked both ways, GET codec `pcmu`), `internal/rtp/g711_test.go` | e2e, unit |
-| No G.711 → 488 and a metric | `test/e2e/calls_test.go:TestCalls/trunk_offers_no_g711`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_codec_reject` | e2e |
+| No G.711 → 488 (offer) or `answer_unusable` (answer), and a metric | `test/e2e/calls_test.go:TestCalls/trunk_offers_no_g711`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_codec_reject` | e2e |
 | Early media dropped, trust the 200 OK | `test/e2e/wire_test.go:TestEarlyMediaDropped` (183 + RTP for a second, no WebSocket and no answer until 200), `internal/rtp/stream_test.go:TestStreamEarlyMediaAndLatching` | e2e, int |
 
 ### Media WebSocket
@@ -151,7 +151,8 @@ over UDP (and 4 of them over TCP). The table below names the brief's rows.
 | 487 after our CANCEL; 603 / 21 → `canceled` | `TestCalls/delete_before_answer`, `TestFailureMapping/final_487*`, `final_603`, `final_*_q21` | e2e |
 | 404, 484, 604 / 1, 28 → `failed`, `invalid_number` | `TestFailureMapping/final_404*`, `final_484`, `final_604`, `final_*_q1`, `final_*_q28` | e2e |
 | 5xx / 34, 38, 41, 42 → `failed`, `carrier_congestion` | `TestFailureMapping/final_50*`, `final_580`, `final_*_q34/q38/q41/q42` | e2e |
-| 488, 415 → `failed`, `media_not_acceptable` | `TestFailureMapping/final_488`, `final_415`, `TestCalls/trunk_offers_no_g711` | e2e |
+| 488, 415 → `failed`, `media_not_acceptable` | `TestFailureMapping/final_488`, `final_415` | e2e |
+| A 2xx (or inbound ACK) without a usable G.711 answer → `failed`, `media_not_acceptable`, `ended_by: system`, `sip_status`/`q850` null (`answer_unusable`, `in_answer_unusable`) | `TestCalls/trunk_offers_no_g711`; `internal/session/dial_test.go` (unusable 2xx before any 1xx), `internal/session/inbound_test.go` (`EndAnswerUnusable`) | e2e, unit |
 | no RTP 30 s → `completed`, `media_timeout` | `TestCalls/media_timeout_silent_trunk`, `TestInboundOutcomes/in_media_timeout` | e2e |
 
 Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
