@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke mutation check docker clean
+.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
 
 all: check build
 
@@ -55,6 +55,10 @@ mutation:
 	./scripts/mutation-guards.sh
 
 check: vet lint race fuzz-smoke vuln
+
+# The api/tools generators must reproduce the committed fixtures exactly.
+contract-tools:
+	./scripts/check-contract-tools.sh
 
 docker:
 	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t gossip:dev .

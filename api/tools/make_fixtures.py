@@ -309,7 +309,7 @@ err("conflict", 409, "recording is not uploaded yet", retry=10, details={"record
 err("idempotency_conflict", 409, "Idempotency-Key was used with a different body", details={"reason": "body_mismatch"})
 err("did_owned_by_other_consumer", 409, "this number belongs to another consumer", details={"number": DID})
 err("invalid_trunk_host", 422, "trunk host resolves to a private address",
-    details={"host": "pbx.corp.example", "addresses": ["10.20.30.40"], "problem": "private_address"})
+    details={"host": "pbx.corp.example", "problem": "private_address"})
 err("url_not_allowed", 422, "stream_url is outside the allowed URL prefixes",
     details={"field": "stream_url", "url": "wss://evil.example/stream"})
 err("quota_exceeded", 429, "consumer channel limit reached", retry=1, details={"limit": "consumer_channels"})
