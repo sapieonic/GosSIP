@@ -1,5 +1,3 @@
-// Package session runs calls: the per-call actor, the call manager, drain
-// and the failure classifier (api/failure-mapping.md).
 package session
 
 import (

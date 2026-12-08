@@ -1,0 +1,260 @@
+package session
+
+import (
+	"errors"
+
+	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/media"
+	"github.com/sapieonic/gossip/internal/recording"
+	"github.com/sapieonic/gossip/internal/rtp"
+	"github.com/sapieonic/gossip/internal/sdp"
+	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry/adapters"
+	"github.com/sapieonic/gossip/internal/ws"
+)
+
+// onAnswered connects an answered call: answer callback, RTP towards the trunk, recording
+// if asked, and the media socket (opened asynchronously; the bridge starts when it is up).
+func (c *call) onAnswered(a dialog.Answered) {
+	c.answered = true
+	c.answeredAt = c.now()
+	c.state = core.StateAnswered
+	c.neg = a.Negotiated
+	c.codec = codecName(a.Negotiated.Codec)
+	stopTimer(&c.ringTimer)
+	c.maxTimer = c.after(c.maxDuration, timerMaxDuration)
+	c.stream.SetRemote(remoteOf(a.Negotiated))
+	c.stream.Start()
+	c.publish()
+	c.emitAnswer()
+	if c.recordAsked {
+		c.startRecorder()
+		c.publish()
+	}
+	c.dialSocket()
+}
+
+// dialSocket opens the consumer's media socket in the background; the result arrives on
+// c.sockets.
+func (c *call) dialSocket() {
+	opts := ws.Options{
+		Consumer:          string(c.cons.ID),
+		Secrets:           c.cons.Secrets,
+		CallID:            c.e.id,
+		AllowInsecureURLs: c.m.cfg.AllowInsecureURLs,
+		HTTPClient:        c.m.cfg.WSHTTPClient,
+		Logger:            c.log,
+		Hooks:             adapters.WSHooks(c.m.d.Metrics, c.cons.ID),
+	}
+	ctx, url, dialer := c.mediaCtx, c.req.StreamURL, c.m.d.Sockets
+	c.socketDial = true
+	go func() {
+		s, err := dialer.Dial(ctx, url, opts)
+		c.sockets <- socketResult{sock: s, err: err}
+	}()
+}
+
+// onSocket handles the outcome of the socket dial.
+func (c *call) onSocket(r socketResult) {
+	if r.err != nil {
+		if !c.decided {
+			c.log.Info("media socket unavailable", "error", r.err)
+			c.applyLocal(EndStreamUnavailable)
+		}
+		return
+	}
+	if c.decided || c.mediaStopped {
+		// The call ended while the socket was opening.
+		c.stopSocket(r.sock)
+		return
+	}
+	c.sock = r.sock
+	start := &ws.Start{
+		StreamID:     newStreamID(),
+		CallID:       c.e.id,
+		Consumer:     string(c.cons.ID),
+		Direction:    core.DirectionOutbound,
+		From:         c.req.From,
+		To:           c.req.To,
+		TrunkID:      c.req.TrunkID,
+		ClientRef:    c.req.ClientRef,
+		Codec:        ws.Codec(c.codec),
+		StreamParams: c.req.StreamParams,
+		Record:       c.recordAsked,
+	}
+	var tap media.RecorderTap
+	if c.rec != nil {
+		tap = c.rec
+	}
+	c.bridge = c.m.d.Bridges.NewBridge(c.stream, c.sock, tap, media.BridgeConfig{
+		NoRTPTimeout: c.m.cfg.NoRTPTimeout,
+		Start:        start,
+		Logger:       c.log,
+		Hooks:        adapters.MediaHooks(c.m.d.Metrics, c.cons.ID),
+	})
+	if c.neg.Hold {
+		c.bridge.SetHold(true)
+	}
+	b, ctx := c.bridge, c.mediaCtx
+	c.bridgeOn = true
+	go func() { c.bridgeRes <- b.Run(ctx) }()
+}
+
+// onMedia handles the end of bridge.Run.
+func (c *call) onMedia(err error) {
+	if c.decided {
+		return
+	}
+	switch {
+	case errors.Is(err, media.ErrMediaTimeout):
+		c.applyLocal(EndMediaTimeout)
+	case errors.Is(err, media.ErrTrunkClosed):
+		c.log.Error("RTP stream closed under the bridge", "error", err)
+		c.applyLocal(EndInternalErrorAfterAnswer)
+	default:
+		// ErrStreamLost, a failed start frame, or a socket stopped by someone else.
+		c.log.Info("media socket lost", "error", err)
+		c.applyLocal(EndStreamLost)
+	}
+}
+
+// onMediaUpdate applies a re-offer from the trunk: new RTP target and hold state.
+func (c *call) onMediaUpdate(u dialog.MediaUpdate) {
+	if !c.answered || c.decided {
+		return
+	}
+	c.neg = u.Negotiated
+	c.stream.SetRemote(remoteOf(u.Negotiated))
+	if c.bridge != nil {
+		c.bridge.SetHold(u.Negotiated.Hold)
+	}
+}
+
+// stopMedia stops the media path now: the bridge, the socket (stop frame with c.stop) and
+// the recorder. The call's RTP stream is closed later, in finish.
+func (c *call) stopMedia() {
+	if c.mediaStopped {
+		return
+	}
+	c.mediaStopped = true
+	c.mediaCancel()
+	if c.bridgeOn {
+		if err := <-c.bridgeRes; err != nil {
+			c.log.Debug("bridge stopped", "error", err)
+		}
+		c.bridgeOn = false
+	}
+	if c.sock != nil {
+		c.stopSocket(c.sock)
+	}
+	c.closeRecorder()
+}
+
+// stopSocket sends stop and closes s in the background (Stop waits up to 2 s).
+func (c *call) stopSocket(s MediaSocket) {
+	reason := c.stop
+	if reason == "" {
+		reason = ws.StopSystemShutdown
+	}
+	c.m.goBG(func() { s.Stop(reason) })
+}
+
+// startRecording handles POST /v1/calls/{id}/recording.
+func (c *call) startRecording() recordResp {
+	if c.decided {
+		return recordResp{err: &Error{Code: core.ErrConflict, Message: "the call is ending",
+			Details: map[string]any{"state": string(core.StateEnding)}}}
+	}
+	if c.recordAsked {
+		v := c.recordingView()
+		return recordResp{view: v}
+	}
+	if c.cons.RecordingBucket == "" || c.m.d.Recorders == nil {
+		return recordResp{err: &Error{Code: core.ErrConflict, Message: "recording is not configured for this consumer",
+			Details: map[string]any{"reason": "no_recording_bucket"}}}
+	}
+	c.recordAsked = true
+	c.recView = &RecordingView{CallID: c.e.id, Status: RecordingRequested, RequestedAt: c.now()}
+	if c.answered {
+		c.startRecorder()
+	}
+	c.publish()
+	return recordResp{view: c.recordingView(), started: true}
+}
+
+func (c *call) recordingView() RecordingView {
+	if c.recView == nil {
+		return RecordingView{}
+	}
+	return *c.recView
+}
+
+// startRecorder starts recording now and attaches it to the bridge if it runs.
+func (c *call) startRecorder() {
+	if c.rec != nil || c.recView == nil || c.recView.Status != RecordingRequested {
+		return
+	}
+	r, err := c.m.d.Recorders.Start(recording.Meta{
+		CallID:       c.e.id,
+		Consumer:     c.cons.ID,
+		Direction:    core.DirectionOutbound,
+		ClientRef:    c.req.ClientRef,
+		CallbackURLs: c.req.CallbackURLs,
+		Bucket:       c.cons.RecordingBucket,
+		Region:       c.cons.RecordingRegion,
+		Prefix:       c.cons.RecordingPrefix,
+		NextSequence: c.emitted + 1,
+	})
+	if err != nil {
+		c.log.Error("starting recording", "error", err)
+		c.recView.Status = RecordingFailed
+		return
+	}
+	c.rec = r
+	c.recView.Status = RecordingRecording
+	c.recView.StartedAt = c.now()
+	if c.bridge != nil {
+		c.bridge.SetRecorder(r)
+	}
+}
+
+// closeRecorder closes the recording file; the item is enqueued for upload after the
+// hangup callback (finish).
+func (c *call) closeRecorder() {
+	if c.rec == nil {
+		return
+	}
+	if c.bridge != nil {
+		c.bridge.SetRecorder(nil)
+	}
+	it, err := c.rec.Close()
+	c.rec = nil
+	c.recView.EndedAt = c.now()
+	if err != nil {
+		c.log.Error("closing recording", "error", err)
+		c.recView.Status = RecordingFailed
+		return
+	}
+	c.recItem = &it
+	c.recView.Status = RecordingUploading
+	if !it.EndedAt.IsZero() {
+		c.recView.EndedAt = it.EndedAt
+	}
+	c.recView.DurationMS, c.recView.HasDuration = it.DurationMS, true
+}
+
+func codecName(cd sdp.Codec) string {
+	if cd == sdp.PCMU {
+		return string(ws.CodecPCMU)
+	}
+	return string(ws.CodecPCMA)
+}
+
+// remoteOf is the trunk's RTP side as the stream needs it.
+func remoteOf(n sdp.Negotiated) rtp.Remote {
+	enc := rtp.ALaw
+	if n.Codec == sdp.PCMU {
+		enc = rtp.ULaw
+	}
+	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT}
+}
