@@ -1,0 +1,62 @@
+// Package dialog is GosSIP's own SIP dialog layer (ADR 0015), built on
+// sipgo's transactions (Client.TransactionRequest, Client.WriteRequest) and
+// the handlers of sip.Stack. It replaces sipgo's DialogClientSession, whose
+// defects are listed in LE §2.6.
+//
+// # Outbound calls (UAC)
+//
+// Layer.Invite builds the INVITE itself: pinned destination, our CSeq,
+// From tag and Call-ID, Contact and Via with the external IP, Supported:
+// timer (never 100rel), Session-Expires: 1800;refresher=uas and Min-SE: 90,
+// Allow, the trunk's caller-ID header and number format, and the SDP offer.
+// The returned OutboundDialog streams Events; Cancel, Abandon and Bye end it.
+//
+//   - Every provisional is delivered (coalesced while unread), however many
+//     arrive (LE §2.6 item 1). 1xx that overtake or follow the 2xx are
+//     ignored: sipgo hands each message to its own goroutine.
+//   - 401/407 are answered once with digest after a realm check; a second
+//     challenge fails as ErrAuthRejected. 422 is retried once with the
+//     trunk's Min-SE (≤ 7200 s).
+//   - We build and send the ACK for 2xx ourselves, with the INVITE's CSeq
+//     even after PRACK (LE §2.6 item 2), and re-send it for every 2xx
+//     retransmission, through the transaction or, once it is gone, the
+//     stack's unhandled-response hook. A 2xx from another fork gets ACK
+//     and BYE (PA-13).
+//   - CANCEL waits for the first provisional (RFC 3261 §9.1) without
+//     blocking anyone (LE §2.6 item 4); a 2xx crossing it gets ACK and BYE
+//     (LE §2.6 item 3). Abandon stops at once and cleans up late answers.
+//     There is no transaction timeout after a 1xx (LE §2.6 item 5): the ring
+//     timeout is the caller's Cancel.
+//   - A reliable 18x (Require: 100rel) is PRACKed (PA-15).
+//
+// # In-dialog requests
+//
+// The layer handles INVITE, ACK, BYE, CANCEL, UPDATE, INFO and PRACK on the
+// stack and routes them by Call-ID, our tag and the remote tag (early
+// legs included). A request for an unknown dialog gets 481. re-INVITE and
+// UPDATE are answered with the same SDP, direction mirrored (sdp.Session.Answer); an
+// offerless re-INVITE gets our SDP as the offer and the ACK carries the
+// answer; our 2xx to a re-INVITE is retransmitted over UDP until the ACK
+// (LE §2.6 item 6); a second offer while one is pending gets 491; an offer
+// without G.711 gets 488 and the call keeps its media (PA-3). BYE gets 200
+// and RemoteBye with the Q.850 cause. INFO gets 200.
+//
+// # Session timers (ADR 0024)
+//
+// When we are the refreshed side, each re-INVITE or UPDATE from the trunk
+// restarts the timer, and without one the layer sends BYE at
+// expiry − min(32 s, SE/3). When the trunk makes us the refresher we
+// refresh at SE/2 with a body-less UPDATE (if the trunk allows UPDATE) or a
+// re-INVITE with our unchanged SDP; 491 is retried once after 2.1–4 s; a
+// failed refresh ends the call (SessionExpired).
+//
+// # Concurrency
+//
+// Each dialog's state is owned by one goroutine. sipgo transaction readers,
+// stack handlers, timers and API calls post messages to it; requests go out
+// through a per-dialog sender goroutine, so the state machine never blocks
+// on the network or on a slow event reader. Timers use the injected Clock.
+//
+// The UAS side (inbound calls, T3.2) will add an InboundDialog on the same
+// dialog core, routing table and in-dialog handling.
+package dialog
