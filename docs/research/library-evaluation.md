@@ -3,9 +3,8 @@
 Status: research note for phases 1–3. Written 2026-12-08.
 Toolchain used: `GOTOOLCHAIN=go1.27.4`.
 
-Every snippet in this note was compiled and run with `go test -race` in a scratch module
-(`/tmp/claude-0/s/956561524556/scratchpad/libeval/`, outside the repo). That module is temporary
-and may be removed. Its tests ran real UDP and TCP on `127.0.0.1` against a fake trunk built
+Every snippet in this note was compiled and run with `go test -race` in a temporary scratch
+module outside the repository, which has since been removed. Its tests ran real UDP and TCP on `127.0.0.1` against a fake trunk built
 with sipgo. Statements marked **(source)** come from reading the library source in the module
 cache, not from a test.
 
