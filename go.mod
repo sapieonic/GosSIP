@@ -1,6 +1,8 @@
 module github.com/sapieonic/gossip
 
-go 1.27.4
+go 1.27
+
+toolchain go1.27.4
 
 require (
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
