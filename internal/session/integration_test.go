@@ -122,7 +122,7 @@ func TestIntegrationRealCall(t *testing.T) {
 		}},
 	}, Deps{
 		Trunks: reg, Limits: lim, UAC: LayerUAC(layer),
-		Streams: &RTPAllocator{Pool: pool, Config: rtp.Config{BindIP: loopback, Logger: quiet}},
+		Streams: &RTPAllocator{Pool: pool, Config: rtp.Config{BindIP: loopback, Logger: quiet, RemoteAllowed: func(a netip.Addr) bool { return a.IsLoopback() }}},
 		Sockets: WSDialer{}, Bridges: MediaBridges{}, Callbacks: disp,
 		Recorders: SpoolRecorders{Spool: spool}, Uploads: up, Presigner: StorePresigner{Store: store},
 		Logger: quiet,

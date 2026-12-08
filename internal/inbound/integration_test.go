@@ -148,7 +148,7 @@ func newInboundRig(t *testing.T) *inboundRig {
 		}},
 	}, session.Deps{
 		Trunks: reg, Limits: lim, UAC: session.LayerUAC(layer),
-		Streams: &session.RTPAllocator{Pool: pool, Config: rtp.Config{BindIP: loopback, Logger: quiet}},
+		Streams: &session.RTPAllocator{Pool: pool, Config: rtp.Config{BindIP: loopback, Logger: quiet, RemoteAllowed: func(a netip.Addr) bool { return a.IsLoopback() }}},
 		Sockets: session.WSDialer{}, Bridges: session.MediaBridges{}, Callbacks: disp,
 		Offers: callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: quiet}),
 		Clips:  lib,
