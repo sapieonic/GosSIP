@@ -110,6 +110,18 @@ func (m *Metrics) MediaWSInvalid(consumer, reason string) {
 	m.add(mMediaWSInvalid, 1, consumer, reason)
 }
 
+// Results of sip_media_ws_reconnects_total.
+const (
+	ReconnectOK     = "ok"
+	ReconnectFailed = "failed"
+)
+
+// MediaWSReconnect counts one media socket reconnect with its result (ReconnectOK or
+// ReconnectFailed).
+func (m *Metrics) MediaWSReconnect(consumer, result string) {
+	m.add(mMediaWSReconnects, 1, consumer, result)
+}
+
 // RecordingUpload counts a successful recording upload.
 func (m *Metrics) RecordingUpload(consumer string) {
 	m.add(mRecordingUploads, 1, consumer)

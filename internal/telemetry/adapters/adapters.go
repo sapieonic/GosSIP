@@ -50,6 +50,7 @@ func MediaHooks(m *telemetry.Metrics, consumer core.ConsumerID) media.Hooks {
 	c := string(consumer)
 	return media.Hooks{
 		OnPlayoutDrop: func(n int) { m.MediaWSDropped(c, telemetry.DirectionToTrunk, int64(n)) },
+		OnGapDrop:     func(n int) { m.MediaWSDropped(c, telemetry.DirectionToConsumer, int64(n)) },
 	}
 }
 

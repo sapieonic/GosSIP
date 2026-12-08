@@ -34,6 +34,7 @@ func touchAll(m *Metrics) {
 	m.RTPUnderruns("acme", 3)
 	m.MediaWSDropped("acme", DirectionToConsumer, 4)
 	m.MediaWSInvalid("acme", "malformed_json")
+	m.MediaWSReconnect("acme", ReconnectOK)
 	m.RecordingUpload("acme")
 	m.RecordingUploadFailure("acme")
 	m.RecordingSpool(ConsumerNone, 2, 2048)
