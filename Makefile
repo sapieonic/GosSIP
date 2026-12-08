@@ -1,0 +1,45 @@
+GO ?= go
+export GOTOOLCHAIN ?= go1.27.4
+BIN := bin/gossip
+PKGS := ./...
+FUZZTIME ?= 10s
+
+.PHONY: all build test race e2e lint vet fmt vuln fuzz-smoke check docker clean
+
+all: check build
+
+build:
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o $(BIN) ./cmd/gossip
+
+test:
+	$(GO) test $(PKGS)
+
+race:
+	$(GO) test -race -count=1 $(PKGS)
+
+e2e:
+	$(GO) test -race -count=1 -v ./test/e2e/...
+
+lint:
+	golangci-lint run $(PKGS)
+
+vet:
+	$(GO) vet $(PKGS)
+
+fmt:
+	gofmt -s -w .
+
+vuln:
+	govulncheck $(PKGS)
+
+# Runs every Fuzz* target for $(FUZZTIME) each.
+fuzz-smoke:
+	./scripts/fuzz-smoke.sh $(FUZZTIME)
+
+check: vet lint race fuzz-smoke vuln
+
+docker:
+	docker build -f deploy/Dockerfile -t gossip:dev .
+
+clean:
+	rm -rf bin
