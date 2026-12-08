@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -26,7 +27,7 @@ func (c *call) onAnswered(a dialog.Answered) {
 	c.codec = codecName(a.Negotiated.Codec)
 	stopTimer(&c.ringTimer)
 	c.maxTimer = c.after(c.maxDuration, timerMaxDuration)
-	c.stream.SetRemote(remoteOf(a.Negotiated))
+	c.stream.SetRemote(c.remoteOf(a.Negotiated))
 	if c.in2 != nil && c.in2.fallback {
 		c.startFallback()
 		return
@@ -134,7 +135,7 @@ func (c *call) onMediaUpdate(u dialog.MediaUpdate) {
 		return
 	}
 	c.neg = u.Negotiated
-	c.stream.SetRemote(remoteOf(u.Negotiated))
+	c.stream.SetRemote(c.remoteOf(u.Negotiated))
 	if c.bridge != nil {
 		c.bridge.SetHold(u.Negotiated.Hold)
 	}
@@ -260,13 +261,27 @@ func codecName(cd sdp.Codec) string {
 	return string(ws.CodecPCMA)
 }
 
-// remoteOf is the trunk's RTP side as the stream needs it.
-func remoteOf(n sdp.Negotiated) rtp.Remote {
+// remoteOf is the trunk's RTP side as the stream needs it. Media may latch from the SDP
+// IP or, on any port, from the trunk's pinned addresses and the INVITE's source (a NAT'd
+// trunk), never from anywhere else (ADR 0023).
+func (c *call) remoteOf(n sdp.Negotiated) rtp.Remote {
 	enc := rtp.ALaw
 	if n.Codec == sdp.PCMU {
 		enc = rtp.ULaw
 	}
-	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT}
+	return rtp.Remote{Addr: n.Remote, PT: n.PT, Encoding: enc, DTMFPT: n.DTMFPT, AllowedSourceIPs: c.mediaSources()}
+}
+
+// mediaSources are the trunk addresses media may come from besides the SDP address.
+func (c *call) mediaSources() []netip.Addr {
+	src := make([]netip.Addr, 0, len(c.target.Addresses)+1)
+	src = append(src, c.target.Addresses...)
+	if c.in2 != nil && c.in2.dlg != nil {
+		if a := c.in2.dlg.Info().Source.Addr(); a.IsValid() {
+			src = append(src, a)
+		}
+	}
+	return src
 }
 
 // redactErr renders err for a log line with the URL of every *url.Error in its chain

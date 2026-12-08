@@ -14,7 +14,7 @@ import (
 // no other source replaces it for this remote, however it paces itself.
 func TestLatchHijackAfterSDPLatched(t *testing.T) {
 	var l Latcher
-	l.SetRemote(sdpAddr, t0)
+	l.SetRemote(sdpAddr, nil, t0)
 	now, seq := t0, uint16(100)
 	if !l.Accept(sdpAddr, 1, seq, true, now) {
 		t.Fatal("SDP address not latched")
@@ -46,7 +46,7 @@ func TestLatchHijackAfterSDPLatched(t *testing.T) {
 // closes must not latch while the current source is flowing.
 func TestLatchHijackPermanent(t *testing.T) {
 	var l Latcher
-	l.SetRemote(natAddr, t0) // the trunk's media comes from sdpAddr: NAT, probation
+	l.SetRemote(natAddr, nil, t0) // the trunk's media comes from sdpAddr: NAT, probation
 	seq := uint16(100)
 	now := t0
 	for now.Before(t0.Add(DefaultLearnWindow - 20*time.Millisecond)) {
@@ -83,7 +83,8 @@ func TestLatchHijackPermanent(t *testing.T) {
 // packet from it cancels the candidate.
 func TestLatchReplaceAfterSilence(t *testing.T) {
 	l := Latcher{Silence: 200 * time.Millisecond}
-	l.SetRemote(sdpAddr, t0)
+	other := netip.MustParseAddrPort("203.0.113.30:5000") // another trunk address
+	l.SetRemote(sdpAddr, []netip.Addr{other.Addr()}, t0)
 	for i := range 4 {
 		l.Accept(natAddr, 7, uint16(i), true, at(20*i)) // latches on the 4th
 	}
@@ -92,7 +93,6 @@ func TestLatchReplaceAfterSilence(t *testing.T) {
 	}
 	// nat's last packet at 60 ms. A candidate finishing probation at 200 ms
 	// (140 ms of silence) is refused, and keeps being refused until 260 ms.
-	other := netip.MustParseAddrPort("203.0.113.30:5000")
 	for i := range 4 {
 		if l.Accept(other, 3, uint16(i), true, at(140+20*i)) {
 			t.Fatalf("replaced after %d ms of silence", 80+20*i)
@@ -121,7 +121,8 @@ func TestLatchPolicy(t *testing.T) {
 	deny := netip.MustParseAddr("198.51.100.66")
 	l := Latcher{Allowed: func(a netip.Addr) bool { return a != deny }}
 	bad := netip.AddrPortFrom(deny, 20000)
-	l.SetRemote(bad, t0)
+	// The trunk's addresses: trust never overrides the policy.
+	l.SetRemote(bad, []netip.Addr{natAddr.Addr(), deny}, t0)
 	if tg, ok := l.Target(); ok {
 		t.Fatalf("refused SDP address is a target: %v", tg)
 	}

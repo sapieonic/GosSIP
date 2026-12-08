@@ -16,7 +16,9 @@
 // The peer's media address comes from SDP, which an attacker can shape, and
 // the RTP payload we send is audio from the consumer. A Stream therefore
 // sends RTP and RTCP only to an address that Config.RemoteAllowed accepts,
-// and only sources it accepts may latch. When RemoteAllowed is nil the
+// and only sources it accepts may latch; of those, only the SDP IP and
+// Remote.AllowedSourceIPs (the trunk's addresses) may latch at all (ADR
+// 0023). When RemoteAllowed is nil the
 // default policy (DefaultRemotePolicy) allows public unicast addresses only,
 // refusing loopback, private, CGNAT, link-local (cloud metadata),
 // multicast, documentation and reserved addresses and the host's own

@@ -2,6 +2,7 @@ package rtp
 
 import (
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -28,15 +29,19 @@ const (
 //     exact SDP address is latched at once. Once the exact SDP address has
 //     latched, no other source can replace it until SetRemote names a
 //     different address.
-//   - Any other source must first send Probation packets with consecutive
+//   - Any other source is a candidate only if its IP is trusted: the SDP
+//     address's IP (another port: the NAT case) or one of the sources
+//     SetRemote names (the trunk's signalling and pinned addresses). Other
+//     sources are never latched, whether or not anything has latched yet.
+//   - A candidate must first send Probation packets with consecutive
 //     sequence numbers, the same SSRC and a believable pace. If a source is
 //     already latched, the candidate may only replace it after the latched
 //     source has been silent for Silence (200 ms), and any packet from the
 //     latched source cancels the candidate entirely; so does a packet from
 //     a third source.
 //   - After the window, only the latched source is accepted. If nothing was
-//     latched during the window, learning stays open until the first source
-//     latches and closes right after.
+//     latched during the window, learning stays open for trusted candidates
+//     only, until the first one latches, and closes right after.
 //   - A later SetRemote (re-INVITE that moved media) re-opens learning; the
 //     current source stays accepted until replaced.
 //
@@ -50,7 +55,8 @@ type Latcher struct {
 	Allowed func(netip.Addr) bool
 
 	sdp       netip.AddrPort
-	sdpOK     bool // the SDP address is usable: specified and allowed
+	sdpOK     bool         // the SDP address is usable: specified and allowed
+	sources   []netip.Addr // trusted candidate IPs besides the SDP IP (SetRemote)
 	hasRemote bool
 	latched   netip.AddrPort
 	isLatched bool
@@ -65,11 +71,14 @@ type Latcher struct {
 	candLast  time.Time
 }
 
-// SetRemote sets the SDP address of the peer and (re)opens learning. It
-// reports whether the address passed the policy; an unspecified address
-// (c=0.0.0.0 hold) counts as passing, as nothing is ever sent to it.
-func (l *Latcher) SetRemote(sdp netip.AddrPort, now time.Time) (allowed bool) {
+// SetRemote sets the SDP address of the peer and the other IPs media may
+// come from (sources: the trunk's signalling and pinned addresses; port
+// free), and (re)opens learning. It reports whether the SDP address passed
+// the policy; an unspecified address (c=0.0.0.0 hold) counts as passing, as
+// nothing is ever sent to it.
+func (l *Latcher) SetRemote(sdp netip.AddrPort, sources []netip.Addr, now time.Time) (allowed bool) {
 	l.sdp, l.hasRemote = normAddrPort(sdp), true
+	l.SetSources(sources)
 	a := l.sdp.Addr()
 	specified := a.IsValid() && !a.IsUnspecified() && l.sdp.Port() != 0
 	allowed = !specified || l.allowed(a)
@@ -78,6 +87,24 @@ func (l *Latcher) SetRemote(sdp netip.AddrPort, now time.Time) (allowed bool) {
 	l.windowEnd = now.Add(l.window())
 	l.candCount = 0
 	return allowed
+}
+
+// SetSources replaces the trusted candidate IPs without re-opening learning.
+func (l *Latcher) SetSources(sources []netip.Addr) {
+	l.sources = l.sources[:0]
+	for _, a := range sources {
+		if a.IsValid() {
+			l.sources = append(l.sources, a.Unmap())
+		}
+	}
+}
+
+// trusted reports whether a source IP may become a latching candidate.
+func (l *Latcher) trusted(a netip.Addr) bool {
+	if l.sdpOK && a == l.sdp.Addr() {
+		return true
+	}
+	return slices.Contains(l.sources, a)
 }
 
 func (l *Latcher) allowed(a netip.Addr) bool {
@@ -133,6 +160,9 @@ func (l *Latcher) Accept(src netip.AddrPort, ssrc uint32, seq uint16, valid bool
 	if l.sdpOK && src == l.sdp {
 		l.latch(src, now)
 		return true
+	}
+	if !l.trusted(src.Addr()) {
+		return false
 	}
 	if l.candCount > 0 && src == l.cand && ssrc == l.candSSRC && seq == l.candSeq+1 && now.Sub(l.candLast) >= minProbationGap {
 		l.candCount++
