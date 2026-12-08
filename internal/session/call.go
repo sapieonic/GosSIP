@@ -1,0 +1,516 @@
+package session
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/limits"
+	"github.com/sapieonic/gossip/internal/recording"
+	"github.com/sapieonic/gossip/internal/sdp"
+	"github.com/sapieonic/gossip/internal/sip"
+	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry/adapters"
+	"github.com/sapieonic/gossip/internal/trunks"
+	"github.com/sapieonic/gossip/internal/ws"
+)
+
+// Inputs posted to the actor's inbox.
+type (
+	timerKind  int
+	timerFired struct{ kind timerKind }
+	hangupReq  struct{ reply chan CallView }
+	recordReq  struct{ reply chan recordResp }
+	recordResp struct {
+		view    RecordingView
+		started bool
+		err     error
+	}
+	dialResult struct {
+		view CallView
+		err  error
+	}
+	socketResult struct {
+		sock MediaSocket
+		err  error
+	}
+)
+
+const (
+	timerDialResponse timerKind = iota + 1
+	timerRing
+	timerMaxDuration
+	timerDrain
+)
+
+// inboxSize bounds the actor's inbox. Posters block only while it is full and the actor
+// is alive.
+const inboxSize = 16
+
+// call is the actor of one call (ADR 0020). Every field below is owned by run's goroutine;
+// other goroutines talk to it through in, and read the published view in e.
+type call struct {
+	m      *Manager
+	e      *entry
+	log    *slog.Logger
+	cons   Consumer
+	req    DialRequest
+	target trunks.Target
+	lease  limits.Lease
+	stream MediaStream
+	dlg    Dialog
+
+	in        chan any
+	done      chan struct{}
+	dialReply chan dialResult
+
+	ringTimeout, maxDuration time.Duration
+
+	// SIP state.
+	sipCallID  string
+	state      core.CallState
+	replied    bool // Dial has its answer (first 1xx or pre-1xx failure)
+	sawRinging bool
+	answered   bool
+	cancelled  bool // we sent (or asked for) CANCEL
+	neg        sdp.Negotiated
+	codec      string
+	emitted    int64 // callbacks emitted so far
+
+	createdAt, ringingAt, answeredAt, endedAt time.Time
+
+	// pending is an ending asked for before the first 1xx; it is applied at the first 1xx.
+	pending Ending
+
+	// Outcome.
+	decided  bool
+	ending   Ending
+	stop     ws.StopReason // stop frame reason for the ending
+	sipFinal int           // final non-2xx status of the INVITE
+	q850     int           // Q.850 cause received from the trunk (0: none)
+	pre1xx   *Pre1xx
+	result   Result
+	finished bool
+
+	ringTimer, maxTimer, dialTimer Timer
+
+	// Media.
+	mediaCtx     context.Context
+	mediaCancel  context.CancelFunc
+	sockets      chan socketResult // cap 1
+	socketDial   bool              // a socket dial is in flight
+	sock         MediaSocket
+	bridge       Bridge
+	bridgeRes    chan error // cap 1
+	bridgeOn     bool       // bridge.Run is running
+	mediaStopped bool
+	rtpReport    *adapters.RTPReporter
+
+	// Recording.
+	recordAsked bool
+	rec         Recorder
+	recView     *RecordingView
+	recItem     *recording.SpoolItem
+}
+
+func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lease limits.Lease, stream MediaStream) *call {
+	id := newCallID()
+	now := m.clock.Now()
+	c := &call{
+		m: m, cons: cons, req: req, target: tgt, lease: lease, stream: stream,
+		in:        make(chan any, inboxSize),
+		done:      make(chan struct{}),
+		dialReply: make(chan dialResult, 1),
+		sockets:   make(chan socketResult, 1),
+		bridgeRes: make(chan error, 1),
+		state:     core.StateDialing,
+		createdAt: now,
+		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
+		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID),
+	}
+	c.mediaCtx, c.mediaCancel = context.WithCancel(context.Background())
+	c.ringTimeout = req.RingTimeout
+	if c.ringTimeout <= 0 {
+		c.ringTimeout = m.cfg.DefaultRingTimeout
+	}
+	c.maxDuration = req.MaxDuration
+	if c.maxDuration <= 0 {
+		c.maxDuration = m.cfg.DefaultMaxDuration
+	}
+	if req.Record {
+		c.recordAsked = true
+		c.recView = &RecordingView{CallID: id, Status: RecordingRequested, RequestedAt: now}
+	}
+	c.e = &entry{id: id, consumer: cons.ID, actor: c}
+	c.log = m.log.With("call_id", id, "consumer", string(cons.ID), "trunk_id", req.TrunkID)
+	c.e.view = c.snapshot()
+	return c
+}
+
+func ulid16() string { return strings.TrimPrefix(newCallID(), "call_") }
+
+// releaseResources frees what Dial took before the actor started (registration refused).
+func (c *call) releaseResources() {
+	c.mediaCancel()
+	_ = c.stream.Close()
+	c.lease.Release()
+}
+
+// post delivers msg to the actor; false when the actor has finished.
+func (c *call) post(msg any) bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	select {
+	case c.in <- msg:
+		return true
+	case <-c.done:
+		return false
+	}
+}
+
+// after starts a timer that posts kind to the actor.
+func (c *call) after(d time.Duration, kind timerKind) Timer {
+	return c.m.clock.AfterFunc(d, func() { c.post(timerFired{kind: kind}) })
+}
+
+// run is the actor loop.
+func (c *call) run() {
+	defer close(c.done)
+	c.dialTimer = c.after(c.m.cfg.DialResponseTimeout, timerDialResponse)
+	c.ringTimer = c.after(c.ringTimeout, timerRing)
+	if !c.invite() {
+		return
+	}
+	events := c.dlg.Events()
+	for !c.finished {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				events = nil
+				c.onEventsClosed()
+				continue
+			}
+			c.onEvent(ev)
+		case msg := <-c.in:
+			c.onInput(msg)
+		case r := <-c.sockets:
+			c.socketDial = false
+			c.onSocket(r)
+		case err := <-c.bridgeRes:
+			c.bridgeOn = false
+			c.onMedia(err)
+		}
+	}
+}
+
+// invite sends the INVITE; false when it could not be sent (the call is finished).
+func (c *call) invite() bool {
+	local := c.stream.LocalAddr()
+	sess := sdp.NewSession(netipAddrPort(c.m.cfg.ExternalIP, local.Port()), 0)
+	ctx, cancel := context.WithTimeout(context.Background(), c.m.cfg.DialResponseTimeout)
+	defer cancel()
+	dlg, err := c.m.d.UAC.Invite(ctx, dialogTarget(c.target), dialog.InviteParams{
+		To: c.req.To, From: c.req.From, Media: sess, Codecs: sdpCodecs(c.target.Codecs), CallID: c.sipCallID,
+	})
+	if err != nil {
+		c.log.Info("INVITE not sent", "error", err)
+		c.endPre1xx(Pre1xx{Transport: TransportError})
+		return false
+	}
+	c.dlg = dlg
+	return true
+}
+
+// onEvent handles one dialog event.
+func (c *call) onEvent(ev dialog.Event) {
+	if !c.replied {
+		c.onEventPre1xx(ev)
+		return
+	}
+	switch ev := ev.(type) {
+	case dialog.Provisional:
+		c.onProvisional(ev)
+	case dialog.Answered:
+		if c.cancelled || c.decided {
+			// We cancelled: Canceled{Crossed} follows; the call was never connected.
+			c.log.Debug("ignoring answer after CANCEL")
+			return
+		}
+		c.onAnswered(ev)
+	case dialog.MediaUpdate:
+		c.onMediaUpdate(ev)
+	case dialog.Failed:
+		c.sipFinal, c.q850 = ev.Code, ev.Q850
+		c.countFinal(ev.Code, ev.Err)
+		c.decideRemote(EndFinalResponse, ws.StopRemoteHangup)
+		c.finish()
+	case dialog.Canceled:
+		c.onCanceled(ev)
+	case dialog.RemoteBye:
+		c.q850 = ev.Q850
+		if c.answered {
+			c.decideRemote(EndRemoteBye, ws.StopRemoteHangup)
+		} else {
+			c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+		}
+		c.finish()
+	case dialog.SessionExpired:
+		c.decideRemote(EndSessionExpired, ws.StopSystemShutdown)
+		c.finish()
+	case dialog.TransportError:
+		if c.answered {
+			c.decideRemote(EndTransportErrorAfterAnswer, ws.StopSystemShutdown)
+		} else {
+			c.decideRemote(EndTransportErrorBeforeAnswer, ws.StopSystemShutdown)
+		}
+		c.finish()
+	case dialog.ByeCompleted:
+		c.finish()
+	}
+}
+
+// onEventPre1xx handles the first dialog event, before Dial has its answer.
+func (c *call) onEventPre1xx(ev dialog.Event) {
+	switch ev := ev.(type) {
+	case dialog.Provisional:
+		c.firstResponse(&ev)
+	case dialog.Answered:
+		// A 2xx before any 1xx counts as the first 1xx, followed at once by the answer.
+		c.firstResponse(nil)
+		if !c.decided {
+			c.onAnswered(ev)
+		}
+	case dialog.Failed:
+		c.countFinal(ev.Code, ev.Err)
+		p := Pre1xx{Transport: TransportResponse, SIPStatus: ev.Code, Q850: ev.Q850, HasQ850: ev.Q850 != 0}
+		if ev.HasRetryAfter {
+			p.RetryAfter, p.HasRetryAfter = int(ev.RetryAfter/time.Second), true
+		}
+		c.endPre1xx(p)
+	case dialog.TransportError:
+		c.endPre1xx(Pre1xx{Transport: TransportError})
+	default:
+		// Not possible before a 1xx without our CANCEL or BYE; abandon to be safe.
+		c.log.Warn("unexpected dialog event before any 1xx", "event", eventName(ev))
+		c.dlg.Abandon()
+		c.endPre1xx(Pre1xx{Transport: TransportError})
+	}
+}
+
+// firstResponse answers Dial with the call (201) at the first 1xx or 2xx.
+func (c *call) firstResponse(p *dialog.Provisional) {
+	stopTimer(&c.dialTimer)
+	c.m.d.Callbacks.BeginCall(c.e.id, callbackConfig(c.req))
+	c.replied = true
+	ringing := p != nil && isRinging(p.Code)
+	if ringing {
+		c.sawRinging = true
+		c.ringingAt = c.now()
+		c.state = core.StateRinging
+	}
+	v := c.publish()
+	c.dialReply <- dialResult{view: v}
+	if ringing {
+		c.emitRinging(p.Code)
+	}
+	if c.pending != "" {
+		c.applyLocal(c.pending)
+	}
+}
+
+func isRinging(code int) bool { return code == 180 || code == 183 }
+
+func (c *call) onProvisional(p dialog.Provisional) {
+	if c.answered || c.decided || c.sawRinging || !isRinging(p.Code) {
+		return
+	}
+	c.sawRinging = true
+	c.ringingAt = c.now()
+	c.state = core.StateRinging
+	c.publish()
+	c.emitRinging(p.Code)
+}
+
+// onCanceled ends a call we cancelled.
+func (c *call) onCanceled(ev dialog.Canceled) {
+	if !ev.Crossed && ev.Code != 0 && ev.Code != 200 {
+		c.sipFinal = ev.Code
+		c.countFinal(ev.Code, nil)
+	}
+	if !c.decided {
+		// Not ours: the layer only reports Canceled after Cancel.
+		c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+	}
+	switch {
+	case ev.Crossed && c.ending == EndConsumerDeleteBeforeAnswer:
+		c.ending = EndConsumerDeleteCrossed200
+	case ev.Crossed && c.ending == EndRingTimeout:
+		c.ending = EndRingTimeoutCrossed200
+	case !ev.Crossed && ev.Code == 0 && c.ending == EndRingTimeout:
+		c.ending = EndRingTimeoutNoFinal
+	}
+	c.finish()
+}
+
+// onEventsClosed handles the event stream closing without a terminal event (Layer.Close).
+func (c *call) onEventsClosed() {
+	if !c.replied {
+		c.endPre1xx(Pre1xx{Transport: TransportError})
+		return
+	}
+	if !c.decided {
+		if c.answered {
+			c.decideRemote(EndInternalErrorAfterAnswer, ws.StopSystemShutdown)
+		} else {
+			c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+		}
+	}
+	c.finish()
+}
+
+// onInput handles control requests and timers.
+func (c *call) onInput(msg any) {
+	switch msg := msg.(type) {
+	case timerFired:
+		c.onTimer(msg.kind)
+	case hangupReq:
+		if c.replied && !c.decided {
+			if c.answered {
+				c.applyLocal(EndConsumerDeleteAfterAnswer)
+			} else {
+				c.applyLocal(EndConsumerDeleteBeforeAnswer)
+			}
+		} else if !c.replied && c.pending == "" {
+			c.pending = EndConsumerDeleteBeforeAnswer
+		}
+		msg.reply <- c.publish()
+	case recordReq:
+		msg.reply <- c.startRecording()
+	}
+}
+
+func (c *call) onTimer(kind timerKind) {
+	switch kind {
+	case timerDialResponse:
+		if c.replied {
+			return
+		}
+		c.log.Info("no response to INVITE in time; abandoning")
+		c.dlg.Abandon()
+		c.endPre1xx(Pre1xx{Transport: TransportNoResponse})
+	case timerRing:
+		switch {
+		case !c.replied:
+			if c.pending == "" {
+				c.pending = EndRingTimeout
+			}
+		case !c.answered && !c.decided:
+			c.applyLocal(EndRingTimeout)
+		}
+	case timerMaxDuration:
+		if c.answered && !c.decided {
+			c.applyLocal(EndMaxDuration)
+		}
+	case timerDrain:
+		switch {
+		case !c.replied:
+			c.pending = EndDrainUnanswered
+		case c.decided:
+		case c.answered:
+			c.applyLocal(EndDrainAnswered)
+		default:
+			c.applyLocal(EndDrainUnanswered)
+		}
+	}
+}
+
+// localEnd is how the edge ends a call for an ending of rule 1: the Reason it sends and
+// the stop frame reason.
+type localEnd struct {
+	cause int
+	text  string
+	stop  ws.StopReason
+}
+
+var localEnds = map[Ending]localEnd{
+	EndConsumerDeleteBeforeAnswer: {16, "consumer_hangup", ws.StopConsumerHangup},
+	EndConsumerDeleteAfterAnswer:  {16, "consumer_hangup", ws.StopConsumerHangup},
+	EndRingTimeout:                {19, "ring_timeout", ws.StopSystemShutdown},
+	EndMaxDuration:                {16, "max_duration", ws.StopMaxDuration},
+	EndMediaTimeout:               {16, "media_timeout", ws.StopMediaTimeout},
+	EndStreamLost:                 {16, "stream_lost", ws.StopSystemShutdown},
+	EndStreamUnavailable:          {16, "stream_unavailable", ws.StopSystemShutdown},
+	EndDrainAnswered:              {41, "system_shutdown", ws.StopSystemShutdown},
+	EndDrainUnanswered:            {41, "system_shutdown", ws.StopSystemShutdown},
+	EndInternalErrorBeforeAnswer:  {41, "internal_error", ws.StopSystemShutdown},
+	EndInternalErrorAfterAnswer:   {41, "internal_error", ws.StopSystemShutdown},
+}
+
+// applyLocal ends the call the edge's way: CANCEL before answer, BYE after. The outcome is
+// decided now (rule 1); the call finishes when the dialog reports the end.
+func (c *call) applyLocal(e Ending) {
+	if c.decided {
+		return
+	}
+	le := localEnds[e]
+	reason := sip.Q850Reason(le.cause, le.text)
+	c.decided, c.ending, c.stop = true, e, le.stop
+	c.endedAt = c.now()
+	c.state = core.StateEnding
+	stopTimer(&c.ringTimer)
+	stopTimer(&c.maxTimer)
+	if c.answered {
+		c.stopMedia()
+		if err := c.dlg.Bye(reason); err != nil {
+			// The dialog is ending on its own; its terminal event follows.
+			c.log.Debug("BYE not sent", "error", err)
+		}
+	} else {
+		c.cancelled = true
+		c.stopMedia()
+		c.dlg.Cancel(reason)
+	}
+	c.log.Info("ending call", "ending", string(e))
+	c.publish()
+}
+
+// decideRemote records an ending reported by the dialog (or its absence), unless one was
+// already decided.
+func (c *call) decideRemote(e Ending, stop ws.StopReason) {
+	if c.decided {
+		return
+	}
+	c.decided, c.ending, c.stop = true, e, stop
+	c.endedAt = c.now()
+}
+
+func (c *call) now() time.Time { return c.m.clock.Now() }
+
+func eventName(ev dialog.Event) string {
+	switch ev.(type) {
+	case dialog.Provisional:
+		return "provisional"
+	case dialog.Answered:
+		return "answered"
+	case dialog.Failed:
+		return "failed"
+	case dialog.Canceled:
+		return "cancelled"
+	case dialog.RemoteBye:
+		return "remote_bye"
+	case dialog.MediaUpdate:
+		return "media_update"
+	case dialog.SessionExpired:
+		return "session_expired"
+	case dialog.TransportError:
+		return "transport_error"
+	case dialog.ByeCompleted:
+		return "bye_completed"
+	}
+	return "unknown"
+}

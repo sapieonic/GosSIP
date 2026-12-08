@@ -1,0 +1,241 @@
+package session
+
+import (
+	"errors"
+	"net/netip"
+
+	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/sdp"
+	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/trunks"
+)
+
+// endPre1xx ends an attempt that failed before any 1xx: Dial gets the typed error, the
+// call keeps its outcome for GET, and no callback is sent (failure-mapping §4).
+func (c *call) endPre1xx(p Pre1xx) {
+	c.pre1xx = &p
+	c.recView = nil // nothing was recorded
+	r := Pre1xxError(p)
+	c.result = r.Call
+	c.sipFinal = r.SIPStatus
+	if p.Transport == TransportResponse && p.HasQ850 {
+		c.q850 = p.Q850
+	}
+	c.decided = true
+	c.endedAt = c.now()
+	c.m.d.Metrics.Invite(string(c.cons.ID), telemetry.DirectionOutbound, string(r.Code))
+	c.finishResources()
+	c.state = core.StateEnded
+	c.publishFinal()
+	c.replied = true
+	c.dialReply <- dialResult{err: &Pre1xxFailure{CallID: c.e.id, Pre1xx: p}}
+	c.retire()
+}
+
+// finish ends a call that was created (201): classify, publish the final view, emit the
+// hangup callback exactly once, hand the recording to the uploader, release everything.
+func (c *call) finish() {
+	if c.finished {
+		return
+	}
+	if !c.decided {
+		if c.answered {
+			c.decideRemote(EndInternalErrorAfterAnswer, "")
+		} else {
+			c.decideRemote(EndInternalErrorBeforeAnswer, "")
+		}
+	}
+	c.result = Classify(Outcome{Direction: core.DirectionOutbound, Ending: c.ending, SIPStatus: c.sipFinal, Q850: c.q850, HasQ850: c.q850 != 0})
+	if c.recView != nil && c.recView.Status == RecordingRequested {
+		// Recording was asked for but the call never connected: nothing was recorded.
+		c.recView = nil
+	}
+	c.finishResources()
+	c.state = core.StateEnded
+	v := c.publishFinal()
+	c.emitHangup(v)
+	seq := c.m.d.Callbacks.EndCall(c.e.id)
+	if c.recItem != nil {
+		it := *c.recItem
+		it.NextSequence = max(it.NextSequence, seq)
+		if c.m.d.Uploads == nil {
+			c.m.setRecordingStatus(c.e.id, RecordingFailed, nil)
+		} else if err := c.m.d.Uploads.Enqueue(it); err != nil {
+			c.log.Error("queueing recording upload", "error", err)
+			c.m.setRecordingStatus(c.e.id, RecordingFailed, nil)
+		}
+	}
+	result := "answered"
+	if !c.result.Answered {
+		result = string(c.result.Status)
+	}
+	c.m.d.Metrics.Invite(string(c.cons.ID), telemetry.DirectionOutbound, result)
+	c.log.Info("call ended", "status", string(c.result.Status), "reason", string(c.result.Reason),
+		"ended_by", string(c.result.EndedBy), "ending", string(c.ending))
+	c.retire()
+}
+
+// finishResources stops the timers and media and releases the RTP stream, its ports and
+// the channel lease.
+func (c *call) finishResources() {
+	stopTimer(&c.dialTimer)
+	stopTimer(&c.ringTimer)
+	stopTimer(&c.maxTimer)
+	c.stopMedia()
+	if c.socketDial {
+		// The socket was still opening: wait (mediaCtx is cancelled) and stop it.
+		r := <-c.sockets
+		c.socketDial = false
+		if r.err == nil {
+			c.stopSocket(r.sock)
+		}
+	}
+	c.rtpReport.Report(c.stream.Stats())
+	if err := c.stream.Close(); err != nil {
+		c.log.Debug("closing RTP stream", "error", err)
+	}
+	c.lease.Release()
+}
+
+// retire marks the actor finished and the call no longer live.
+func (c *call) retire() {
+	c.finished = true
+	c.e.mu.Lock()
+	c.e.actor = nil
+	c.e.mu.Unlock()
+	c.m.ended()
+	c.m.d.Metrics.CallsActive(string(c.cons.ID), telemetry.DirectionOutbound, -1)
+}
+
+// snapshot builds the view of the call as it stands.
+func (c *call) snapshot() CallView {
+	v := CallView{
+		ID: c.e.id, Consumer: c.cons.ID, Direction: core.DirectionOutbound, State: c.state,
+		To: c.req.To, From: c.req.From, TrunkID: c.req.TrunkID, SIPCallID: c.sipCallID,
+		Codec: c.codec, ClientRef: c.req.ClientRef, Record: c.recordAsked,
+		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: c.answeredAt,
+	}
+	if c.recView != nil {
+		r := *c.recView
+		v.Recording = &r
+	}
+	if c.state == core.StateEnded {
+		v.Status, v.Reason, v.EndedBy, v.Answered = c.result.Status, c.result.Reason, c.result.EndedBy, c.result.Answered
+		v.EndedAt = c.endedAt
+		if !v.Answered {
+			v.SIPStatus = c.sipFinal
+		}
+		if c.reportsQ850() {
+			v.Q850, v.HasQ850 = c.q850, true
+		}
+	}
+	return v
+}
+
+// reportsQ850: the cause is reported only when the trunk ended the call with it (hangup
+// schema: always null when the edge or the consumer ended the call).
+func (c *call) reportsQ850() bool {
+	if c.q850 == 0 {
+		return false
+	}
+	return c.pre1xx != nil || c.ending == EndFinalResponse || c.ending == EndRemoteBye
+}
+
+// publish stores the current view for readers and returns it.
+func (c *call) publish() CallView {
+	v := c.snapshot()
+	c.e.mu.Lock()
+	c.e.view = v
+	c.e.mu.Unlock()
+	return v.clone()
+}
+
+// publishFinal publishes the ended view. Recording status changes after this point come
+// only from the uploader (setRecordingStatus).
+func (c *call) publishFinal() CallView { return c.publish() }
+
+func (c *call) envelope() callbacks.Envelope {
+	return callbacks.Envelope{CallID: c.e.id, Consumer: c.cons.ID, ClientRef: c.req.ClientRef,
+		OccurredAt: callbacks.At(c.now())}
+}
+
+func (c *call) leg() callbacks.Leg {
+	return callbacks.Leg{To: c.req.To, From: c.req.From, TrunkID: c.req.TrunkID, SIPCallID: c.sipCallID}
+}
+
+func (c *call) emit(ev callbacks.Event) {
+	c.m.d.Callbacks.Emit(ev)
+	c.emitted++
+}
+
+func (c *call) emitRinging(code int) {
+	c.emit(&callbacks.Ringing{Envelope: c.envelope(), Leg: c.leg(), SIPStatus: code})
+}
+
+func (c *call) emitAnswer() {
+	ring := millis(c.answeredAt.Sub(c.createdAt))
+	c.emit(&callbacks.Answer{Envelope: c.envelope(), Leg: c.leg(), Codec: c.codec,
+		AnsweredAt: callbacks.At(c.answeredAt), RingMS: ring})
+}
+
+func (c *call) emitHangup(v CallView) {
+	out := callbacks.Outcome{
+		Status: v.Status, Reason: v.Reason, SIPStatus: v.SIPStatus, EndedBy: v.EndedBy, Answered: v.Answered,
+		Timings: callbacks.Timings{
+			CreatedAt: callbacks.At(v.CreatedAt), RingingAt: callbacks.At(v.RingingAt),
+			AnsweredAt: callbacks.At(v.AnsweredAt), EndedAt: callbacks.At(v.EndedAt),
+		},
+		RecordingPending: c.recItem != nil,
+	}
+	if v.HasQ850 {
+		q := v.Q850
+		out.Q850 = &q
+	}
+	out.RingMS, _ = v.RingMS()
+	out.TalkMS, _ = v.TalkMS()
+	out.DurationS, _ = v.DurationS()
+	c.emit(&callbacks.Hangup{Envelope: c.envelope(), Leg: c.leg(), Outcome: out})
+}
+
+// countFinal records a final INVITE response in the metrics.
+func (c *call) countFinal(code int, err error) {
+	c.m.d.Metrics.FinalResponse(string(c.cons.ID), code)
+	if code == 488 || code == 606 || errors.Is(err, dialog.ErrAnswerSDP) {
+		c.m.d.Metrics.CodecReject(string(c.cons.ID), telemetry.DirectionOutbound)
+	}
+}
+
+func callbackConfig(r DialRequest) callbacks.CallConfig {
+	return callbacks.CallConfig{URLs: r.CallbackURLs}
+}
+
+func dialogTarget(t trunks.Target) dialog.Target {
+	dt := dialog.Target{
+		Host: t.Host, Port: t.Port, Addrs: t.Addresses, Transport: t.Transport,
+		NumberFormat: t.NumberFormat, CountryCode: t.CountryCode, CallerIDHeader: t.CallerIDHeader,
+	}
+	if t.Auth.Digest() {
+		dt.Auth = &dialog.Digest{Username: t.Auth.Username, Password: t.Auth.Password, Realm: t.Auth.Realm}
+	}
+	return dt
+}
+
+func sdpCodecs(cs []trunks.Codec) []sdp.Codec {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := make([]sdp.Codec, 0, len(cs))
+	for _, c := range cs {
+		switch c {
+		case trunks.CodecPCMA:
+			out = append(out, sdp.PCMA)
+		case trunks.CodecPCMU:
+			out = append(out, sdp.PCMU)
+		}
+	}
+	return out
+}
+
+func netipAddrPort(ip netip.Addr, port uint16) netip.AddrPort { return netip.AddrPortFrom(ip, port) }
