@@ -23,6 +23,11 @@ jobs:
         run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
       - name: vet
         run: go vet ./...
+      - name: generated code is up to date
+        run: |
+          go generate ./...
+          git diff --exit-code
+          test -z "$(git status --porcelain | tee /dev/stderr)"
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
