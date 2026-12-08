@@ -118,10 +118,13 @@ func TestTCPReadFilterClosesConnection(t *testing.T) {
 	}
 }
 
-func TestRateLimitedSourceIsDroppedThenBanned(t *testing.T) {
+// New requests over the per-IP limit are dropped silently, but the same
+// source's responses still complete our client transactions: a flood (or
+// spoofed packets) from a trunk's address cannot cut off its live calls.
+func TestRateLimitNewRequestsButNeverResponses(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	s := newTestStack(t, func(c *Config) {
-		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 2, BanThreshold: 2, BanFor: time.Minute})
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 2})
 		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 		c.Filter = f
 		c.Now = func() time.Time { return now } // frozen: no refill
@@ -136,12 +139,34 @@ func TestRateLimitedSourceIsDroppedThenBanned(t *testing.T) {
 		t.Fatalf("third reply: %v", m)
 	}
 	waitFor(t, "3 drops", func() bool { return len(s.drops.snapshot()) == 3 })
-	got := []string{}
 	for _, d := range s.drops.snapshot() {
-		got = append(got, d.reason)
+		if d.reason != "rate_limited" {
+			t.Fatalf("drop = %+v", d)
+		}
 	}
-	if strings.Join(got, ",") != "rate_limited,rate_limited,banned" {
-		t.Fatalf("reasons = %v", got)
+
+	// The new-request bucket is empty and the clock frozen, yet responses
+	// from the same source keep flowing, many times over.
+	for i := range 5 {
+		req := NewRequest(siplib.OPTIONS, siplib.Uri{Scheme: "sip", Host: "sip.carrier.example"}, p.addr(), UDP)
+		done := make(chan error, 1)
+		go func() {
+			res, err := s.Client(UDP).Do(t.Context(), req)
+			if err == nil && res.StatusCode != 200 {
+				err = errors.New(res.Short())
+			}
+			done <- err
+		}()
+		m, from := p.mustRecv()
+		in := m.(*siplib.Request)
+		p.send(from, respondTo(in, 100, "Trying", ""))
+		p.send(from, respondTo(in, 200, "OK", "t1"))
+		if err := <-done; err != nil {
+			t.Fatalf("transaction %d: %v", i, err)
+		}
+	}
+	if n := len(s.drops.snapshot()); n != 3 {
+		t.Fatalf("%d drops, responses must not be dropped", n)
 	}
 }
 

@@ -26,9 +26,10 @@ func addrOf(a net.Addr) netip.Addr {
 	return netip.Addr{}
 }
 
-// check runs the source filter and reports drops.
-func (s *Stack) check(ip netip.Addr, t Transport) bool {
-	v := s.cfg.Filter.Check(ip, s.cfg.Now())
+// check runs the source filter on one packet or connection of kind k and
+// reports drops.
+func (s *Stack) check(ip netip.Addr, k netguard.Traffic, t Transport) bool {
+	v := s.cfg.Filter.Check(ip, k, s.cfg.Now())
 	if v == netguard.Allowed { // guard:M2
 		return true
 	}
@@ -39,15 +40,21 @@ func (s *Stack) check(ip netip.Addr, t Transport) bool {
 }
 
 // readFilter runs on raw bytes before parsing and before any transaction
-// exists (sip.WithTransportLayerReadFilter). A dropped UDP datagram is
-// discarded silently; a dropped TCP read closes the connection, because a
-// byte stream cannot skip a chunk and stay framed.
+// exists (sip.WithTransportLayerReadFilter). Every datagram or read must
+// come from an allowed source; netguard.ClassifySIP then picks the rate
+// limit: responses are never limited, in-dialog requests share a large
+// bucket and only new requests meet the tight one. A TCP read may hold
+// several messages or part of one; only its first bytes are classified,
+// which is good enough to throttle a peer whose address is not spoofable.
+// A dropped UDP datagram is discarded silently; a dropped TCP read closes
+// the connection, because a byte stream cannot skip a chunk and stay
+// framed.
 func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, error) {
 	t := UDP
 	if p.Transport != string(UDP) {
 		t = TCP
 	}
-	if s.check(addrOf(p.RemoteAddr), t) {
+	if s.check(addrOf(p.RemoteAddr), netguard.ClassifySIP(data), t) {
 		return data, nil
 	}
 	if t == UDP {
@@ -83,7 +90,7 @@ func (l *filterListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		delay = 0
-		if !l.s.check(addrOf(c.RemoteAddr()), TCP) {
+		if !l.s.check(addrOf(c.RemoteAddr()), netguard.TrafficConn, TCP) {
 			_ = c.Close()
 			continue
 		}
