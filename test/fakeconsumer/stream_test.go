@@ -267,6 +267,7 @@ func TestStreamOrderViolations(t *testing.T) {
 		{"media before start", [][]byte{frame("media", 2, 0)}, websocket.StatusNormalClosure, "want start seq 1"},
 		{"sequence goes back", [][]byte{start, frame("media", 3, 20), frame("media", 2, 40)}, websocket.StatusNormalClosure, "sequence 2 after 3"},
 		{"timestamp goes back", [][]byte{start, frame("media", 2, 40), frame("media", 3, 20)}, websocket.StatusNormalClosure, "timestamp 20 after 40"},
+		{"dtmf at its start time", [][]byte{start, frame("media", 2, 40), frame("dtmf", 3, 20), frame("media", 4, 60)}, websocket.StatusNormalClosure, ""},
 		{"frame after stop", [][]byte{start, frame("stop", 2, 0), frame("dtmf", 3, 0)}, websocket.StatusNormalClosure, "dtmf frame after stop"},
 		{"second start", [][]byte{start, start}, websocket.StatusNormalClosure, "second start"},
 		{"invalid frame", [][]byte{start, []byte(`{"event":"media","sequence":2,"timestamp":0,"payload":"AAAA"}`)}, websocket.StatusNormalClosure, "invalid frame"},
@@ -285,6 +286,12 @@ func TestStreamOrderViolations(t *testing.T) {
 				t.Fatal(err)
 			}
 			vs := c.TakeViolations()
+			if tc.want == "" {
+				if len(vs) != 0 {
+					t.Fatalf("violations %v, want none", vs)
+				}
+				return
+			}
 			if len(vs) == 0 || !strings.Contains(vs[0].Msg, tc.want) {
 				t.Fatalf("violations %v, want the first containing %q", vs, tc.want)
 			}
