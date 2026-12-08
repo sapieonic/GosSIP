@@ -52,6 +52,8 @@ func testOptions() Options {
 	return Options{
 		ObjectStore: recording.NewMemStore(),
 		TrunkGuard:  trunks.PublicGuard{}.AllowLoopbackForTests(),
+		// Consumer services in these tests listen on 127.0.0.1.
+		AllowLoopbackEgress: true,
 	}
 }
 
