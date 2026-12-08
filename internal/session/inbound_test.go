@@ -20,6 +20,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
@@ -521,7 +522,8 @@ func TestInboundRefusals(t *testing.T) {
 		}
 	})
 	t.Run("no G.711", func(t *testing.T) {
-		r := newInRig(t)
+		var mt *telemetry.Metrics
+		r := newInRig(t, withMetrics(t, &mt))
 		d, oc := r.arrive(testDID(""))
 		d.acceptErr = sdp.ErrNoG711
 		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
@@ -531,6 +533,13 @@ func TestInboundRefusals(t *testing.T) {
 		}
 		r.oneStatus(oc.ev.CallID)
 		r.checkReleased()
+		// Counted once (CON-15): sip_codec_rejections_total and the 488 final response.
+		if n := counterSum(t, mt, "sip_codec_rejections_total", map[string]string{"direction": "inbound"}); n != 1 {
+			t.Fatalf("sip_codec_rejections_total = %v, want 1", n)
+		}
+		if n := counterSum(t, mt, "sip_final_responses_total", map[string]string{"code": "488"}); n != 1 {
+			t.Fatalf("sip_final_responses_total{code=488} = %v, want 1", n)
+		}
 	})
 	t.Run("delete while offering", func(t *testing.T) {
 		r := newInRig(t)

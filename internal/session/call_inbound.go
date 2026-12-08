@@ -294,8 +294,7 @@ func (c *call) acceptInbound() {
 		c.in2.accepted = true
 		c.publish()
 	case errors.Is(err, sdp.ErrNoG711):
-		c.countFinal(488, nil)
-		c.rejectWith(EndInboundCodecReject, 488)
+		c.rejectWith(EndInboundCodecReject, 488) // counts the 488 (and the codec reject) once
 	case errors.Is(err, sdp.ErrMalformed):
 		c.rejectWith(EndInboundCodecReject, 400)
 	case errors.Is(err, dialog.ErrTerminated):
