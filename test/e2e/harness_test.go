@@ -51,6 +51,8 @@ func nextRTPRange() config.PortRange {
 type edgeConfig struct {
 	noRTP, dialTimeout, drainDeadline time.Duration
 	spoolDir                          string
+	clipsDir                          string
+	offerBudget                       time.Duration
 	store                             *recording.MemStore
 	// productionGuard uses the real trunk host guard (no loopback).
 	productionGuard bool
@@ -122,6 +124,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	def(&ec.noRTP, 3*time.Second)
 	def(&ec.dialTimeout, 2*time.Second)
 	def(&ec.drainDeadline, 5*time.Second)
+	def(&ec.offerBudget, 4*time.Second)
 	if ec.spoolDir == "" {
 		ec.spoolDir = t.TempDir()
 	}
@@ -151,10 +154,11 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		AdminToken:           adminTok,
 		GlobalChannels:       ec.globalChannels,
 		DialResponseTimeout:  ec.dialTimeout,
-		OfferBudget:          4 * time.Second,
+		OfferBudget:          ec.offerBudget,
 		DrainDeadline:        ec.drainDeadline,
 		NoRTPTimeout:         ec.noRTP,
 		SpoolDir:             ec.spoolDir,
+		ClipsDir:             ec.clipsDir,
 		RecordingPresignTTL:  5 * time.Minute,
 		RecordingMaxSpoolAge: time.Hour,
 		AllowInsecureURLs:    true,
