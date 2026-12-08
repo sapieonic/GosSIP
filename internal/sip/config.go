@@ -1,0 +1,117 @@
+package sip
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/netguard"
+)
+
+// Transport is a SIP transport as written in Via ("UDP", "TCP").
+type Transport string
+
+// Supported transports. TLS is reserved for phase 4.
+const (
+	UDP Transport = "UDP"
+	TCP Transport = "TCP"
+)
+
+// ParseTransport accepts the API spelling ("udp", "tcp") in any case.
+func ParseTransport(s string) (Transport, error) {
+	switch strings.ToUpper(s) {
+	case "UDP":
+		return UDP, nil
+	case "TCP":
+		return TCP, nil
+	}
+	return "", fmt.Errorf("sip: unsupported transport %q", s)
+}
+
+// Network returns the lower-case network name sipgo uses for t.
+func (t Transport) Network() string { return strings.ToLower(string(t)) }
+
+// SourceChecker decides on every packet and every TCP connection before any
+// parsing. *netguard.SourceFilter implements it.
+type SourceChecker interface {
+	Check(ip netip.Addr, now time.Time) netguard.Verdict
+}
+
+// DropFunc is told about every packet or connection the source check drops.
+// reason is a netguard.Verdict label: unknown_source, rate_limited, banned.
+// It runs on a transport read goroutine: it must be fast and must not block.
+type DropFunc func(ip netip.Addr, transport Transport, reason string)
+
+// Config configures a Stack.
+type Config struct {
+	// BindIP is the local IPv4 address the UDP and TCP listeners bind to,
+	// typically the host's private address. Required.
+	BindIP netip.Addr
+	// ExternalIP is written into Via sent-by and Contact (the AWS EIP of a
+	// 1:1 NAT). Required.
+	ExternalIP netip.Addr
+	// UDPPort and TCPPort are the listening ports (5060 in production). 0
+	// picks a free port, for tests. The same port is advertised.
+	UDPPort, TCPPort int
+
+	// Filter checks every source before any byte is parsed. Required.
+	Filter SourceChecker
+	// OnDrop counts drops (sip_unknown_source_drops_total). Optional.
+	OnDrop DropFunc
+
+	// UserAgent is the default From display name and user. Default "GosSIP".
+	UserAgent string
+	// Logger receives sipgo's logs, with its known noise demoted to debug.
+	// Default slog.Default().
+	Logger *slog.Logger
+	// Now is the clock handed to Filter. Default time.Now.
+	Now func() time.Time
+
+	// TCPDialTimeout bounds an outbound TCP connect. Requests should also
+	// carry a context with the dial budget. Default 4 s.
+	TCPDialTimeout time.Duration
+	// TCPWriteTimeout bounds one TCP write. Default 5 s.
+	TCPWriteTimeout time.Duration
+}
+
+func (c *Config) validate() error {
+	var errs []error
+	if !c.BindIP.IsValid() || !c.BindIP.Unmap().Is4() {
+		errs = append(errs, errors.New("sip: BindIP must be an IPv4 address"))
+	}
+	if !c.ExternalIP.IsValid() {
+		errs = append(errs, errors.New("sip: ExternalIP is required"))
+	}
+	for name, p := range map[string]int{"UDPPort": c.UDPPort, "TCPPort": c.TCPPort} {
+		if p < 0 || p > 65535 {
+			errs = append(errs, fmt.Errorf("sip: %s %d out of range", name, p))
+		}
+	}
+	if c.Filter == nil {
+		errs = append(errs, errors.New("sip: Filter is required"))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Config) withDefaults() {
+	c.BindIP = c.BindIP.Unmap()
+	c.ExternalIP = c.ExternalIP.Unmap()
+	if c.UserAgent == "" {
+		c.UserAgent = "GosSIP"
+	}
+	if c.Logger == nil {
+		c.Logger = slog.Default()
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.TCPDialTimeout <= 0 {
+		c.TCPDialTimeout = 4 * time.Second
+	}
+	if c.TCPWriteTimeout <= 0 {
+		c.TCPWriteTimeout = 5 * time.Second
+	}
+}
