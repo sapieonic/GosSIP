@@ -71,6 +71,9 @@ type Options struct {
 	// UploadInitialBackoff and UploadMaxBackoff bound the recording upload back-off
 	// (zero: the uploader's defaults).
 	UploadInitialBackoff, UploadMaxBackoff time.Duration
+	// ProbeJitter overrides the wait before each scheduled OPTIONS probe (tests use a
+	// short fixed wait instead of interval_s, whose minimum is 10 s).
+	ProbeJitter func(interval time.Duration, first bool) time.Duration
 	// ProbeTimeout bounds one OPTIONS probe (zero: 4 s).
 	ProbeTimeout time.Duration
 	// RegisterStartSpread spreads the first REGISTER of each trunk (zero: the register
@@ -258,6 +261,7 @@ func (a *App) buildTrunks() error {
 		Channels:      lim,
 		Prober:        trunks.NewSIPProber(a.stack, a.opts.ProbeTimeout),
 		OnStateChange: adapters.TrunkStateChange(a.metrics),
+		Jitter:        a.opts.ProbeJitter,
 		OnPut:         func(core.TrunkKey, bool) { kick() },
 		OnDelete: func(k core.TrunkKey) {
 			trunkDeleted(k)
