@@ -67,7 +67,18 @@ func metricsMiddleware(m *telemetry.Metrics, now func() time.Time) func(http.Han
 			if code == 0 {
 				code = http.StatusOK
 			}
-			m.ControlRequest(consumer, route, r.Method, code, now().Sub(start).Seconds())
+			m.ControlRequest(consumer, route, methodLabel(r.Method), code, now().Sub(start).Seconds())
 		})
 	}
+}
+
+// methodLabel bounds the method label: a client may send any token as the method, so only
+// the standard methods are kept and every other value is "other".
+func methodLabel(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return m
+	}
+	return "other"
 }

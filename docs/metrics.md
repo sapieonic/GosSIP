@@ -28,7 +28,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_recording_upload_failures_total` | counter | `{failure}` | `consumer` | Failed recording upload attempts (the file stays in the spool). |
 | `sip_recording_spool_files` | gauge | `{file}` | `consumer` | Recordings waiting in the local spool. |
 | `sip_recording_spool_bytes` | gauge | `By` | `consumer` | Bytes of recordings waiting in the local spool. |
-| `sip_unknown_source_drops_total` | counter | `{packet}` | `consumer`, `transport`, `reason` | SIP packets or connections dropped by the source filter (consumer is always none). |
+| `sip_unknown_source_drops_total` | counter | `{packet}` | `consumer`, `transport`, `reason` | SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections). |
 | `sip_callbacks_delivered_total` | counter | `{callback}` | `consumer`, `event` | Callbacks the consumer acknowledged with 2xx. |
 | `sip_callback_delivery_seconds` | histogram | `s` | `consumer`, `event` | Time from queueing a callback to its successful delivery, retries included. |
 | `sip_callbacks_retried_total` | counter | `{attempt}` | `consumer`, `event`, `reason` | Callback attempts that failed and will be retried. |
@@ -38,6 +38,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_control_auth_failures_total` | counter | `{request}` | `consumer`, `reason` | Control API requests refused by authentication or signature checks. |
 | `sip_control_idempotency_hits_total` | counter | `{request}` | `consumer`, `outcome` | Requests that reused an Idempotency-Key (replayed, conflict, in_progress). |
 | `sip_limit_refusals_total` | counter | `{call}` | `consumer`, `limit` | Calls refused by a quota or capacity limit. |
+| `sip_did_puts_total` | counter | `{request}` | `consumer`, `result` | PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration. |
 | `sip_drain_state` | gauge | `1` | `consumer` | 1 while the process is draining, 0 while serving (consumer is always none). |
 
 ## Histogram buckets

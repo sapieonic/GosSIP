@@ -89,7 +89,7 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.RTPPorts, err = parsePortRange(v); return }},
 	{Var{Prefix + "CONTROL_ADDR", "127.0.0.1:8080", "Control API listen address (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
-	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Metrics and debug listen address (IP:port); must be private or loopback.", false},
+	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Ops listen address for /metrics and /healthz (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
 	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
 		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
@@ -129,6 +129,11 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.CallRetention, err = parseDuration(v); return }},
 	{Var{Prefix + "ENDED_CALLS_PER_CONSUMER", "200000", "Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early.", false},
 		func(v string, c *Config) (err error) { c.EndedCallsPerConsumer, err = parseInt(v, 1, 10000000); return }},
+	{Var{Prefix + "IDEMPOTENCY_KEYS_PER_CONSUMER", "100000", "Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early.", false},
+		func(v string, c *Config) (err error) {
+			c.IdempotencyKeysPerConsumer, err = parseInt(v, 1, 10000000)
+			return
+		}},
 	{Var{Prefix + "CLIPS_DIR", "", "Directory of inbound fallback clips by id; empty disables fallback clips.", false},
 		func(v string, c *Config) (err error) { c.ClipsDir, err = parseDir(v); return }},
 	{Var{Prefix + "LOG_LEVEL", "info", "Minimum log level: debug, info, warn or error.", false},

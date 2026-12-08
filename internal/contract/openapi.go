@@ -138,8 +138,12 @@ func fromValidatorErrors(subject string, errs []*verrors.ValidationError) *Error
 				continue
 			}
 			loc := f.FieldPath
-			if len(f.InstancePath) > 0 {
+			switch {
+			case len(f.InstancePath) > 0:
 				loc = "/" + strings.Join(escapeAll(f.InstancePath), "/")
+			case loc == "" && ve.ParameterName != "":
+				// A parameter's own schema failed (minimum, pattern, …): name the parameter.
+				loc = ve.ValidationSubType + " " + ve.ParameterName
 			}
 			e.Violations = append(e.Violations, Violation{Location: loc, Reason: f.Reason})
 		}

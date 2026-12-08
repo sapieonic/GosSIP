@@ -145,7 +145,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_SIP_TCP_MAX_CONNS` | `4096` | no | Most SIP TCP connections accepted at once in total; more are closed at accept. |
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
-| `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Metrics and debug listen address (IP:port); must be private or loopback. |
+| `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
 | `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
 | `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
@@ -159,6 +159,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
 | `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
 | `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
+| `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
 | `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up). |

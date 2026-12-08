@@ -190,6 +190,12 @@ func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }
 
+// DIDPut counts a PUT of a DID (result: a dids.PutResult value such as created,
+// replaced, owned_by_other).
+func (m *Metrics) DIDPut(consumer, result string) {
+	m.add(mDIDPuts, 1, consumer, result)
+}
+
 // Draining sets sip_drain_state.
 func (m *Metrics) Draining(draining bool) {
 	m.set(mDrainState, boolValue(draining), ConsumerNone)

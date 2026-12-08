@@ -46,6 +46,7 @@ func touchAll(m *Metrics) {
 	m.ControlAuthFailure(ConsumerUnknown, "bad_token")
 	m.IdempotencyHit("acme", "replayed")
 	m.LimitRefusal("acme", "consumer_cps")
+	m.DIDPut("acme", "owned_by_other")
 	m.Draining(true)
 }
 

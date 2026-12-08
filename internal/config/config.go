@@ -52,7 +52,7 @@ type Config struct {
 	RTPPorts PortRange
 	// ControlAddr is the control API listen address; always private.
 	ControlAddr netip.AddrPort
-	// OpsAddr serves /metrics and /debug; always private.
+	// OpsAddr serves /metrics and /healthz; always private.
 	OpsAddr netip.AddrPort
 	// AdminToken authorises /v1/admin/* and the admin view of /v1/health.
 	AdminToken core.Secret
@@ -86,6 +86,9 @@ type Config struct {
 	CallRetention time.Duration
 	// EndedCallsPerConsumer caps the ended calls kept per consumer; the oldest go first.
 	EndedCallsPerConsumer int
+	// IdempotencyKeysPerConsumer caps the completed Idempotency-Keys kept per consumer; the
+	// oldest go first.
+	IdempotencyKeysPerConsumer int
 
 	// ClipsDir holds inbound fallback clips by id; empty disables fallback clips.
 	ClipsDir string

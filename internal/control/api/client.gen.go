@@ -124,8 +124,11 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes any type of body and a specified content type.
@@ -137,8 +140,11 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes a body of the `application/json` content type.
@@ -245,7 +251,10 @@ type ClientInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -258,7 +267,10 @@ type ClientInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -305,6 +317,14 @@ type ClientInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -320,6 +340,14 @@ type ClientInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -329,7 +357,8 @@ type ClientInterface interface {
 	//
 	// Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
 	// at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-	// is already in flight for this trunk the request waits for that one. No body.
+	// is already in flight for this trunk the request waits for that one. The operation takes
+	// no body; a request body, if sent, is ignored.
 	//
 	// Corresponds with POST /v1/trunks/{trunk_id}/check (the `CheckTrunk` operationId).
 	CheckTrunk(ctx context.Context, trunkId TrunkId, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -391,8 +420,11 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes any type of body and a specified content type.
@@ -414,8 +446,11 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes a body of the `application/json` content type.
@@ -622,7 +657,10 @@ func (c *Client) GetDid(ctx context.Context, number DidNumber, reqEditors ...Req
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes any type of body and a specified content type.
 //
@@ -645,7 +683,10 @@ func (c *Client) PutDidWithBody(ctx context.Context, number DidNumber, contentTy
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -742,6 +783,14 @@ func (c *Client) GetTrunk(ctx context.Context, trunkId TrunkId, reqEditors ...Re
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -767,6 +816,14 @@ func (c *Client) PutTrunkWithBody(ctx context.Context, trunkId TrunkId, contentT
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -786,7 +843,8 @@ func (c *Client) PutTrunk(ctx context.Context, trunkId TrunkId, body PutTrunkJSO
 //
 // Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
 // at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-// is already in flight for this trunk the request waits for that one. No body.
+// is already in flight for this trunk the request waits for that one. The operation takes
+// no body; a request body, if sent, is ignored.
 //
 // Corresponds with POST /v1/trunks/{trunk_id}/check (the `CheckTrunk` operationId).
 func (c *Client) CheckTrunk(ctx context.Context, trunkId TrunkId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1594,8 +1652,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -1607,8 +1668,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-	// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// without a recording bucket is `400 invalid_request`, `details.field = record`,
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -1729,7 +1793,10 @@ type ClientWithResponsesInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1742,7 +1809,10 @@ type ClientWithResponsesInterface interface {
 	// (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 	// number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 	// number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-	// only.
+	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+	// operator setting) is `400 invalid_request` with `details.field = number`,
+	// `details.problem = limit_reached`; updating a number the consumer already owns is
+	// always allowed.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1797,6 +1867,14 @@ type ClientWithResponsesInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -1812,6 +1890,14 @@ type ClientWithResponsesInterface interface {
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 	// use the new settings. Changing `register` restarts registration.
 	//
+	// Per-consumer caps, set by the operator: creating one trunk more than
+	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+	// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+	// entries over all the consumer's trunks, is `400 invalid_request` with
+	// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+	// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+	// replacement that does not add source CIDRs always passes.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -1821,7 +1907,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
 	// at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-	// is already in flight for this trunk the request waits for that one. No body.
+	// is already in flight for this trunk the request waits for that one. The operation takes
+	// no body; a request body, if sent, is ignored.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -1843,6 +1930,8 @@ type StartDrainResponse struct {
 	JSON400 *InvalidRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *StartDrainResponse401Headers
 }
@@ -1860,6 +1949,11 @@ func (r StartDrainResponse) GetJSON400() *InvalidRequest {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r StartDrainResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r StartDrainResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2065,6 +2159,8 @@ type HangUpCallResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers202 the parsed response headers for an HTTP 202 response
 	Headers202 *HangUpCallResponse202Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2084,6 +2180,11 @@ func (r HangUpCallResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r HangUpCallResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r HangUpCallResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2134,6 +2235,8 @@ type GetCallResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *GetCallResponse200Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2153,6 +2256,11 @@ func (r GetCallResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r GetCallResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetCallResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2198,6 +2306,8 @@ type HandoffCallResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// JSON501 the response for an HTTP 501 `application/json` response
 	JSON501 *NotImplemented
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2217,6 +2327,11 @@ func (r HandoffCallResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r HandoffCallResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r HandoffCallResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetJSON501 returns the response for an HTTP 501 `application/json` response
@@ -2277,6 +2392,8 @@ type GetRecordingResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers302 the parsed response headers for an HTTP 302 response
 	Headers302 *GetRecordingResponse302Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2298,6 +2415,11 @@ func (r GetRecordingResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r GetRecordingResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetRecordingResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2352,6 +2474,8 @@ type StartRecordingResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *StartRecordingResponse401Headers
 	// Headers409 the parsed response headers for an HTTP 409 response
@@ -2381,6 +2505,11 @@ func (r StartRecordingResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r StartRecordingResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r StartRecordingResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2426,6 +2555,8 @@ type ListDidsResponse struct {
 	JSON400 *InvalidRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *ListDidsResponse401Headers
 }
@@ -2443,6 +2574,11 @@ func (r ListDidsResponse) GetJSON400() *InvalidRequest {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r ListDidsResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListDidsResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2486,6 +2622,8 @@ type DeleteDidResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *DeleteDidResponse401Headers
 }
@@ -2498,6 +2636,11 @@ func (r DeleteDidResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r DeleteDidResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeleteDidResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2543,6 +2686,8 @@ type GetDidResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *GetDidResponse401Headers
 }
@@ -2560,6 +2705,11 @@ func (r GetDidResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r GetDidResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetDidResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2613,6 +2763,8 @@ type PutDidResponse struct {
 	JSON409 *DidOwnedByOtherConsumer
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *UrlNotAllowed
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *PutDidResponse401Headers
 }
@@ -2650,6 +2802,11 @@ func (r PutDidResponse) GetJSON409() *DidOwnedByOtherConsumer {
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
 func (r PutDidResponse) GetJSON422() *UrlNotAllowed {
 	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutDidResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2698,6 +2855,8 @@ type GetHealthResponse struct {
 	JSON200 *Health
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *GetHealthResponse200Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2712,6 +2871,11 @@ func (r GetHealthResponse) GetJSON200() *Health {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r GetHealthResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetHealthResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2757,6 +2921,8 @@ type ListTrunksResponse struct {
 	JSON400 *InvalidRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *ListTrunksResponse401Headers
 }
@@ -2774,6 +2940,11 @@ func (r ListTrunksResponse) GetJSON400() *InvalidRequest {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r ListTrunksResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListTrunksResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2824,6 +2995,8 @@ type DeleteTrunkResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *DeleteTrunkResponse401Headers
 	// Headers409 the parsed response headers for an HTTP 409 response
@@ -2843,6 +3016,11 @@ func (r DeleteTrunkResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r DeleteTrunkResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeleteTrunkResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2888,6 +3066,8 @@ type GetTrunkResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *GetTrunkResponse401Headers
 }
@@ -2905,6 +3085,11 @@ func (r GetTrunkResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r GetTrunkResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetTrunkResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -2954,6 +3139,8 @@ type PutTrunkResponse struct {
 	JSON401 *Unauthorized
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *InvalidTrunkHost
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *PutTrunkResponse401Headers
 }
@@ -2981,6 +3168,11 @@ func (r PutTrunkResponse) GetJSON401() *Unauthorized {
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
 func (r PutTrunkResponse) GetJSON422() *InvalidTrunkHost {
 	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutTrunkResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -3026,6 +3218,8 @@ type CheckTrunkResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CheckTrunkResponse401Headers
 }
@@ -3043,6 +3237,11 @@ func (r CheckTrunkResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r CheckTrunkResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CheckTrunkResponse) GetJSON500() *InternalError {
+	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
@@ -3122,8 +3321,11 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -3141,8 +3343,11 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → trunk exists → destination prefix allowed → draining →
-// trunk down → consumer quota (channels, CPS) → trunk and global capacity (channels, CPS).
+// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// without a recording bucket is `400 invalid_request`, `details.field = record`,
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
+// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -3323,7 +3528,10 @@ func (c *ClientWithResponses) GetDidWithResponse(ctx context.Context, number Did
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3342,7 +3550,10 @@ func (c *ClientWithResponses) PutDidWithBodyWithResponse(ctx context.Context, nu
 // (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
 // number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
 // number is released only by its owner's DELETE (or by an edge restart). Stored in memory
-// only.
+// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+// operator setting) is `400 invalid_request` with `details.field = number`,
+// `details.problem = limit_reached`; updating a number the consumer already owns is
+// always allowed.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3427,6 +3638,14 @@ func (c *ClientWithResponses) GetTrunkWithResponse(ctx context.Context, trunkId 
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -3448,6 +3667,14 @@ func (c *ClientWithResponses) PutTrunkWithBodyWithResponse(ctx context.Context, 
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
 // use the new settings. Changing `register` restarts registration.
 //
+// Per-consumer caps, set by the operator: creating one trunk more than
+// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+// `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+// entries over all the consumer's trunks, is `400 invalid_request` with
+// `details.problem = limit_reached` (`details.field` is `trunk_id` or
+// `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+// replacement that does not add source CIDRs always passes.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/trunks/{trunk_id} (the `PutTrunk` operationId).
@@ -3463,7 +3690,8 @@ func (c *ClientWithResponses) PutTrunkWithResponse(ctx context.Context, trunkId 
 //
 // Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
 // at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
-// is already in flight for this trunk the request waits for that one. No body.
+// is already in flight for this trunk the request waits for that one. The operation takes
+// no body; a request body, if sent, is ignored.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -3510,6 +3738,13 @@ func ParseStartDrainResponse(rsp *http.Response) (*StartDrainResponse, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -3734,6 +3969,13 @@ func ParseHangUpCallResponse(rsp *http.Response) (*HangUpCallResponse, error) {
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -3796,6 +4038,13 @@ func ParseGetCallResponse(rsp *http.Response) (*GetCallResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -3860,6 +4109,13 @@ func ParseHandoffCallResponse(rsp *http.Response) (*HandoffCallResponse, error) 
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
 		var dest NotImplemented
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -3922,6 +4178,13 @@ func ParseGetRecordingResponse(rsp *http.Response) (*GetRecordingResponse, error
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4010,6 +4273,13 @@ func ParseStartRecordingResponse(rsp *http.Response) (*StartRecordingResponse, e
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -4073,6 +4343,13 @@ func ParseListDidsResponse(rsp *http.Response) (*ListDidsResponse, error) {
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -4121,6 +4398,13 @@ func ParseDeleteDidResponse(rsp *http.Response) (*DeleteDidResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4174,6 +4458,13 @@ func ParseGetDidResponse(rsp *http.Response) (*GetDidResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4256,6 +4547,13 @@ func ParsePutDidResponse(rsp *http.Response) (*PutDidResponse, error) {
 		}
 		response.JSON422 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -4301,6 +4599,13 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4365,6 +4670,13 @@ func ParseListTrunksResponse(rsp *http.Response) (*ListTrunksResponse, error) {
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -4420,6 +4732,13 @@ func ParseDeleteTrunkResponse(rsp *http.Response) (*DeleteTrunkResponse, error) 
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4483,6 +4802,13 @@ func ParseGetTrunkResponse(rsp *http.Response) (*GetTrunkResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 
@@ -4551,6 +4877,13 @@ func ParsePutTrunkResponse(rsp *http.Response) (*PutTrunkResponse, error) {
 		}
 		response.JSON422 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	}
 
 	switch {
@@ -4603,6 +4936,13 @@ func ParseCheckTrunkResponse(rsp *http.Response) (*CheckTrunkResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 

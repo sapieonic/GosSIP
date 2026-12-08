@@ -1,6 +1,7 @@
 package control
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +41,26 @@ func TestControlMetrics(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics output lacks %s\n%s", want, grep(out, "sip_control"))
 		}
+	}
+}
+
+// TestControlMetricsMethodIsBounded: arbitrary request methods do not create metric series.
+func TestControlMetricsMethodIsBounded(t *testing.T) {
+	m, err := telemetry.New(telemetry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(o *Options) { o.Metrics = m })
+	for i := range 20 {
+		h.do("", fmt.Sprintf("X%d", i), "/v1/trunks", nil, noValidation, "1")
+	}
+	out := scrape(t, m)
+	if n := strings.Count(out, "sip_control_requests_total{"); n != 1 {
+		t.Errorf("%d request series, want 1\n%s", n, grep(out, "sip_control_requests_total"))
+	}
+	want := `sip_control_requests_total{code="401",consumer="none",method="other",route="unmatched"} 20`
+	if !strings.Contains(out, want) {
+		t.Errorf("metrics output lacks %s\n%s", want, grep(out, "sip_control_requests_total"))
 	}
 }
 

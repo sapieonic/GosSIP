@@ -58,11 +58,13 @@ type edgeConfig struct {
 	store                             *recording.MemStore
 	// productionGuard uses the real trunk host guard (no loopback).
 	productionGuard bool
-	globalChannels  int
-	agencyMax       int
-	voiceMax        int
-	dialog          dialog.Config
-	probeJitter     func(time.Duration, bool) time.Duration
+	// productionEgress uses the real egress policy for consumer connections (no loopback).
+	productionEgress bool
+	globalChannels   int
+	agencyMax        int
+	voiceMax         int
+	dialog           dialog.Config
+	probeJitter      func(time.Duration, bool) time.Duration
 	// consumers reuses fake consumers (for a restart with the same consumers).
 	agency, voice *fakeconsumer.Consumer
 	// sourceLimits overrides the per-IP SIP rate limits (zero: effectively unlimited).
@@ -72,6 +74,8 @@ type edgeConfig struct {
 	agencySecret string
 	// reconnectWindow is GOSSIP_STREAM_RECONNECT_WINDOW (0: 1.5 s; negative: disabled).
 	reconnectWindow time.Duration
+	// callbackFlush is GOSSIP_SHUTDOWN_CALLBACK_FLUSH (0: 30 s).
+	callbackFlush time.Duration
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -179,6 +183,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		DrainDeadline:         ec.drainDeadline,
 		NoRTPTimeout:          ec.noRTP,
 		StreamReconnectWindow: ec.reconnectWindow,
+		ShutdownCallbackFlush: ec.callbackFlush,
 		SpoolDir:              ec.spoolDir,
 		ClipsDir:              ec.clipsDir,
 		RecordingPresignTTL:   5 * time.Minute,
@@ -199,6 +204,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		ProbeTimeout:         300 * time.Millisecond,
 		RegisterStartSpread:  -1,
 		AllowLoopbackMedia:   true,
+		AllowLoopbackEgress:  !ec.productionEgress,
 		// Every simulated trunk shares 127.0.0.1 and the suites run many calls at once.
 		SourceLimits: limitsCfg,
 		Dialog:       ec.dialog,
