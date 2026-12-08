@@ -35,13 +35,15 @@ func ParseTransport(s string) (Transport, error) {
 func (t Transport) Network() string { return strings.ToLower(string(t)) }
 
 // SourceChecker decides on every packet and every TCP connection before any
-// parsing. *netguard.SourceFilter implements it.
+// parsing; k is the packet's kind from netguard.ClassifySIP, or
+// netguard.TrafficConn for a connection. *netguard.SourceFilter implements
+// it.
 type SourceChecker interface {
-	Check(ip netip.Addr, now time.Time) netguard.Verdict
+	Check(ip netip.Addr, k netguard.Traffic, now time.Time) netguard.Verdict
 }
 
 // DropFunc is told about every packet or connection the source check drops.
-// reason is a netguard.Verdict label: unknown_source, rate_limited, banned.
+// reason is a netguard.Verdict label: unknown_source or rate_limited.
 // It runs on a transport read goroutine: it must be fast and must not block.
 type DropFunc func(ip netip.Addr, transport Transport, reason string)
 

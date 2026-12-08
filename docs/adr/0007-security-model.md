@@ -18,8 +18,11 @@ addresses (SSRF).
 - **Silent drop of unknown sources** in the sipgo transport read filter, before parsing; TCP
   connections from unknown peers are refused at accept. No response of any kind. Counted in
   `sip_unknown_source_drops_total`.
-- **Per-IP token bucket** for allowed sources, plus message sanity checks. REGISTER and
-  SUBSCRIBE from anyone are dropped: we are not a registrar for third parties.
+- **Per-IP token bucket** for allowed sources, plus message sanity checks. Only new
+  out-of-dialog requests and TCP connects meet the tight bucket (default 100/s, burst 200);
+  in-dialog requests have a large one (1000/s, burst 2000); responses are never limited. No
+  timed ban: a UDP source is spoofable, so a ban would let anyone cut a trunk's live calls off.
+  REGISTER and SUBSCRIBE from anyone are dropped: we are not a registrar for third parties.
 - **Control API** binds to a private address only (start-up refuses a public one), bearer auth
   per consumer, constant-time token comparison.
 - **Outbound guard rails** before any INVITE: optional per-trunk destination-prefix allowlist
