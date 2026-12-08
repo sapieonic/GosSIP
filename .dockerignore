@@ -1,0 +1,22 @@
+# Keep the build context small and free of secrets.
+.git
+.github
+.idea
+.vscode
+bin
+dist
+docs
+deploy
+*.md
+!api/*.md
+**/*_test.go
+**/testdata
+test
+scripts
+.env
+.env.*
+*.env
+*.pem
+*.key
+spool
+tmp

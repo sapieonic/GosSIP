@@ -1,0 +1,287 @@
+# Operating GosSIP
+
+How to run GosSIP in production on AWS: ports, security groups, the Elastic IP, kernel tuning,
+restarts with drain, alerts, logs, secrets and capacity. Configuration variables are listed in
+the [README](../README.md#configuration); metrics in [`metrics.md`](metrics.md).
+
+GosSIP runs as **one instance** (ADR 0013) on one EC2 host with an Elastic IP, in Docker with
+**host networking** (ADR 0012). See [`../deploy/docker-compose.yml`](../deploy/docker-compose.yml)
+and [`../deploy/gossip.env.example`](../deploy/gossip.env.example).
+
+## 1. Ports
+
+| Purpose | Protocol / port | Bound to | Reached from |
+|---|---|---|---|
+| SIP signalling | UDP 5060 (`GOSSIP_SIP_UDP_PORT`) | `GOSSIP_BIND_IP` | trunk signalling IPs only |
+| SIP signalling | TCP 5060 (`GOSSIP_SIP_TCP_PORT`) | `GOSSIP_BIND_IP` | trunk signalling IPs only |
+| RTP and RTCP | UDP 10000–19999 (`GOSSIP_RTP_PORTS`; RTP on even ports, RTCP on the next odd port) | `GOSSIP_BIND_IP` | trunk media IPs |
+| Control API | TCP 8080 (`GOSSIP_CONTROL_ADDR`) | private address only | consumers' services in the VPC |
+| Ops: `/metrics`, `/debug` | TCP 9090 (`GOSSIP_OPS_ADDR`) | private address only | Prometheus and operators in the VPC |
+
+Outbound traffic from the host:
+
+| To | Protocol / port | Why |
+|---|---|---|
+| Trunk signalling IPs | UDP/TCP, the trunk's port (usually 5060) | INVITE, OPTIONS, REGISTER |
+| Trunk media IPs | UDP, the trunk's RTP range | RTP and RTCP |
+| Consumers (private) | TCP 443 (or the port in their URLs) | callbacks, inbound offers, media WebSockets |
+| S3 (`s3.<region>.amazonaws.com`) | TCP 443 | recording uploads (use an S3 gateway VPC endpoint) |
+| DNS resolver | UDP/TCP 53 | trunk host names are resolved at `PUT /v1/trunks` |
+| NTP (Amazon Time Sync, 169.254.169.123) | UDP 123 | signatures are checked within ±300 s |
+| Instance metadata (IMDSv2) | TCP 80, 169.254.169.254 | AWS credentials for S3 from the instance role |
+
+The control API and ops listeners refuse to start on a public address. Never put them behind a
+public load balancer.
+
+## 2. AWS security groups
+
+Security groups are stateful, so replies to our own requests need no inbound rule. Keep the
+GosSIP instance in its own security group.
+
+**Inbound rules**
+
+| Rule | Source | Notes |
+|---|---|---|
+| UDP 5060 | each trunk's signalling IP or CIDR (`/32` where possible) | the same list consumers put in `inbound_source_cidrs` and the trunk hosts' resolved addresses |
+| TCP 5060 | same | only for trunks with `transport: tcp` |
+| UDP 10000–19999 | each trunk's media IPs | see "RTP sources" below |
+| TCP 8080 | security groups of Agency and voice-core | control API |
+| TCP 9090 | Prometheus security group, bastion | metrics and debug |
+
+**Outbound rules**: allow all, or tighten to the list in section 1.
+
+**RTP sources.** Many trunks send media from addresses other than their signalling address,
+sometimes from a wide pool. Ask each trunk for its media ranges and record them in the spike
+checklist. If a trunk cannot give a stable list, you may open the RTP range wider (even
+`0.0.0.0/0`). This is safe enough because of strict latching (ADR 0023): only the source that
+the SDP names, or a source that sends four valid consecutive packets in the first 5 s after
+answer, is accepted; everything else is dropped and counted
+(`sip_rtp_foreign_drops_total`). But a wider rule still lets anyone send packets to the host,
+so keep it as narrow as the trunks allow and watch the foreign-drop counter.
+
+**SIP sources.** GosSIP also checks every SIP packet against the pushed trunk table and drops
+unknown sources silently before parsing (`sip_unknown_source_drops_total`). The security group
+is the first layer, the source filter the second. Do not open 5060 to the world "because the
+edge drops it anyway": scanners then cost CPU and fill counters.
+
+When a consumer adds a trunk, the operator must add its IPs to the security group **and** the
+consumer must push the trunk. Keep a single list (for example in Terraform) per trunk.
+
+## 3. Elastic IP, NAT and `GOSSIP_EXTERNAL_IP`
+
+On EC2 the host only sees its private address; the Elastic IP is a 1:1 NAT in front of it. SIP
+puts addresses inside messages, so GosSIP must write the public address itself:
+
+* `GOSSIP_BIND_IP` = the instance's private address (for example `10.0.1.20`). All SIP and RTP
+  sockets bind here. Do not use the EIP: it is not on any interface.
+* `GOSSIP_EXTERNAL_IP` = the Elastic IP (for example `203.0.113.10`). It is written into Via
+  `sent-by`, Contact, SDP `o=` and `c=`, and REGISTER Contact.
+* GosSIP replies to the source address and port of each request (rport behaviour), never to a
+  private address found in a Via or Contact.
+* Give trunk providers the EIP for their allowlists. If the EIP changes, update
+  `GOSSIP_EXTERNAL_IP`, restart (with drain), and tell every trunk provider.
+* Use host networking only. Docker's bridge network would add a second NAT and would need ten
+  thousand published UDP ports.
+* No STUN, ICE or SIP ALG is needed. If anything between the host and the internet rewrites SIP
+  (an "ALG" on a firewall), turn it off.
+
+Check after a deploy: place a test call and capture the INVITE with `sngrep` on the host. Via,
+Contact and `c=` must show the EIP; the trunk's 200 OK must reach us; RTP must flow both ways
+(see [`spike-checklist.md`](spike-checklist.md)).
+
+## 4. Host tuning
+
+RTP is many small UDP packets: 50 packets per second per call and direction. Under bursts the
+default socket buffers can overflow and packets are lost before GosSIP reads them. GosSIP uses
+the kernel's default buffer sizes today, so raise the **defaults** as well as the maxima. In
+`/etc/sysctl.d/90-gossip.conf`:
+
+```
+# Socket buffers (defaults apply to every RTP socket).
+net.core.rmem_default = 1048576
+net.core.wmem_default = 1048576
+net.core.rmem_max = 8388608
+net.core.wmem_max = 8388608
+# Queue between the NIC and the sockets.
+net.core.netdev_max_backlog = 10000
+# Keep ephemeral ports (outbound TCP to consumers and S3) out of the RTP range.
+net.ipv4.ip_local_port_range = 32768 60999
+```
+
+Apply with `sysctl --system`. Watch for drops with `netstat -su` (`receive buffer errors`) or
+`cat /proc/net/snmp | grep Udp:` (`RcvbufErrors`).
+
+Other host settings:
+
+* File descriptors: two UDP sockets per call plus TCP and WebSockets. The compose file sets
+  `nofile` to 65536.
+* Clock: keep chrony on Amazon Time Sync. Consumers reject signatures more than 300 s off.
+* Disk: the spool needs room for the recording backlog (section 9). Put Docker's volume
+  directory on a volume with free-space alarms.
+* Use a current kernel and an instance type with enhanced networking (ENA).
+
+## 5. Drain and restart
+
+GosSIP keeps trunks, DIDs, calls and idempotency keys in memory only. A restart loses them, and
+a new **boot id** (`boot_…`) tells consumers to push trunks and DIDs again (ADR 0003). Drain
+makes planned restarts safe for live calls (ADR 0013).
+
+While draining:
+
+* `POST /v1/calls` gets `503 draining` with `Retry-After` (seconds to the deadline).
+* New inbound INVITEs get `503` with `Retry-After`; no offer is sent. Trunks with a second route
+  may fail over.
+* Live calls continue. At the deadline (default `GOSSIP_DRAIN_DEADLINE=600s`) the edge ends what
+  is left: answered calls get BYE, ringing ones CANCEL, both with
+  `Reason: Q.850;cause=41;text="system_shutdown"`. Consumers get `hangup` with
+  `reason: system_shutdown`.
+* `GET /v1/health` shows `"status": "draining"` and the drain status with `active_calls`.
+* Drain cannot be undone. Only a restart ends it.
+
+### Planned restart (deploy)
+
+1. Pick a quiet time. Inbound callers are refused while draining.
+2. Start the drain (admin token, from inside the VPC):
+
+   ```sh
+   curl -sS -X POST "http://10.0.1.20:8080/v1/admin/drain" \
+     -H "Authorization: Bearer $GOSSIP_ADMIN_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"deadline_s": 600}'
+   ```
+
+   Calling it again replaces the deadline (for example `{"deadline_s": 60}` to hurry up).
+3. Watch the live calls fall:
+
+   ```sh
+   curl -sS "http://10.0.1.20:8080/v1/health" -H "Authorization: Bearer $GOSSIP_ADMIN_TOKEN" | jq .drain
+   ```
+
+   or `sum(sip_calls_active)` in Prometheus.
+4. When `active_calls` is 0 (or the deadline has passed), stop the container:
+   `docker compose -f deploy/docker-compose.yml stop`. SIGTERM on an edge that is already
+   draining keeps the current deadline and exits once the calls are gone.
+   (The contract mentions an `--exit-after-drain` option so that an API-started drain exits on
+   its own; until `cmd/gossip` has it, always finish with SIGTERM.)
+5. Start the new version: `docker compose -f deploy/docker-compose.yml up -d`.
+6. Check `GET /v1/health`: new `boot_id`, `status: ok`. Within a minute consumers should have
+   pushed their trunks and DIDs; with the admin token every trunk should be listed, `state: up`,
+   and `registration_state: registered` for registering trunks.
+
+You can also skip step 2: `docker compose stop` sends SIGTERM, which starts the same drain with
+`GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (11 minutes) must stay a little
+longer than the drain deadline, or Docker will kill the process (SIGKILL) and cut live calls
+without callbacks.
+
+Between the restart and the consumers' re-push, dials to unknown trunks get `404 not_found` and
+inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers should poll
+`GET /v1/health` every few seconds and re-push as soon as the boot id changes
+([`consumer-guide.md`](consumer-guide.md#5-push-trunks-and-dids-on-every-new-boot-id)).
+
+### Unplanned restart (crash, host failure)
+
+Live calls are lost and consumers get no `hangup` for them; they should time calls out on their
+side. Recordings already in the spool are uploaded after the restart (start-up scan), with their
+`recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
+again.
+
+## 6. Alerts
+
+Metric names follow the brief and every metric has a `consumer` label. The authoritative list,
+with types and labels, is generated into [`metrics.md`](metrics.md); adjust the queries below if
+a name or label differs there. Thresholds are starting points: tune them after a few weeks.
+
+| Alert | PromQL (starting point) | For | Severity | What to do |
+|---|---|---|---|---|
+| GosSIP down | `up{job="gossip"} == 0` | 1m | page | Check the container and host. Consumers cannot dial. |
+| Trunk down | `sip_trunk_up == 0` | 2m | page if the consumer has no other trunk | Three OPTIONS probes failed; dials to it get `503 trunk_down`. Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. |
+| Register failures | `increase(sip_register_failures_total[15m]) > 3` | 0m | warn | Wrong credentials or realm (auth failures retry only every 10 min), or the registrar is down. Inbound calls on that trunk may stop. |
+| Unknown-source drop spike | `sum(rate(sip_unknown_source_drops_total[5m])) > 20 and sum(rate(sip_unknown_source_drops_total[5m])) > 5 * sum(rate(sip_unknown_source_drops_total[1d]))` | 10m | warn | A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in `sngrep`/`tcpdump` with the trunk's real IPs. |
+| RTP loss | `sum by (consumer) (rate(sip_rtp_packets_lost_total[5m])) / (50 * sum by (consumer) (sip_calls_active)) > 0.02` | 10m | warn | More than about 2 % of expected packets lost (50 packets/s per active call). Check host UDP drops (`RcvbufErrors`), network, the trunk. |
+| RTP jitter | `histogram_quantile(0.95, sum by (le, consumer) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06` | 10m | warn | Jitter above the 60 ms buffer: audio will break up. Usually the trunk's network. |
+| Media WebSocket drops | `sum by (consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
+| Recording upload failures | `increase(sip_recording_upload_failures_total[30m]) > 0` | 0m | warn; page after 2h | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. |
+| Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter; use the spool gauge from `metrics.md` if one exists) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
+| Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. |
+| Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
+| Calls refused for capacity | `sum by (consumer, result) (rate(sip_invites_total{result=~"quota_exceeded\|capacity_exceeded\|trunk_down"}[5m])) > 0` (if `result` carries local refusals) | 5m | warn | Consumers are hitting limits. |
+| Carrier failures | `sum by (consumer) (rate(sip_final_responses_total{code=~"5.."}[10m])) / sum by (consumer) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.2` | 10m | warn | The trunk is congested or refusing calls (`carrier_congestion`). |
+| Callback failures | `sum by (consumer, reason) (rate(sip_callback_failures_total[5m])) > 0` | 10m | warn | `http_4xx` usually means a signing secret mismatch (consumer answers 401). Otherwise the consumer is down. |
+| Codec rejections | `increase(sip_codec_rejections_total[1h]) > 0` | 0m | info | A trunk offered or accepted no G.711. |
+| Foreign RTP | `sum(rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
+
+## 7. Logs
+
+GosSIP writes JSON lines (`log/slog`) to standard output; Docker keeps them with rotation
+(`json-file`, 5 × 50 MB in the compose file). Ship them to CloudWatch Logs or Loki with your
+usual agent. `GOSSIP_LOG_LEVEL` sets the minimum level (`info` in production; `debug` is very
+verbose and may include SIP traces).
+
+Every line has `time`, `level` and `msg`. Fields to search on (the call-session code is still being finished, so check a live log before you build dashboards on them):
+
+| Field | Where |
+|---|---|
+| `call_id` | every line about a call (`call_…`, the id consumers see) |
+| `consumer` | every line about a call, trunk or DID |
+| `trunk` | trunk registry, OPTIONS prober and REGISTER lines (the trunk id; call lines may use `trunk_id`) |
+| `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
+| `request_id` | control API lines; also returned as `X-Request-Id` |
+| `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
+| `error` | failures |
+
+Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
+logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal
+data: limit who can read them and how long they are kept.
+
+To follow one call: find its `call_id` in the consumer's records, search the logs for it, take
+the `sip_call_id`, and look that up in `sngrep` or a pcap.
+
+## 8. Secrets
+
+| Secret | Where it lives | Rotation |
+|---|---|---|
+| Admin token (`GOSSIP_ADMIN_TOKEN`) | environment, from your secret store | change and restart (with drain) |
+| Consumer control tokens (`…_TOKENS`) | environment | list old and new (two values), restart, let the consumer switch, remove the old one, restart |
+| Callback secrets (`…_CALLBACK_SECRETS`) | environment | as in [`api/signing.md`](../api/signing.md) §7: add the new secret next to the old, consumer deploys it, remove the old |
+| Trunk digest passwords | GosSIP memory only, pushed by consumers | consumers re-push the trunk |
+| AWS credentials | instance role (IMDSv2), never in the environment | automatic |
+
+Rules:
+
+* Keep the real `gossip.env` out of git (the repository ignores `.env` files; only
+  `gossip.env.example` with placeholders is committed). Render it at deploy time from AWS
+  Secrets Manager or SSM Parameter Store, owned by root, mode `0600`.
+* Every token and secret must be at least 32 characters, printable ASCII, no spaces, and every
+  token must be unique (start-up refuses duplicates). Generate them with
+  `openssl rand -hex 24` (48 characters).
+* The instance role needs `s3:PutObject` (and `s3:GetObject` for presigned recording URLs) on
+  each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
+  uses SSE-KMS. Each consumer's bucket policy must allow the role.
+* With host networking the container reaches IMDSv2 with the default hop limit of 1.
+
+## 9. Capacity notes
+
+These are estimates; confirm them with a SIPp load test before sizing production.
+
+| Item | Per call | Notes |
+|---|---|---|
+| RTP ports | 2 (even RTP, odd RTCP) | 10000–19999 gives 5000 pairs; start-up refuses a range smaller than `GOSSIP_GLOBAL_CHANNELS` pairs |
+| Trunk bandwidth | about 80 kbit/s each way | G.711 at 20 ms: 50 × (160 + 40 bytes of RTP/UDP/IP headers) |
+| WebSocket bandwidth | about 110 kbit/s each way | JSON + base64 of 160 bytes, 50 frames/s, plus TLS |
+| Packets | 100/s in, 100/s out | trunk and consumer side together, before TLS |
+| Goroutines | about 7 | actor, RTP reader, pacer, WS reader, writer, pinger, callbacks |
+| Recording | about 0.96 MB per minute | stereo 16-bit PCM, 8 kHz |
+
+Examples:
+
+* 200 concurrent calls: about 16 Mbit/s each way to trunks, 22 Mbit/s each way to consumers,
+  40 000 packets per second through the host. A compute-optimised `large` instance with ENA
+  should be enough; CPU is mostly syscalls and TLS, not media.
+* Spool: if 100 recorded calls are live and S3 is unreachable for an hour, the backlog is about
+  100 × 60 × 0.96 MB ≈ 5.8 GB. Size the disk for the longest S3 outage you want to survive.
+* Channel ceilings: `GOSSIP_GLOBAL_CHANNELS` ≥ Σ reserved channels; trunk `max_channels` should
+  match what the provider sold you.
+* CPS: set each consumer's `CPS` and each trunk's `cps` to what the provider allows. Dials
+  above the budget wait up to 1 s, then get `429 quota_exceeded` or `503 capacity_exceeded`.
+
+A second instance needs shared state first; see [`architecture.md`](architecture.md#9-state-and-what-a-second-instance-would-need).

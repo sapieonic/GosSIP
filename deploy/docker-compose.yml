@@ -1,0 +1,63 @@
+# Example deployment of GosSIP on one host (for example an EC2 instance with an Elastic IP).
+#
+#   cp deploy/gossip.env.example deploy/gossip.env   # then fill in real values
+#   mkdir -p deploy/clips                              # fallback clips, readable by uid 65532
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Read docs/operations.md first: security groups, GOSSIP_EXTERNAL_IP, kernel UDP buffers
+# and the drain procedure.
+
+name: gossip
+
+services:
+  gossip:
+    image: gossip:${GOSSIP_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        VERSION: ${GOSSIP_VERSION:-dev}
+
+    # Host networking is required (ADR 0012): SIP writes GOSSIP_EXTERNAL_IP into Via,
+    # Contact and SDP, and RTP uses the whole GOSSIP_RTP_PORTS range. No `ports:` section.
+    network_mode: host
+
+    env_file:
+      - gossip.env
+
+    volumes:
+      # Recordings not yet uploaded. Must survive restarts (start-up scan resumes uploads).
+      - spool:/var/spool/gossip
+      # Inbound fallback clips, set GOSSIP_CLIPS_DIR=/etc/gossip/clips to use them.
+      - ./clips:/etc/gossip/clips:ro
+
+    restart: unless-stopped
+
+    # On SIGTERM GosSIP drains: it refuses new calls, waits for live calls up to
+    # GOSSIP_DRAIN_DEADLINE (600 s in gossip.env.example), ends the rest, flushes callbacks
+    # and exits. Give it the drain deadline plus a margin before Docker sends SIGKILL.
+    # Keep the two values in step.
+    stop_signal: SIGTERM
+    stop_grace_period: 11m
+
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+    ulimits:
+      # Two UDP sockets per call (RTP and RTCP), plus SIP, TCP, HTTP and WebSockets.
+      nofile:
+        soft: 65536
+        hard: 65536
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  spool:
