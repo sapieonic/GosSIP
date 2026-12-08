@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	siplib "github.com/emiago/sipgo/sip"
+
 	"github.com/sapieonic/gossip/internal/app"
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
@@ -80,6 +82,7 @@ type edge struct {
 
 func TestMain(m *testing.M) {
 	sip.SetLibraryLogger(testLogger())
+	siplib.SIPDebug = os.Getenv("GOSSIP_E2E_SIP_DEBUG") != ""
 	os.Exit(m.Run())
 }
 

@@ -92,7 +92,8 @@ func TestCalls(t *testing.T) {
 		n := ce.script(simtrunk.RingForever())
 		c := mustDial(t, e.agencyCtl, dialReq(e.agency, "sim", n, n))
 		if _, err := e.agency.WaitEvent(ctxT(t, 5*time.Second), c.Id, "ringing"); err != nil {
-			t.Fatal(err)
+			_, v := getCall(t, e.agencyCtl, c.Id)
+			t.Fatalf("%v\ncall %+v\ntrunk %+v\ndeliveries %+v", err, v, waitCall(t, tr, n).State(), e.agency.Deliveries(c.Id))
 		}
 		res, err := e.agencyCtl.Hangup(context.Background(), c.Id)
 		if err != nil || res.StatusCode() != http.StatusAccepted {
