@@ -7,7 +7,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sip"
 )
 
-// HasCallID covers outbound and inbound dialogs, pending ones included,
+// HasCallID covers outbound and inbound calls, pending ones included,
 // until they leave the routing table.
 func TestHasCallID(t *testing.T) {
 	t.Parallel()

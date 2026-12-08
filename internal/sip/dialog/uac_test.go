@@ -843,7 +843,7 @@ func TestDigestFollowUps(t *testing.T) {
 		e := newEnv(t, nil)
 		p := newPeer(t, e, sip.UDP)
 		od := e.invite(digestTarget(e, p, "carrier.example"))
-		p.nextInvite().send(401, "Unauthorized", nil, challenge(401, "carrier.example"))
+		p.nextInvite().send(401, "Auth Required", nil, challenge(401, "carrier.example"))
 		authed := p.nextInvite()
 		c1 := checkCredentials(t, authed.req, "Authorization", md5Chal)
 		authed.send(422, "Session Interval Too Small", nil, siplib.NewHeader("Min-SE", "1900"))
@@ -877,8 +877,8 @@ func TestDigestFollowUps(t *testing.T) {
 		e := newEnv(t, nil)
 		p := newPeer(t, e, sip.UDP)
 		od := e.invite(digestTarget(e, p, "carrier.example"))
-		p.nextInvite().send(401, "Unauthorized", nil, challenge(401, "carrier.example"))
-		p.nextInvite().send(401, "Unauthorized", nil, digestChallenge(401, `realm="carrier.example", nonce="fresh", algorithm=MD5`))
+		p.nextInvite().send(401, "Auth Required", nil, challenge(401, "carrier.example"))
+		p.nextInvite().send(401, "Auth Required", nil, digestChallenge(401, `realm="carrier.example", nonce="fresh", algorithm=MD5`))
 		if f := expect[Failed](t, od); f.Code != 401 || !errors.Is(f.Err, ErrAuthRejected) {
 			t.Errorf("Failed = %+v", f)
 		}
@@ -890,7 +890,7 @@ func TestDigestFollowUps(t *testing.T) {
 		p := newPeer(t, e, sip.UDP)
 		od := e.invite(digestTarget(e, p, "carrier.example"))
 		sha := `realm="carrier.example", nonce="s", algorithm=SHA-256, qop="auth"`
-		p.nextInvite().send(401, "Unauthorized", nil,
+		p.nextInvite().send(401, "Auth Required", nil,
 			digestChallenge(401, `realm="other.example", nonce="x", algorithm=SHA-512-256, qop="auth"`),
 			digestChallenge(401, `realm="carrier.example", nonce="m", algorithm=MD5-sess, qop="auth"`),
 			digestChallenge(401, `realm="carrier.example", nonce="n", algorithm=MD5, qop="auth"`),
@@ -905,7 +905,7 @@ func TestDigestFollowUps(t *testing.T) {
 		e := newEnv(t, nil)
 		p := newPeer(t, e, sip.UDP)
 		od := e.invite(digestTarget(e, p, "carrier.example"))
-		p.nextInvite().send(401, "Unauthorized", nil, digestChallenge(401, `realm="carrier.example", nonce="m", algorithm=MD5-sess, qop="auth"`))
+		p.nextInvite().send(401, "Auth Required", nil, digestChallenge(401, `realm="carrier.example", nonce="m", algorithm=MD5-sess, qop="auth"`))
 		if f := expect[Failed](t, od); f.Code != 401 || !errors.Is(f.Err, ErrAuthRejected) || errors.Is(f.Err, sip.ErrRealmMismatch) {
 			t.Errorf("Failed = %+v", f)
 		}
