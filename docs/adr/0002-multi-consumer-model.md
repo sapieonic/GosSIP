@@ -19,14 +19,20 @@ consumer at start-up (never through the API) with:
 - one or two callback signing secrets (ADR 0017),
 - a default callback URL and inbound offer URL, and allowed URL prefixes (ADR 0022),
 - quotas: reserved channels, maximum channels and a CPS budget (ADR 0021),
-- a recording bucket, prefix and region (ADR 0006),
-- the E.164 prefixes of the numbers it may claim as DIDs (`…_DID_PREFIXES`); prefixes of two
-  consumers must not overlap (start-up refuses them), so a carrier-shared source address
-  cannot let one consumer claim another's range first.
+- a recording bucket, prefix and region (ADR 0006).
 
 All lookups take the consumer as the first key. Metrics carry a `consumer` label. A DID belongs
 to exactly one consumer at a time. How ids and errors hide other consumers' resources is in
 ADR 0019.
+
+### Update (2026-12-08): DID ownership is controlled by consumers
+
+The product owner decided that which numbers a consumer owns is the consuming party's
+business, not the edge's. Operators do not assign DID ranges to consumers: the short-lived
+`GOSSIP_CONSUMER_<ID>_DID_PREFIXES` allowlist was removed. The edge only enforces that a number
+has exactly one owner at a time (the first `PUT /v1/dids/{number}` wins; another consumer gets
+`409 did_owned_by_other_consumer`, mutation guard M4) and bounds each consumer's DIDs with
+`GOSSIP_CONSUMER_<ID>_MAX_DIDS`. Consumers are responsible for claiming only numbers they own.
 
 ## Consequences
 

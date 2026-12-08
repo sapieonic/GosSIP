@@ -156,8 +156,11 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 ## 6. Inbound calls
 
 1. Claim your numbers: `PUT /v1/dids/+918047112233` with `{"trunk_id":"airtel-pri-1",
-   "offer_url":"…","fallback_clip_id":"busy-hi-en"}`. If another consumer owns the number you
-   get `409 did_owned_by_other_consumer`; ask the operator.
+   "offer_url":"…","fallback_clip_id":"busy-hi-en"}`. Claim only numbers your product owns:
+   the edge does not check number ranges, it only makes sure a number has one owner at a time
+   (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
+   number; settle it with that consumer (it must delete its DID before you can claim it). You
+   can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
    `from`, `to`, `trunk_id` and `offer_deadline_at`.
@@ -350,7 +353,7 @@ always has the same HTTP status.
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |
 | `conflict` | 409 | Trunk still used by DIDs, or recording not ready (`retry_after_s`). |
 | `idempotency_conflict` | 409 | See section 4. |
-| `did_owned_by_other_consumer` | 409 | Ask the operator. |
+| `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes. Ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
