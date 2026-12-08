@@ -70,3 +70,4 @@ afresh with the consumer's current secrets (api/signing.md).
 - `internal/callbacks/store.go`, `internal/callbacks/outbox.go`,
   `internal/callbacks/store_test.go`.
 - ADR 0026 (recording spool), ADR 0017 (signing), `docs/operations.md` §5.
+- Prior art: no prior art applies. `docs/research/prior-art.md` does not cover callback delivery or persistence; the outbox follows the recording spool (ADR 0026).

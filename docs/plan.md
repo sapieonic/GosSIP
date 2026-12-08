@@ -1,6 +1,7 @@
 # GosSIP build plan, phases 1–3
 
-Status: draft for review, 2026-12-08. Inputs: the product brief, `api/` (the v1 contracts),
+Status: implemented (phases 1–3 built and tested; the phase-0 spike on real trunks is still to
+be run, see `docs/spike-checklist.md`), 2026-12-08. Inputs: the product brief, `api/` (the v1 contracts),
 `docs/research/prior-art.md` (anchors `PA-n`) and `docs/research/library-evaluation.md` (`LE §n`).
 
 This plan does not re-open any agreed decision. Where it makes a choice the brief leaves open,
@@ -94,7 +95,7 @@ type Config struct {
     SIPPortUDP, SIPPortTCP int
     RTPPorts     PortRange         // default 10000-19999
     ControlAddr  netip.AddrPort    // must be a private address; refuse to start otherwise
-    OpsAddr      netip.AddrPort    // /metrics, /debug (private)
+    OpsAddr      netip.AddrPort    // /metrics, /healthz (private)
     AdminToken   Secret
     GlobalChannels int
     DialResponseTimeout, OfferBudget, DrainDeadline time.Duration // 4 s, 4 s, 600 s
@@ -375,7 +376,7 @@ listed are added to the fuzz smoke run (`scripts/fuzz-smoke.sh`).
 | T1.19 | Conformance suite | `test/conformance` | T1.13, T1.14, T1.18 | Each fixture of kind request goes through the real handler (with fakes behind it) and the response matches its response fixture's shape; each callback and frame fixture round-trips through the real Go types (decode → encode → same JSON up to key order). | The suite itself; runs in `go test ./...`. |
 | T1.20 | E2E phase 1 | `test/e2e` | T1.9, T1.10, T1.17, T1.18 | One test per `call_outcomes` row that the simulated trunk can produce, in-process and over real UDP (and a TCP subset); pre-1xx rows; digest; CANCEL races; re-INVITE/UPDATE; session timer; DTMF; marks and clear; quota isolation between two consumers; trunk down after failed OPTIONS; destination prefix refusal; SSRF refusal; idempotent replay. | The suite; < 2 min with `-race`. |
 | T1.21 | Wiring | `cmd/gossip`, `internal/app` | T1.17, T1.18 | `app.New(cfg)` builds the whole service (used by main and e2e); graceful stop. | Start/stop test; e2e uses it. |
-| T1.22 | Mutation-check guards | `scripts/mutation-guards.sh`, CI | T1.20 | Guard lines carry `// guard:M<n>` comments; the script disables each in turn and requires the named tests to fail (M1 signature check, M2 source-IP drop, M3 quota isolation, M4 DID ownership (phase 3), M5 SSRF refusal). | CI job. |
+| T1.22 | Mutation-check guards | `scripts/mutation-guards.sh`, `scripts/mutation-guards.txt`, `make mutation`, CI | T1.20 | Guard lines carry `// guard:M<n>` comments; the script disables each in turn in a temporary copy of the tree and requires the named tests to fail (M1 signature check, M2 source-IP drop, M3 quota isolation incl. `M3-api` and `M3-idem`, M4 DID ownership (phase 3), M5 SSRF refusal). Every marker must have a mutant in the table; each mutant must compile and its tests must pass unmutated. | CI job `mutation`. |
 
 ### Phase 2: recording and operations
 

@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+# With GOTOOLCHAIN=local, setup-go reads the `go 1.27` directive of go.mod (not the
+# `toolchain` line) and installs the newest 1.27.x, so CI gets Go patch releases first.
 env:
   GOTOOLCHAIN: local
 
@@ -15,8 +17,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -28,15 +30,15 @@ jobs:
           go generate ./...
           git diff --exit-code
           test -z "$(git status --porcelain | tee /dev/stderr)"
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
 
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: race tests (unit, conformance, e2e)
@@ -45,8 +47,8 @@ jobs:
   fuzz-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: fuzz every target briefly
@@ -55,21 +57,35 @@ jobs:
   vuln:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
-      - run: govulncheck ./...
+      # Same pinned version as `make vuln`.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   build:
     runs-on: ubuntu-latest
     needs: [lint, test]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: make build
       - name: docker build
-        run: docker build -f deploy/Dockerfile -t gossip:ci .
+        run: docker build -f deploy/Dockerfile --build-arg VERSION="${GITHUB_SHA::12}" -t gossip:ci .
+
+  # Disables each security guard in a temporary copy of the tree and requires the tests in
+  # scripts/mutation-guards.txt to fail (ADR 0007). Slower than the other jobs.
+  mutation:
+    runs-on: ubuntu-latest
+    needs: [test]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: every guard mutant is killed
+        run: ./scripts/mutation-guards.sh

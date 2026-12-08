@@ -152,7 +152,7 @@
       ]
     },
     "EndedBy": {
-      "description": "Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures).",
+      "description": "Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, rejecting an inbound offer). system: the edge itself (timers, drain, failures, and a media socket that dropped and could not be reopened within the reconnect window: stream_lost). Closing the media socket does not end the call; the edge reconnects (ADR 0027).",
       "type": "string",
       "enum": [
         "local",

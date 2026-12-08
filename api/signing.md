@@ -149,7 +149,7 @@ than two entries.
 
 A consumer that rejects a callback with 401 makes the edge record a delivery failure. 401 is a
 4xx, so it is **not** retried; the event is dropped and counted
-(`sip_callback_failures_total{consumer,event,reason="http_4xx"}`). This makes a secret mismatch
+(`sip_callbacks_dropped_total{consumer,event,reason="http_4xx"}`). This makes a secret mismatch
 loud in metrics without filling the retry queue.
 
 ## 9. Test vectors

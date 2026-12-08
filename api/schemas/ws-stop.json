@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Media frame: stop",
-  "description": "Direction: edge to consumer only. Last frame on the socket; the edge then closes the WebSocket with code 1000. The full outcome comes in the hangup or inbound-status callback. To end a call the consumer calls DELETE /v1/calls/{id}; it never sends stop. If the consumer closes the socket (with any code) or the socket fails, the edge hangs up the trunk leg and the call ends completed / stream_lost / ended_by system, so a deliberate hang-up should always use DELETE. Open schema.",
+  "description": "Direction: edge to consumer only. Last frame on the socket; the edge then closes the WebSocket with code 1000. The full outcome comes in the hangup or inbound-status callback. To end a call the consumer calls DELETE /v1/calls/{id}; it never sends stop. Closing the socket does not hang up: if the consumer closes it (with any code) or it fails mid-call, the edge keeps the trunk leg up and reconnects to stream_url (ADR 0027); only if no new socket opens within the reconnect window does the edge send BYE, and the call then ends completed / stream_lost / ended_by system. A deliberate hang-up must use DELETE. Open schema.",
   "type": "object",
   "required": [
     "event",

@@ -30,3 +30,4 @@ management and key exchange (SDES/DTLS) that no current trunk needs.
 
 - Brief §2 ("Plain UDP/TCP with IP allowlists for phases 1–3").
 - `docs/research/library-evaluation.md` §2.10 (sipgo TLS support).
+- `docs/research/prior-art.md#PA-9` (IP allowlists as the first defence on plain SIP: Kamailio permissions, silent drop of unknown sources), `#PA-1` (the external address written into SIP and SDP, which TLS would not change).

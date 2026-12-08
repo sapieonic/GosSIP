@@ -31,3 +31,4 @@ shape now avoids a breaking change to ids, events and ownership later.
 
 - Brief §2 ("Reserve handoff contract").
 - `api/openapi.yaml` (`handoffCall`), `api/schemas/ws-stop.json`.
+- `docs/research/prior-art.md#PA-12` (drachtio's `proxy`/`redirect`/`route` actions and ARI's Stasis hand-off: why v1 offers only `stream` and `reject` and keeps handoff reserved).

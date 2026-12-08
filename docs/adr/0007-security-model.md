@@ -64,8 +64,12 @@ addresses (SSRF).
   they draw 481/400 responses or, with the right tags, act in the dialog (for example a forged
   BYE) — the same exposure as any SIP UA without TLS. Keep-alives and partial TCP reads use the
   large bucket, which no request of a known dialog depends on.
-- Each guard has a mutation check (M2 source drop, M5 SSRF refusal) so it cannot be removed
-  silently.
+- Each guard line carries a `// guard:M<n>` comment and has a mutation check so it cannot be
+  removed silently: M1 signature check, M2 source-IP drop, M3 quota isolation (limits, the API's
+  consumer binding `M3-api`, per-consumer idempotency eviction `M3-idem`), M4 DID ownership, M5
+  SSRF refusal. `scripts/mutation-guards.sh` (`make mutation`, CI job `mutation`) disables each
+  one in a temporary copy of the tree and requires the tests listed in
+  `scripts/mutation-guards.txt` to fail; a marker without a mutant fails the script.
 
 ## References
 

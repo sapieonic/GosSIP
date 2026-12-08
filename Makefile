@@ -4,8 +4,12 @@ BIN := bin/gossip
 PKGS := ./...
 FUZZTIME ?= 10s
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# Pinned tool versions, run with `go run` so nothing has to be installed first. CI uses the
+# same versions (.github/workflows/ci.yml).
+GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke check docker clean
+.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke mutation check docker clean
 
 all: check build
 
@@ -30,7 +34,7 @@ load:
 	$(GO) test -tags load -race=false -count=1 -v ./test/load/
 
 lint:
-	golangci-lint run $(PKGS)
+	$(GOLANGCI_LINT) run $(PKGS)
 
 vet:
 	$(GO) vet $(PKGS)
@@ -39,16 +43,21 @@ fmt:
 	gofmt -s -w .
 
 vuln:
-	govulncheck $(PKGS)
+	$(GOVULNCHECK) $(PKGS)
 
 # Runs every Fuzz* target for $(FUZZTIME) each.
 fuzz-smoke:
 	./scripts/fuzz-smoke.sh $(FUZZTIME)
 
+# Disables each security guard (// guard:M<n>) in a temporary copy of the tree and requires
+# the tests named in scripts/mutation-guards.txt to fail (ADR 0007). Slow; not part of check.
+mutation:
+	./scripts/mutation-guards.sh
+
 check: vet lint race fuzz-smoke vuln
 
 docker:
-	docker build -f deploy/Dockerfile -t gossip:dev .
+	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t gossip:dev .
 
 clean:
 	rm -rf bin

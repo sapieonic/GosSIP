@@ -1816,7 +1816,7 @@ components:
     inbound-offer-response:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Inbound offer response"
-      description: "Body of the consumer's 200 response to an inbound-offer callback. Direction: consumer to edge. Strict: unknown fields make the answer invalid, and an invalid answer is treated like no answer (fallback clip or 480)."
+      description: "Body of the consumer's 2xx response (any status 200-299) to an inbound-offer callback; any other status counts as no answer. Direction: consumer to edge. Strict: unknown fields make the answer invalid, and an invalid answer is treated like no answer (fallback clip or 480)."
       oneOf:
         - {"$ref": "#/components/schemas/inbound-offer-response__stream"}
         - {"$ref": "#/components/schemas/inbound-offer-response__reject"}
@@ -1840,6 +1840,7 @@ components:
               minimum: 10
               maximum: 14400
             "record":
+              description: "Record the call (stereo WAV uploaded to the consumer's recording bucket). Requires the consumer to have a recording bucket configured; otherwise the answer is invalid and treated like no answer (fallback clip or 480)."
               type: "boolean"
               default: false
             "client_ref": {"$ref": "#/components/schemas/common__ClientRef"}
@@ -2322,7 +2323,7 @@ components:
         - {"$ref": "#/components/schemas/common__CallReason"}
         - type: "null"
     common__EndedBy:
-      description: "Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, closing the media socket, rejecting an inbound offer). system: the edge itself (timers, drain, failures)."
+      description: "Who ended the call. remote: the trunk or far end (BYE, final error response, CANCEL from the caller). local: the owning consumer (DELETE /v1/calls/{id}, rejecting an inbound offer). system: the edge itself (timers, drain, failures, and a media socket that dropped and could not be reopened within the reconnect window: stream_lost). Closing the media socket does not end the call; the edge reconnects (ADR 0027)."
       type: "string"
       enum:
         - "local"
@@ -2459,6 +2460,7 @@ components:
           minimum: 10
           maximum: 14400
         "record":
+          description: "Record the call (stereo WAV uploaded to the consumer's recording bucket). Requires the consumer to have a recording bucket configured; otherwise the answer is invalid and treated like no answer (fallback clip or 480)."
           type: "boolean"
           default: false
         "client_ref": {"$ref": "#/components/schemas/common__ClientRef"}

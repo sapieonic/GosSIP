@@ -60,41 +60,60 @@ Boundaries:
 
 ## 2. Packages
 
-Arrows mean "imports" (plan §2.1). Lower layers never import higher ones; where a lower package
-needs something from a higher one it defines a small interface and `cmd/gossip` (through
-`internal/app`) wires it.
+Arrows mean "imports" (plan §2.1), checked against `go list -f '{{.Imports}}' ./internal/...`
+on 2026-12-08. Lower layers never import higher ones; where a lower package needs something
+from a higher one it defines a small interface and `internal/app` wires it. Two kinds of edge
+are left out to keep the graph readable: `internal/app` imports every package in it (it is the
+only place that builds and connects them), and most packages import the leaf `core` (shared ids,
+enums and `Secret`).
 
 ```mermaid
 flowchart TD
-    cmd["cmd/gossip<br/>internal/app"] --> control & inbound & session & register
+    cmd["cmd/gossip"] --> app["app<br/>(wires everything)"]
+    cmd --> config & sip & telemetry
 
     ctlapi["control/api<br/>(generated)"]
-    control --> session & trunks & dids & limits & recording & config & ctlapi & telemetry
-    inbound --> session & dids & trunks & callbacks & netguard & sip & telemetry
+    sessionapi["session/sessionapi"] --> control & session & callbacks & ctlapi
+    control --> session & limits & netguard & urlpolicy & contract & config & ctlapi & telemetry
+    inbound --> session & dids & trunks & dialog & sip & telemetry
     dialog["sip/dialog"]
-    session --> dialog & sdp & media & callbacks & recording & limits & trunks & telemetry
-    register --> sip & trunks & telemetry
-    trunks --> sip & netguard & telemetry
-    media --> rtp & ws & telemetry
-    ws --> signing & telemetry
-    callbacks --> signing & telemetry
+    session --> dialog & sip & sdp & media & rtp & ws & callbacks & recording & clips
+    session --> limits & trunks & dids & config & urlpolicy & telemetry & adapters
+    adapters["telemetry/adapters"] --> telemetry & callbacks & limits & media & rtp & sip & trunks & ws
+    register --> sip & trunks
+    dids --> trunks
+    trunks --> sip & netguard & limits
     aws["AWS SDK v2"]
-    recording --> telemetry & aws
-    dialog --> sip & sdp & telemetry
+    recording --> callbacks & rtp & aws
+    media --> rtp & ws
+    clips --> rtp
+    ws --> signing & urlpolicy
+    callbacks --> signing & contract
+    apifiles["api/ (embedded contracts)"]
+    contract --> ctlapi & apifiles
+    dialog --> sip & sdp
     sipgo["sipgo"]
-    sip --> netguard & telemetry & sipgo
+    sip --> netguard & sipgo
+    pion["pion rtp/rtcp/sdp"]
+    rtp --> netguard & pion
+    sdp --> pion
 
-    subgraph leaves["Leaves: stdlib and pinned libraries only"]
-        dids
+    subgraph leaves["Leaves: stdlib, pinned libraries and core only"]
+        core
         limits
+        config
+        urlpolicy
         sdp
-        rtp
         signing
         netguard
-        config
         telemetry
     end
 ```
+
+Only `app`, `control`, `inbound`, `session` and `telemetry/adapters` import `telemetry`. The
+other packages expose small metric hooks or observer interfaces, and `telemetry/adapters`
+implements them on `telemetry.Metrics`. `internal/apibundle` and `internal/tools/bundleapi`
+are build-time only (`go generate`); nothing in the service imports them.
 
 Test helpers are independent oracles: `test/simtrunk` uses sipgo and pion directly and must not
 import `internal/sip`; `test/fakeconsumer` uses only `signing`, `contract` and the generated
@@ -123,6 +142,13 @@ client in `control/api`. The end-to-end and conformance suites build the whole s
 | `inbound` | Inbound INVITE routing: source → trunk → DID → offer → session. |
 | `control` | HTTP control API on the generated strict server: auth, validation, idempotency, errors. |
 | `telemetry` | JSON `slog` logger, metrics and the metric manifest ([`metrics.md`](metrics.md)). |
+| `telemetry/adapters` | Implements the other packages' metric hooks and observers on `telemetry.Metrics`. |
+| `urlpolicy` | Consumer URL allowlist (ADR 0022) for stream, callback and offer URLs. |
+| `clips` | Operator-installed inbound fallback clips (`GOSSIP_CLIPS_DIR`), decoded to A-law frames. |
+| `contract` | Validates payloads against `api/` (JSON Schemas, OpenAPI components, HTTP validator). |
+| `session/sessionapi` | Adapts the call manager to the control API's `Calls` and `Drainer` interfaces. |
+| `app` | Builds and wires the whole edge from a validated `config.Config`; start and stop order. |
+| `apibundle`, `tools/bundleapi` | Bundle `api/openapi.yaml` and its schemas for `go generate` (ADR 0016). |
 
 ## 3. Outbound call
 
@@ -191,6 +217,11 @@ Notes:
   the attempt is abandoned (a late 1xx gets CANCEL, a late 200 gets ACK then BYE).
 * `DELETE /v1/calls/{id}` before answer sends CANCEL (deferred until a 1xx has arrived); after
   answer it sends BYE. A 200 that crosses our CANCEL is ACKed and BYEd inside the dialog layer.
+* A 2xx whose SDP has no usable G.711 answer (inbound: an ACK with no usable answer to our
+  offer) is ACKed and BYEd by the edge and ends `failed` / `media_not_acceptable` /
+  `ended_by: system`, `answered: false`, `sip_status` and `q850` null (failure-mapping context
+  `answer_unusable`). It is the edge's decision, not a 488 from the trunk; before any 1xx the
+  dial still returns 201 and the call then ends.
 * Every ending goes through one pure function, `session.Classify`, which implements
   [`api/failure-mapping.md`](../api/failure-mapping.md) and is tested with every row of
   `api/fixtures/failure-mapping.json`.
@@ -210,16 +241,15 @@ sequenceDiagram
 
     T->>SIP: INVITE sip:+918047112233@edge
     SIP->>SIP: source IP allowed? (unknown → silent drop, counted)
-    SIP->>IN: INVITE
-    IN-->>T: 100 Trying
-    IN->>IN: source → candidate trunks → DID → owner<br/>(no match → 403/404, counted, no callback)
+    SIP->>IN: INVITE (sip/dialog has sent 100 Trying)
     IN->>IN: draining? → 503 + Retry-After
-    IN->>IN: channel lease (no CPS for inbound)
-    IN->>CB: inbound-offer (budget 4 s from the INVITE)
+    IN->>IN: source → candidate trunks → DID → owner<br/>(no trunk → 403, DID on another trunk → 403,<br/>no DID → 404; counted in sip_invites_total, no callback)
+    IN->>S: AcceptInbound(dialog, route)
+    S->>S: draining? → 503; channel lease (no CPS for inbound)<br/>refused → 503; RTP ports; register the call
+    S->>CB: inbound-offer (budget 4 s from the INVITE)
     CB->>C: POST offer_url (signed)
     C-->>CB: 200 {"action":"stream", stream_url, max_duration_s, record}
-    CB-->>IN: answer
-    IN->>S: AcceptInbound(dialog, route)
+    CB-->>S: answer
     S-->>T: 180 Ringing
     S-->>T: 200 OK (SDP answer)
     T->>S: ACK
@@ -245,27 +275,39 @@ Other branches:
 
 ## 5. Call actor and concurrency
 
-One goroutine per call owns all call state (ADR 0020). Every input reaches it as an event on
-one channel, so races such as "DELETE while a 200 arrives" or "ring timeout and 200 together"
-resolve in one order that a unit test can reproduce.
+One goroutine per call owns all call state (ADR 0020). It waits in one `select` over a small,
+fixed set of channels, and handles one input at a time, so races such as "DELETE while a 200
+arrives" or "ring timeout and 200 together" resolve in one order that a unit test can
+reproduce:
+
+* the dialog's event channel (`Provisional`, `Answered`, `Failed`, `RemoteBye`, `ReInvite`,
+  `SessionExpired`, ...);
+* the call's inbox (`in`, bounded): control commands with a reply channel (`Hangup`,
+  `StartRecording`) and timer firings (`ring_timeout`, `max_duration`, dial-response, drain
+  deadline, reconnect window and redial back-off), which are posted there by `AfterFunc`;
+* results of asynchronous work the actor started, each on its own single-slot channel: the media
+  socket dial, the bridge's end, a socket lost mid-call (reconnect, ADR 0027), the inbound offer
+  answer and the end of a fallback clip.
 
 ```mermaid
 flowchart LR
     subgraph Inputs
         DE["dialog events<br/>Provisional, Answered, Failed,<br/>RemoteBye, ReInvite, SessionExpired"]
         API["control commands<br/>Hangup, StartRecording<br/>(with reply channel)"]
-        TM["timers<br/>ring_timeout, max_duration,<br/>drain deadline"]
-        MD["media state changes<br/>media timeout, stream lost (reconnect), hold"]
+        TM["timers (AfterFunc)<br/>ring_timeout, max_duration,<br/>dial response, drain deadline,<br/>reconnect window, redial"]
+        RES["async results<br/>socket dial, bridge end,<br/>socket lost, offer answer,<br/>fallback clip done"]
     end
 
-    Q(["one event channel"])
-    A["call actor goroutine<br/>state machine, timers, leases"]
+    EV(["dialog events channel"])
+    IN(["inbox (bounded)"])
+    ONE(["single-slot result channels"])
+    A["call actor goroutine<br/>one select: state machine, timers, leases"]
 
-    DE --> Q
-    API --> Q
-    TM --> Q
-    MD --> Q
-    Q --> A
+    DE --> EV --> A
+    API --> IN
+    TM --> IN
+    IN --> A
+    RES --> ONE --> A
 
     A -- "Cancel / Bye / Abandon" --> DLG["sip/dialog"]
     A -- "Emit(event)" --> CBQ["callbacks: per-call ordered queue"]
@@ -335,10 +377,14 @@ flowchart LR
 
 Key points (ADR 0005, 0023, 0025, 0027):
 
-* **Latching.** Before the first packet the edge sends to the SDP address. During a 5 s window
-  from answer, a packet from the exact SDP address latches at once; any other source needs four
-  consecutive valid packets. After the window, packets from other addresses are dropped and
-  counted. Early media before 200 OK is dropped and never latched.
+* **Latching.** Before the first packet the edge sends to the SDP address (if it passes the
+  media address policy). During a 5 s window from answer, a packet from the exact SDP address
+  latches at once. Another source can latch only if its IP is trusted (the SDP IP on another
+  port, the trunk's pinned signalling addresses, or the inbound INVITE's source IP) and it sends
+  four consecutive valid packets; media from any other host never latches, inside or after the
+  window. After the window, packets from other addresses are dropped and counted (if nothing
+  latched, learning stays open to trusted sources only). Early media before 200 OK is dropped
+  and never latched.
 * **Towards the consumer.** RTP → jitter buffer (40–60 ms, whole frames) → one `media` frame per
   20 ms. If the socket backs up, the oldest media frames are dropped (1 s queue); `start`,
   `dtmf`, mark echoes and `stop` are never dropped.
@@ -384,18 +430,22 @@ sequenceDiagram
         U->>S3: PutObject {prefix}yyyy/mm/dd/{call_id}.wav (checksum)
         S3-->>U: 200 / error → back-off
     end
-    U->>CB: recording {status: uploaded, bucket, key, sha256, ...}<br/>(stored next sequence)
+    U->>FS: mark {call_id}.json uploaded (fsync), delete {call_id}.wav
+    U->>CB: recording {status: uploaded, bucket, key, sha256, ...}<br/>(stored next sequence and event id)
     CB->>C: POST callback "recording"
-    U->>FS: delete {call_id}.wav and .json
-    Note over U,FS: at start-up: scan spool, repair headers of calls that never closed,<br/>delete half-written temp files, resume pending uploads.<br/>After the max spool age: move to failed/, recording status failed.
+    CB-->>U: settled (delivered or definitively dropped)
+    U->>FS: delete {call_id}.json
+    Note over U,FS: a transient drop re-emits the callback with back-off (same event_id).<br/>At start-up: scan spool, repair headers of calls that never closed,<br/>delete half-written temp files, resume pending uploads and re-emit<br/>callbacks of uploaded items. After the max spool age: move to failed/.
 ```
 
 * Format: WAV, stereo, 16-bit PCM, 8 kHz; channel 0 is the trunk, channel 1 the consumer as
   played (ADR 0026). About 0.96 MB per minute.
 * `GET /v1/calls/{id}/recording` answers 302 to a presigned URL (5 minutes by default), 409
   with `Retry-After` while the upload is pending.
-* The `recording` callback carries the sequence number stored in the spool metadata, so it is
-  still in order after a restart.
+* The `recording` callback carries the sequence number and event id stored in the spool
+  metadata, so it is still in order after a restart. The metadata stays in the spool until the
+  callback has settled, so a consumer may receive it more than once, always with the same
+  `event_id`.
 
 ## 8. Drain and shutdown
 
@@ -403,15 +453,22 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Serving
     Serving --> Draining: POST /v1/admin/drain or SIGTERM
-    Draining --> Ending: deadline reached (default 600 s)
-    Draining --> Exiting: no live calls left
-    Ending --> Exiting: CANCEL / BYE with Q.850 41 "system_shutdown"
-    Exiting --> [*]: callbacks flushed (bounded), process exits
+    Draining --> Drained: no live calls left
+    Draining --> Drained: deadline reached, rest ended with<br/>CANCEL / BYE, Q.850 41 "system_shutdown"
+    Drained --> Exiting: SIGTERM (at once if SIGTERM started the drain)
+    Exiting --> [*]: uploads (up to 10 s), callbacks flushed (bounded), HTTP shut down
 ```
+
+A drain started with `POST /v1/admin/drain` never stops the process: once the calls are gone the
+edge keeps serving health, metrics and the control API (new calls get `503 draining`) until it
+receives SIGTERM. SIGTERM starts the same drain if none is running (deadline
+`GOSSIP_DRAIN_DEADLINE`, default 600 s), or shortens a running one to that, waits for the live
+calls, and then exits.
 
 While draining: new `POST /v1/calls` get `503 draining` with `Retry-After`; new inbound INVITEs
 get 503 with Retry-After and no callback; `GET /v1/health` shows `status: draining`. Drain
-cannot be undone except by restarting. See [`operations.md`](operations.md#5-drain-and-restart).
+cannot be undone except by restarting. See [`operations.md`](operations.md#5-drain-and-restart)
+for the bounded steps of the shutdown.
 
 ## 9. State, and what a second instance would need
 

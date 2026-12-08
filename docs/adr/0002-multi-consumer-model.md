@@ -1,6 +1,6 @@
 # 0002. Multi-consumer from day one
 
-- Status: Accepted
+- Status: Accepted; DID ownership partially superseded by [0029](0029-did-ownership-by-consumers.md)
 - Date: 2026-12-08
 - Deciders: product owner (brief §2)
 
@@ -25,14 +25,8 @@ All lookups take the consumer as the first key. Metrics carry a `consumer` label
 to exactly one consumer at a time. How ids and errors hide other consumers' resources is in
 ADR 0019.
 
-### Update (2026-12-08): DID ownership is controlled by consumers
-
-The product owner decided that which numbers a consumer owns is the consuming party's
-business, not the edge's. Operators do not assign DID ranges to consumers: the short-lived
-`GOSSIP_CONSUMER_<ID>_DID_PREFIXES` allowlist was removed. The edge only enforces that a number
-has exactly one owner at a time (the first `PUT /v1/dids/{number}` wins; another consumer gets
-`409 did_owned_by_other_consumer`, mutation guard M4) and bounds each consumer's DIDs with
-`GOSSIP_CONSUMER_<ID>_MAX_DIDS`. Consumers are responsible for claiming only numbers they own.
+Which numbers a consumer may claim is decided by ADR 0029 (consumers control DID ownership;
+the edge only enforces a single owner per number).
 
 ## Consequences
 

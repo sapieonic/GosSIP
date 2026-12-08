@@ -42,3 +42,4 @@ on Node.
 - Brief §5.
 - `docs/research/library-evaluation.md` §6.1, §6.2, §6.3.
 - `api/fixtures/README.md`.
+- Prior art: no prior art applies. `docs/research/prior-art.md` surveys SIP/RTP behaviour, not API tooling; the toolchain choice rests on `docs/research/library-evaluation.md` §6.

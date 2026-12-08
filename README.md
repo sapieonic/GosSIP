@@ -42,7 +42,8 @@ You need Go 1.27 (the Makefile sets `GOTOOLCHAIN=go1.27.4`). Docker is optional.
 make build            # CGO_ENABLED=0 static binary in bin/gossip
 make test             # unit, conformance and end-to-end tests
 make race             # the same with -race
-make check            # vet, golangci-lint, race tests, fuzz smoke, govulncheck
+make check            # vet, golangci-lint, race tests, fuzz smoke, govulncheck (pinned versions)
+make mutation         # disable each security guard and require its tests to fail (slow)
 make generate         # re-bundle api/openapi.yaml and regenerate internal/control/api
 make e2e              # end-to-end tests only (simulated trunk and fake consumer)
 make docker           # build the image from deploy/Dockerfile
@@ -75,38 +76,47 @@ For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) with
 ## Repository layout
 
 ```
-cmd/gossip/            main: load config, build the service, run, drain on SIGTERM
-internal/config/       environment configuration and validation (source of the table below)
-internal/core/         shared ids, enums and the redacting Secret type
-internal/telemetry/    JSON logger, metrics
-internal/netguard/     address classes, resolve-and-pin, SIP source filter, per-IP limits
-internal/signing/      request signing v1 (api/signing.md)
-internal/limits/       channel ceilings and CPS buckets
-internal/sdp/          G.711 and telephone-event offer/answer, hold detection
-internal/rtp/          ports, latching, jitter buffer, pacer, RTCP, RFC 4733, G.711 tables
-internal/sip/          sipgo wiring, read filter, Reason parsing, number formats, digest
-internal/sip/dialog/   our dialog layer (UAC and UAS state machines, timers, CANCEL races)
-internal/ws/           media WebSocket client
-internal/media/        per-call bridge: RTP <-> WebSocket, play-out queue, marks, clear
-internal/callbacks/    signed, ordered callback delivery and the inbound offer client
-internal/recording/    stereo WAV recorder, spool and S3 uploader
-internal/trunks/       consumer-scoped trunk registry and OPTIONS prober
-internal/register/     REGISTER loops for trunks that need them
-internal/dids/         DID table with single ownership
-internal/session/      call actor, call manager, drain, failure classifier
-internal/inbound/      inbound INVITE routing and offer
-internal/control/      HTTP control API (generated strict server in control/api)
-internal/contract/     validation against the JSON Schemas and OpenAPI document
-api/                   v1 contracts and golden fixtures (source of truth)
-test/simtrunk/         scriptable simulated SIP trunk (independent of internal/sip)
-test/fakeconsumer/     fake consumer: control client, signed callback receiver, WS endpoint
-test/conformance/      fixtures through the real encoders and handlers
-test/e2e/              end-to-end tests over real UDP/TCP on 127.0.0.1
-deploy/                Dockerfile, docker-compose example, env example
-docs/                  architecture, operations, consumer guide, spike checklist, ADRs
+cmd/gossip/                  main: load config, build the service, run, drain on SIGTERM
+internal/app/                builds and wires the whole edge from a validated config
+internal/config/             environment configuration and validation (source of the table below)
+internal/core/               shared ids, enums and the redacting Secret type
+internal/telemetry/          JSON logger, metrics and the metric manifest
+internal/telemetry/adapters/ other packages' metric hooks implemented on telemetry
+internal/netguard/           address classes, resolve-and-pin, SIP source filter, per-IP limits
+internal/urlpolicy/          consumer URL allowlist (stream, callback and offer URLs)
+internal/signing/            request signing v1 (api/signing.md)
+internal/limits/             channel ceilings and CPS buckets
+internal/sdp/                G.711 and telephone-event offer/answer, hold detection
+internal/rtp/                ports, latching, jitter buffer, pacer, RTCP, RFC 4733, G.711 tables
+internal/clips/              operator-installed inbound fallback clips
+internal/sip/                sipgo wiring, read filter, Reason parsing, number formats, digest
+internal/sip/dialog/         our dialog layer (UAC and UAS state machines, timers, CANCEL races)
+internal/ws/                 media WebSocket client
+internal/media/              per-call bridge: RTP <-> WebSocket, play-out queue, marks, clear
+internal/callbacks/          signed, ordered callback delivery and the inbound offer client
+internal/recording/          stereo WAV recorder, spool and S3 uploader
+internal/trunks/             consumer-scoped trunk registry and OPTIONS prober
+internal/register/           REGISTER loops for trunks that need them
+internal/dids/               DID table with single ownership
+internal/session/            call actor, call manager, drain, failure classifier
+internal/session/sessionapi/ the call manager behind the control API's interfaces
+internal/inbound/            inbound INVITE routing (source -> trunk -> DID -> session)
+internal/control/            HTTP control API (generated strict server in control/api)
+internal/contract/           validation against the JSON Schemas and OpenAPI document
+internal/apibundle/          OpenAPI bundler used by go generate (internal/tools/bundleapi)
+api/                         v1 contracts and golden fixtures (source of truth)
+test/simtrunk/               scriptable simulated SIP trunk (independent of internal/sip)
+test/fakeconsumer/           fake consumer: control client, signed callback receiver, WS endpoint
+test/conformance/            fixtures, OpenAPI and AsyncAPI through the real encoders and handlers
+test/e2e/                    end-to-end tests over real UDP/TCP on 127.0.0.1
+test/load/                   SIPp load smoke (make load; not part of check)
+scripts/                     fuzz smoke and the mutation check of the security guards
+deploy/                      Dockerfile, docker-compose example, env example, trunk examples
+docs/                        architecture, operations, consumer guide, spike checklist, ADRs
 ```
 
-Some of these packages are still being built; [`docs/plan.md`](docs/plan.md) lists the tasks.
+Phases 1–3 of [`docs/plan.md`](docs/plan.md) are implemented. Before production traffic, run
+the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-checklist.md)).
 
 ## Documentation
 

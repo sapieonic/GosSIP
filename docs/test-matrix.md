@@ -70,7 +70,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | RFC 4733 receive → `dtmf` frames | `test/e2e/calls_test.go:TestCalls/dtmf_frames`, `internal/rtp/dtmf_test.go` | e2e, unit |
 | 30 s no-RTP timeout after answer | `test/e2e/calls_test.go:TestCalls/media_timeout_silent_trunk`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_media_timeout`, `internal/media/bridge_test.go:TestBridgeMediaTimeout*` | e2e, unit |
 | G.711 only, PCMA preferred, PCMU accepted (μ-law ↔ A-law by table) | `test/e2e/calls_test.go:TestCalls/completed_remote_bye_tcp_with_media` (PCMA), `test/e2e/wire_test.go:TestPCMUTrunk` (μ-law on the trunk, A-law frames to the consumer, levels checked both ways, GET codec `pcmu`), `internal/rtp/g711_test.go` | e2e, unit |
-| No G.711 → 488 and a metric | `test/e2e/calls_test.go:TestCalls/trunk_offers_no_g711`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_codec_reject` | e2e |
+| No G.711 → 488 (offer) or `answer_unusable` (answer), and a metric | `test/e2e/calls_test.go:TestCalls/trunk_offers_no_g711`, `test/e2e/inbound_outcomes_test.go:TestInboundOutcomes/in_codec_reject` | e2e |
 | Early media dropped, trust the 200 OK | `test/e2e/wire_test.go:TestEarlyMediaDropped` (183 + RTP for a second, no WebSocket and no answer until 200), `internal/rtp/stream_test.go:TestStreamEarlyMediaAndLatching` | e2e, int |
 
 ### Media WebSocket
@@ -127,7 +127,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 |---|---|---|
 | Match source IP to trunk and To to DID | `test/e2e/inbound_test.go:TestInbound/streamed_media_both_ways_caller_bye`, `test/e2e/guards_test.go:TestInboundTCP/routed` | e2e |
 | Match by registration | `test/e2e/inbound_test.go:TestRegisterMode`, `internal/register/sip_test.go:TestRegisteredTrunkMatchesInbound` | e2e, int |
-| No match → 403/404, counted, no callback | `TestInbound/unknown_number_404`, `TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e |
+| No match → 403/404, counted, no callback | `test/e2e/inbound_refusals_test.go:TestInboundRefusals` (404 `unknown_number`, 403 `wrong_trunk`, 403 `no_trunk`: `sip_invites_total{direction="inbound",result}` increments and neither consumer gets an offer or a callback), `TestInbound/unknown_number_404`, `TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e |
 | 100, then offer within 4 s; `stream` → 180, 200, ACK, WS | `TestInbound/streamed_media_both_ways_caller_bye` | e2e |
 | `reject` with `sip_status` | `TestInbound/consumer_reject` (486), `TestInboundOutcomes/in_reject_603` | e2e |
 | No answer in time → 480, or fallback clip | `TestInbound/offer_timeout_480`, `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_offer_invalid`, `TestInboundOutcomes/in_fallback_caller_bye` | e2e |
@@ -151,7 +151,8 @@ over UDP (and 4 of them over TCP). The table below names the brief's rows.
 | 487 after our CANCEL; 603 / 21 → `canceled` | `TestCalls/delete_before_answer`, `TestFailureMapping/final_487*`, `final_603`, `final_*_q21` | e2e |
 | 404, 484, 604 / 1, 28 → `failed`, `invalid_number` | `TestFailureMapping/final_404*`, `final_484`, `final_604`, `final_*_q1`, `final_*_q28` | e2e |
 | 5xx / 34, 38, 41, 42 → `failed`, `carrier_congestion` | `TestFailureMapping/final_50*`, `final_580`, `final_*_q34/q38/q41/q42` | e2e |
-| 488, 415 → `failed`, `media_not_acceptable` | `TestFailureMapping/final_488`, `final_415`, `TestCalls/trunk_offers_no_g711` | e2e |
+| 488, 415 → `failed`, `media_not_acceptable` | `TestFailureMapping/final_488`, `final_415` | e2e |
+| A 2xx (or inbound ACK) without a usable G.711 answer → `failed`, `media_not_acceptable`, `ended_by: system`, `sip_status`/`q850` null (`answer_unusable`, `in_answer_unusable`) | `TestCalls/trunk_offers_no_g711`; `internal/session/dial_test.go` (unusable 2xx before any 1xx), `internal/session/inbound_test.go` (`EndAnswerUnusable`) | e2e, unit |
 | no RTP 30 s → `completed`, `media_timeout` | `TestCalls/media_timeout_silent_trunk`, `TestInboundOutcomes/in_media_timeout` | e2e |
 
 Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
@@ -188,16 +189,19 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 
 ## Security guards
 
-The guards carry `guard:Mn` comments in the code. Each was checked by hand on this branch
-by disabling it and running its package and the named e2e test: every mutation made both
-fail.
+The guards carry `guard:Mn` comments in the code. `scripts/mutation-guards.sh` (`make
+mutation`, CI job `mutation`) disables each one in a temporary copy of the tree and requires
+the tests below to fail; the mutants and their test commands are in
+`scripts/mutation-guards.txt`, and a marker without a mutant fails the script.
 
 | Guard | Tests that fail when it is removed | Level |
 |---|---|---|
 | Signature check (M1, `internal/signing/verify.go`) | `internal/signing:TestVectorsVerify`, `TestVerifyTable`, `TestVerifyTamper`, `TestVerifyReplay`; `test/e2e/guards_test.go:TestSignatureMismatch` | e2e, unit |
 | Source-IP drop (M2, `internal/netguard/filter.go`, `internal/sip/filter.go`) | `internal/netguard:TestSourceFilterMembership`; `internal/sip:TestUnknownSourceGetsNothingUDP`, `TestUnknownSourceGetsNothingTCP`; `test/e2e:TestInbound/unknown_source_gets_nothing`, `TestInboundTCP/unknown_source` | e2e, int |
 | Per-IP rate limit (M2, `internal/sip/filter.go`) | `internal/sip:TestRateLimitNewRequestsButNeverResponses`; `test/e2e/guards_test.go:TestSourceFlood` (flood mostly dropped and counted, never banned) | e2e, int |
-| Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
+| Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`, `TestConsumerCPS`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
+| Consumer bound to the API request (M3-api, `internal/control/auth.go`) | `internal/control:TestIsolation`, `TestAuth`; `test/e2e:TestQuotaIsolation` | e2e, unit |
+| Idempotency keys evicted per consumer (M3-idem, `internal/control/idempotency.go`) | `internal/control:TestIdemStoreBoundIsPerConsumer` | unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
 | RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |
@@ -212,6 +216,7 @@ fail.
 | OpenAPI document valid; handlers match it | `test/conformance/openapi_test.go:TestOpenAPIDocument`, every e2e control call (validating client) | e2e |
 | Fixtures validate against the schemas | `test/conformance/fixtures_test.go:TestFixturesValidate` | unit |
 | Request fixtures through the real app | `test/conformance/app_test.go:TestRequestFixturesThroughTheApp` | int |
+| AsyncAPI document: 3.0.x, every payload `$ref` resolves to `api/schemas`, the frame set and directions match the edge, examples validate | `test/conformance/asyncapi_test.go:TestAsyncAPIDocument` | unit |
 | Callback and frame schemas | `internal/callbacks/codec_test.go`, `internal/ws/frames_test.go`, and every e2e callback and frame | e2e, unit |
 | Signing spec test vectors | `internal/signing/vectors_test.go` | unit |
 | Failure mapping fixture | `internal/session/classify_test.go:TestMapsMatchFixture`, `test/e2e/outcomes_test.go:TestFailureMapping` | e2e, unit |

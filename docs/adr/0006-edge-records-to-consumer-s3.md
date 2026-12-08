@@ -35,3 +35,4 @@ would be implemented twice.
 
 - Brief §2 ("Recording"), §3 phase 2.
 - `api/schemas/callback-recording.json`, `api/openapi.yaml` (`/v1/calls/{id}/recording`).
+- Prior art: no prior art applies. `docs/research/prior-art.md` surveys how SIP/RTP servers handle signalling and media (PA-1 to PA-15); none of the sections covers where recordings are stored or how they reach an object store.

@@ -10,8 +10,13 @@
 # docs/operations.md): SIP carries addresses inside its messages and the RTP range is
 # thousands of UDP ports, so Docker's bridge NAT and port publishing are not used.
 
+# The runtime image is pinned by digest (the manifest list of the :nonroot tag, resolved
+# on 2026-12-08) so a rebuild of the same commit gets the same base. Refresh it with
+#   crane digest gcr.io/distroless/static-debian12:nonroot
+# The build image is pinned by tag only: it does not ship in the final image, and its
+# digest could not be resolved when this was written (Docker Hub rate limit).
 ARG GO_IMAGE=golang:1.27.4-bookworm
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # ---- build ---------------------------------------------------------------
 FROM ${GO_IMAGE} AS build
@@ -27,7 +32,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
-# VERSION is stamped into the binary (reported by GET /v1/health once cmd/gossip reads it).
+# VERSION is stamped into the binary: GET /v1/health reports it and it is logged at start.
+# `make docker` and CI pass it; a plain `docker build` gets "dev".
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

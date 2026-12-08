@@ -12,8 +12,9 @@ fill in, and which checks matter most.
 
 Open questions this spike closes: digest `uri=` form, session-timer roles and UPDATE versus
 re-INVITE, Reason header formats, `Require: 100rel`, how many 18x responses arrive, media moving
-without a re-INVITE (LE §8, ADR 0023, ADR 0024), plus the two disputed G.711 table entries
-(section 4).
+without a re-INVITE (LE §8, ADR 0023, ADR 0024). The G.711 table entries once listed here are
+resolved (section 4). Known GosSIP limitations a trunk could trip over are listed at the end of
+section 3.
 
 ## 1. Before you start
 
@@ -140,6 +141,9 @@ exact header lines into the results table and note the pcap file and time.
   private address. Whether the trunk replies to our source port (rport) and sends in-dialog
   requests (BYE, re-INVITE) to our Contact.
 * **GosSIP assumes:** `GOSSIP_EXTERNAL_IP` everywhere; replies go to the request's source.
+  GosSIP does not add `rport` to its Via (RFC 3581): behind a 1:1 EIP its source port is the
+  Via port, so the trunk's replies reach it either way. Record whether the trunk insists on
+  `rport` anyway.
 
 ### 2.6 Ringing, early media and 100rel
 
@@ -176,7 +180,11 @@ exact header lines into the results table and note the pcap file and time.
   (uac = trunk, uas = us on outbound); whether refreshes use **UPDATE or re-INVITE**; the
   interval; for inbound calls, what the trunk's INVITE asks for.
 * **GosSIP assumes:** we ask `refresher=uas` (trunk refreshes); if the trunk makes us refresh we
-  send UPDATE (if the trunk allows it) or re-INVITE at SE/2 with the same SDP (ADR 0024).
+  send UPDATE (if the trunk allows it) or re-INVITE at SE/2 with the same SDP (ADR 0024). A
+  trunk request (INVITE or refresh) without `Supported: timer` gets no `Require: timer` and
+  `refresher=uas` (we refresh, RFC 4028 §9); a refresh without `Session-Expires` keeps the
+  running timer, echoed in our 2xx. **Record** whether the trunk's requests carry
+  `Supported: timer`.
 
 ### 2.10 re-INVITE and hold
 
@@ -204,8 +212,14 @@ exact header lines into the results table and note the pcap file and time.
   or different); signalling IP compared with media IP; time from 200 to the first RTP packet;
   any change of RTP source in mid-call **without** a re-INVITE; RTCP source; loss and jitter
   from Wireshark; `sip_rtp_foreign_drops_total` after the call.
-* **GosSIP assumes:** strict latching (ADR 0023): a different source must send four valid
-  packets in the first 5 s; after that the source is fixed.
+* **GosSIP assumes:** strict latching (ADR 0023). The exact SDP address and port latches at
+  once. Another source can latch only if its IP is trusted (the SDP IP on another port, the
+  trunk's pinned signalling addresses, or the inbound INVITE's source IP) and it sends four
+  valid consecutive packets; media from any other host is never latched, inside or after the
+  5 s window. After the window the source is fixed (if nothing latched, learning stays open to
+  trusted sources only). **Record especially** whether media ever comes from an IP that is
+  neither in the SDP nor a signalling address: GosSIP would drop it (one-way audio), and the fix
+  is a per-trunk media address list.
 
 ### 2.13 DTMF
 
@@ -250,6 +264,11 @@ exact header lines into the results table and note the pcap file and time.
 ### 2.17 TCP (if offered)
 
 * **Do:** push the trunk with `transport: tcp`; repeat 2.1, 2.7 and 2.12.
+* **Also record:** for inbound calls, whether the trunk closes the INVITE's connection after the
+  transaction (GosSIP then opens a new one to the caller's source IP at its Contact port for BYE
+  and re-INVITE; `docs/operations.md` section 12), and how many parallel connections it opens
+  (the default cap is 32 per source IP, `too_many_connections` drops). Over UDP, whether large
+  messages (fragmented above ~1500 bytes) arrive; if not, use TCP.
 * **Record:** whether the trunk keeps the connection, opens its own connections for in-dialog
   requests, and closes idle ones.
 
@@ -265,29 +284,47 @@ exact header lines into the results table and note the pcap file and time.
   `deploy/trunks/` (format, header, register, transport) and its README.
 * Write an ADR for any decision that changes (for example a looser latching rule).
 
-## 4. G.711 table check (desk check, no trunk needed)
+**Known limitations to watch for** (also in `docs/operations.md` section 11). If a trunk needs one of
+these, record it and open an ADR:
+
+* **No strict routing.** Record-Route entries without `;lr` (RFC 2543 strict routers) are not
+  supported; in-dialog requests are loose-routed only. Record in 2.10 whether every
+  Record-Route URI carries `lr`.
+* **No failover to a second trunk address.** A trunk host that resolves to several addresses is
+  pinned to all of them (and all are accepted as sources), but INVITEs and OPTIONS go to the
+  first one only; there is no retry on the next address after a timeout or 503.
+* **`a=rtcp` is ignored.** RTCP is sent to RTP port + 1 until an SR/RR from the latched SSRC
+  shows the real port (ADR 0023). Record in 2.12 whether the trunk's SDP carries `a=rtcp` with
+  a non-adjacent port.
+* **In-dialog challenges are answered once.** A challenged BYE, re-INVITE or UPDATE is resent
+  once with credentials; a second challenge (`stale=true` included) is not answered. Record in
+  2.1 whether the trunk challenges in-dialog requests at all.
+* **No `rport`.** Our Via has no `rport` parameter; with the 1:1 EIP our source port is the Via
+  port, so this is fine unless a trunk insists on it (2.5).
+
+## 4. G.711 table check (resolved)
 
 `internal/rtp` converts μ-law to A-law and back with two 256-entry tables. Its tests pin them
-to the values in spandsp's transcription of ITU-T G.711 Tables 3 and 4. The widely copied Sun
-`g711.c` differs in two pairs (`internal/rtp/g711_test.go`, `TestG711ReferencePairs`):
+to the values in spandsp's transcription of ITU-T G.711 Tables 3 and 4
+(`internal/rtp/g711_test.go`, `TestG711ReferencePairs`). Earlier drafts of this checklist
+compared them with the widely copied Sun `g711.c` and listed two disputed pairs; the
+**corrected** Sun table agrees with GosSIP on all of them:
 
-| Table | Input | GosSIP (spandsp) | Sun `g711.c` |
+| Table | Input | GosSIP (spandsp) | Sun `g711.c` (corrected table) |
 |---|---|---|---|
-| μ-law → A-law (Table 3) | μ `0x2F` | A `0x1A` | A `0x05` |
-| μ-law → A-law (Table 3) | μ `0xAF` | A `0x9A` | (the matching negative value) |
-| A-law → μ-law (Table 4) | A `0x1A` | μ `0x2F` | μ `0x30` |
-| A-law → μ-law (Table 4) | A `0x9A` | μ `0xAF` | (the matching negative value) |
+| μ-law → A-law (Table 3) | μ `0x2F` | A `0x1A` | A `0x1A` |
+| μ-law → A-law (Table 3) | μ `0xAF` | A `0x9A` | A `0x9A` |
+| A-law → μ-law (Table 4) | A `0x1A` | μ `0x2F` | μ `0x2F` |
+| A-law → μ-law (Table 4) | A `0x9A` | μ `0xAF` | μ `0xAF` |
 
 Values are the transmitted octets (after the even-bit inversion of A-law and the inversion of
 μ-law).
 
-* **Do:** get ITU-T Recommendation G.711 (free from the ITU website) and read Tables 3 and 4.
-  Convert the table entries for these four inputs into transmitted octets and compare.
-* **Record:** the ITU values, who checked, the date.
-* **If the ITU disagrees:** fix the tables in `internal/rtp/g711.go`, the expected pairs and the
-  table hashes in `g711_test.go`, in one commit that cites the table.
-* The two candidate values are adjacent codes (one quantisation step apart), so the difference is
-  inaudible; the check is for correctness, not quality.
+**Resolved (final audit, 2026-12-08):** the four entries were re-derived from first principles
+(decode each octet to its linear value with the G.711 segment formulas, then pick the nearest
+code of the other law) and match GosSIP's tables; the corrected Sun table agrees. Nothing to
+check on the spike. If a future table change is made, fix `internal/rtp/g711.go`, the expected
+pairs and the table hashes in `g711_test.go` in one commit that cites the source.
 
 ## 5. Results table (one per trunk)
 
@@ -320,7 +357,6 @@ Trunk: ______  Provider: ______  Date: ______  Tested by: ______  GosSIP version
 | 2.15 | Max CPS, response when exceeded, Retry-After | `rate_limited` before 1xx | | | |
 | 2.16 | Inbound source IPs, DID format, caller headers, patience after 100 | DID matched, 4 s budget fits | | | |
 | 2.17 | TCP behaviour (if used) | | | | |
-| 4 | G.711 entries μ 0x2F/0xAF, A 0x1A/0x9A vs ITU | spandsp values | | | |
 
 Settings to push for this trunk:
 
@@ -425,6 +461,11 @@ when overloaded.
 **Example:** [`deploy/trunks/plivo-zentrunk.json`](../deploy/trunks/plivo-zentrunk.json).
 **Simulated shape:** none yet; the telco profile is the closest. Add a profile if Plivo
 becomes a production trunk.
+
+**Test coverage:** Plivo is **only schema-checked**: the example trunk body validates against
+the API in `test/conformance/deploy_trunks_test.go`. No simulated-trunk profile and no e2e call
+exercise Plivo's shape; unlike VoBiz and the direct telco (`test/e2e/profiles_test.go`), every
+check below is first tested on the spike.
 
 What public pages say (to confirm):
 
