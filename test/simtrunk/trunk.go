@@ -39,6 +39,12 @@ type Options struct {
 	// OptionsCode is the status for OPTIONS (0: 200; OptionsNoAnswer: drop).
 	OptionsCode int
 
+	// AllowedSources, when not empty, makes the trunk drop every request
+	// whose source address is outside these prefixes, without a response
+	// (like a carrier SBC with IP authentication). Dropped requests are
+	// still recorded, with Dropped set.
+	AllowedSources []netip.Prefix
+
 	// Registrar makes the trunk accept REGISTER (nil: 405).
 	Registrar *Registrar
 

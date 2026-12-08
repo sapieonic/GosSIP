@@ -20,6 +20,14 @@
 // Run trunks on 127.0.0.2, 127.0.0.3, ... to get distinct source IPs (an
 // allowed and an unknown trunk, for example).
 //
+// # Profiles
+//
+// ProfileAggregatorDigest and ProfileTelcoIPAuth bundle Options and Script
+// templates that approximate the two trunk shapes GosSIP targets first (a
+// digest-authenticated aggregator such as VoBiz, and a carrier SBC with IP
+// authentication). They are approximations for tests, not records of real
+// provider behaviour; docs/spike-checklist.md lists what to confirm.
+//
 // # Example
 //
 //	tr, err := simtrunk.New(simtrunk.Options{IP: "127.0.0.1"})

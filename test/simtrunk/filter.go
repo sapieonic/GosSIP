@@ -1,6 +1,8 @@
 package simtrunk
 
 import (
+	"net/netip"
+
 	"github.com/emiago/sipgo/sip"
 )
 
@@ -22,7 +24,7 @@ func (t *Trunk) filter(p sip.TransportReadProps, data []byte) ([]byte, error) {
 		t.recordRaw(DirIn, p.Transport, local, remote, data, false)
 		return data, nil //nolint:nilerr // an error would stop the UDP listener
 	}
-	drop := t.shouldDrop(msg)
+	drop := t.shouldDrop(msg) || !t.sourceAllowed(msg, remote)
 	m := t.recordRaw(DirIn, p.Transport, local, remote, data, drop)
 	t.mu.Lock()
 	df := t.dropFilter
@@ -79,6 +81,28 @@ func (t *Trunk) shouldDrop(msg sip.Message) bool {
 		code := t.optionsCode
 		t.mu.Unlock()
 		return code < 0
+	}
+	return false
+}
+
+// sourceAllowed applies Options.AllowedSources to requests. Responses are
+// always accepted: they belong to transactions the trunk started.
+func (t *Trunk) sourceAllowed(msg sip.Message, remote string) bool {
+	if len(t.opts.AllowedSources) == 0 {
+		return true
+	}
+	if _, ok := msg.(*sip.Request); !ok {
+		return true
+	}
+	ap, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := ap.Addr().Unmap()
+	for _, p := range t.opts.AllowedSources {
+		if p.Contains(ip) {
+			return true
+		}
 	}
 	return false
 }
