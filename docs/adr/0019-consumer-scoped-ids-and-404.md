@@ -31,3 +31,4 @@ another consumer has. Telephone numbers, though, are global: only one consumer c
 ## References
 
 - `api/openapi.yaml` ("Isolation between consumers"), `api/fixtures/error-did_owned_by_other_consumer.json`.
+- Prior art: no prior art applies. The surveyed servers (`docs/research/prior-art.md`) are single-tenant; consumer scoping follows the brief's multi-consumer decision (ADR 0002).

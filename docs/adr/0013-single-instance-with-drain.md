@@ -37,3 +37,4 @@ for deploys must not cut live calls.
 
 - Brief §2 ("Single instance, with drain mode").
 - `api/openapi.yaml` (`/v1/admin/drain`), `api/failure-mapping.md` §2 (drain rows).
+- Prior art: no prior art applies. `docs/research/prior-art.md` does not cover process lifecycle or draining; the drain behaviour follows the brief and `api/failure-mapping.md`.

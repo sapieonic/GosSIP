@@ -1,22 +1,24 @@
 # Architecture decision records
 
 Short records of significant decisions, in MADR style: `NNNN-title.md` with Status, Context,
-Decision, Consequences and References. References cite `docs/research/prior-art.md#PA-n` and
-`docs/research/library-evaluation.md` §n.
+Decision, Consequences and References. Every ADR's References either cite the relevant
+`docs/research/prior-art.md#PA-n` sections or say explicitly "No prior art applies" and why;
+library choices also cite `docs/research/library-evaluation.md` §n.
 
 ADRs 0001–0014 record the agreed decisions of the product brief (§2); they are not re-opened.
-ADRs 0015–0027 record choices made since, from the research notes and lead and product
+ADRs 0015–0029 record choices made since, from the research notes and lead and product
 decisions.
 
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
 
-All ADRs below are **Accepted** (2026-12-08).
+All ADRs below are **Accepted** (2026-12-08); 0025 and 0002 are partially superseded (by 0027
+and 0029).
 
 | ADR | Title |
 |---|---|
 | [0001](0001-separate-go-service.md) | A separate Go service for the SIP/RTP edge |
-| [0002](0002-multi-consumer-model.md) | Multi-consumer from day one |
+| [0002](0002-multi-consumer-model.md) | Multi-consumer from day one (DID ownership part superseded by 0029) |
 | [0003](0003-in-memory-pushed-tables-and-boot-id.md) | Trunks and DIDs in memory, pushed by consumers, with a boot id |
 | [0004](0004-g711-only.md) | G.711 only, A-law preferred |
 | [0005](0005-media-websocket-json-alaw.md) | Media WebSocket: JSON frames, A-law 8 kHz, 20 ms, with clear and mark |
@@ -43,3 +45,4 @@ All ADRs below are **Accepted** (2026-12-08).
 | [0026](0026-recording-format-and-spool.md) | Recording format and spool |
 | [0027](0027-reconnect-media-websocket.md) | Reconnect the media WebSocket |
 | [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |
+| [0029](0029-did-ownership-by-consumers.md) | DID ownership is controlled by consumers |

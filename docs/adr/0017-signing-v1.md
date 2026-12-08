@@ -37,3 +37,4 @@ timestamp, nonce and body, in headers.
 
 - Brief §3 ("Callbacks").
 - `api/signing.md`, `api/fixtures/signing-vectors.json`.
+- Prior art: no prior art applies. `docs/research/prior-art.md` covers SIP and RTP behaviour and records no scheme for signing requests to applications; the scheme is specified in full in `api/signing.md`.

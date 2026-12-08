@@ -41,3 +41,4 @@ must never lose or double-report a recording.
 
 - Brief §2 ("Recording"), §3 phase 2.
 - `api/schemas/common.json#/$defs/RecordingFormat`, `api/schemas/callback-recording.json`.
+- `docs/research/prior-art.md#PA-6` (the paced 20 ms sender: the recorder tap takes the consumer channel as played from it, so both channels stay aligned). The survey has no prior art for recording formats or spooling themselves.
