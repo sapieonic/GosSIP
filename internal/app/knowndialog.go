@@ -26,10 +26,10 @@ func (l *lateKnownDialog) known(callID string) bool {
 	return f != nil && (*f)(callID)
 }
 
-// knownDialogOf returns the layer's Call-ID lookup.
-//
-// TODO(K2): return layer.HasCallID once dialog.Layer has it. Until then no dialog is
-// known, which keeps the plain netguard.ClassifySIP split (KnownDialog unset behaviour).
-func knownDialogOf(_ *dialog.Layer) func(callID string) bool {
-	return nil
+// knownDialogOf returns the layer's Call-ID lookup (dialog.Layer.HasCallID).
+func knownDialogOf(layer *dialog.Layer) func(callID string) bool {
+	if layer == nil {
+		return nil
+	}
+	return layer.HasCallID
 }
