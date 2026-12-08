@@ -194,8 +194,8 @@ Checked in this order before any INVITE is built:
 
 | Check | error.code | HTTP | retry_after_s |
 |---|---|---|---|
-| Body does not match the schema | `invalid_request` | 400 | — |
 | Bad or missing token | `unauthorized` | 401 | — |
+| Body does not match the schema | `invalid_request` | 400 | — |
 | `stream_url` or a callback URL outside the consumer's allowed URL prefixes | `url_not_allowed` | 422 | — |
 | `trunk_id` unknown for this consumer | `not_found` (`details.resource = "trunk"`) | 404 | — |
 | `to` outside the trunk's `allowed_prefixes` | `destination_not_allowed` | 403 | — |

@@ -95,7 +95,7 @@ type Config struct {
     SIPPortUDP, SIPPortTCP int
     RTPPorts     PortRange         // default 10000-19999
     ControlAddr  netip.AddrPort    // must be a private address; refuse to start otherwise
-    OpsAddr      netip.AddrPort    // /metrics, /debug (private)
+    OpsAddr      netip.AddrPort    // /metrics, /healthz (private)
     AdminToken   Secret
     GlobalChannels int
     DialResponseTimeout, OfferBudget, DrainDeadline time.Duration // 4 s, 4 s, 600 s

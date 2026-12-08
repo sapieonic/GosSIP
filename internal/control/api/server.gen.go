@@ -1671,7 +1671,7 @@ type Error struct {
 	} `json:"error"`
 }
 
-// InboundOfferResponse Body of the consumer's 200 response to an inbound-offer callback. Direction: consumer to edge. Strict: unknown fields make the answer invalid, and an invalid answer is treated like no answer (fallback clip or 480).
+// InboundOfferResponse Body of the consumer's 2xx response (any status 200-299) to an inbound-offer callback; any other status counts as no answer. Direction: consumer to edge. Strict: unknown fields make the answer invalid, and an invalid answer is treated like no answer (fallback clip or 480).
 type InboundOfferResponse struct {
 	union json.RawMessage
 }
@@ -1701,8 +1701,10 @@ type InboundOfferResponseStream struct {
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// MaxDurationS Hard limit on talk time. Default from edge configuration (3600).
-	MaxDurationS *int  `json:"max_duration_s,omitempty"`
-	Record       *bool `json:"record,omitempty"`
+	MaxDurationS *int `json:"max_duration_s,omitempty"`
+
+	// Record Record the call (stereo WAV uploaded to the consumer's recording bucket). Requires the consumer to have a recording bucket configured; otherwise the answer is invalid and treated like no answer (fallback clip or 480).
+	Record *bool `json:"record,omitempty"`
 
 	// StreamParams Custom string parameters the consumer passes at dial time (or in the inbound offer answer). Copied verbatim into the start frame. At most 32 keys.
 	StreamParams *CommonStreamParams `json:"stream_params,omitempty"`
