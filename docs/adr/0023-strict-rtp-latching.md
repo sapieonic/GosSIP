@@ -12,14 +12,22 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
 
 ## Decision
 
-- Before the first packet, send to the address in the trunk's SDP.
+- Before the first packet, send to the address in the trunk's SDP, but only if it passes the
+  media address policy (default: public unicast, not one of our own addresses). A refused SDP
+  address gets neither RTP nor RTCP and never latches; packets from sources failing the policy
+  are dropped as foreign (UDP SSRF guard, security review H3).
 - A **learning window** of 5 s opens at answer (and again after a re-INVITE that changes media).
 - A packet from the exact SDP address and port latches at once. Any other source must send
   4 consecutive packets (sequence +1, same SSRC, G.711 or telephone-event payload type, valid
   size) at a believable pace; an interleaving source resets the count.
+- Once the exact SDP address has latched, no other source can replace it until a re-INVITE moves
+  the media. A source latched through probation can only be replaced after it has been silent
+  for 200 ms; any packet from it cancels the candidate (security review H1: a fast attacker could
+  otherwise fit a probation run between two packets of the real stream).
 - After the window closes the source is **closed**: packets from other addresses are dropped and
   counted (`sip_rtp_foreign_drops_total`).
-- RTCP is accepted only from the latched IP with a known SSRC. Early RTP before 200 OK is dropped
+- RTCP is accepted only from the latched IP with a known SSRC; the port we send our RTCP to is
+  learnt only from an SR/RR of the latched SSRC and forgotten on re-latch or media move. Early RTP before 200 OK is dropped
   and not latched (ADR 0011). While on hold, incoming packets never start our sending.
 - RTP ports are chosen at random from shuffled pairs to make guessing hard.
 

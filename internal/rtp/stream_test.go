@@ -53,8 +53,22 @@ type fakeTicker struct{ c chan time.Time }
 func (t fakeTicker) C() <-chan time.Time { return t.c }
 func (fakeTicker) Stop()                 {}
 
+// allowAll is the address policy of tests: they run on loopback and use
+// documentation addresses, which the default policy refuses.
+func allowAll(netip.Addr) bool { return true }
+
 // newTestStream binds a stream on loopback, trying pairs until one is free.
+// Without an explicit policy it allows every address.
 func newTestStream(t *testing.T, cfg Config) *Stream {
+	t.Helper()
+	if cfg.RemoteAllowed == nil {
+		cfg.RemoteAllowed = allowAll
+	}
+	return bindTestStream(t, cfg)
+}
+
+// bindTestStream is newTestStream keeping cfg's policy (nil: the default).
+func bindTestStream(t *testing.T, cfg Config) *Stream {
 	t.Helper()
 	pool, err := NewPortPool(40000, 49999)
 	if err != nil {
@@ -538,7 +552,7 @@ func TestStreamCloseAndBindErrors(t *testing.T) {
 	}
 	// The pair is taken while another stream holds it.
 	other := newTestStream(t, Config{})
-	if _, err := NewStream(Config{BindIP: loopback, Ports: Pair{RTP: int(other.LocalAddr().Port()), RTCP: int(other.LocalAddr().Port()) + 1}}); err == nil {
+	if _, err := NewStream(Config{BindIP: loopback, RemoteAllowed: allowAll, Ports: Pair{RTP: int(other.LocalAddr().Port()), RTCP: int(other.LocalAddr().Port()) + 1}}); err == nil {
 		t.Fatal("bind of a used port succeeded")
 	}
 	if _, err := NewStream(Config{}); err == nil {
@@ -546,8 +560,12 @@ func TestStreamCloseAndBindErrors(t *testing.T) {
 	}
 }
 
-// withDefaults applies NewStream's defaults for socketless test streams.
+// withDefaults applies NewStream's defaults for socketless test streams,
+// and the allow-all policy unless cfg sets one.
 func withDefaults(cfg Config) Config {
+	if cfg.RemoteAllowed == nil {
+		cfg.RemoteAllowed = allowAll
+	}
 	if cfg.SendQueue <= 0 {
 		cfg.SendQueue = 100
 	}
