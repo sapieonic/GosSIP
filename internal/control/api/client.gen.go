@@ -93,8 +93,10 @@ type ClientInterface interface {
 	// Admin token only. From now on new outbound calls get `503 draining` and new inbound
 	// INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 	// end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-	// see failure mapping) and, if started with `--exit-after-drain` (the default under
-	// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+	// see failure mapping). A drain started here does not stop the process: the operator (or
+	// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+	// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+	// passes. Drain cannot be undone except by a restart. Calling again is allowed
 	// and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 	//
 	// Takes any type of body and a specified content type.
@@ -107,8 +109,10 @@ type ClientInterface interface {
 	// Admin token only. From now on new outbound calls get `503 draining` and new inbound
 	// INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 	// end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-	// see failure mapping) and, if started with `--exit-after-drain` (the default under
-	// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+	// see failure mapping). A drain started here does not stop the process: the operator (or
+	// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+	// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+	// passes. Drain cannot be undone except by a restart. Calling again is allowed
 	// and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 	//
 	// Takes a body of the `application/json` content type.
@@ -336,8 +340,10 @@ type ClientInterface interface {
 // Admin token only. From now on new outbound calls get `503 draining` and new inbound
 // INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 // end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-// see failure mapping) and, if started with `--exit-after-drain` (the default under
-// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+// see failure mapping). A drain started here does not stop the process: the operator (or
+// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+// passes. Drain cannot be undone except by a restart. Calling again is allowed
 // and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 //
 // Takes any type of body and a specified content type.
@@ -360,8 +366,10 @@ func (c *Client) StartDrainWithBody(ctx context.Context, contentType string, bod
 // Admin token only. From now on new outbound calls get `503 draining` and new inbound
 // INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 // end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-// see failure mapping) and, if started with `--exit-after-drain` (the default under
-// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+// see failure mapping). A drain started here does not stop the process: the operator (or
+// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+// passes. Drain cannot be undone except by a restart. Calling again is allowed
 // and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 //
 // Takes a body of the `application/json` content type.
@@ -1555,8 +1563,10 @@ type ClientWithResponsesInterface interface {
 	// Admin token only. From now on new outbound calls get `503 draining` and new inbound
 	// INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 	// end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-	// see failure mapping) and, if started with `--exit-after-drain` (the default under
-	// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+	// see failure mapping). A drain started here does not stop the process: the operator (or
+	// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+	// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+	// passes. Drain cannot be undone except by a restart. Calling again is allowed
 	// and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -1569,8 +1579,10 @@ type ClientWithResponsesInterface interface {
 	// Admin token only. From now on new outbound calls get `503 draining` and new inbound
 	// INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 	// end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-	// see failure mapping) and, if started with `--exit-after-drain` (the default under
-	// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+	// see failure mapping). A drain started here does not stop the process: the operator (or
+	// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+	// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+	// passes. Drain cannot be undone except by a restart. Calling again is allowed
 	// and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -3067,8 +3079,10 @@ func (r CheckTrunkResponse) ContentType() string {
 // Admin token only. From now on new outbound calls get `503 draining` and new inbound
 // INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 // end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-// see failure mapping) and, if started with `--exit-after-drain` (the default under
-// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+// see failure mapping). A drain started here does not stop the process: the operator (or
+// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+// passes. Drain cannot be undone except by a restart. Calling again is allowed
 // and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -3087,8 +3101,10 @@ func (c *ClientWithResponses) StartDrainWithBodyWithResponse(ctx context.Context
 // Admin token only. From now on new outbound calls get `503 draining` and new inbound
 // INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
 // end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
-// see failure mapping) and, if started with `--exit-after-drain` (the default under
-// SIGTERM), exits. Drain cannot be undone except by a restart. Calling again is allowed
+// see failure mapping). A drain started here does not stop the process: the operator (or
+// orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+// drain started by SIGTERM exits on its own when the calls are gone or the deadline
+// passes. Drain cannot be undone except by a restart. Calling again is allowed
 // and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

@@ -161,8 +161,8 @@ While draining:
 4. When `active_calls` is 0 (or the deadline has passed), stop the container:
    `docker compose -f deploy/docker-compose.yml stop`. SIGTERM on an edge that is already
    draining keeps the current deadline and exits once the calls are gone.
-   (The contract mentions an `--exit-after-drain` option so that an API-started drain exits on
-   its own; until `cmd/gossip` has it, always finish with SIGTERM.)
+   A drain started through the API never stops the process by itself; always finish with
+   SIGTERM.
 5. Start the new version: `docker compose -f deploy/docker-compose.yml up -d`.
 6. Check `GET /v1/health`: new `boot_id`, `status: ok`. Within a minute consumers should have
    pushed their trunks and DIDs; with the admin token every trunk should be listed, `state: up`,
@@ -223,7 +223,8 @@ Every line has `time`, `level` and `msg`. Fields to search on (the call-session 
 |---|---|
 | `call_id` | every line about a call (`call_…`, the id consumers see) |
 | `consumer` | every line about a call, trunk or DID |
-| `trunk` | trunk registry, OPTIONS prober and REGISTER lines (the trunk id; call lines may use `trunk_id`) |
+| `trunk` | the trunk id on trunk registry, OPTIONS prober and REGISTER lines |
+| `trunk_id` | the trunk id on call lines (session, inbound), matching the API field name |
 | `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
 | `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
