@@ -37,7 +37,8 @@ COPY . .
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip ./cmd/gossip
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip ./cmd/gossip && \
+    go build -trimpath -ldflags "-s -w" -o /out/gossip-smoke ./cmd/gossip-smoke
 
 # Empty spool directory owned by the distroless nonroot user (uid/gid 65532). A named
 # volume mounted here starts with this ownership.
@@ -53,6 +54,8 @@ LABEL org.opencontainers.image.title="gossip" \
       org.opencontainers.image.version="${VERSION}"
 
 COPY --from=build /out/gossip /usr/local/bin/gossip
+# Post-deploy smoke check (docs/operations.md): docker exec gossip gossip-smoke ...
+COPY --from=build /out/gossip-smoke /usr/local/bin/gossip-smoke
 COPY --from=build --chown=65532:65532 /out/spool /var/spool/gossip
 
 # Recordings wait here until they are uploaded (GOSSIP_SPOOL_DIR). Keep it on a volume so
