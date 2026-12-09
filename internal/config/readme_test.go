@@ -103,8 +103,31 @@ func TestEnvExampleLoads(t *testing.T) {
 	if err := sc.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(lookup(env)); err != nil {
+	// The example names secret files (/run/secrets/...); stand them in with placeholders.
+	dir := t.TempDir()
+	for k, v := range env {
+		if !strings.HasSuffix(k, "_FILE") || !strings.HasPrefix(v, "/run/secrets/") {
+			continue
+		}
+		f := filepath.Join(dir, filepath.Base(v))
+		if err := os.WriteFile(f, []byte("PLACEHOLDER-"+strings.ToLower(k)+"-000000000000\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env[k] = f
+	}
+	cfg, err := Load(lookup(env))
+	if err != nil {
 		t.Fatalf("%s does not load:\n%v", envExamplePath, err)
+	}
+	if ws := cfg.Warnings(); len(ws) != 0 {
+		t.Errorf("%s draws start-up warnings: %q", envExamplePath, ws)
+	}
+	for k := range env {
+		for _, secret := range []string{"_TOKEN", "_TOKENS", "_SECRETS"} {
+			if strings.HasSuffix(k, secret) {
+				t.Errorf("%s sets the secret %s directly; use %s_FILE", envExamplePath, k, k)
+			}
+		}
 	}
 	for k := range env {
 		if !strings.HasPrefix(k, Prefix) {
