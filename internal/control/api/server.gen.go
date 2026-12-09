@@ -332,6 +332,7 @@ const (
 	CommonCallReasonAuthRejected       CommonCallReason = "auth_rejected"
 	CommonCallReasonCarrierCongestion  CommonCallReason = "carrier_congestion"
 	CommonCallReasonDeclined           CommonCallReason = "declined"
+	CommonCallReasonEdgeRestart        CommonCallReason = "edge_restart"
 	CommonCallReasonFallbackPlayed     CommonCallReason = "fallback_played"
 	CommonCallReasonInternalError      CommonCallReason = "internal_error"
 	CommonCallReasonInvalidNumber      CommonCallReason = "invalid_number"
@@ -358,6 +359,8 @@ func (e CommonCallReason) Valid() bool {
 	case CommonCallReasonCarrierCongestion:
 		return true
 	case CommonCallReasonDeclined:
+		return true
+	case CommonCallReasonEdgeRestart:
 		return true
 	case CommonCallReasonFallbackPlayed:
 		return true

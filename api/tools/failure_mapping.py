@@ -94,6 +94,8 @@ outcome("stream_lost", "stream_lost", "outbound", None, None, "completed", "stre
 outcome("stream_unavailable", "stream_unavailable", "outbound", None, None, "completed", "stream_unavailable", "system", True)
 outcome("drain_answered", "drain_deadline_answered", "outbound", None, None, "completed", "system_shutdown", "system", True)
 outcome("drain_unanswered", "drain_deadline_unanswered", "outbound", 487, None, "canceled", "system_shutdown", "system", False)
+outcome("edge_restart", "edge_restart", "outbound", None, None, "completed", "edge_restart", "system", True,
+        "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal; ended_at is the restart time (ADR 0030)")
 outcome("transport_before_answer", "transport_error_before_answer", "outbound", None, None, "failed", "transport_error", "system", False)
 outcome("transport_after_answer", "transport_error_after_answer", "outbound", None, None, "completed", "transport_error", "system", True)
 outcome("internal_error_before_answer", "internal_error_before_answer", "outbound", None, None, "failed", "internal_error", "system", False)
@@ -121,6 +123,8 @@ outcome("in_stream_lost", "stream_lost", "inbound", None, None, "completed", "st
         "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)")
 outcome("in_stream_unavailable", "stream_unavailable", "inbound", None, None, "completed", "stream_unavailable", "system", True)
 outcome("in_drain", "drain_deadline_answered", "inbound", None, None, "completed", "system_shutdown", "system", True)
+outcome("in_edge_restart", "edge_restart", "inbound", None, None, "completed", "edge_restart", "system", True,
+        "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal (ADR 0030)")
 outcome("in_codec_reject", "inbound_codec_reject", "inbound", 488, None, "failed", "media_not_acceptable", "system", False,
         "caller offered no G.711; edge answered 488")
 outcome("in_answer_unusable", "answer_unusable", "inbound", None, None, "failed", "media_not_acceptable", "system", False,

@@ -146,6 +146,8 @@ type Deps struct {
 	Recorders RecorderStarter
 	Uploads   UploadQueue
 	Presigner Presigner
+	// Journal, if set, keeps every answered call's dialog for crash recovery (ADR 0030).
+	Journal DialogJournal
 
 	// Inbound calls: Offers is required for AcceptInbound; Clips (fallback clips) and URLs
 	// (stream_url allowlist; nil refuses every inbound stream_url) are optional.
