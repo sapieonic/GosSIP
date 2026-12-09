@@ -51,6 +51,14 @@ func (g PublicGuard) AllowClassesForTests(classes ...netguard.Class) PublicGuard
 	return g
 }
 
+// AllowPrivateForDevelopment returns g accepting loopback and private (RFC 1918,
+// CGNAT, ULA) addresses as well. It backs GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS, which the
+// configuration refuses unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set; the edge's
+// own addresses, link-local (cloud metadata), multicast and reserved ranges stay refused.
+func (g PublicGuard) AllowPrivateForDevelopment() PublicGuard {
+	return g.AllowClassesForTests(netguard.ClassLoopback, netguard.ClassPrivate, netguard.ClassCGNAT)
+}
+
 func (g PublicGuard) accepted(a netip.Addr) bool {
 	c := netguard.ClassifyOwn(a, g.Own)
 	return c.IsPublic() || slices.Contains(g.testClasses, c)

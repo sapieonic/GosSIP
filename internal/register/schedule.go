@@ -6,6 +6,9 @@ import "time"
 const (
 	// MinRefresh is the shortest wait before a refresh.
 	MinRefresh = 5 * time.Second
+	// MinShortRefresh is the shortest wait before a refresh when a registrar
+	// grants less than 2·MinRefresh.
+	MinShortRefresh = time.Second
 	// RefreshMargin is the most a refresh waits before the binding expires.
 	RefreshMargin = 30 * time.Second
 	// DefaultBackoffBase is the first retry delay after a failure.
@@ -22,9 +25,15 @@ const (
 
 // RefreshDelay returns how long after a 2xx granting granted to send the
 // refresh: half the granted expiry, at most granted − RefreshMargin (so
-// whichever is earlier), and never less than MinRefresh.
+// whichever is earlier), and normally never less than MinRefresh. A registrar
+// that grants less than 2·MinRefresh still gets its refresh before the expiry
+// (at half the grant, at least MinShortRefresh), so the binding never lapses.
 func RefreshDelay(granted time.Duration) time.Duration {
-	return max(MinRefresh, min(granted/2, granted-RefreshMargin))
+	d := max(MinRefresh, min(granted/2, granted-RefreshMargin))
+	if d >= granted {
+		d = max(MinShortRefresh, granted/2)
+	}
+	return d
 }
 
 // Backoff returns the delay before retry number failures (1 for the first

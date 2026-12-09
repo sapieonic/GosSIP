@@ -333,6 +333,25 @@ func TestCPSWaitDeadlineAcrossRetries(t *testing.T) {
 	}
 }
 
+func TestCPSWaitWokenLateStillGetsToken(t *testing.T) {
+	// Found by TestScenarioAggregatorCampaignTCP: a caller that waited for a trunk token and
+	// woke a little after its 1 s budget (a busy scheduler) was refused consumer_cps, although
+	// both buckets had a token and the consumer's CPS was far from used.
+	l, clk := newLimiter(t, 100, map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 1000}})
+	ctx := context.Background()
+	tr := trunk(agency, "t", 0, 1) // burst 1, one token per second
+	if _, err := l.AcquireOutbound(ctx, agency, tr); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := l.AcquireOutbound(ctx, agency, tr); done <- err }()
+	clk.waitForWaiters(t, 1)
+	clk.Advance(1050 * time.Millisecond) // the timer fires 50 ms past the deadline
+	if err := <-done; err != nil {
+		t.Fatalf("token available after the wait, got %v", err)
+	}
+}
+
 func TestCPSWaitRespectsContext(t *testing.T) {
 	l, clk := newLimiter(t, 100, map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 2}})
 	tr := trunk(agency, "t", 0, 0)

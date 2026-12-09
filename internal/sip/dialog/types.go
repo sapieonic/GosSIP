@@ -212,4 +212,7 @@ var (
 	ErrClosed = errors.New("dialog: layer closed")
 	// ErrInvalidTarget: the Target or InviteParams cannot be used.
 	ErrInvalidTarget = errors.New("dialog: invalid target")
+
+	// errMerged: a new INVITE matches one we already have (482).
+	errMerged = errors.New("dialog: merged request")
 )

@@ -39,8 +39,9 @@ type IncomingCall struct {
 	// (TCP); Transport the transport it arrived on.
 	Source    netip.AddrPort
 	Transport sip.Transport
-	// RequestUser and ToUser are the user parts of the Request-URI and To,
-	// as written by the trunk (parse them with sip.ParseNumber).
+	// RequestUser and ToUser are the user parts of the Request-URI and To
+	// (the number of a tel: URI), as written by the trunk (parse them with
+	// sip.ParseNumber).
 	RequestUser string
 	ToUser      string
 	// Caller is the calling party (P-Asserted-Identity, then
@@ -162,10 +163,14 @@ func (d *dialog) call(f func() error) error {
 
 // uasState is the server side of the initial INVITE.
 type uasState struct {
-	invite   *siplib.Request // the INVITE as received; read only
-	tx       siplib.ServerTransaction
-	reliable bool // the caller requires 100rel: no 180
-	offer    []byte
+	invite *siplib.Request // the INVITE as received; read only
+	// remoteTag and seq are the INVITE's From tag and CSeq, immutable, for
+	// merged-request detection under the layer's lock (Layer.register).
+	remoteTag string
+	seq       uint32
+	tx        siplib.ServerTransaction
+	reliable  bool // the caller requires 100rel: no 180
+	offer     []byte
 
 	final      bool // our final response is decided (or the caller cancelled)
 	finalDone  chan struct{}
@@ -209,6 +214,10 @@ func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
 	if err := l.register(d); err != nil {
 		d.send.close()
 		d.events.abandon()
+		if errors.Is(err, errMerged) {
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 482, "Loop Detected", nil))
+			return
+		}
 		respond(l.log, tx, siplib.NewResponseFromRequest(req, 480, "Temporarily Unavailable", nil))
 		return
 	}
@@ -269,8 +278,8 @@ func (l *Layer) checkInvite(req *siplib.Request) (*siplib.Response, IncomingCall
 	info = IncomingCall{
 		Source:            netip.AddrPortFrom(src.Addr().Unmap(), src.Port()),
 		Transport:         tr,
-		RequestUser:       req.Recipient.User,
-		ToUser:            req.To().Address.User,
+		RequestUser:       sip.URIUser(req.Recipient),
+		ToUser:            sip.URIUser(req.To().Address),
 		CallID:            callIDOf(req),
 		Require:           sip.OptionTags(req, sip.HeaderRequire),
 		Supported:         sip.OptionTags(req, sip.HeaderSupported),
@@ -307,6 +316,8 @@ func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransactio
 	d.peerUpdate = allowsUpdate(req)
 	d.uas = &uasState{
 		invite:    req,
+		remoteTag: fromTag(req),
+		seq:       cseqOf(req),
 		tx:        tx,
 		reliable:  hasTag(info.Require, "100rel"),
 		offer:     info.SDP,

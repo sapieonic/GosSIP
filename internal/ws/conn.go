@@ -176,7 +176,7 @@ func (c *Conn) fail(cause error) {
 		return
 	}
 	if !errors.Is(cause, ErrStopped) {
-		c.log.Info("media socket lost", "err", cause)
+		c.log.Info("media socket lost", "error", cause)
 	}
 	c.q.close()
 	c.cancel()
@@ -184,7 +184,7 @@ func (c *Conn) fail(cause error) {
 
 func (c *Conn) closeNormal() {
 	if err := c.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
-		c.log.Debug("media socket close handshake", "err", err)
+		c.log.Debug("media socket close handshake", "error", err)
 	}
 	c.fail(ErrStopped)
 }
@@ -204,7 +204,7 @@ func (c *Conn) writeLoop() {
 			}
 			b, err := EncodeEdgeFrame(item.frame, seq, item.ts)
 			if err != nil { // unreachable: Send checked the frame
-				c.log.Error("encoding media frame", "err", err)
+				c.log.Error("encoding media frame", "error", err)
 				continue
 			}
 			wctx, cancel := context.WithTimeout(c.ctx, c.opts.WriteTimeout)
@@ -266,7 +266,7 @@ func (c *Conn) readLoop() {
 
 func (c *Conn) countInvalid(reason InvalidReason, err error) {
 	c.invalid.Add(1)
-	c.log.Debug("invalid media frame dropped", "reason", string(reason), "err", err)
+	c.log.Debug("invalid media frame dropped", "reason", string(reason), "error", err)
 	if c.opts.Hooks.OnInvalid != nil {
 		c.opts.Hooks.OnInvalid(reason)
 	}

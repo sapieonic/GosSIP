@@ -1,0 +1,190 @@
+package contract
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	verrors "github.com/pb33f/libopenapi-validator/errors"
+
+	controlapi "github.com/sapieonic/gossip/internal/control/api"
+)
+
+// TestNewSchemaSetErrors: a broken schema directory is refused with the file named, never
+// half-loaded.
+func TestNewSchemaSetErrors(t *testing.T) {
+	ok := `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"}`
+	tests := []struct {
+		name string
+		fs   fstest.MapFS
+		want string
+	}{
+		{"empty", fstest.MapFS{}, "no schemas found"},
+		{"not json", fstest.MapFS{"a.json": {Data: []byte("{")}}, "a.json"},
+		{"defs not an object", fstest.MapFS{"a.json": {Data: []byte(`{"$defs":[1]}`)}}, "a.json"},
+		{"dangling ref", fstest.MapFS{"a.json": {Data: []byte(`{"$ref":"missing.json"}`)}}, "compiling a.json"},
+		{"bad def", fstest.MapFS{
+			"a.json": {Data: []byte(ok)},
+			"b.json": {Data: []byte(`{"$defs":{"x":{"$ref":"nowhere.json#/y"}}}`)},
+		}, "b.json#/$defs/x"},
+		{"bad glob pattern dir", fstest.MapFS{"sub/a.json": {Data: []byte(ok)}}, "no schemas found"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := NewSchemaSet(tc.fs)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("NewSchemaSet = %v, %v; want error with %q", s, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSchemaSetNamesAndLookups(t *testing.T) {
+	s, err := Schemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := s.Names()
+	for i := 1; i < len(names); i++ {
+		if names[i-1] >= names[i] {
+			t.Fatalf("names not sorted: %q before %q", names[i-1], names[i])
+		}
+	}
+	for _, want := range []string{"callback-hangup.json", "ws-mark.json#/$defs/from_edge", "common.json#/$defs/E164"} {
+		found := false
+		for _, n := range names {
+			found = found || n == want
+		}
+		if !found {
+			t.Errorf("Names lacks %q", want)
+		}
+	}
+	if err := ValidateSchema("nope.json", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "unknown schema") {
+		t.Errorf("unknown schema: %v", err)
+	}
+	if err := ValidateSchema("schemas/common.json#/$defs/E164", []byte(`"+919812345678"`)); err != nil {
+		t.Errorf("schemas/ prefix: %v", err)
+	}
+	var ce *Error
+	if err := ValidateSchema("common.json#/$defs/E164", []byte(`"+9`)); !errors.As(err, &ce) || !strings.Contains(ce.Error(), "not valid JSON") {
+		t.Errorf("invalid instance: %v", err)
+	}
+	// The envelope schema is not a callback of its own.
+	if err := ValidateCallback([]byte(`{"event":"envelope"}`)); err == nil || !strings.Contains(err.Error(), "unknown callback event") {
+		t.Errorf("envelope as a callback: %v", err)
+	}
+	for _, body := range []string{`[]`, `{}`, `{"event":"teleport"}`} {
+		if err := ValidateCallback([]byte(body)); err == nil {
+			t.Errorf("callback %s accepted", body)
+		}
+		if err := ValidateFrame(EdgeToConsumer, []byte(body)); err == nil {
+			t.Errorf("frame %s accepted", body)
+		}
+	}
+	if err := ValidateFrame(EdgeToConsumer, []byte(`{"event":"clear"}`)); err == nil || !strings.Contains(err.Error(), "edge_to_consumer") {
+		t.Errorf("clear from the edge: %v", err)
+	}
+	if Direction(9).String() != "Direction(9)" || ConsumerToEdge.String() != "consumer_to_edge" {
+		t.Error("Direction.String")
+	}
+}
+
+func TestOpenAPIDocument(t *testing.T) {
+	if _, err := NewOpenAPI([]byte("not: [valid")); err == nil {
+		t.Error("invalid YAML accepted")
+	}
+	o, err := ControlAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Model() == nil || o.Model().Paths == nil || o.Document() == nil {
+		t.Fatal("model or document missing")
+	}
+	if err := o.ValidateDocument(); err != nil {
+		t.Errorf("embedded document invalid: %v", err)
+	}
+	if err := o.ValidateComponent("NoSuchSchema", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "unknown component") {
+		t.Errorf("unknown component: %v", err)
+	}
+	if err := ValidateComponent("#/components/schemas/DrainRequest", []byte(`{"deadline_s":-1}`)); err == nil {
+		t.Error("negative deadline_s accepted")
+	}
+
+	bad, err := NewOpenAPI([]byte(`openapi: 3.1.0
+info: {title: x, version: "1"}
+paths: {}
+components: {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.ValidateComponent("X", []byte(`{}`)); err == nil {
+		t.Errorf("document without schemas: %v", err)
+	}
+	broken, err := NewOpenAPI([]byte(`openapi: 3.1.0
+info: {title: x}
+paths: {"/x": {get: {responses: {"200": {description: 5}}}}}
+`))
+	if err == nil {
+		if err := broken.ValidateDocument(); err == nil {
+			t.Error("document missing info.version validated")
+		}
+	}
+	_ = controlapi.Spec
+}
+
+// TestFromValidatorErrors: every shape of validator error becomes a located violation; nil
+// entries are skipped.
+func TestFromValidatorErrors(t *testing.T) {
+	e := fromValidatorErrors("GET /v1/x", []*verrors.ValidationError{
+		nil,
+		{Message: "missing header", Reason: "header X is required", ParameterName: "X", ValidationSubType: "header"},
+		{Message: "same", Reason: "same"},
+		{ParameterName: "limit", ValidationSubType: "query", SchemaValidationErrors: []*verrors.SchemaValidationFailure{
+			nil,
+			{Reason: "must be >= 1"},
+		}},
+		{SchemaValidationErrors: []*verrors.SchemaValidationFailure{
+			{Reason: "bad", InstancePath: []string{"a/b", "c~d"}},
+			{Reason: "field", FieldPath: "$.x"},
+		}},
+	})
+	want := []Violation{
+		{Location: "header X", Reason: "missing header: header X is required"},
+		{Location: "", Reason: "same"},
+		{Location: "query limit", Reason: "must be >= 1"},
+		{Location: "/a~1b/c~0d", Reason: "bad"},
+		{Location: "$.x", Reason: "field"},
+	}
+	if len(e.Violations) != len(want) {
+		t.Fatalf("violations %+v", e.Violations)
+	}
+	for i := range want {
+		if e.Violations[i] != want[i] {
+			t.Errorf("violation %d = %+v, want %+v", i, e.Violations[i], want[i])
+		}
+	}
+}
+
+// TestHTTPValidatorParameterErrors: request parameters (path, query, header) that break
+// the document are reported with their location, not only body errors.
+func TestHTTPValidatorParameterErrors(t *testing.T) {
+	v, err := NewControlAPIValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, url := range []string{"/v1/trunks?limit=0", "/v1/trunks?limit=abc", "/v1/calls/not-a-call-id"} {
+		r, _ := http.NewRequest(http.MethodGet, "http://edge"+url, nil)
+		err := v.ValidateRequest(r)
+		var ce *Error
+		if !errors.As(err, &ce) || len(ce.Violations) == 0 {
+			t.Errorf("GET %s: %v", url, err)
+			continue
+		}
+		if ce.First().Reason == "" {
+			t.Errorf("GET %s: violation without a reason: %+v", url, ce)
+		}
+	}
+}

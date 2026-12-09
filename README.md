@@ -46,6 +46,8 @@ make check            # vet, golangci-lint, race tests, fuzz smoke, govulncheck 
 make mutation         # disable each security guard and require its tests to fail (slow)
 make generate         # re-bundle api/openapi.yaml and regenerate internal/control/api
 make e2e              # end-to-end tests only (simulated trunk and fake consumer)
+make smoke            # the real binary as a process, plus the post-deploy checker (build tag smoke)
+make scenario         # multi-call scenario stories (build tag scenario, a few minutes)
 make docker           # build the image from deploy/Dockerfile
 ```
 
@@ -62,6 +64,7 @@ export GOSSIP_CONSUMER_AGENCY_CALLBACK_SECRETS=local-agency-secret-0123456789abc
 export GOSSIP_CONSUMER_AGENCY_CALLBACK_URL=http://127.0.0.1:3000/gossip/events
 export GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES=http://127.0.0.1:3000/,ws://127.0.0.1:3000/
 export GOSSIP_ALLOW_INSECURE_URLS=true    # local development only
+export GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS=true  # local development only: the consumer is on 127.0.0.1
 export GOSSIP_SPOOL_DIR=$PWD/spool
 ./bin/gossip
 ```
@@ -77,6 +80,7 @@ For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) with
 
 ```
 cmd/gossip/                  main: load config, build the service, run, drain on SIGTERM
+cmd/gossip-smoke/            post-deploy smoke check of a running edge (docs/operations.md)
 internal/app/                builds and wires the whole edge from a validated config
 internal/config/             environment configuration and validation (source of the table below)
 internal/core/               shared ids, enums and the redacting Secret type
@@ -109,6 +113,7 @@ test/simtrunk/               scriptable simulated SIP trunk (independent of inte
 test/fakeconsumer/           fake consumer: control client, signed callback receiver, WS endpoint
 test/conformance/            fixtures, OpenAPI and AsyncAPI through the real encoders and handlers
 test/e2e/                    end-to-end tests over real UDP/TCP on 127.0.0.1
+test/smoke/                  the built binary as a process: config, signals, calls (make smoke)
 test/load/                   SIPp load smoke (make load; not part of check)
 scripts/                     fuzz smoke and the mutation check of the security guards
 deploy/                      Dockerfile, docker-compose example, env example, trunk examples
@@ -146,6 +151,8 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 |---|---|---|---|
 | `GOSSIP_EXTERNAL_IP` | — | **yes** | Public IPv4 address written into Via, Contact and SDP (the EIP); loopback, private, link-local and shared (CGNAT) addresses are refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set. |
 | `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP` | `false` | no | Accept a non-public GOSSIP_EXTERNAL_IP (loopback, private); local development and tests only. |
+| `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS` | `false` | no | Development only: accept loopback and private (RFC 1918, CGNAT, ULA) trunk hosts, inbound source CIDRs and trunk media addresses; refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set. |
+| `GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS` | `false` | no | Development only: let callbacks, inbound offers and media WebSockets connect to loopback addresses (consumer services on the same machine); refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set. |
 | `GOSSIP_BIND_IP` | `0.0.0.0` | no | Local address SIP and RTP sockets bind to. |
 | `GOSSIP_SIP_UDP_PORT` | `5060` | no | SIP UDP listening port. |
 | `GOSSIP_SIP_TCP_PORT` | `5060` | no | SIP TCP listening port. |

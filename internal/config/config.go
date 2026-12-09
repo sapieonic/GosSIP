@@ -36,6 +36,14 @@ type Config struct {
 	// AllowPrivateExternalIP lets ExternalIP be loopback, private, link-local or shared
 	// (local development and tests only).
 	AllowPrivateExternalIP bool
+	// AllowPrivateTrunkHosts lets trunk hosts, inbound source CIDRs and trunk media peers be
+	// loopback or private addresses (development only; Load refuses it without
+	// AllowPrivateExternalIP). Production trunks must be public (ADR 0007).
+	AllowPrivateTrunkHosts bool
+	// AllowLoopbackConsumerHosts lets callbacks, inbound offers and media WebSockets connect
+	// to loopback addresses (development only; Load refuses it without
+	// AllowPrivateExternalIP). Private consumer addresses are always allowed.
+	AllowLoopbackConsumerHosts bool
 	// BindIP is the local address SIP and RTP sockets bind to.
 	BindIP netip.Addr
 	// SIPPortUDP and SIPPortTCP are the SIP listening ports.

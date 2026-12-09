@@ -280,7 +280,10 @@ func (a *App) ownAddrs() []netip.Addr {
 // DNS resolution, against the egress policy. One client (and transport) is shared.
 func (a *App) egressClient() *http.Client {
 	if a.egress == nil {
-		a.egress = egress.Policy{Own: a.ownAddrs(), AllowLoopback: a.opts.AllowLoopbackEgress}.Client()
+		a.egress = egress.Policy{
+			Own:           a.ownAddrs(),
+			AllowLoopback: a.opts.AllowLoopbackEgress || a.cfg.AllowLoopbackConsumerHosts,
+		}.Client()
 	}
 	return a.egress
 }
@@ -308,7 +311,11 @@ func (a *App) buildTrunks() error {
 
 	guard := a.opts.TrunkGuard
 	if guard == nil {
-		guard = trunks.PublicGuard{Resolver: net.DefaultResolver, Own: a.ownAddrs()}
+		pg := trunks.PublicGuard{Resolver: net.DefaultResolver, Own: a.ownAddrs()}
+		if cfg.AllowPrivateTrunkHosts {
+			pg = pg.AllowPrivateForDevelopment()
+		}
+		guard = pg
 	}
 	// The registry and the DID table need each other (DELETE of a trunk that DIDs use;
 	// a DID's trunk must exist), and the register manager needs the registry while the
@@ -504,7 +511,7 @@ func (a *App) start(ctx context.Context) error {
 	// uploader re-emits anything for the same calls. A store that cannot be read does not
 	// stop the edge.
 	if _, err := a.callbacks.Restore(ctx); err != nil {
-		a.log.Error("callback outbox not restored", "err", err)
+		a.log.Error("callback outbox not restored", "error", err)
 	}
 
 	regCtx, stopReg := context.WithCancel(context.Background())
@@ -516,7 +523,7 @@ func (a *App) start(ctx context.Context) error {
 		defer close(a.uploaderDone)
 		// Stopped by Stop (uploader.Stop), not by the start-up ctx.
 		if err := a.uploader.Run(context.WithoutCancel(ctx)); err != nil {
-			a.log.Error("recording uploader stopped", "err", err)
+			a.log.Error("recording uploader stopped", "error", err)
 		}
 	}()
 
@@ -529,12 +536,18 @@ func (a *App) start(ctx context.Context) error {
 		go func() {
 			defer a.httpDone.Done()
 			if err := s.srv.Serve(s.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				a.log.Error("http server stopped", "server", s.on, "err", err)
+				a.log.Error("http server stopped", "server", s.on, "error", err)
 			}
 		}()
 	}
 	if a.cfg.AllowInsecureURLs {
 		a.log.Warn("GOSSIP_ALLOW_INSECURE_URLS is set: ws:// and http:// consumer URLs are accepted; local development only")
+	}
+	if a.cfg.AllowPrivateTrunkHosts {
+		a.log.Warn("GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS is set: loopback and private trunk hosts and media addresses are accepted; local development only")
+	}
+	if a.cfg.AllowLoopbackConsumerHosts {
+		a.log.Warn("GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS is set: callbacks, offers and media WebSockets may connect to loopback; local development only")
 	}
 	if a.cfg.AllowPrivateExternalIP {
 		a.log.Warn("GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set: the external address may be non-public; local development only",
@@ -587,7 +600,7 @@ func (a *App) stop(ctx context.Context) error {
 	// they are cancelled; whatever is not uploaded stays in the spool for the next start.
 	upCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), UploaderStopTimeout)
 	if err := a.uploader.Stop(upCtx); err != nil {
-		a.log.Warn("stopping: recording uploads interrupted; they resume from the spool at the next start", "err", err)
+		a.log.Warn("stopping: recording uploads interrupted; they resume from the spool at the next start", "error", err)
 	}
 	cancel()
 	<-a.uploaderDone
@@ -650,8 +663,8 @@ func (a *App) Calls() *session.Manager { return a.calls }
 // Trunks returns the trunk registry (for tests and diagnostics).
 func (a *App) Trunks() *trunks.Registry { return a.trunks }
 
-// RTPPorts returns how many RTP port pairs are free and the size of the pool (for
-// operational checks and leak tests).
+// RTPPorts reports how many RTP port pairs are free and how many the pool holds (for tests
+// and diagnostics: with no call live, free == size).
 func (a *App) RTPPorts() (free, size int) { return a.ports.Free(), a.ports.Size() }
 
 // Drain starts drain mode with deadline, as POST /v1/admin/drain does.
@@ -659,14 +672,27 @@ func (a *App) Drain(deadline time.Time) session.DrainStatus { return a.calls.Dra
 
 // rtpConfig is the one place the calls' RTP stream configuration is built. Media peers
 // must be public addresses other than our own (rtp's default policy), unless
-// AllowLoopbackMedia (tests) also allows loopback ones.
+// AllowLoopbackMedia (tests) also allows loopback ones, or GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS
+// (development) loopback and private ones.
 func (a *App) rtpConfig() rtp.Config {
 	c := rtp.Config{BindIP: a.cfg.BindIP, Logger: a.log, OwnAddrs: a.ownAddrs()}
-	if a.opts.AllowLoopbackMedia {
+	loopback := a.opts.AllowLoopbackMedia || a.cfg.AllowPrivateTrunkHosts
+	private := a.cfg.AllowPrivateTrunkHosts
+	if loopback {
 		own := a.ownAddrs()
 		c.RemoteAllowed = func(ad netip.Addr) bool {
 			ad = ad.Unmap()
-			return ad.IsLoopback() || netguard.ClassifyOwn(ad, own).IsPublic()
+			if ad.IsLoopback() {
+				return true
+			}
+			switch netguard.ClassifyOwn(ad, own) {
+			case netguard.ClassPublic:
+				return true
+			case netguard.ClassPrivate, netguard.ClassCGNAT:
+				return private
+			default:
+				return false
+			}
 		}
 	}
 	return c

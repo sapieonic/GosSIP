@@ -11,6 +11,11 @@
 // across a restart, drain, and inbound calls (routing, offers, fallback clips, unknown
 // sources, DID ownership, REGISTER mode).
 //
+// Files named scenario_*_test.go (build tag scenario) hold longer, multi-call stories of how
+// Agency and voice-core use the edge (a predictive campaign, AI calls, announcements,
+// tenants, trunk lifecycle, restart, drain, long calls); run them with `make scenario`
+// (SCENARIO=Agency runs TestScenarioAgency* only).
+//
 // Run with `make e2e` (go test -race ./test/e2e/...). Set GOSSIP_E2E_LOG=1 to see the
 // edge's logs and GOSSIP_E2E_SIP_DEBUG=1 to print every SIP message.
 //

@@ -63,7 +63,7 @@ func (d *Dispatcher) storeFailed(op StoreOp, info Delivery, err error) {
 		so.StoreFailed(op, info, err)
 	}
 	d.log.Error("callback outbox "+string(op)+" failed", "consumer", info.Consumer, "call_id", info.CallID,
-		"event", info.Event, "event_id", info.EventID, "sequence", info.Sequence, "err", err)
+		"event", info.Event, "event_id", info.EventID, "sequence", info.Sequence, "error", err)
 }
 
 // Restore queues the events the outbox Store kept when the previous process stopped

@@ -133,8 +133,13 @@ func (d *dialog) offerPending() bool {
 }
 
 func (d *dialog) onReInvite(req *siplib.Request, tx siplib.ServerTransaction, lg *leg) *siplib.Response {
-	if lg != d.leg || d.userBye {
-		// Before our ACK of the 2xx, or while we hang up.
+	if d.userBye {
+		// We are hanging up: the session is over from our side (RFC 3261 §15), so a new
+		// offer gets 481 rather than an invitation to retry.
+		return newResponse(req, 481, "Call/Transaction Does Not Exist")
+	}
+	if lg != d.leg {
+		// Before our ACK of the 2xx.
 		d.count(CountGlare)
 		return newResponse(req, 491, "Request Pending")
 	}

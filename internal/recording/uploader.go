@@ -277,14 +277,14 @@ func (u *Uploader) awaitFinal(callID string) {
 		u.diskMu.Unlock()
 		if rerr == nil && repaired.givenUp {
 			// Nothing left to repair: the repair gave the recording up (audio lost).
-			log.Error("recording: audio file lost; giving up", "err", err)
+			log.Error("recording: audio file lost; giving up", "error", err)
 			if u.o.Observer != nil {
 				u.o.Observer.GaveUp(repaired, errors.Join(err, errors.New(repaired.LastError)))
 			}
 			final, err = repaired, nil
 		} else if rerr == nil {
 			if err != nil {
-				log.Warn("recording: finalisation failed; recording repaired", "err", err)
+				log.Warn("recording: finalisation failed; recording repaired", "error", err)
 			}
 			final, err = repaired, nil
 		} else {
@@ -292,7 +292,7 @@ func (u *Uploader) awaitFinal(callID string) {
 		}
 	}
 	if err != nil && final.State != StateClosed {
-		log.Error("recording: could not complete the recording file, giving up", "err", err)
+		log.Error("recording: could not complete the recording file, giving up", "error", err)
 		u.mu.Lock()
 		e := u.entries[callID]
 		if e != nil {
@@ -318,7 +318,7 @@ func (u *Uploader) awaitFinal(callID string) {
 		return
 	}
 	if err != nil {
-		log.Warn("recording: uploading truncated audio", "err", err)
+		log.Warn("recording: uploading truncated audio", "error", err)
 	}
 	u.diskMu.Lock()
 	defer u.diskMu.Unlock()
@@ -333,7 +333,7 @@ func (u *Uploader) awaitFinal(callID string) {
 		u.mu.Unlock()
 		final.NextSequence = seq
 		if serr := u.o.Spool.save(final); serr != nil {
-			log.Error("recording: saving metadata", "err", serr)
+			log.Error("recording: saving metadata", "error", serr)
 		}
 		u.mu.Lock()
 		if e.item.NextSequence > seq { // raised by Enqueue meanwhile: save again
@@ -540,7 +540,7 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	}
 	f, err := os.Open(s.wavPath(it.CallID))
 	if err != nil {
-		log.Error("recording upload: audio file missing, giving up", "err", err)
+		log.Error("recording upload: audio file missing, giving up", "error", err)
 		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err))
 	}
 	actx, cancel := context.WithTimeout(ctx, u.o.AttemptTimeout)
@@ -564,14 +564,14 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		}
 		if it.age(now) >= u.o.MaxSpoolAge {
 			log.Error("recording upload: giving up after maximum spool age",
-				"attempts", it.Attempts, "age", it.age(now), "err", err)
+				"attempts", it.Attempts, "age", it.age(now), "error", err)
 			return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, err))
 		}
 		if serr := s.save(it); serr != nil {
-			log.Error("recording upload: saving metadata", "err", serr)
+			log.Error("recording upload: saving metadata", "error", serr)
 		}
 		delay := u.backoff(it.Attempts)
-		log.Warn("recording upload failed; will retry", "attempts", it.Attempts, "retry_in", delay, "err", err)
+		log.Warn("recording upload failed; will retry", "attempts", it.Attempts, "retry_in", delay, "error", err)
 		return result{item: it, outcome: outcomeRetry, due: now.Add(delay)}
 	}
 
@@ -582,9 +582,9 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	if err := s.save(it); err != nil {
 		// Keep the audio: after a restart the item, still closed on disk, is uploaded
 		// again rather than losing its callback.
-		log.Error("recording upload: saving metadata; audio kept", "err", err)
+		log.Error("recording upload: saving metadata; audio kept", "error", err)
 	} else if err := s.removeAudio(it.CallID); err != nil {
-		log.Error("recording upload: removing audio", "err", err)
+		log.Error("recording upload: removing audio", "error", err)
 	}
 	log.Info("recording uploaded", "attempts", attempts, "size_bytes", it.SizeBytes)
 	if u.o.Observer != nil {
@@ -631,7 +631,7 @@ func (u *Uploader) emitCallback(it SpoolItem) result {
 		u.mu.Unlock()
 		if e != nil {
 			if err := u.o.Spool.save(it); err != nil {
-				u.log.Error("recording callback: saving metadata", "call_id", it.CallID, "err", err)
+				u.log.Error("recording callback: saving metadata", "call_id", it.CallID, "error", err)
 			}
 		}
 		u.diskMu.Unlock()
@@ -669,10 +669,10 @@ func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 		}
 		if it.State == StateFailed {
 			if err := u.o.Spool.moveFailed(callID); err != nil {
-				log.Error("recording callback: moving to failed/", "err", err)
+				log.Error("recording callback: moving to failed/", "error", err)
 			}
 		} else if err := u.o.Spool.remove(callID); err != nil {
-			log.Error("recording callback: removing metadata", "err", err)
+			log.Error("recording callback: removing metadata", "error", err)
 		}
 		forget()
 	case r.Reason == callbacks.DropClosed || r.Reason == callbacks.DropShutdown:
@@ -682,7 +682,7 @@ func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 		log.Error("recording callback abandoned after maximum spool age",
 			"reason", r.Reason, "emissions", emits, "age", it.callbackAge(now))
 		if err := u.o.Spool.moveFailed(callID); err != nil {
-			log.Error("recording callback: moving to failed/", "err", err)
+			log.Error("recording callback: moving to failed/", "error", err)
 		}
 		forget()
 	default:
@@ -702,7 +702,7 @@ func (u *Uploader) callbackDone(callID string, r callbacks.Result) {
 func (u *Uploader) giveUp(it SpoolItem, reason callbacks.RecordingFailureReason, err error) SpoolItem {
 	failed, merr := u.o.Spool.markFailed(it, reason, err)
 	if merr != nil {
-		u.log.Error("recording: marking the recording failed", "call_id", it.CallID, "err", merr)
+		u.log.Error("recording: marking the recording failed", "call_id", it.CallID, "error", merr)
 	}
 	if u.o.Observer != nil {
 		u.o.Observer.GaveUp(failed, err)

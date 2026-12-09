@@ -39,28 +39,37 @@ func outage(t testing.TB) time.Duration {
 func TestChaosCallbackOutage(t *testing.T) {
 	t.Parallel()
 	d := outage(t)
+	// A plain outage (500, or the connection dropped without an answer) uses the consumer's
+	// outage switch; slow answers and time-outs use a failure plan with a delay.
+	outage := func(status int) func(*fakeconsumer.Consumer) {
+		return func(c *fakeconsumer.Consumer) { c.SetCallbackOutage(status) }
+	}
+	delayed := func(d time.Duration) func(*fakeconsumer.Consumer) {
+		return func(c *fakeconsumer.Consumer) { c.FailCallbacks(fakeconsumer.FailurePlan{Count: 1 << 30, Delay: d}) }
+	}
 	for _, tc := range []struct {
-		name string
-		plan fakeconsumer.FailurePlan
+		name, digit string
+		start, end  func(*fakeconsumer.Consumer)
 	}{
-		{"status_500", fakeconsumer.FailurePlan{Count: 1 << 30, Status: http.StatusInternalServerError}},
-		{"timeouts", fakeconsumer.FailurePlan{Count: 1 << 30, Delay: 6 * time.Second}},
-		{"slow_2s", fakeconsumer.FailurePlan{Count: 1 << 30, Delay: 2 * time.Second, Status: 0}},
+		{"status_500", "1", outage(http.StatusInternalServerError), (*fakeconsumer.Consumer).EndCallbackOutage},
+		{"connection_dropped", "4", outage(0), (*fakeconsumer.Consumer).EndCallbackOutage},
+		{"timeouts", "2", delayed(6 * time.Second), (*fakeconsumer.Consumer).ClearCallbackFailures},
+		{"slow_2s", "3", delayed(2 * time.Second), (*fakeconsumer.Consumer).ClearCallbackFailures},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEdge(t, edgeConfig{
 				// The contract policy shape (doubling, jitter) scaled down so that the
 				// retry window comfortably outlasts the outage.
-				callbackRetry: callbacks.RetryPolicy{Initial: 200 * time.Millisecond, Max: 2 * time.Second, MaxElapsed: 2*d + time.Minute},
+				callbackRetry: &callbacks.RetryPolicy{Initial: 200 * time.Millisecond, Max: 2 * time.Second, MaxElapsed: 2*d + time.Minute},
 			})
 			tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.1", DisableTCP: true})
 			e.putTrunk(e.agencyCtl, "cb", trunkSpec(tr, "udp"))
-			e.agency.FailCallbacks(tc.plan)
+			tc.start(e.agency)
 			outageEnd := time.Now().Add(d)
 			var ids []string
 			for i := 0; time.Now().Before(outageEnd.Add(-3*time.Second)) && i < 20; i++ {
-				n := fmt.Sprintf("+9198740%s%03d", map[string]string{"status_500": "1", "timeouts": "2", "slow_2s": "3"}[tc.name], i)
+				n := fmt.Sprintf("+9198740%s%03d", tc.digit, i)
 				tr.SetScript(n, answered(50*time.Millisecond, time.Second))
 				ids = append(ids, mustDial(t, e.agencyCtl, dialReq(e.agency, "cb", n, n)).Id)
 				time.Sleep(d / 10)
@@ -78,7 +87,7 @@ func TestChaosCallbackOutage(t *testing.T) {
 				t.Logf("calls took longer than the outage to end")
 			}
 			time.Sleep(time.Until(outageEnd))
-			e.agency.ClearCallbackFailures()
+			tc.end(e.agency)
 			for _, id := range ids {
 				ev := requireOneEnding(t, e.agency, id, 2*d+time.Minute)
 				if ev.Status() != "completed" {

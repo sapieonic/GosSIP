@@ -210,13 +210,13 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 			break
 		}
 		c.log.Info("inbound offer: connection failed; retrying once", "consumer", consumer.ID,
-			"call_id", h.CallID, "event_id", h.EventID, "err", redactURL(err).Error())
+			"call_id", h.CallID, "event_id", h.EventID, "error", redactURL(err).Error())
 	}
 	stats.Elapsed = c.now().Sub(stats.SentAt)
 	stats.Responded = stats.HTTPStatus != 0 && !noResponse(err)
 	if err != nil {
 		c.log.Info("inbound offer failed", "consumer", consumer.ID, "call_id", h.CallID,
-			"event_id", h.EventID, "err", redactURL(err).Error(), "elapsed", stats.Elapsed)
+			"event_id", h.EventID, "error", redactURL(err).Error(), "elapsed", stats.Elapsed)
 		return OfferAnswer{}, stats, err
 	}
 	return ans, stats, nil

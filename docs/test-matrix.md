@@ -11,6 +11,11 @@ list) and the security guards to the tests that prove it.
   signature and validate every callback, offer and media frame against the schemas in
   `api/`, and the control client checks every response against `api/openapi.yaml`. So every
   e2e test is also a contract test.
+- **smoke** — the built `cmd/gossip` binary as a separate process with an environment
+  configuration, driven from outside by the simulated trunk and fake consumers
+  (`test/smoke`, build tag `smoke`, `make smoke`; not in the default suite because it builds
+  the binaries). It proves what only the real `main` shows: exit codes, signals, logs and
+  the configuration path.
 - **int** — in-process integration: several real packages wired together, usually with real
   sockets, but not the whole app.
 - **unit** — one package, fakes and fake clocks.
@@ -187,6 +192,26 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 | DID ownership conflict | `TestInbound/did_ownership` |
 | Trunk down after failed OPTIONS | `TestTrunkDown`, `TestTrunkCheck/options_timeout_three_times_is_down` |
 
+## Scenario stories (`make scenario`, build tag `scenario`)
+
+Multi-call, multi-minute (compressed timers) stories of how the two consumers use the edge.
+Each one ends by checking the whole contract: callbacks signed and in order (fakeconsumer),
+exactly one hangup / inbound-status per call with the right status and reason, metrics that
+add up to the calls made, and no leak: no live call, `sip_calls_active` 0, a full RTP port
+pool and no goroutine left once the edge, trunks and consumers are closed.
+
+| Story | Test (`test/e2e/scenario_*_test.go`) |
+|---|---|
+| Agency predictive campaign: 200 dials in bursts over two 10 CPS trunks, realistic outcome mix, agents' audio both ways and DTMF, random DELETEs, abandons, max_duration; INVITE arrival times respect each token bucket | `TestScenarioAgencyPredictiveCampaign` |
+| voice-core AI calls: inbound streams, TTS in irregular chunks, marks, barge-in by DTMF or speech then clear (exact echo order and cleared flags), recording on demand, caller BYE | `TestScenarioVoiceCoreAI` |
+| Announcements: whole prompt heard byte for byte at the trunk over its length, hang up on mark echo; a 4 s burst keeps the newest 2 s and counts drops | `TestScenarioAnnouncements` |
+| Mixed tenants at their quotas on one trunk IP, 30 s callback outage of one consumer | `TestScenarioMixedTenants` |
+| Trunk OPTIONS flap during a campaign (failover, no INVITE while down); registrar refusal and recovery; trunk re-PUT with a new address under live calls | `TestScenarioTrunkFlap`, `TestScenarioRegisterRecovery`, `TestScenarioTrunkReaddress` |
+| Edge restart: boot id noticed through health and tables re-pushed, recording spool and callback outbox (MemoryStore) delivered after the restart | `TestScenarioEdgeRestart` |
+| Campaign through a digest aggregator over TCP: one challenge per call, CPS on first INVITEs, one TCP connection | `TestScenarioAggregatorCampaignTCP` |
+| Admin drain during a campaign with inbound calls up | `TestScenarioDrainDuringCampaign` |
+| Long calls: 30+ session refreshes, hold/unhold, one media socket reconnect | `TestScenarioLongCalls` |
+
 ## Security guards
 
 The guards carry `guard:Mn` comments in the code. `scripts/mutation-guards.sh` (`make
@@ -221,6 +246,20 @@ the tests below to fail; the mutants and their test commands are in
 | Signing spec test vectors | `internal/signing/vectors_test.go` | unit |
 | Failure mapping fixture | `internal/session/classify_test.go:TestMapsMatchFixture`, `test/e2e/outcomes_test.go:TestFailureMapping` | e2e, unit |
 
+## Process and deployment (smoke)
+
+| Requirement | Proof | Level |
+|---|---|---|
+| Start-up logs are JSON lines with time, level, msg; development switches warn; no secret value in any output | `test/smoke/startup_test.go:TestStartupOpsAndAuth`, `checkNoSecrets` in every smoke test | smoke |
+| Bad configuration: exit 2, one line per problem naming the variable, nothing bound, no secret echoed (20 classes) | `test/smoke/startup_test.go:TestBadConfiguration/*`, `internal/config/config_test.go` | smoke, unit |
+| Development address overrides refused unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`; production guards by default | `internal/config/config_test.go:TestDevelopmentAddressOverrides`, `internal/trunks/guard_test.go:TestDevelopmentGuard`, `test/smoke/startup_test.go:TestProductionGuardsByDefault`, `TestBadConfiguration/private_trunk_hosts_on_a_production_edge` | smoke, unit |
+| `/healthz` and `/metrics` on the ops address only; health views and `X-Gossip-Boot-Id`; control API refuses missing, wrong and misplaced tokens | `test/smoke/startup_test.go:TestStartupOpsAndAuth` | smoke |
+| Outbound call through the binary (answer, WS start, media both ways, DELETE, hangup) with the recording in the spool; inbound call to a DID with media both ways | `test/smoke/calls_test.go:TestCallsThroughBinary/*` | smoke |
+| SIGTERM: drain, `503 draining`, `system_shutdown` at the deadline or exit as soon as calls end, exit 0 within the bound; a second SIGTERM does not cut the drain | `test/smoke/calls_test.go:TestSIGTERMDrain/*` | smoke |
+| SIGKILL then restart on the same spool: recording repaired and queued, new boot id, empty trunk table | `test/smoke/calls_test.go:TestSIGKILLAndRestart` | smoke |
+| Address in use (control, ops, SIP): exit 1 with an error naming it | `test/smoke/startup_test.go:TestPortInUse/*` | smoke |
+| Post-deploy checker `cmd/gossip-smoke`: every check, JSON and text output, exit code per failure class, optional test call | `test/smoke/smokecheck_test.go:TestSmokeCheckAgainstBinary/*`, `cmd/gossip-smoke/smoke_test.go` | smoke, unit |
+
 ## Chaos, fault injection and soak (tags `chaos`, `soak`; nightly)
 
 Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairment comes from
@@ -232,7 +271,7 @@ Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairm
 | SIP through a standalone UDP proxy (netem.Proxy) with loss and delay | `chaos_sip_test.go:TestChaosSIPViaProxy` | full calls with local and remote BYE; in-dialog requests cross the proxy |
 | RTP loss 5–20 %, bursts, jitter to 80 ms, reordering, duplicates; SSRC change; 10 s blackhole; permanent blackhole with the production 30 s no-RTP timeout | `chaos_rtp_test.go:TestChaosRTP` | 50 media frames/s to the consumer throughout; a 10 s gap does not end the call; the timer fires at 30 s, not before |
 | Corrupted, truncated and absurd SIP and RTP from an allowed source at about 4000 packets/s | `chaos_malformed_test.go:TestChaosMalformedFlood` | no panic; the attacked call keeps 50 frames/s; other calls set up and end normally; drops counted |
-| Callback endpoint answering 500, timing out or slow for `GOSSIP_CHAOS_OUTAGE` | `chaos_consumer_test.go:TestChaosCallbackOutage` | calls end on time; afterwards every callback arrives in order, none dropped |
+| Callback endpoint answering 500, dropping the connection, timing out or slow for `GOSSIP_CHAOS_OUTAGE` | `chaos_consumer_test.go:TestChaosCallbackOutage` | calls end on time; afterwards every callback arrives in order, none dropped |
 | Media socket dropped repeatedly, reconnect refused, upgrade refused, never-reading consumer, garbage frames | `chaos_consumer_test.go:TestChaosMediaSocket` | reconnects up to 5 then `stream_lost`; `stream_unavailable`; garbage counted, socket kept; one ending per call |
 | Offer endpoint flapping (500, invalid JSON, time-out, reject, out-of-prefix URL, stream) | `chaos_consumer_test.go:TestChaosOfferFlapping` | only valid stream answers stream; one inbound-status each |
 | Object store failing then recovering; spool unusable mid-call; spool full (tmpfs, root only) | `chaos_storage_test.go:TestChaosStorage` | call outcomes unchanged; one recording callback per pending recording; spool drains |
@@ -250,7 +289,8 @@ Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairm
   `internal/rtp` with real sockets; the simulated trunk cannot send from another port.
 - Consumer CPS budget, `transport_error` and `internal_error` endings, and the TCP reset
   `not_sent` row are unit-level only.
-- Inbound drain (`in_drain`) and inbound calls refused by channel ceilings are not e2e.
+- Inbound drain (`in_drain`) is not e2e; inbound calls refused by the consumer's channel
+  quota are covered by `TestScenarioMixedTenants` only.
 - The default 30 s no-RTP and 4 s dial budgets are only checked as configuration defaults;
   e2e uses short values.
 - Periodic RTCP (every 5 s) is unit-level; e2e checks the closing SR + BYE.
