@@ -285,6 +285,28 @@ side. Recordings already in the spool are uploaded after the restart (start-up s
 `recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
 again.
 
+What a crash does to the calls that were live (`test/e2e/chaos_crash_test.go:TestChaosCrashRestart`
+SIGKILLs an edge process mid-call and checks each point):
+
+* **Recordings** of those calls are repaired from the half-written file and uploaded, and their
+  `recording` callback is sent **without a `hangup` before it** (its schema says it always follows
+  the hangup; that does not hold across a crash).
+* **Trunk legs are orphaned.** The edge keeps no dialog state across a restart, so it cannot send
+  BYE for them, and the carrier keeps the leg up (and bills it) until one of its own timers fires:
+  * a trunk that made the edge the session-timer refresher BYEs when the refresh is overdue (at
+    most the negotiated `Session-Expires`);
+  * a trunk that refreshes itself (our outbound INVITEs ask for `Session-Expires: 1800;refresher=uas`)
+    sends its refresh at the latest after 900 s, gets 481 once the consumer has re-pushed the trunk
+    (before that it is dropped as an unknown source and times out), and should then end the leg;
+  * a trunk without session timers relies on its RTP inactivity timer (the edge's RTP ports are
+    closed, so no media flows) or its maximum call duration, which may be hours.
+  The BYE a carrier sends for such a leg is answered 481 (or dropped until the trunk is re-pushed).
+  Watch the carrier's CDRs after a crash. Mitigation, not implemented: persist each confirmed
+  dialog's Call-ID, tags, route set, remote target and CSeq next to the spool and BYE them all at
+  start-up.
+* **Pending call callbacks** are lost unless a durable `callbacks.Store` is wired in (above); with
+  one, they are re-sent with their original `event_id` and `sequence`.
+
 ## 6. Alerts
 
 Metric names follow the brief and every metric has a `consumer` label. The authoritative list,

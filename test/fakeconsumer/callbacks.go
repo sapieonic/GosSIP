@@ -70,6 +70,15 @@ func (c *Consumer) outage() (status int, down bool) {
 	return c.downStatus, c.down
 }
 
+// ClearCallbackFailures removes every failure plan (FailCallbacks): deliveries are
+// answered normally again. Use it to end a plan of slow answers or of failures limited to
+// one event; for a plain outage use SetCallbackOutage and EndCallbackOutage.
+func (c *Consumer) ClearCallbackFailures() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures = nil
+}
+
 // FailNextCallbacks answers the next n callback deliveries (any event, any call) with status.
 func (c *Consumer) FailNextCallbacks(n, status int) {
 	c.FailCallbacks(FailurePlan{Count: n, Status: status})
