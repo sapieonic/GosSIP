@@ -159,7 +159,14 @@ func TestChaosMalformedFlood(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	stop()
 	wg.Wait()
-	requireRate(t, vs, "victim call under an RTP flood", floodStart.Add(time.Second), floodStart.Add(4*time.Second))
+	// The flood shares the test machine's CPUs with the edge (and the race detector), so
+	// allow some arrival wobble, but no frame may be lost.
+	if r := mediaRate(vs, floodStart.Add(time.Second), floodStart.Add(4*time.Second)); r < 40 || r > 60 {
+		t.Errorf("victim call under an RTP flood: %.1f media frames/s, want 50", r)
+	}
+	if g := vs.SequenceGaps(); g != 0 {
+		t.Errorf("victim call under an RTP flood: %d frames lost on the way to the consumer", g)
+	}
 	if st := e.agency.Violations(); len(st) > 0 {
 		t.Fatalf("violations %v", st)
 	}

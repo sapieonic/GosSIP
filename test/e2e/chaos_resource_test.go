@@ -196,7 +196,8 @@ func TestChaosChannelLimitsBurst(t *testing.T) {
 // calls with media both ways: the single P must keep every call's 20 ms pacing (50 frames
 // per second to each consumer socket) and every call must end cleanly.
 func TestChaosChildGOMAXPROCS1(t *testing.T) {
-	t.Parallel()
+	// Not parallel: one P (and, under -race, a slow one) must not also compete with the
+	// other chaos tests for the machine's CPUs, or the test measures the host, not the edge.
 	spec, agency := newChildSpec(t)
 	spec.GoMaxProcs = 1
 	ch := startChild(t, spec)
