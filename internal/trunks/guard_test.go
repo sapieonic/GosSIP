@@ -169,3 +169,35 @@ func TestSourceProblemOverlap(t *testing.T) {
 		t.Errorf("192.0.0.0/16 with documentation allowed: %q", p)
 	}
 }
+
+// TestDevelopmentGuard: the GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS guard accepts loopback and
+// private trunk hosts and sources, but still refuses the edge's own addresses, link-local
+// (cloud metadata) and multicast.
+func TestDevelopmentGuard(t *testing.T) {
+	res := newResolver("lab.test", []netip.Addr{netip.MustParseAddr("10.0.0.1")})
+	own := netip.MustParseAddr("127.0.0.1")
+	g := PublicGuard{Resolver: res, Own: []netip.Addr{own}}.AllowPrivateForDevelopment()
+	ctx := context.Background()
+	for _, host := range []string{"lab.test", "127.0.0.2", "192.168.1.9", "100.64.0.1"} {
+		if _, err := g.ResolveHost(ctx, host); err != nil {
+			t.Errorf("development guard refused %s: %v", host, err)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "169.254.169.254", "224.0.0.1", "0.0.0.0"} {
+		if _, err := g.ResolveHost(ctx, host); err == nil {
+			t.Errorf("development guard accepted %s", host)
+		}
+	}
+	if p := g.SourceProblem(netip.MustParsePrefix("127.0.0.2/32")); p != "" {
+		t.Errorf("loopback source: %q", p)
+	}
+	if p := g.SourceProblem(netip.MustParsePrefix("127.0.0.0/8")); p != netguard.ProblemOwn {
+		t.Errorf("source containing the own address: %q", p)
+	}
+	if p := g.SourceProblem(netip.MustParsePrefix("169.254.0.0/16")); p == "" {
+		t.Error("link-local source accepted")
+	}
+	if _, err := (PublicGuard{Resolver: res}).ResolveHost(ctx, "lab.test"); err == nil {
+		t.Error("production guard accepted a private host")
+	}
+}

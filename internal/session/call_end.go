@@ -134,6 +134,9 @@ func (c *call) snapshot() CallView {
 		To: c.req.To, From: c.req.From, TrunkID: c.req.TrunkID, SIPCallID: c.sipCallID,
 		Codec: c.codec, ClientRef: c.req.ClientRef, Record: c.recordAsked,
 		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: c.answeredAt,
+		// A live call that has been answered says so (schema: "true if the call reached
+		// the answered state"); the ended view takes the classified result below.
+		Answered: c.answered,
 	}
 	if c.recView != nil {
 		r := *c.recView

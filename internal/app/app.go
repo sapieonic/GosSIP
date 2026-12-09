@@ -280,7 +280,10 @@ func (a *App) ownAddrs() []netip.Addr {
 // DNS resolution, against the egress policy. One client (and transport) is shared.
 func (a *App) egressClient() *http.Client {
 	if a.egress == nil {
-		a.egress = egress.Policy{Own: a.ownAddrs(), AllowLoopback: a.opts.AllowLoopbackEgress}.Client()
+		a.egress = egress.Policy{
+			Own:           a.ownAddrs(),
+			AllowLoopback: a.opts.AllowLoopbackEgress || a.cfg.AllowLoopbackConsumerHosts,
+		}.Client()
 	}
 	return a.egress
 }
@@ -308,7 +311,11 @@ func (a *App) buildTrunks() error {
 
 	guard := a.opts.TrunkGuard
 	if guard == nil {
-		guard = trunks.PublicGuard{Resolver: net.DefaultResolver, Own: a.ownAddrs()}
+		pg := trunks.PublicGuard{Resolver: net.DefaultResolver, Own: a.ownAddrs()}
+		if cfg.AllowPrivateTrunkHosts {
+			pg = pg.AllowPrivateForDevelopment()
+		}
+		guard = pg
 	}
 	// The registry and the DID table need each other (DELETE of a trunk that DIDs use;
 	// a DID's trunk must exist), and the register manager needs the registry while the
@@ -536,6 +543,12 @@ func (a *App) start(ctx context.Context) error {
 	if a.cfg.AllowInsecureURLs {
 		a.log.Warn("GOSSIP_ALLOW_INSECURE_URLS is set: ws:// and http:// consumer URLs are accepted; local development only")
 	}
+	if a.cfg.AllowPrivateTrunkHosts {
+		a.log.Warn("GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS is set: loopback and private trunk hosts and media addresses are accepted; local development only")
+	}
+	if a.cfg.AllowLoopbackConsumerHosts {
+		a.log.Warn("GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS is set: callbacks, offers and media WebSockets may connect to loopback; local development only")
+	}
 	if a.cfg.AllowPrivateExternalIP {
 		a.log.Warn("GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set: the external address may be non-public; local development only",
 			"external_ip", a.cfg.ExternalIP)
@@ -655,14 +668,27 @@ func (a *App) Drain(deadline time.Time) session.DrainStatus { return a.calls.Dra
 
 // rtpConfig is the one place the calls' RTP stream configuration is built. Media peers
 // must be public addresses other than our own (rtp's default policy), unless
-// AllowLoopbackMedia (tests) also allows loopback ones.
+// AllowLoopbackMedia (tests) also allows loopback ones, or GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS
+// (development) loopback and private ones.
 func (a *App) rtpConfig() rtp.Config {
 	c := rtp.Config{BindIP: a.cfg.BindIP, Logger: a.log, OwnAddrs: a.ownAddrs()}
-	if a.opts.AllowLoopbackMedia {
+	loopback := a.opts.AllowLoopbackMedia || a.cfg.AllowPrivateTrunkHosts
+	private := a.cfg.AllowPrivateTrunkHosts
+	if loopback {
 		own := a.ownAddrs()
 		c.RemoteAllowed = func(ad netip.Addr) bool {
 			ad = ad.Unmap()
-			return ad.IsLoopback() || netguard.ClassifyOwn(ad, own).IsPublic()
+			if ad.IsLoopback() {
+				return true
+			}
+			switch netguard.ClassifyOwn(ad, own) {
+			case netguard.ClassPublic:
+				return true
+			case netguard.ClassPrivate, netguard.ClassCGNAT:
+				return private
+			default:
+				return false
+			}
 		}
 	}
 	return c

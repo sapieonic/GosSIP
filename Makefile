@@ -9,12 +9,13 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
+.PHONY: all build generate test race e2e smoke load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
 
 all: check build
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/gossip
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o bin/gossip-smoke ./cmd/gossip-smoke
 
 # Bundles api/openapi.yaml and regenerates internal/control/api (oapi-codegen, pinned in go.mod).
 generate:
@@ -28,6 +29,12 @@ race:
 
 e2e:
 	$(GO) test -race -count=1 -v ./test/e2e/...
+
+# Binary smoke tests: builds cmd/gossip and cmd/gossip-smoke, runs them as processes against
+# the simulated trunk and fake consumer (test/smoke, build tag smoke). About 20 s on a warm
+# build cache, a few minutes cold; not part of check, run by its own CI job.
+smoke:
+	$(GO) test -tags smoke -count=1 -v ./test/smoke/
 
 # Load smoke against SIPp (needs sipp on PATH: apt-get install sip-tester). Not part of check.
 load:

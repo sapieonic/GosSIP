@@ -48,6 +48,20 @@ jobs:
       - name: race tests (unit, conformance, e2e)
         run: go test -race -count=1 ./...
 
+  # The real binary as a process: start-up, bad configuration, ops and health endpoints,
+  # calls through the simulated trunk, SIGTERM drain, SIGKILL and restart, and the
+  # post-deploy checker cmd/gossip-smoke (make smoke; build tag smoke).
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: binary smoke tests
+        run: go test -tags smoke -count=1 -v ./test/smoke/
+
   fuzz-smoke:
     runs-on: ubuntu-latest
     steps:

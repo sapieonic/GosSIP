@@ -85,6 +85,15 @@ puts addresses inside messages, so GosSIP must write the public address itself:
   shared (CGNAT, `100.64.0.0/10`) addresses. `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` lifts the
   public-address check for local development and tests only; never set it in production (a
   warning is logged at start-up, as for `GOSSIP_ALLOW_INSECURE_URLS`).
+* Two more development-only switches relax the address guards for a laptop or lab setup, and
+  start-up refuses each of them (exit code 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` is
+  also set, so a production configuration cannot turn them on:
+  `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS=true` accepts loopback and private (RFC 1918, CGNAT, ULA)
+  trunk hosts, inbound source CIDRs and trunk media addresses (the edge's own addresses,
+  link-local and multicast stay refused, so a simulated trunk on the same machine must use
+  another loopback address such as `127.0.0.2`); `GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS=true` lets
+  callbacks, inbound offers and media WebSockets connect to a consumer on loopback (private
+  consumer addresses are always allowed). Each logs a warning at start-up.
 * GosSIP replies to the source address and port of each request (rport behaviour), never to a
   private address found in a Via or Contact.
 * Give trunk providers the EIP for their allowlists. If the EIP changes, update
@@ -198,6 +207,16 @@ callbacks. On SIGTERM the edge:
 With the defaults that is at most 600 + 40 + 5 + 10 + 30 + 5 s = 11.5 minutes; raise
 `stop_grace_period` with `GOSSIP_DRAIN_DEADLINE` or `GOSSIP_SHUTDOWN_CALLBACK_FLUSH`.
 
+A second SIGTERM (or Ctrl-C) while the edge drains is ignored: the drain runs to its end. Only
+SIGKILL cuts it short (see "Unplanned restart" below for what that loses).
+
+Exit codes: `0` clean stop; `1` the edge could not start, for example a listening address
+already in use (logged at error level as `cannot build the service` or `cannot start the
+service`, naming the address); `2` invalid configuration (one line per problem on stderr, each
+naming the variable; nothing is logged to stdout); `3` the shutdown was not clean: callbacks
+were dropped (logged as `callbacks dropped at shutdown`) or calls were still live (logged as
+`unclean shutdown`). Alert on a `3`.
+
 **Known limitation: callbacks are not persisted.** `hangup`, `inbound-status` and the other
 call callbacks live in memory only. Any still queued or being retried when the flush budget
 runs out (for example because a consumer's endpoint is down during the restart) are dropped
@@ -218,6 +237,46 @@ Between the restart and the consumers' re-push, dials to unknown trunks get `404
 inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers should poll
 `GET /v1/health` every few seconds and re-push as soon as the boot id changes
 ([`consumer-guide.md`](consumer-guide.md#5-push-trunks-and-dids-on-every-new-boot-id)).
+
+### Post-deploy smoke check
+
+`gossip-smoke` (`cmd/gossip-smoke`, built by `make build` into `bin/gossip-smoke` and shipped in
+the image as `/usr/local/bin/gossip-smoke`) checks a running edge from the outside right after a
+deploy. It needs only HTTP access to the control and ops addresses: run it on the host, inside
+the VPC, or in the container (`docker exec`; the image has no shell, curl or jq). It reads a
+consumer token from `$GOSSIP_SMOKE_TOKEN` or `-token-file`, and optionally the admin token from
+`$GOSSIP_SMOKE_ADMIN_TOKEN` or `-admin-token-file` (to see every consumer's trunks); tokens are
+never taken from flags, so they do not show in the process list, and never printed.
+
+```sh
+docker exec -e GOSSIP_SMOKE_TOKEN="$AGENCY_TOKEN" gossip gossip-smoke \
+  -control http://10.0.1.20:8080 -ops http://10.0.1.20:9090 \
+  -previous-boot-id boot_01J...   # the boot id before the deploy (GET /v1/health)
+  -expect-version v1.4.2 -expect-trunks vobiz-mumbai-1,vobiz-mumbai-2
+```
+
+Checks, in order, each with its own exit code (the run exits with the first failure's code;
+every check still runs and is reported):
+
+| Check | Passes when | Exit code on failure |
+|---|---|---|
+| `health` | `GET /v1/health` answers 200 with `status: ok`, a `boot_…` id equal to `X-Gossip-Boot-Id`, `draining: false`; the version matches `-expect-version` and the boot id differs from `-previous-boot-id` when given | 10 |
+| `ops` | `GET /healthz` is 200 and `GET /metrics` exports the families in `-metrics` (default `sip_drain_state`, `sip_recording_spool_files`, `sip_recording_spool_bytes`, which exist from start-up) | 11 |
+| `auth` | `GET /v1/trunks` without a token and with a wrong token get `401 unauthorized`, with the consumer token 200 (and the admin token is accepted on `/v1/health` when given) | 12 |
+| `trunks` | the consumer's trunks (all trunks with the admin token) are listed with `state`, `registration_state` and active channels; fails when one is `down`, a registration `failed`, or an `-expect-trunks` id is missing (the consumer has not re-pushed after the new boot id). `unknown` (no probe yet) passes. `-allow-trunk-down` reports without failing | 13 |
+| `call` | only with `-call-to`: one real outbound call to that number on `-call-trunk`, streaming to `-call-stream-url`, from `-call-from`; it must be answered within `-call-timeout` (60 s), is held `-call-hold` (5 s), hung up with `DELETE` and must end `completed` | 14 |
+
+Exit code 0 means every check passed; 2 is a usage error (bad flags, no token). Text output is
+one `PASS`/`FAIL` line per check; `-json` prints one report (`ok`, `exit_code`, `boot_id`,
+`version`, and `checks` with `name`, `ok`, `exit_code`, `detail` and `data`, for example each
+trunk's state or the test call's id and outcome) for a deploy pipeline.
+
+The test call is a real call: it costs money, rings a real phone and sends the consumer its
+callbacks (`client_ref: "gossip-smoke"`) and a media WebSocket to the stream URL. Agree the
+number and the stream URL with the consumer team (a test endpoint that accepts the stream);
+the call carries `max_duration_s` so the edge ends it even if the checker dies half-way.
+
+The checker itself is tested against the real binary in `test/smoke` (`make smoke`).
 
 ### Unplanned restart (crash, host failure)
 
@@ -272,7 +331,7 @@ Every line has `time`, `level` and `msg`. Fields to search on (the call-session 
 | `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
 | `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
-| `error` | failures |
+| `err`, `error` | failures (both keys are in use; search both) |
 
 Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
 logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal

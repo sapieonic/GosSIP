@@ -11,6 +11,11 @@ list) and the security guards to the tests that prove it.
   signature and validate every callback, offer and media frame against the schemas in
   `api/`, and the control client checks every response against `api/openapi.yaml`. So every
   e2e test is also a contract test.
+- **smoke** — the built `cmd/gossip` binary as a separate process with an environment
+  configuration, driven from outside by the simulated trunk and fake consumers
+  (`test/smoke`, build tag `smoke`, `make smoke`; not in the default suite because it builds
+  the binaries). It proves what only the real `main` shows: exit codes, signals, logs and
+  the configuration path.
 - **int** — in-process integration: several real packages wired together, usually with real
   sockets, but not the whole app.
 - **unit** — one package, fakes and fake clocks.
@@ -220,6 +225,20 @@ the tests below to fail; the mutants and their test commands are in
 | Callback and frame schemas | `internal/callbacks/codec_test.go`, `internal/ws/frames_test.go`, and every e2e callback and frame | e2e, unit |
 | Signing spec test vectors | `internal/signing/vectors_test.go` | unit |
 | Failure mapping fixture | `internal/session/classify_test.go:TestMapsMatchFixture`, `test/e2e/outcomes_test.go:TestFailureMapping` | e2e, unit |
+
+## Process and deployment (smoke)
+
+| Requirement | Proof | Level |
+|---|---|---|
+| Start-up logs are JSON lines with time, level, msg; development switches warn; no secret value in any output | `test/smoke/startup_test.go:TestStartupOpsAndAuth`, `checkNoSecrets` in every smoke test | smoke |
+| Bad configuration: exit 2, one line per problem naming the variable, nothing bound, no secret echoed (20 classes) | `test/smoke/startup_test.go:TestBadConfiguration/*`, `internal/config/config_test.go` | smoke, unit |
+| Development address overrides refused unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`; production guards by default | `internal/config/config_test.go:TestDevelopmentAddressOverrides`, `internal/trunks/guard_test.go:TestDevelopmentGuard`, `test/smoke/startup_test.go:TestProductionGuardsByDefault`, `TestBadConfiguration/private_trunk_hosts_on_a_production_edge` | smoke, unit |
+| `/healthz` and `/metrics` on the ops address only; health views and `X-Gossip-Boot-Id`; control API refuses missing, wrong and misplaced tokens | `test/smoke/startup_test.go:TestStartupOpsAndAuth` | smoke |
+| Outbound call through the binary (answer, WS start, media both ways, DELETE, hangup) with the recording in the spool; inbound call to a DID with media both ways | `test/smoke/calls_test.go:TestCallsThroughBinary/*` | smoke |
+| SIGTERM: drain, `503 draining`, `system_shutdown` at the deadline or exit as soon as calls end, exit 0 within the bound; a second SIGTERM does not cut the drain | `test/smoke/calls_test.go:TestSIGTERMDrain/*` | smoke |
+| SIGKILL then restart on the same spool: recording repaired and queued, new boot id, empty trunk table | `test/smoke/calls_test.go:TestSIGKILLAndRestart` | smoke |
+| Address in use (control, ops, SIP): exit 1 with an error naming it | `test/smoke/startup_test.go:TestPortInUse/*` | smoke |
+| Post-deploy checker `cmd/gossip-smoke`: every check, JSON and text output, exit code per failure class, optional test call | `test/smoke/smokecheck_test.go:TestSmokeCheckAgainstBinary/*`, `cmd/gossip-smoke/smoke_test.go` | smoke, unit |
 
 ## Known gaps
 

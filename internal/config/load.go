@@ -128,6 +128,19 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 			l.addf(Prefix+"EXTERNAL_IP", "%s is %s address, not a public one (set GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true for local development only)", a, why)
 		}
 	}
+	// The development-only relaxations of the address guards never apply to an edge
+	// configured for production (a public external address without the private override).
+	for _, dev := range []struct {
+		name string
+		set  bool
+	}{
+		{Prefix + "ALLOW_PRIVATE_TRUNK_HOSTS", cfg.AllowPrivateTrunkHosts},
+		{Prefix + "ALLOW_LOOPBACK_CONSUMER_HOSTS", cfg.AllowLoopbackConsumerHosts},
+	} {
+		if dev.set && !cfg.AllowPrivateExternalIP {
+			l.addf(dev.name, "development only; refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true is also set")
+		}
+	}
 	rtp := Prefix + "RTP_PORTS"
 	if cfg.GlobalChannels > 0 && cfg.RTPPorts.Pairs() > 0 && cfg.RTPPorts.Pairs() < cfg.GlobalChannels {
 		l.addf(rtp, "range holds %d port pairs, fewer than GOSSIP_GLOBAL_CHANNELS (%d)",

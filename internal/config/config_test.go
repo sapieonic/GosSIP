@@ -539,3 +539,49 @@ func TestPortRangePairs(t *testing.T) {
 		}
 	}
 }
+
+// TestDevelopmentAddressOverrides: GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS and
+// GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS default to off, and each is refused (naming the
+// variable) unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set, so a production
+// configuration can never relax the trunk or consumer address guards.
+func TestDevelopmentAddressOverrides(t *testing.T) {
+	cfg, cerr := load(t, baseEnv())
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	if cfg.AllowPrivateTrunkHosts || cfg.AllowLoopbackConsumerHosts {
+		t.Fatalf("development overrides on by default: %+v", cfg)
+	}
+	for _, name := range []string{"GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS", "GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS"} {
+		t.Run(name, func(t *testing.T) {
+			env := baseEnv()
+			env[name] = "true"
+			_, cerr := load(t, env)
+			if cerr == nil || len(cerr.Problems) != 1 || !strings.HasPrefix(cerr.Problems[0], name+": ") ||
+				!strings.Contains(cerr.Problems[0], "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP") {
+				t.Fatalf("without the private external IP override: %v", cerr)
+			}
+			env["GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP"] = "false"
+			if _, cerr := load(t, env); cerr == nil {
+				t.Fatal("accepted with GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=false")
+			}
+			env["GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP"] = "true"
+			env["GOSSIP_EXTERNAL_IP"] = "127.0.0.1"
+			cfg, cerr := load(t, env)
+			if cerr != nil {
+				t.Fatalf("with the private external IP override: %v", cerr)
+			}
+			got := cfg.AllowPrivateTrunkHosts
+			if name == "GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS" {
+				got = cfg.AllowLoopbackConsumerHosts
+			}
+			if !got {
+				t.Error("override not loaded")
+			}
+			env[name] = "maybe"
+			if _, cerr := load(t, env); cerr == nil || !strings.HasPrefix(cerr.Problems[0], name+": ") {
+				t.Errorf("bad boolean: %v", cerr)
+			}
+		})
+	}
+}
