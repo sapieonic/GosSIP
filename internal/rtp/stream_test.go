@@ -492,7 +492,7 @@ func TestStreamInvalidPackets(t *testing.T) {
 	bad := [][]byte{
 		{0x80, 8, 0}, // short
 		func() []byte { b := rawRTP(8, 2, 160, 1, make([]byte, 160)); b[0] = 0x40; return b }(), // version 1
-		rawRTP(13, 3, 320, 1, []byte{40}),        // comfort noise
+		rawRTP(18, 3, 320, 1, []byte{40}),        // payload type we do not decode
 		rawRTP(8, 4, 480, 1, nil),                // empty
 		rawRTP(8, 5, 640, 1, make([]byte, 2000)), // too big
 		rawRTP(101, 6, 800, 1, []byte{1, 2}),     // short event
@@ -639,5 +639,61 @@ func BenchmarkHandleRTP(b *testing.B) {
 		s.mu.Unlock()
 		seq++
 		now = now.Add(FrameDuration)
+	}
+}
+
+// A trunk with silence suppression sends comfort noise (RFC 3389), or a
+// payload type we do not decode, while the callee is quiet. Every packet
+// from the latched source holds off the no-RTP timer (LastRTP); comfort
+// noise counts as received and plays out as silence; nothing from another
+// source counts (readiness review S2).
+func TestStreamComfortNoiseKeepsStreamAlive(t *testing.T) {
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: sdpAddr, PT: 8, DTMFPT: 101})
+	speech := make([]byte, 160)
+	for i := range speech {
+		speech[i] = 0x2a
+	}
+	s.handleRTP(rawRTP(8, 1, 0, 7, speech), sdpAddr, at(0))
+	if !s.LastRTP().Equal(at(0)) {
+		t.Fatalf("LastRTP %v after audio", s.LastRTP())
+	}
+	// 40 s of silence: a CN update every 5 s, the sequence running on.
+	for i := 1; i <= 8; i++ {
+		s.handleRTP(rawRTP(PayloadTypeCN, uint16(1+i), uint32(160*(1+i)), 7, []byte{60}), sdpAddr, at(5000*i))
+		if got := s.LastRTP(); !got.Equal(at(5000 * i)) {
+			t.Fatalf("CN %d: LastRTP %v, want %v", i, got, at(5000*i))
+		}
+	}
+	st := s.Stats()
+	if st.PacketsIn != 9 || st.InvalidDrops != 0 || s.jb.Stats().Pushed != 1 {
+		t.Fatalf("stats %+v pushed %d", st, s.jb.Stats().Pushed)
+	}
+	if s.rs.received != 9 {
+		t.Fatalf("receiver stats counted %d packets, want 9 (CN is not loss)", s.rs.received)
+	}
+	// What plays out after the speech frame is silence, never the CN payload.
+	var played []Frame
+	for i := range 10 {
+		f, _ := s.jb.Pop(at(40000 + 20*i))
+		played = append(played, f)
+	}
+	for _, f := range played {
+		if f != SilenceFrame() && f != Frame(speech) {
+			t.Fatalf("played a frame that is neither the speech nor silence: % x", f[:8])
+		}
+	}
+	if played[len(played)-1] != SilenceFrame() {
+		t.Fatal("silence period does not play out as silence")
+	}
+	// A payload type we do not decode from the latched source: alive, not played.
+	s.handleRTP(rawRTP(18, 10, 1600, 7, []byte{1, 2, 3}), sdpAddr, at(41000))
+	if !s.LastRTP().Equal(at(41000)) || s.Stats().InvalidDrops != 1 {
+		t.Fatalf("unknown PT: LastRTP %v stats %+v", s.LastRTP(), s.Stats())
+	}
+	// Comfort noise from any other source is foreign: no liveness.
+	s.handleRTP(rawRTP(PayloadTypeCN, 11, 1760, 9, []byte{60}), evilAddr, at(42000))
+	if !s.LastRTP().Equal(at(41000)) {
+		t.Fatalf("foreign CN moved LastRTP to %v", s.LastRTP())
 	}
 }

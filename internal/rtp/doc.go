@@ -45,6 +45,10 @@ const (
 	FrameSamples = 160
 	// FrameDuration is the duration of one frame.
 	FrameDuration = 20 * time.Millisecond
+	// PayloadTypeCN is the static payload type of comfort noise (RFC 3389).
+	// It is never offered, but a trunk with silence suppression may send it:
+	// it counts as liveness and plays out as silence.
+	PayloadTypeCN uint8 = 13
 	// ALawSilence is the A-law code for zero.
 	ALawSilence byte = 0xD5
 	// ULawSilence is the μ-law code for zero.

@@ -30,7 +30,10 @@
 // outbox, so cleared=false echoes always precede the cleared=true echoes of a later clear.
 //
 // The bridge also runs the no-RTP timer (30 s after answer by default), which is suspended
-// while on hold and restarts from zero when the hold ends. max_duration is the session's job.
+// while on hold and restarts from zero when the hold ends. Any RTP from the trunk's latched
+// source resets it, comfort noise (RFC 3389) and payload types the edge does not play
+// included, so a trunk with silence suppression keeps a quiet call up (rtp.Stream.LastRTP).
+// max_duration is the session's job.
 //
 // Reconnect (ADR 0027). With BridgeConfig.Reconnect a socket that drops (anything but the
 // edge's own Stop) does not end Run. The bridge flushes the play-out queue, parks the echoes

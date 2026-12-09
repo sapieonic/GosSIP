@@ -93,7 +93,7 @@ type Config struct {
 
 // Stats is a snapshot of a Stream's counters.
 type Stats struct {
-	PacketsIn, OctetsIn   uint64 // accepted RTP (audio and telephone-event)
+	PacketsIn, OctetsIn   uint64 // accepted RTP (audio, telephone-event and comfort noise)
 	PacketsOut, OctetsOut uint64
 	Lost                  int64         // RFC 3550 cumulative loss of the current source
 	Jitter                time.Duration // RFC 3550 interarrival jitter
@@ -138,7 +138,7 @@ type Stream struct {
 	inbound chan Frame
 	dtmfCh  chan DTMFEvent
 
-	lastRTP atomic.Int64 // unix nanoseconds of the last accepted packet
+	lastRTP atomic.Int64 // unix nanoseconds of the last packet from the latched source
 
 	mu        sync.Mutex
 	remote    Remote
@@ -270,7 +270,8 @@ func (s *Stream) Inbound() <-chan Frame { return s.inbound }
 // DTMF returns received RFC 4733 digits, one per key press.
 func (s *Stream) DTMF() <-chan DTMFEvent { return s.dtmfCh }
 
-// LastRTP returns when the last accepted RTP packet arrived (zero if none).
+// LastRTP returns when the last RTP packet from the latched source arrived, whatever its
+// payload type (audio, telephone-event, comfort noise or one we do not decode); zero if none.
 func (s *Stream) LastRTP() time.Time {
 	n := s.lastRTP.Load()
 	if n == 0 {
@@ -457,6 +458,7 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	isDTMF := s.remote.DTMFPT != 0 && (h.PayloadType == s.remote.DTMFPT ||
 		(s.remote.AltDTMFPT != 0 && h.PayloadType == s.remote.AltDTMFPT))
 	isAudio := h.PayloadType == s.remote.PT
+	isCN := !isAudio && !isDTMF && h.PayloadType == PayloadTypeCN && len(payload) >= 1
 	valid := (isAudio && len(payload) > 0 && len(payload) <= maxAudioBytes) || (isDTMF && len(payload) >= 4)
 	prev, _ := s.latch.Latched()
 	if !s.latch.Accept(src, h.SSRC, h.SequenceNumber, valid, now) {
@@ -466,14 +468,27 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	if cur, _ := s.latch.Latched(); cur != prev {
 		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
 	}
+	// Accept only lets an invalid packet through from the latched source:
+	// whatever it carries, the peer is alive, so it holds off the no-RTP
+	// timer (a trunk with silence suppression sends only comfort noise, or
+	// nothing, while the callee is quiet).
+	s.lastRTP.Store(now.UnixNano())
+	if isCN {
+		// Comfort noise (RFC 3389): nothing is played, so the consumer gets
+		// the jitter buffer's silence frames; its sequence numbers count as
+		// received, or the silence would read as loss.
+		s.stats.PacketsIn++
+		s.stats.OctetsIn += uint64(len(b))
+		s.rs.Update(h.SSRC, h.SequenceNumber, h.Timestamp, now, false)
+		return nil
+	}
 	if !valid {
-		s.stats.InvalidDrops++ // comfort noise, unknown payload type, bad size
+		s.stats.InvalidDrops++ // unknown payload type, bad size
 		return nil
 	}
 	s.stats.PacketsIn++
 	s.stats.OctetsIn += uint64(len(b))
 	s.rs.Update(h.SSRC, h.SequenceNumber, h.Timestamp, now, isAudio)
-	s.lastRTP.Store(now.UnixNano())
 
 	if isDTMF {
 		ev, err := ParseTelephoneEvent(payload)
