@@ -46,6 +46,13 @@ func (c *Consumer) FailCallbacks(p FailurePlan) {
 	c.failures = append(c.failures, &failurePlan{FailurePlan: p, left: p.Count})
 }
 
+// ClearCallbackFailures removes every failure plan: deliveries are answered normally again.
+func (c *Consumer) ClearCallbackFailures() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures = nil
+}
+
 // FailNextCallbacks answers the next n callback deliveries (any event, any call) with status.
 func (c *Consumer) FailNextCallbacks(n, status int) {
 	c.FailCallbacks(FailurePlan{Count: n, Status: status})

@@ -76,6 +76,13 @@ type edgeConfig struct {
 	reconnectWindow time.Duration
 	// callbackFlush is GOSSIP_SHUTDOWN_CALLBACK_FLUSH (0: 30 s).
 	callbackFlush time.Duration
+	// callbackRetry overrides the callback retry policy (zero: 50 ms doubling to 200 ms,
+	// for up to 20 s).
+	callbackRetry callbacks.RetryPolicy
+	// callbackStore is the callback outbox (nil: none).
+	callbackStore callbacks.Store
+	// rtpPorts overrides the RTP port range (zero: a distinct 400-port range per edge).
+	rtpPorts config.PortRange
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -91,7 +98,16 @@ type edge struct {
 	stopped                       atomic.Bool
 }
 
+// childMain, when set (by the chaos suite), runs the edge in a child process: TestMain
+// hands over to it when the test binary is re-executed with childEnv set.
+var childMain func() int
+
+const childEnv = "GOSSIP_E2E_CHILD"
+
 func TestMain(m *testing.M) {
+	if childMain != nil && os.Getenv(childEnv) != "" {
+		os.Exit(childMain())
+	}
 	sip.SetLibraryLogger(testLogger())
 	siplib.SIPDebug = os.Getenv("GOSSIP_E2E_SIP_DEBUG") != ""
 	os.Exit(m.Run())
@@ -171,9 +187,12 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	if ec.sourceLimits != (netguard.Limits{}) {
 		limitsCfg = ec.sourceLimits
 	}
+	if ec.rtpPorts == (config.PortRange{}) {
+		ec.rtpPorts = nextRTPRange()
+	}
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
-		RTPPorts:              nextRTPRange(),
+		RTPPorts:              ec.rtpPorts,
 		ControlAddr:           netip.AddrPortFrom(loopback, 0),
 		OpsAddr:               netip.AddrPortFrom(loopback, 0),
 		AdminToken:            adminTok,
@@ -210,6 +229,10 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		Dialog:       ec.dialog,
 		ProbeJitter:  ec.probeJitter,
 	}
+	if ec.callbackRetry != (callbacks.RetryPolicy{}) {
+		opts.CallbackRetry = ec.callbackRetry
+	}
+	opts.CallbackStore = ec.callbackStore
 	if !ec.productionGuard {
 		opts.TrunkGuard = trunks.PublicGuard{}.AllowLoopbackForTests()
 	}
