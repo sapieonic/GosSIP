@@ -59,7 +59,7 @@ func ConsumerCAPool(file string) (*x509.CertPool, error) {
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
-		return nil, fmt.Errorf("cannot read %s: %v", file, err)
+		return nil, fmt.Errorf("cannot read %s: %w", file, err)
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {

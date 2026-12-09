@@ -2,6 +2,7 @@ package trunks
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"testing"
@@ -113,8 +114,8 @@ func TestAllowedCallerIDs(t *testing.T) {
 			}
 		}
 		_, _, err := r.Put(context.Background(), agency, "bad", s)
-		ve, ok := err.(*ValidationError)
-		if !ok || !slices.ContainsFunc(ve.Fields, func(f *FieldError) bool { return f.Field == tc.field && f.Problem == tc.problem }) {
+		var ve *ValidationError
+		if !errors.As(err, &ve) || !slices.ContainsFunc(ve.Fields, func(f *FieldError) bool { return f.Field == tc.field && f.Problem == tc.problem }) {
 			t.Errorf("%q: %v, want %s %s", tc.ids, err, tc.field, tc.problem)
 		}
 	}
