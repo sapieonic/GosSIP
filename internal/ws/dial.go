@@ -77,6 +77,10 @@ type Options struct {
 	MediaQueue   int           // media frames queued before dropping the oldest (50)
 	ControlQueue int           // control frames queued before the socket fails (512)
 	RecvBuffer   int           // capacity of the Recv channel (64)
+
+	// testHook, when set by a test in this package, runs in the writer and the pinger
+	// each time they wake, to inject a panic.
+	testHook func(loop string)
 }
 
 func (o Options) withDefaults() Options {
