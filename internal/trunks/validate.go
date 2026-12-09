@@ -195,15 +195,8 @@ func Validate(spec Spec) (Settings, error) {
 		s.CallerIDHeader = h
 	}
 
-	if len(spec.AllowedPrefixes) > 64 {
-		v.add("allowed_prefixes", ProblemMaxItems, "must have at most 64 items")
-	}
-	for i, p := range spec.AllowedPrefixes {
-		if !prefixPattern.MatchString(p) {
-			v.add(fmt.Sprintf("allowed_prefixes[%d]", i), ProblemPattern, "must be '+' followed by 1 to 15 digits")
-		}
-	}
-	s.AllowedPrefixes = append([]string(nil), spec.AllowedPrefixes...)
+	s.AllowedPrefixes = validatePrefixes(&v, "allowed_prefixes", spec.AllowedPrefixes)
+	s.AllowedCallerIDs = validatePrefixes(&v, "allowed_caller_ids", spec.AllowedCallerIDs)
 
 	s.InboundSourceCIDRs = validateCIDRs(&v, spec.InboundSourceCIDRs)
 
@@ -317,4 +310,17 @@ func validateCodecs(v *validator, codecs []string) []Codec {
 		out = append(out, cc)
 	}
 	return out
+}
+
+// validatePrefixes checks a list of E.164 prefixes (at most 64) and returns a copy.
+func validatePrefixes(v *validator, field string, list []string) []string {
+	if len(list) > 64 {
+		v.add(field, ProblemMaxItems, "must have at most 64 items")
+	}
+	for i, p := range list {
+		if !prefixPattern.MatchString(p) {
+			v.add(fmt.Sprintf("%s[%d]", field, i), ProblemPattern, "must be '+' followed by 1 to 15 digits")
+		}
+	}
+	return append([]string(nil), list...)
 }

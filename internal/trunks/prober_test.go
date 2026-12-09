@@ -225,8 +225,11 @@ func TestRePutResetsStateAndSchedule(t *testing.T) {
 	if err := rig.r.Dialable(key); !errors.Is(err, ErrTrunkDown) {
 		t.Fatalf("Dialable = %v", err)
 	}
-	// A re-PUT starts over: unknown, dialable, new loop (old one gone).
-	v := mustPut(t, rig.r, agency, "main", validSpec())
+	// A re-PUT that changes the trunk starts over: unknown, dialable, new loop (old one
+	// gone). An identical PUT changes nothing (TestIdenticalPutIsNoop).
+	changed := validSpec()
+	changed.MaxChannels++
+	v := mustPut(t, rig.r, agency, "main", changed)
 	if v.State != StateUnknown || v.OptionsStatus.ConsecutiveFailures != 0 {
 		t.Fatalf("after re-PUT: %s %+v", v.State, v.OptionsStatus)
 	}
@@ -394,6 +397,7 @@ func TestCheckStaleProbeIgnoredAfterRePut(t *testing.T) {
 		done <- res
 	}()
 	waitFor(t, "probe", func() bool { return rig.prober.callCount() == 1 })
+	spec.MaxChannels++                      // a changed trunk; an identical PUT is a no-op
 	mustPut(t, rig.r, agency, "main", spec) // cancels the old probe
 	<-done
 	close(gate)

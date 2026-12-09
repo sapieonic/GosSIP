@@ -418,6 +418,7 @@ func TestSetRegistration(t *testing.T) {
 	if got.Registration.State != RegistrationRegistered || got.Registration.ExpiresAt.String() != "2026-12-08T11:14:00.000Z" || *got.Registration.LastSIPStatus != 200 {
 		t.Fatalf("registration view %+v", got.Registration)
 	}
+	spec.MaxChannels++                  // a changed trunk; an identical PUT keeps the generation
 	mustPut(t, r, agency, "main", spec) // new generation
 	if r.SetRegistration(key, tg.Generation, Registration{State: RegistrationFailed}) {
 		t.Fatal("stale generation accepted")
@@ -471,7 +472,9 @@ func TestOnPutHook(t *testing.T) {
 		}
 	})
 	mustPut(t, r, agency, "main", validSpec())
-	mustPut(t, r, agency, "main", validSpec())
+	changed := validSpec()
+	changed.MaxChannels++ // an identical PUT is a no-op without OnPut (TestIdenticalPutIsNoop)
+	mustPut(t, r, agency, "main", changed)
 	bad := validSpec()
 	bad.Host = ""
 	if _, _, err := r.Put(context.Background(), agency, "other", bad); err == nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -121,6 +122,10 @@ type Config struct {
 	Jitter func(interval time.Duration, first bool) time.Duration
 	// CheckTimeout bounds Check. Default 5 s (api/openapi.yaml).
 	CheckTimeout time.Duration
+	// AllowedDestinationPrefixes is the edge-wide destination allowlist
+	// (GOSSIP_ALLOWED_DESTINATION_PREFIXES): Target and DialTarget narrow each
+	// trunk's allowed_prefixes by it. Empty: the trunk's list alone.
+	AllowedDestinationPrefixes []string
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
 }
@@ -283,6 +288,14 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 
 	r.mu.Lock()
 	old, exists := r.trunks[key]
+	if exists && r.deleting[key] == 0 && old.unchanged(s, addrs) {
+		// The same trunk again (a consumer re-pushing its table): keep probes,
+		// registration, state and timestamps as they are.
+		view := old.view(r.active(key))
+		r.mu.Unlock()
+		r.log.Debug("trunk unchanged", "consumer", c, "trunk", id)
+		return view, false, nil
+	}
 	if err := r.checkQuotaLocked(key, s, exists); err != nil {
 		r.mu.Unlock()
 		return Trunk{}, false, err
@@ -306,6 +319,12 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 	r.log.Info("trunk stored", "consumer", c, "trunk", id, "created", !exists,
 		"host", s.Host, "addresses", addrs, "transport", s.Transport)
 	return view, !exists, nil
+}
+
+// unchanged reports whether settings s with pinned addresses addrs are exactly what
+// r holds, credentials included.
+func (r *record) unchanged(s Settings, addrs []netip.Addr) bool {
+	return reflect.DeepEqual(r.settings, s) && slices.Equal(r.addrs, addrs)
 }
 
 // Get returns consumer c's trunk id. It reports false for an unknown id and
@@ -465,7 +484,7 @@ func (r *Registry) DialTarget(key core.TrunkKey) (Target, error) {
 	case rec.health.State == StateDown:
 		return Target{}, ErrTrunkDown
 	}
-	return rec.target(), nil
+	return rec.target().withEdgePrefixes(r.cfg.AllowedDestinationPrefixes), nil
 }
 
 // Target returns a snapshot of the trunk whatever its state (for the
@@ -477,7 +496,7 @@ func (r *Registry) Target(key core.TrunkKey) (Target, bool) {
 	if !ok {
 		return Target{}, false
 	}
-	return rec.target(), true
+	return rec.target().withEdgePrefixes(r.cfg.AllowedDestinationPrefixes), true
 }
 
 // SetRegistration records the REGISTER status of the trunk generation gen
