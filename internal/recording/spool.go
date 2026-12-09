@@ -311,15 +311,15 @@ func (s *Spool) Scan() ([]SpoolItem, error) {
 		}
 		it, err := s.load(id)
 		if err != nil {
-			log.Error("recording spool: unreadable metadata, moving to failed/", "err", err)
+			log.Error("recording spool: unreadable metadata, moving to failed/", "error", err)
 			_ = s.moveFailed(id)
 			continue
 		}
 		it, ok, err := s.recover(it, f.wav, f.tmpWav)
 		if err != nil {
-			log.Error("recording spool: recovery failed, giving up", "err", err)
+			log.Error("recording spool: recovery failed, giving up", "error", err)
 			if it, err = s.markFailed(it, callbacks.RecordingAudioLost, err); err != nil {
-				log.Error("recording spool: marking failed; moving to failed/", "err", err)
+				log.Error("recording spool: marking failed; moving to failed/", "error", err)
 				_ = s.moveFailed(id)
 				continue
 			}

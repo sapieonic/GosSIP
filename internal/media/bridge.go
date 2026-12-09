@@ -394,7 +394,7 @@ func (b *Bridge) enterGap(recv <-chan ws.InFrame, lost error) {
 	b.trunk.Flush()
 	b.flushEchoes()
 	b.losses.Add(1)
-	b.log.Info("media socket lost; bridging on without it", "err", lost, "parked_marks", len(b.parked))
+	b.log.Info("media socket lost; bridging on without it", "error", lost, "parked_marks", len(b.parked))
 	select {
 	case b.lost <- lost:
 	default: // unreachable: one loss per resume
@@ -409,7 +409,7 @@ func (b *Bridge) leaveGap(r resumeReq) {
 	r.start.MediaTimeMS = b.mediaMS
 	if err := b.consumer.Send(&r.start); err != nil {
 		// The new socket is already gone; its Done follows and the echoes stay parked.
-		b.log.Info("sending resumed start", "err", err)
+		b.log.Info("sending resumed start", "error", err)
 		return
 	}
 	for _, e := range b.parked {
@@ -494,7 +494,7 @@ func (b *Bridge) flushEchoes() {
 func (b *Bridge) send(f ws.OutFrame) bool {
 	if err := b.consumer.Send(f); err != nil {
 		if b.sendErrors.Add(1) == 1 {
-			b.log.Debug("media socket refused a frame", "err", err)
+			b.log.Debug("media socket refused a frame", "error", err)
 		}
 		return false
 	}

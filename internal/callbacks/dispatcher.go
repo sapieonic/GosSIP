@@ -523,7 +523,7 @@ func (d *Dispatcher) drop(info Delivery, reason DropReason, err error) {
 		"event_id", info.EventID, "sequence", info.Sequence, "reason", reason,
 		"attempts", info.Attempt, "http_status", info.HTTPStatus}
 	if err != nil {
-		attrs = append(attrs, "err", redactURL(err).Error())
+		attrs = append(attrs, "error", redactURL(err).Error())
 	}
 	d.log.Warn("callback dropped", attrs...)
 }

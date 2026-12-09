@@ -331,7 +331,7 @@ Every line has `time`, `level` and `msg`. Fields to search on (the call-session 
 | `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
 | `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
-| `err`, `error` | failures (both keys are in use; search both) |
+| `error` | the failure, on every warning or error line that has one |
 
 Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
 logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal

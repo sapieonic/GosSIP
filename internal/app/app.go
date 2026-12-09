@@ -511,7 +511,7 @@ func (a *App) start(ctx context.Context) error {
 	// uploader re-emits anything for the same calls. A store that cannot be read does not
 	// stop the edge.
 	if _, err := a.callbacks.Restore(ctx); err != nil {
-		a.log.Error("callback outbox not restored", "err", err)
+		a.log.Error("callback outbox not restored", "error", err)
 	}
 
 	regCtx, stopReg := context.WithCancel(context.Background())
@@ -523,7 +523,7 @@ func (a *App) start(ctx context.Context) error {
 		defer close(a.uploaderDone)
 		// Stopped by Stop (uploader.Stop), not by the start-up ctx.
 		if err := a.uploader.Run(context.WithoutCancel(ctx)); err != nil {
-			a.log.Error("recording uploader stopped", "err", err)
+			a.log.Error("recording uploader stopped", "error", err)
 		}
 	}()
 
@@ -536,7 +536,7 @@ func (a *App) start(ctx context.Context) error {
 		go func() {
 			defer a.httpDone.Done()
 			if err := s.srv.Serve(s.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				a.log.Error("http server stopped", "server", s.on, "err", err)
+				a.log.Error("http server stopped", "server", s.on, "error", err)
 			}
 		}()
 	}
@@ -600,7 +600,7 @@ func (a *App) stop(ctx context.Context) error {
 	// they are cancelled; whatever is not uploaded stays in the spool for the next start.
 	upCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), UploaderStopTimeout)
 	if err := a.uploader.Stop(upCtx); err != nil {
-		a.log.Warn("stopping: recording uploads interrupted; they resume from the spool at the next start", "err", err)
+		a.log.Warn("stopping: recording uploads interrupted; they resume from the spool at the next start", "error", err)
 	}
 	cancel()
 	<-a.uploaderDone

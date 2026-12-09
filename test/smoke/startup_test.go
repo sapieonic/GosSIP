@@ -329,8 +329,8 @@ func TestPortInUse(t *testing.T) {
 			if want == e2eAddrPlaceholder {
 				want = e.sipAddr
 			}
-			if !ok || l.Level() != "ERROR" || !strings.Contains(l.Str("err"), want) ||
-				!strings.Contains(l.Str("err"), "address already in use") {
+			if !ok || l.Level() != "ERROR" || !strings.Contains(l.Str("error"), want) ||
+				!strings.Contains(l.Str("error"), "address already in use") {
 				t.Errorf("error log %v, want one naming %q", l, want)
 			}
 			if _, ok := p.findLog(func(l logLine) bool { return l.Msg() == "ready" }); ok {

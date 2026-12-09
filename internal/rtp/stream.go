@@ -411,7 +411,7 @@ func (s *Stream) readRTP() {
 			if s.closed() || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.log.Debug("rtp read failed", "err", err)
+			s.log.Debug("rtp read failed", "error", err)
 			continue
 		}
 		s.handleRTP(buf[:n], src, s.clock.Now())
@@ -604,7 +604,7 @@ func (s *Stream) sendFrame(f *Frame, speech bool, pkt *[12 + FrameSamples]byte, 
 		return
 	}
 	if _, err := s.rtpConn.WriteToUDPAddrPort(pkt[:n], target); err != nil {
-		s.log.Debug("rtp write failed", "err", err)
+		s.log.Debug("rtp write failed", "error", err)
 		return
 	}
 	s.mu.Lock()

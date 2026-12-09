@@ -66,11 +66,11 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 
 	a, err := app.New(cfg, app.Options{Logger: log, Version: version})
 	if err != nil {
-		log.Error("cannot build the service", "err", err)
+		log.Error("cannot build the service", "error", err)
 		return exitStart
 	}
 	if err := a.Start(ctx); err != nil {
-		log.Error("cannot start the service", "err", err)
+		log.Error("cannot start the service", "error", err)
 		_ = a.Stop(context.Background())
 		return exitStart
 	}
@@ -82,7 +82,7 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	stopCtx, cancel := context.WithTimeout(context.Background(), stopWait(cfg))
 	defer cancel()
 	if err := a.Stop(stopCtx); err != nil {
-		log.Error("unclean shutdown", "err", err)
+		log.Error("unclean shutdown", "error", err)
 		return exitShutdown
 	}
 	log.Info("stopped")
