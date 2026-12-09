@@ -46,6 +46,9 @@ type Answered struct {
 	SessionTimer time.Duration
 	// Refresher is true when the trunk made us the refresher (ADR 0024).
 	Refresher bool
+	// Record describes the confirmed dialog, for the crash-recovery journal
+	// (ByeFromRecord, ADR 0030).
+	Record Record
 }
 
 // Failed is a final non-2xx response to our INVITE that we did not provoke

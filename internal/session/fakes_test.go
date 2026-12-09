@@ -800,7 +800,17 @@ func answered(codec sdp.Codec, hold bool) dialog.Answered {
 	}
 	return dialog.Answered{Negotiated: sdp.Negotiated{
 		Codec: codec, PT: pt, DTMFPT: 101, Remote: netip.MustParseAddrPort("203.0.113.9:30000"), Hold: hold,
-	}}
+	}, Record: testRecord()}
+}
+
+// testRecord is a valid dialog record (journaled only when Deps.Journal is set).
+func testRecord() dialog.Record {
+	return dialog.Record{
+		CallID: "sip-call-1@198.51.100.7", LocalTag: "ours", RemoteTag: "theirs",
+		LocalURI: "sip:+918045671234@198.51.100.7", RemoteURI: "sip:+919812345678@sip.carrier.test",
+		RemoteTarget: "sip:trunk@203.0.113.9:5060", CSeq: dialog.CSeqReserve + 7, Transport: sip.UDP,
+		Dest: netip.MustParseAddrPort("203.0.113.9:5060"),
+	}
 }
 
 // answer delivers the 200 and waits for the bridge to run.

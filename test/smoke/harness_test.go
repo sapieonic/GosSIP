@@ -169,7 +169,15 @@ func newEnv(t testing.TB) *edgeEnv {
 		voice:  newConsumer(t, voiceID),
 	}
 	sipPort := freeSIPPort(t)
-	ctlPort, opsPort := freeTCPPort(t), freeTCPPort(t)
+	// The kernel may hand a port it just gave out (and we closed) out again: keep them apart.
+	ctlPort := freeTCPPort(t)
+	for ctlPort == sipPort {
+		ctlPort = freeTCPPort(t)
+	}
+	opsPort := freeTCPPort(t)
+	for opsPort == ctlPort || opsPort == sipPort {
+		opsPort = freeTCPPort(t)
+	}
 	e.control = fmt.Sprintf("http://127.0.0.1:%d", ctlPort)
 	e.ops = fmt.Sprintf("http://127.0.0.1:%d", opsPort)
 	e.sipAddr = fmt.Sprintf("127.0.0.1:%d", sipPort)

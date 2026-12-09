@@ -505,6 +505,11 @@ func waitFor(t *testing.T, cond func() bool) {
 func (d *dialog) sessIdle() bool { return d.query(func() bool { return d.pendingOut == nil }) }
 
 // retryArmed reports that the 491 back-off is armed.
+// refreshArmed reports whether the session-refresh timer is set (we are the refresher).
+func (d *dialog) refreshArmed() bool {
+	return d.query(func() bool { return d.timers[tRefresh] != nil })
+}
+
 func (d *dialog) retryArmed() bool {
 	return d.query(func() bool { return d.timers[tRefreshRetry] != nil })
 }

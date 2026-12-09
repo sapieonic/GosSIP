@@ -108,6 +108,39 @@ func (s *Spool) load(callID string) (SpoolItem, error) {
 	return it, nil
 }
 
+// RaiseNextSequence makes the recording callback of callID's spool item carry at least
+// seq, saving the metadata atomically when it changes. The crash-recovery journal (ADR
+// 0030) calls it at start-up, before the Uploader's scan, after it has queued the
+// call's final hangup or inbound-status: the recording callback must come after it. ok is
+// false when the spool holds no item for callID that will produce a recording callback
+// (no metadata, unreadable metadata, or a recording whose audio was never written); the
+// hangup then says recording_pending false. Recordings open in this process are refused.
+func (s *Spool) RaiseNextSequence(callID string, seq int64) (it SpoolItem, ok bool, err error) {
+	if !callIDPattern.MatchString(callID) {
+		return SpoolItem{}, false, fmt.Errorf("%w: %q", ErrInvalidCallID, callID)
+	}
+	if s.isActive(callID) {
+		return SpoolItem{}, false, fmt.Errorf("recording: %s is recording in this process", callID)
+	}
+	it, err = s.load(callID)
+	if errors.Is(err, os.ErrNotExist) {
+		return SpoolItem{}, false, nil
+	}
+	if err != nil {
+		return SpoolItem{}, false, err
+	}
+	if (it.State == StateRecording || it.State == StateClosed) && !exists(s.wavPath(callID)) && !exists(s.tmpWavPath(callID)) {
+		return it, false, nil // the scan deletes it without a callback
+	}
+	if it.NextSequence < seq {
+		it.NextSequence = seq
+		if err := s.save(it); err != nil {
+			return it, true, err
+		}
+	}
+	return it, true, nil
+}
+
 // removeAudio deletes an uploaded item's audio, keeping its metadata.
 func (s *Spool) removeAudio(callID string) error {
 	if err := removeIfExists(s.wavPath(callID)); err != nil {

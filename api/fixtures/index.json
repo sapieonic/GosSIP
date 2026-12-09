@@ -72,6 +72,13 @@
       "note": "consumer DELETE before answer"
     },
     {
+      "fixture": "callback-hangup-completed-edge-restart.json",
+      "kind": "callback",
+      "schema": "schemas/callback-hangup.json",
+      "direction": "edge_to_consumer",
+      "note": "the edge process died during the call; its next start sent BYE (Q.850 41 edge_restart) from the crash-recovery journal. ended_at is the restart time, so talk_ms and duration_s are approximate (ADR 0030)"
+    },
+    {
       "fixture": "callback-hangup-completed-local.json",
       "kind": "callback",
       "schema": "schemas/callback-hangup.json",

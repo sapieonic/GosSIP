@@ -43,6 +43,9 @@ func (c *call) finish() {
 	if c.finished {
 		return
 	}
+	// The journal entry goes first: a crash from here on must not end the call twice (a
+	// second BYE and a second final callback at the next start).
+	c.unjournal()
 	if !c.decided {
 		if c.answered {
 			c.decideRemote(EndInternalErrorAfterAnswer, "")
@@ -224,14 +227,17 @@ func (c *call) emitHangup(v CallView) {
 }
 
 // outcome is the end-of-call part of hangup and inbound-status.
-func (c *call) outcome(v CallView) callbacks.Outcome {
+func (c *call) outcome(v CallView) callbacks.Outcome { return viewOutcome(v, c.recItem != nil) }
+
+// viewOutcome is the end-of-call part of hangup and inbound-status for an ended view.
+func viewOutcome(v CallView, recordingPending bool) callbacks.Outcome {
 	out := callbacks.Outcome{
 		Status: v.Status, Reason: v.Reason, SIPStatus: v.SIPStatus, EndedBy: v.EndedBy, Answered: v.Answered,
 		Timings: callbacks.Timings{
 			CreatedAt: callbacks.At(v.CreatedAt), RingingAt: callbacks.At(v.RingingAt),
 			AnsweredAt: callbacks.At(v.AnsweredAt), EndedAt: callbacks.At(v.EndedAt),
 		},
-		RecordingPending: c.recItem != nil,
+		RecordingPending: recordingPending,
 	}
 	if v.HasQ850 {
 		q := v.Q850

@@ -198,7 +198,8 @@ While draining:
 You can also skip step 2: `docker compose stop` sends SIGTERM, which starts the same drain with
 `GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (12 minutes) must stay longer
 than the whole shutdown, or Docker will kill the process (SIGKILL) and cut live calls without
-callbacks. On SIGTERM the edge:
+callbacks; answered ones are only ended (BYE, `hangup` with `edge_restart`) at the next start,
+from the crash-recovery journal ("Unplanned restart" below). On SIGTERM the edge:
 
 1. drains with `GOSSIP_DRAIN_DEADLINE` (or the sooner deadline of a drain already running) and
    waits for the live calls, at most until that deadline plus 40 s for the BYE/CANCEL
@@ -347,77 +348,80 @@ The checker itself is tested against the real binary in `test/smoke` (`make smok
 
 ### Edge crash (unplanned restart: crash, panic, OOM kill, SIGKILL, host failure)
 
-A crash is different from a planned restart: the edge cannot send BYE or CANCEL, so **the
-trunk side of every live call stays up** until something else ends it. What is lost:
+A crash (SIGKILL, OOM kill, panic, host failure) cannot end live calls itself: no BYE leaves,
+and the carrier would keep an answered leg up (and billing) until its own timers end it, which
+without session timers can take hours. GosSIP therefore keeps a **crash-recovery journal** of
+answered calls (ADR 0030, `GOSSIP_DIALOG_JOURNAL`, on by default): when a call is answered
+(outbound: our ACK of the 200; inbound: the caller's ACK) it writes
+`<spool>/journal/<call_id>.json` (mode `0600`, written atomically with fsync, off the call's hot
+path) with what is needed to send a BYE later and to tell the consumer, and deletes it when the
+call ends normally. At the next start, **before** the control API serves and before the
+recording uploader resumes, the edge:
 
-* **Orphaned trunk legs (billed minutes).** The callee (outbound) or caller (inbound) keeps an
-  open line with silence, and the carrier keeps billing, until one of:
-  * the trunk's **session timer**: on outbound calls the edge asks for
-    `Session-Expires: GOSSIP_SESSION_EXPIRES;refresher=uas` (default 600 s). A trunk that honours
-    RFC 4028 sends its refresh by half the interval; the restarted edge answers it `481` (or
-    drops it, until the consumer has re-pushed the trunk), and the trunk tears the leg down. With
-    the default that bounds an orphan to about 5 minutes plus the trunk's retry time, and to
-    about `GOSSIP_SESSION_EXPIRES` if the trunk only expires the session without refreshing.
-    Values of 300–600 s are recommended; lower values mean more refresh traffic on every call.
-  * the trunk's own RTP inactivity or maximum-duration timer, if it has one (record this in the
-    spike checklist, including what the trunk bills for the orphaned time);
-  * the far end hanging up.
+1. logs `recovering calls a previous run left answered` with the count;
+2. sends each call a BYE with `Reason: Q.850;cause=41;text="edge_restart"` to the trunk address
+   the call used, over its transport (up to 3 attempts of 2 s each, 32 calls at a time; the
+   addresses are let through the SIP source filter for this, as no trunk is pushed yet). A
+   `481` means the carrier had already ended the leg;
+3. sends the consumer the call's `hangup` (outbound) or `inbound-status` (inbound) with
+   `status: completed`, `reason: edge_restart`, `ended_by: system`, `ended_at` = the restart
+   time (so `talk_ms`/`duration_s` include the downtime and are approximate), and
+   `recording_pending: true` when the spool holds the call's recording, whose `recording`
+   callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
+4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
+   `bye_refused`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   entries not reached stay for the next start. A `bye_failed` call may still be up at the
+   carrier: check it with the carrier if it matters.
 
-  A trunk with none of these keeps the leg up **without bound**. Inbound calls are worse: the
-  caller's INVITE carries the caller's Session-Expires (or none), so check what each trunk sends.
-* **Consumers get no `hangup`** for those calls, nor any queued callbacks. They must time calls
-  out on their side (missing `hangup` after `max_duration_s` plus a margin, or a new boot id).
-* Call state and idempotency keys: `GET /v1/calls/{id}` returns 404 after the restart, and a
-  consumer retry after a restart may dial again.
-* Recordings already in the spool are repaired and uploaded after the restart (start-up scan),
-  with their `recording` callbacks; the audio after the crash is not recorded.
+Limits:
 
-A crash recovery journal is being added (ADR 0030, crash recovery journal): the edge will keep a
-small on-disk record of each live dialog so that the next start can send BYE/CANCEL for the
-calls the previous process left up and tell their consumers. Until that ships, the timers above
-are the only bound; once it does, keep `GOSSIP_SESSION_EXPIRES` as the backstop for a host that
-does not come back.
+* Only **answered** calls are journaled. Calls still ringing at the crash get no callback (the
+  carrier's own INVITE timers end them); consumers should still time calls out on their side.
+* A crash in the short window between the 200 OK and the journal write (the write is queued,
+  then one fsync, about a millisecond) still orphans that leg.
+* The spool must **survive the restart**: keep `GOSSIP_SPOOL_DIR` on a persistent volume (the
+  compose file's `spool` volume), not on the container's own filesystem or a `tmpfs`. A host
+  replaced with an empty disk recovers nothing.
+* Refreshes that changed the carrier's Contact after the answer are not journaled: the BYE uses
+  the Contact as it was at answer time (it always goes to the same pinned address). A BYE is
+  never answered with digest credentials (the journal holds none); a carrier that challenges it
+  shows up as `bye_failed`.
+* If the restart happens long after the crash, the carrier has usually ended the leg already
+  (`bye_refused`), and the consumer gets the `hangup` late.
+* With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
+  are still recovered at start-up.
+
+Corrupt entries (a torn write, a disk error) are renamed to `<name>.corrupt`, logged at error
+level and not recovered; delete them once looked at. The journal holds call ids, numbers and
+callback URLs (which may carry consumer tokens): treat it like the rest of the spool.
+
+Recordings already in the spool are uploaded after the restart (start-up scan), with their
+`recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
+again.
+
+**Backstop: session timers.** The journal cannot help when the host does not come back, or for
+legs orphaned in the short window above. On outbound calls the edge asks for
+`Session-Expires: GOSSIP_SESSION_EXPIRES;refresher=uas` (default 600 s): a trunk that honours
+RFC 4028 refreshes by half the interval, the restarted edge answers `481` (or drops it until the
+trunk is re-pushed), and the trunk tears the leg down. Values of 300–600 s are recommended. A
+trunk without session timers relies on its own RTP-inactivity or maximum-duration timer; record
+which each trunk has in the spike checklist. Inbound legs depend on the Session-Expires the
+caller's INVITE carries.
 
 Runbook after a crash (`sip_*` series reset, `process_start_time_seconds` changed outside a
 deploy, a new boot id, or `docker inspect` showing `OOMKilled: true` / exit code 137):
 
-1. Find the cause before anything else: `docker logs --since 30m gossip-gossip-1` for a
-   `panic:` stack or the last lines, `dmesg | grep -i oom` for an OOM kill, the host's system
-   log for a dockerd restart or reboot. Keep the logs.
-2. Check the edge is back: `gossip-smoke` with `-wait-trunks-up 2m` (consumers must re-push on
-   the new boot id).
-3. Estimate the orphaned calls: the live calls just before the crash
-   (`sum by (consumer, direction) (sip_calls_active)` at the last scrape) and the call ids in
-   the logs that have `ending call`/`inbound call routed` but no `call ended` line.
-4. Ask each trunk provider (or check its portal/CDRs) for calls from our EIP still up or ended
-   long after the crash time; ask them to clear any still up. Compare the billed duration with
-   the crash time to see which trunks honour session timers.
-5. Tell the consumers: the crash time, the boot ids before and after, and that calls live at
-   that time got no `hangup` (they should already have timed them out).
-6. If the cause was memory, check `mem_limit`/`GOMEMLIMIT` against the measured RSS (section 9)
+1. Find the cause first: `docker logs --since 30m gossip-gossip-1` for a `panic:` stack or the
+   last lines, `dmesg | grep -i oom` for an OOM kill, the host's system log for a dockerd restart
+   or reboot. Keep the logs.
+2. Check the recovery line `recovered calls of the previous run`: `bye_failed` calls may still be
+   up at the carrier; ask the carrier (or check its portal/CDRs) to clear them.
+3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push on the new boot
+   id).
+4. Tell the consumers the crash time and both boot ids: answered calls got a `hangup` with
+   `reason: edge_restart`, but calls that were still ringing got none.
+5. If the cause was memory, check `mem_limit`/`GOMEMLIMIT` against the measured RSS (section 9)
    and the live calls at the time.
-
-What a crash does to the calls that were live (`test/e2e/chaos_crash_test.go:TestChaosCrashRestart`
-SIGKILLs an edge process mid-call and checks each point):
-
-* **Recordings** of those calls are repaired from the half-written file and uploaded, and their
-  `recording` callback is sent **without a `hangup` before it** (its schema says it always follows
-  the hangup; that does not hold across a crash).
-* **Trunk legs are orphaned.** The edge keeps no dialog state across a restart, so it cannot send
-  BYE for them, and the carrier keeps the leg up (and bills it) until one of its own timers fires:
-  * a trunk that made the edge the session-timer refresher BYEs when the refresh is overdue (at
-    most the negotiated `Session-Expires`);
-  * a trunk that refreshes itself (our outbound INVITEs ask for `Session-Expires: 1800;refresher=uas`)
-    sends its refresh at the latest after 900 s, gets 481 once the consumer has re-pushed the trunk
-    (before that it is dropped as an unknown source and times out), and should then end the leg;
-  * a trunk without session timers relies on its RTP inactivity timer (the edge's RTP ports are
-    closed, so no media flows) or its maximum call duration, which may be hours.
-  The BYE a carrier sends for such a leg is answered 481 (or dropped until the trunk is re-pushed).
-  Watch the carrier's CDRs after a crash. Mitigation, not implemented: persist each confirmed
-  dialog's Call-ID, tags, route set, remote target and CSeq next to the spool and BYE them all at
-  start-up.
-* **Pending call callbacks** are lost unless a durable `callbacks.Store` is wired in (above); with
-  one, they are re-sent with their original `event_id` and `sequence`.
 
 ## 6. Alerts
 
@@ -562,8 +566,9 @@ Rules:
   each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
-* The recording spool holds secrets too: each `<call_id>.json` stores the call's callback URLs,
-  which may carry a consumer's token in their query string. GosSIP creates spool files with
+* The recording spool holds secrets too: each `<call_id>.json` (and each crash-recovery journal
+  entry in `journal/`) stores the call's callback URLs, which may carry a consumer's token in
+  their query string. GosSIP creates spool files with
   mode `0600` in `0750` directories; keep the spool volume (and its backups, and anything
   copied out of `failed/`) as private as `gossip.env`.
 

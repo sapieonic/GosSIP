@@ -396,11 +396,18 @@ fields.
 
 | status | Typical reasons | Meaning |
 |---|---|---|
-| `completed` | `null`, `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `system_shutdown`, `transport_error`, `fallback_played` | The call was answered and has ended. `ended_by` says who: `remote` (far end BYE), `local` (your DELETE), `system` (GosSIP). |
+| `completed` | `null`, `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `system_shutdown`, `transport_error`, `fallback_played`, `edge_restart` | The call was answered and has ended. `ended_by` says who: `remote` (far end BYE), `local` (your DELETE), `system` (GosSIP). |
 | `busy` | `null` | 486, 600 or Q.850 17. |
 | `no_answer` | `null`, `ring_timeout`, `offer_timeout` | 480, 408, Q.850 18/19/20, or your `ring_timeout_s`. |
 | `canceled` | `null`, `declined`, `system_shutdown` | Your DELETE before answer; 603 / Q.850 21 (`declined`); caller hung up while offered. |
 | `failed` | `invalid_number`, `carrier_congestion`, `media_not_acceptable`, `refused`, `auth_rejected`, `rate_limited`, `not_sent`, `transport_error`, `internal_error` | The call never connected. |
+
+`edge_restart` means the GosSIP process died (crash, out of memory, host failure) while the
+call was answered: at its next start it ended the trunk leg with BYE and sent you this `hangup`
+(or `inbound-status`) from its crash-recovery journal. `ended_at` is the restart time, so
+`talk_ms` and `duration_s` include the time GosSIP was down: treat them as an upper bound. The
+media socket got no `stop` frame. A `recording` callback follows when `recording_pending` is
+`true`. Calls still ringing at the crash, or answered a moment before it, get no callback.
 
 Precedence: an end caused by you or GosSIP wins; a far-end BYE after answer is always
 `completed`; then an informative Q.850 cause wins over the SIP code (Indian carriers often send
@@ -464,9 +471,12 @@ v1, so do not compare edge-to-consumer payloads strictly.
 * **`X-Gossip-Event`, `X-Gossip-Event-Id`, `X-Gossip-Call-Id` headers:** they are not signed; read
   the signed body (or the `start` frame) instead.
 * **State across a restart:** trunks, DIDs, live calls, call records and idempotency keys are lost
-  when the boot id changes. Only recordings in the spool survive.
+  when the boot id changes. Only recordings in the spool, and the final callbacks of calls a
+  crash cut (`edge_restart`), survive.
 * **A `hangup` for every call:** calls refused before any 1xx get none (you got the error
-  synchronously), and a host crash loses the `hangup` of live calls. Time calls out on your side.
+  synchronously). After a crash, answered calls get theirs (`edge_restart`) when GosSIP starts
+  again, which may be minutes later or, if the host is lost with its disk, never; calls that
+  were still ringing get none. Time calls out on your side.
 * **Early media or AMD:** early audio is dropped; 200 OK is trusted as answer, even if it is
   voicemail or an announcement.
 * **One socket per call:** after a drop GosSIP reconnects with a resumed `start`; closing the

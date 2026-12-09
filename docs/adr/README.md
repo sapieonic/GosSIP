@@ -46,3 +46,4 @@ and 0029).
 | [0027](0027-reconnect-media-websocket.md) | Reconnect the media WebSocket |
 | [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |
 | [0029](0029-did-ownership-by-consumers.md) | DID ownership is controlled by consumers |
+| [0030](0030-crash-recovery-journal.md) | Crash recovery journal for live dialogs |
