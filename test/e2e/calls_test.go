@@ -153,8 +153,10 @@ func TestCalls(t *testing.T) {
 		if _, err := call.WaitMessage(ctxT(t, 5*time.Second), simtrunk.Received(siplib.BYE)); err != nil {
 			t.Errorf("no BYE after the crossed 200: %v", err)
 		}
-		if st := call.State(); !st.Acked {
-			t.Error("crossed 200 not ACKed")
+		// The ACK leaves before the BYE, but the trunk handles each UDP message on its own
+		// goroutine, so wait for it rather than checking the moment the BYE is seen.
+		if _, err := call.WaitState(ctxT(t, 5*time.Second), func(st simtrunk.CallState) bool { return st.Acked }); err != nil {
+			t.Errorf("crossed 200 not ACKed: %v", err)
 		}
 		for _, name := range e.agency.EventNames(c.Id) {
 			if name == "answer" {
