@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/netip"
 	"sync/atomic"
 
 	"github.com/sapieonic/gossip/internal/sip/dialog"
@@ -32,4 +33,17 @@ func knownDialogOf(layer *dialog.Layer) func(callID string) bool {
 		return nil
 	}
 	return layer.HasCallID
+}
+
+// lateConnInUse is the SIP stack's ConnInUse hook, bound to the dialog layer like
+// lateKnownDialog; until then no connection is in use.
+type lateConnInUse struct {
+	l atomic.Pointer[dialog.Layer]
+}
+
+// inUse reports whether a live TCP dialog runs over the connection with remote
+// (dialog.Layer.ConnInUse), so the stack keeps it open past its idle timeout.
+func (c *lateConnInUse) inUse(remote netip.AddrPort) bool {
+	l := c.l.Load()
+	return l != nil && l.ConnInUse(remote)
 }

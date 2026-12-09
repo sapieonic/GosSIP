@@ -70,6 +70,9 @@ func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, er
 		}
 		return nil, errDropped
 	}
+	if s.cfg.ConnInUse != nil {
+		s.peers.seen(peerOf(key))
+	}
 	st := s.streams.get(key, s.cfg.Now())
 	st.mu.Lock()
 	allowed := st.fr.Feed(data, func(k netguard.Traffic) bool { return s.check(ip, k, TCP) })

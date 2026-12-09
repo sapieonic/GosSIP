@@ -150,6 +150,7 @@ type App struct {
 	own         []netip.Addr
 	egress      *http.Client
 	knownDialog lateKnownDialog
+	connInUse   lateConnInUse
 	calls       *session.Manager
 	control     *control.Server
 	inbound     *inbound.Router
@@ -230,6 +231,7 @@ func (a *App) buildSIP() error {
 		MaxTCPConnsPerIP:       cfg.SIPTCPMaxConnsPerIP,
 		MaxTCPConns:            cfg.SIPTCPMaxConns,
 		KnownDialog:            a.knownDialog.known,
+		ConnInUse:              a.connInUse.inUse,
 		Logger:                 a.log,
 	})
 	if err != nil {
@@ -245,6 +247,7 @@ func (a *App) buildSIP() error {
 	}
 	a.layer = layer
 	a.knownDialog.set(knownDialogOf(layer))
+	a.connInUse.l.Store(layer)
 	a.onUndo(layer.Close)
 	a.ports, err = rtp.NewPortPool(cfg.RTPPorts.Min, cfg.RTPPorts.Max)
 	return err
