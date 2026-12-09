@@ -191,7 +191,8 @@ While draining:
 You can also skip step 2: `docker compose stop` sends SIGTERM, which starts the same drain with
 `GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (12 minutes) must stay longer
 than the whole shutdown, or Docker will kill the process (SIGKILL) and cut live calls without
-callbacks. On SIGTERM the edge:
+callbacks; answered ones are only ended (BYE, `hangup` with `edge_restart`) at the next start,
+from the crash-recovery journal ("Unplanned restart" below). On SIGTERM the edge:
 
 1. drains with `GOSSIP_DRAIN_DEADLINE` (or the sooner deadline of a drain already running) and
    waits for the live calls, at most until that deadline plus 40 s for the BYE/CANCEL
@@ -280,8 +281,54 @@ The checker itself is tested against the real binary in `test/smoke` (`make smok
 
 ### Unplanned restart (crash, host failure)
 
-Live calls are lost and consumers get no `hangup` for them; they should time calls out on their
-side. Recordings already in the spool are uploaded after the restart (start-up scan), with their
+A crash (SIGKILL, OOM kill, panic, host failure) cannot end live calls itself: no BYE leaves,
+and the carrier would keep an answered leg up (and billing) until its own timers end it, which
+without session timers can take hours. GosSIP therefore keeps a **crash-recovery journal** of
+answered calls (ADR 0030, `GOSSIP_DIALOG_JOURNAL`, on by default): when a call is answered
+(outbound: our ACK of the 200; inbound: the caller's ACK) it writes
+`<spool>/journal/<call_id>.json` (mode `0600`, written atomically with fsync, off the call's hot
+path) with what is needed to send a BYE later and to tell the consumer, and deletes it when the
+call ends normally. At the next start, **before** the control API serves and before the
+recording uploader resumes, the edge:
+
+1. logs `recovering calls a previous run left answered` with the count;
+2. sends each call a BYE with `Reason: Q.850;cause=41;text="edge_restart"` to the trunk address
+   the call used, over its transport (up to 3 attempts of 2 s each, 32 calls at a time; the
+   addresses are let through the SIP source filter for this, as no trunk is pushed yet). A
+   `481` means the carrier had already ended the leg;
+3. sends the consumer the call's `hangup` (outbound) or `inbound-status` (inbound) with
+   `status: completed`, `reason: edge_restart`, `ended_by: system`, `ended_at` = the restart
+   time (so `talk_ms`/`duration_s` include the downtime and are approximate), and
+   `recording_pending: true` when the spool holds the call's recording, whose `recording`
+   callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
+4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
+   `bye_refused`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   entries not reached stay for the next start. A `bye_failed` call may still be up at the
+   carrier: check it with the carrier if it matters.
+
+Limits:
+
+* Only **answered** calls are journaled. Calls still ringing at the crash get no callback (the
+  carrier's own INVITE timers end them); consumers should still time calls out on their side.
+* A crash in the short window between the 200 OK and the journal write (the write is queued,
+  then one fsync, about a millisecond) still orphans that leg.
+* The spool must **survive the restart**: keep `GOSSIP_SPOOL_DIR` on a persistent volume (the
+  compose file's `spool` volume), not on the container's own filesystem or a `tmpfs`. A host
+  replaced with an empty disk recovers nothing.
+* Refreshes that changed the carrier's Contact after the answer are not journaled: the BYE uses
+  the Contact as it was at answer time (it always goes to the same pinned address). A BYE is
+  never answered with digest credentials (the journal holds none); a carrier that challenges it
+  shows up as `bye_failed`.
+* If the restart happens long after the crash, the carrier has usually ended the leg already
+  (`bye_refused`), and the consumer gets the `hangup` late.
+* With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
+  are still recovered at start-up.
+
+Corrupt entries (a torn write, a disk error) are renamed to `<name>.corrupt`, logged at error
+level and not recovered; delete them once looked at. The journal holds call ids, numbers and
+callback URLs (which may carry consumer tokens): treat it like the rest of the spool.
+
+Recordings already in the spool are uploaded after the restart (start-up scan), with their
 `recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
 again.
 
@@ -362,8 +409,9 @@ Rules:
   each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
-* The recording spool holds secrets too: each `<call_id>.json` stores the call's callback URLs,
-  which may carry a consumer's token in their query string. GosSIP creates spool files with
+* The recording spool holds secrets too: each `<call_id>.json` (and each crash-recovery journal
+  entry in `journal/`) stores the call's callback URLs, which may carry a consumer's token in
+  their query string. GosSIP creates spool files with
   mode `0600` in `0750` directories; keep the spool volume (and its backups, and anything
   copied out of `failed/`) as private as `gossip.env`.
 
