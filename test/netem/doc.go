@@ -27,9 +27,11 @@
 //
 //   - point the edge's trunk at Proxy.Addr() (its IP must be the trunk host the edge
 //     allows; on loopback any 127.0.0.x works);
-//   - run simtrunk with SendToSource so its in-dialog requests go back through the proxy
-//     (responses already go to the source: sipgo honours rport/received);
-//   - rewrite simtrunk's own "ip:port" in its messages to the proxy's (ToClientRewrite
+//   - run simtrunk with SendToSource so its in-dialog requests go back through the proxy,
+//     and add rport to the edge's Via (UpstreamRewrite: ReplaceAll(edge+";branch=",
+//     edge+";rport;branch=")) so its responses do too: without rport sipgo answers to the
+//     Via address, around the proxy, and the edge drops them (unknown source);
+//   - rewrite simtrunk's own "ip:port" in its messages to the proxy's (ClientRewrite
 //     with ReplaceAll), so that its Contact, and with it the edge's ACK, BYE and
 //     re-INVITE, targets the proxy rather than the trunk directly.
 //
