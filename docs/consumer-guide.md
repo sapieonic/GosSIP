@@ -151,7 +151,8 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
   "auth": {"mode": "digest", "username": "agency_7731", "password": "…", "realm": "sip.trunk-provider.example"},
   "register": {"enabled": true, "expires_s": 3600, "contact_user": "918045671234"},
   "number_format": "e164_digits", "country_code": "91", "caller_id_header": "p_asserted_identity",
-  "allowed_prefixes": ["+91"], "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
+  "allowed_prefixes": ["+91"], "allowed_caller_ids": ["+918045"],
+  "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
   "max_channels": 60, "cps": 5, "codecs": ["pcma", "pcmu"],
   "options": {"enabled": true, "interval_s": 30}
 }
@@ -163,7 +164,18 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 * `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
-* `allowed_prefixes` is a destination allowlist (toll-fraud guard). Set it.
+* `allowed_prefixes` is a destination allowlist (toll-fraud guard). Set it. The operator may
+  also set an edge-wide allowlist (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`, for example `+91`); a
+  number must match both, else `403 destination_not_allowed` (its `details.allowed_prefixes` is
+  the effective list).
+* `allowed_caller_ids` (optional) lists the caller ids (E.164 prefixes) this trunk may send in
+  `from`, for example the numbers the carrier assigned to your account. A dial with any other
+  `from` gets `400 invalid_request` with `details.field: from` and
+  `details.problem: caller_id_not_allowed`, and nothing is sent. Empty or absent allows any.
+* Re-pushing a trunk with exactly the same body (and the same DNS answers) changes nothing:
+  its state, OPTIONS schedule and registration are kept. Any change, or a host that now
+  resolves differently, replaces it (state back to `unknown`, registration restarted when
+  `register` is enabled).
 * The operator must also open the trunk's IPs in the AWS security group.
 
 ## 6. Inbound calls
@@ -391,7 +403,7 @@ always has the same HTTP status.
 |---|---|---|
 | `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. |
 | `unauthorized` | 401 | Wrong or missing token. Check configuration. |
-| `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes`. Do not retry. |
+| `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |
 | `conflict` | 409 | Trunk still used by DIDs, or recording not ready (`retry_after_s`). |
 | `idempotency_conflict` | 409 | See section 4. |

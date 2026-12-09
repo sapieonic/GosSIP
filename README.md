@@ -72,9 +72,12 @@ export GOSSIP_SPOOL_DIR=$PWD/spool
 A bad configuration stops the binary at start-up with exit code 2 and one line per problem, each
 naming the variable.
 
-For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) with
+For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) (a CI-built image
+pinned by digest, secrets as Docker secrets) with
 [`deploy/gossip.env.example`](deploy/gossip.env.example), and read
-[`docs/operations.md`](docs/operations.md) first (security groups, Elastic IP, drain, alerts).
+[`docs/operations.md`](docs/operations.md) first (security groups, Elastic IP, drain, crash
+exposure, alerts). Before the first real call, work through the go-live checklist in
+[`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Repository layout
 
@@ -126,7 +129,10 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 ## Documentation
 
 * [`docs/architecture.md`](docs/architecture.md): components, call flows, media path, concurrency.
-* [`docs/operations.md`](docs/operations.md): ports, AWS security groups, NAT, drain, alerts.
+* [`docs/operations.md`](docs/operations.md): ports, AWS security groups, NAT, drain, readiness,
+  crash exposure, consumer TLS, toll fraud controls, alerts.
+* [`docs/production-readiness.md`](docs/production-readiness.md): go-live readiness review,
+  verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
 * [`docs/metrics.md`](docs/metrics.md): every metric and label (generated from the code).
@@ -138,7 +144,8 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 GosSIP is configured only through environment variables. All of them are checked at start-up and
 every problem is reported at once. Durations take Go syntax (`4s`, `10m`) or whole seconds.
 Per-consumer variables use the consumer id in upper case with `-` as `_` in place of `<ID>`
-(for example `GOSSIP_CONSUMER_VOICE_CORE_TOKENS` for `voice-core`).
+(for example `GOSSIP_CONSUMER_VOICE_CORE_TOKENS` for `voice-core`). Every secret can instead be
+read from a file named by the same variable with `_FILE` appended (Docker secrets).
 
 Secrets (tokens and callback secrets) are kept in memory only and are never logged. Trunk
 passwords are not configuration: consumers push them with each trunk.
