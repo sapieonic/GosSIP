@@ -5,7 +5,7 @@ How the edge turns what happened on the SIP leg into the `status`, `reason`, `en
 typed errors for `POST /v1/calls`.
 
 The machine-readable version is [`fixtures/failure-mapping.json`](fixtures/failure-mapping.json):
-the maps (`q850_map`, `sip_map`, `sip_class_default`, `error_http_status`) and 127 test rows
+the maps (`q850_map`, `sip_map`, `sip_class_default`, `error_http_status`) and 129 test rows
 (`call_outcomes`, `pre_1xx_errors`). The Go tests in `internal/session` (classifier) and
 `test/e2e` run those rows as tables. If this text and the JSON disagree, fix whichever is wrong
 and add a row.
@@ -45,6 +45,7 @@ that answers our CANCEL).
 | Media WebSocket could not be opened at answer: connect error, upgrade refused, 401, 3 s timeout (we BYE at once; talk time about 0) | `completed` | `stream_unavailable` | `system` | true | BYE: `Q.850;cause=16;text="stream_unavailable"` |
 | Drain deadline reached, call answered (we BYE) | `completed` | `system_shutdown` | `system` | true | BYE: `Q.850;cause=41;text="system_shutdown"` |
 | Drain deadline reached, call not answered (we CANCEL) | `canceled` | `system_shutdown` | `system` | false | CANCEL: `Q.850;cause=41;text="system_shutdown"` |
+| The edge process died (crash, SIGKILL, OOM, host failure) with the call answered; at its next start it ended the trunk leg from its crash-recovery journal (we BYE; ADR 0030) | `completed` | `edge_restart` | `system` | true | BYE: `Q.850;cause=41;text="edge_restart"` |
 | Transport to the trunk failed (TCP reset, ICMP unreachable, send error) before answer | `failed` | `transport_error` | `system` | false | — |
 | Same, after answer (we try BYE once) | `completed` | `transport_error` | `system` | true | BYE: `Q.850;cause=41;text="transport_error"` |
 | Bug or unexpected failure in the edge, before / after answer | `failed` / `completed` | `internal_error` | `system` | false / true | CANCEL or BYE: `Q.850;cause=41;text="internal_error"` |
@@ -62,6 +63,14 @@ Notes:
   `sip_final_responses_total`; it is counted in `sip_codec_rejections_total`. Before any 1xx it
   still counts as the first 1xx (`POST /v1/calls` returns 201), and the call ends at once.
   Fixture context `answer_unusable`.
+* `edge_restart` comes from the edge's next start, not from the process that held the call:
+  `ended_at` is the restart time, so `talk_ms` and `duration_s` (from `answered_at` to the
+  restart) are **approximate upper bounds** that include the time the edge was down. The
+  media socket saw no `stop` frame (the process died). Only answered calls are journaled: a
+  call that was still ringing, or whose 200 OK came less than a moment before the crash (the
+  journal write is asynchronous), gets no callback, as before. `recording_pending` is `true`
+  when the spool holds the call's recording; its `recording` callback follows with a higher
+  `sequence`. Fixture context `edge_restart`.
 * "Consumer hung up" always means `DELETE /v1/calls/{id}`. Closing the media socket (any close
   code, 1000 included) is treated as a dropped stream: the edge keeps the call up and redials
   `stream_url` (ADR 0027). Only when no new socket opens within the window does the call end
@@ -154,7 +163,7 @@ new INVITEs get 503 with Retry-After and no callback.
 | Consumer `DELETE` while the offer is pending (edge answers 603) | `canceled` | `declined` | `local` | false | 603 |
 | Consumer `DELETE` after the edge's 200 OK, before the caller's ACK (edge sends BYE) | `canceled` | `null` | `local` | false | `null` |
 | Drain deadline while the offer is pending, or before the edge's 200 (edge answers 503 with Retry-After) | `canceled` | `system_shutdown` | `system` | false | 503 |
-| After answer: `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, drain deadline, `transport_error`, `internal_error` | as in rule 1 | | | | |
+| After answer: `max_duration`, `media_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, drain deadline, `transport_error`, `internal_error`, `edge_restart` | as in rule 1 | | | | |
 
 An answer that arrives after the deadline is ignored (the HTTP request is cancelled at the
 deadline).
@@ -235,4 +244,4 @@ These are not stored under the `Idempotency-Key`.
   1xx does Retry-After turn it into `rate_limited` (§4 second table).
 * Reasons not in §4: `ring_timeout`, `declined`, `session_expired`, `system_shutdown`,
   `stream_lost`, `stream_unavailable`, `offer_timeout`, `fallback_played`, `transport_error`,
-  `internal_error`, `not_sent`, `auth_rejected`, `refused`, `rate_limited`.
+  `internal_error`, `edge_restart`, `not_sent`, `auth_rejected`, `refused`, `rate_limited`.

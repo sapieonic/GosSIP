@@ -23,6 +23,14 @@
 // REGISTER loops (best-effort un-REGISTER), close the dialog layer and the SIP stack, then
 // shut the HTTP servers down.
 //
+// Crash recovery (ADR 0030): New opens the dialog journal in SpoolDir/journal. With
+// DialogJournal set the call manager journals every answered call; whatever the setting,
+// Start first ends the calls a previous process left there (it died with them answered):
+// after the callback outbox is restored and before the recording uploader scans the spool
+// and before the control API serves, it sends each a BYE with Q.850 41 edge_restart (the
+// pinned trunk addresses are let through the source filter meanwhile, as no trunk is
+// configured yet) and its final callback, bounded by RecoveryTimeout.
+//
 // Inbound INVITEs go to the inbound router (setupInbound): source → trunk → DID → owning
 // consumer's offer, then the call manager. Fallback clips are loaded from ClipsDir at New;
 // a clip that cannot be read fails start-up.

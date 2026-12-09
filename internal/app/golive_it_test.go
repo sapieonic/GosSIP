@@ -157,12 +157,17 @@ func TestReadyz(t *testing.T) {
 	if code, _ := getReady(t, e, ""); code != 200 {
 		t.Errorf("spool restored: %d", code)
 	}
-	// No temporary file of the check is left behind.
-	if ents, _ := os.ReadDir(spool); len(ents) != 1 || ents[0].Name() != "failed" {
-		var names []string
-		for _, en := range ents {
-			names = append(names, en.Name())
+	// No temporary file of the check is left behind: only the spool's own directories
+	// (failed/ and, with the crash journal on, journal/).
+	ents, _ := os.ReadDir(spool)
+	var names []string
+	for _, en := range ents {
+		if en.IsDir() && (en.Name() == "failed" || en.Name() == "journal") {
+			continue
 		}
+		names = append(names, en.Name())
+	}
+	if len(names) != 0 {
 		t.Errorf("spool holds %v after readiness checks", names)
 	}
 

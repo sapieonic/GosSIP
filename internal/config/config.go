@@ -85,6 +85,10 @@ type Config struct {
 
 	// SpoolDir holds recordings until they are uploaded.
 	SpoolDir string
+	// DialogJournal keeps a crash-recovery journal of answered calls in SpoolDir/journal
+	// (ADR 0030). Load sets it from GOSSIP_DIALOG_JOURNAL, true by default; the zero
+	// Config has it off.
+	DialogJournal bool
 	// RecordingPresignTTL is the validity of presigned recording URLs.
 	RecordingPresignTTL time.Duration
 	// RecordingMaxSpoolAge is how long the uploader retries before giving up.

@@ -532,8 +532,11 @@ func (d *dialog) onInitialAck(p *pendingReInvite, ack *siplib.Request) {
 		ev.SessionTimer = d.sess.interval
 		ev.Refresher = d.sess.weRefresh
 	}
-	d.emit(ev)
+	ev.Record = d.record()
+	// Timers first: whoever reads Answered finds the session timer running (a fake clock
+	// advanced right after Answered must see it armed).
 	d.restartSessionTimer()
+	d.emit(ev)
 }
 
 func reasonPhrase(code int) string {

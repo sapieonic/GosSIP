@@ -71,7 +71,10 @@ info:
     The request blocks until the first SIP 1xx (100 Trying counts), a final response, or the
     dial response timeout (default 4 s):
     * **first 1xx** → `201 Created` with the call. Everything after that (ringing, answer,
-      busy, no answer, …) arrives as callbacks, ending with exactly one `hangup`.
+      busy, no answer, …) arrives as callbacks, ending with exactly one `hangup`. If the edge
+      process dies while the call is answered, its next start ends the trunk leg and sends that
+      `hangup` with `reason: edge_restart` (`ended_at` is the restart time, so talk time is
+      approximate); a call still ringing at the crash gets none.
     * **final non-2xx before any 1xx** → a typed error: `auth_rejected` (502), `refused` (502),
       `rate_limited` (429). `details` carries `call_id`, `q850`, and the `call_status` /
       `call_reason` that `api/failure-mapping.md` gives for that response, so the consumer can
@@ -718,6 +721,9 @@ webhooks:
                 externalValue: fixtures/callback-hangup-completed.json
               busy:
                 externalValue: fixtures/callback-hangup-busy.json
+              edge_restart:
+                summary: The edge crashed mid-call; its next start ended the leg (ADR 0030)
+                externalValue: fixtures/callback-hangup-completed-edge-restart.json
       responses: *callbackResponses
   recording:
     post:

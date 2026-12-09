@@ -130,6 +130,9 @@ type call struct {
 	rec         Recorder
 	recView     *RecordingView
 	recItem     *recording.SpoolItem
+
+	// journaled: the call's dialog is in the crash-recovery journal (ADR 0030).
+	journaled bool
 }
 
 func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lease limits.Lease, stream MediaStream) *call {

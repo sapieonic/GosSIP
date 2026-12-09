@@ -1111,6 +1111,18 @@
       "note": ""
     },
     {
+      "id": "edge_restart",
+      "context": "edge_restart",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "edge_restart",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal; ended_at is the restart time (ADR 0030)"
+    },
+    {
       "id": "transport_before_answer",
       "context": "transport_error_before_answer",
       "direction": "outbound",
@@ -1397,6 +1409,18 @@
       "expect_ended_by": "system",
       "expect_answered": true,
       "note": ""
+    },
+    {
+      "id": "in_edge_restart",
+      "context": "edge_restart",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "edge_restart",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal (ADR 0030)"
     },
     {
       "id": "in_codec_reject",

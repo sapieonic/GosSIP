@@ -11,6 +11,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/journal"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/media"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -233,6 +234,25 @@ func (s SpoolRecorders) Start(m recording.Meta) (Recorder, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// DialogJournal is the crash-recovery journal (*journal.Journal, ADR 0030): the actor saves
+// an entry when the call's dialog is confirmed and deletes it when the call ends. Neither
+// may block on the disk.
+type DialogJournal interface {
+	Save(e journal.Entry)
+	Delete(callID string)
+}
+
+// DialogByer ends a journaled dialog from its record after a restart (*dialog.Layer).
+type DialogByer interface {
+	ByeFromRecord(ctx context.Context, r dialog.Record, reason sip.Reason) error
+}
+
+// RecordingSequencer raises the stored callback sequence of a spooled recording
+// (*recording.Spool).
+type RecordingSequencer interface {
+	RaiseNextSequence(callID string, seq int64) (recording.SpoolItem, bool, error)
 }
 
 // UploadQueue takes closed recordings (*recording.Uploader).

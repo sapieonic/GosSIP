@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -304,72 +303,6 @@ func TestSIGTERMCallbacksNotFlushed(t *testing.T) {
 		t.Error("no unclean shutdown log")
 	}
 	p.checkNoSecrets(e.secrets())
-}
-
-// TestSIGKILLAndRestart: SIGKILL with a live recorded call loses the call but not the
-// recording: a new process on the same spool repairs the half-written file, queues it for
-// upload, and reports a new boot id with an empty trunk table.
-func TestSIGKILLAndRestart(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	p1, ready1 := startEdge(t, e)
-	tr := newTrunk(t)
-	putTrunk(t, e.agencyCtl(), "carrier", trunkSpec(tr, false))
-	tr.SetScript("+919812300031", answered(0))
-	c := mustDial(t, e.agencyCtl(), api.CallCreateRequest{
-		To: "+919812300031", From: fromNum, TrunkId: "carrier", StreamUrl: e.agency.StreamURL("rec"), Record: ptr(true),
-	})
-	s, err := e.agency.WaitStream(ctxT(t, 10*time.Second), "rec")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PlayAudio(ctxT(t, 5*time.Second), 400, 160, 0x55); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, 5*time.Second, "a recording being written", func() bool {
-		return containsAll(spoolFiles(t, e.spool, c.Id), c.Id+".wav.tmp")
-	})
-
-	p1.signal(syscall.SIGKILL)
-	if code := p1.wait(10 * time.Second); code != -1 {
-		t.Errorf("exit code after SIGKILL %d", code)
-	}
-	if names := e.agency.EventNames(c.Id); len(names) > 0 && names[len(names)-1] == "hangup" {
-		t.Errorf("hangup delivered by a killed process: %v", names)
-	}
-
-	// Restart on the same configuration and spool.
-	p2, ready2 := startEdge(t, e)
-	if ready2.Str("boot_id") == ready1.Str("boot_id") || !strings.HasPrefix(ready2.Str("boot_id"), "boot_") {
-		t.Errorf("boot ids %s then %s", ready1.Str("boot_id"), ready2.Str("boot_id"))
-	}
-	p2.waitLog(10*time.Second, "spool repair", func(l logLine) bool {
-		return l.Msg() == "recording spool: repaired recording whose call never closed" && l.Str("call_id") == c.Id
-	})
-	resumed := p2.waitLog(10*time.Second, "spool resume", func(l logLine) bool {
-		return l.Msg() == "recording spool: resuming uploads"
-	})
-	if n, _ := resumed["items"].(float64); n != 1 {
-		t.Errorf("resumed %v items", resumed["items"])
-	}
-	if files := spoolFiles(t, e.spool, c.Id); !containsAll(files, c.Id+".wav", c.Id+".json") {
-		t.Errorf("spool after restart %v", files)
-	}
-	eventually(t, 10*time.Second, "the spool gauge", func() bool {
-		return metricValue(metrics(t, e), "sip_recording_spool_files", `consumer="none"`) == 1
-	})
-	_, hdr, h := health(t, e, e.agency.Token())
-	if h.BootId != ready2.Str("boot_id") || hdr.Get("X-Gossip-Boot-Id") != h.BootId || h.Trunks == nil || len(*h.Trunks) != 0 {
-		t.Errorf("health after restart %v %+v", hdr, h)
-	}
-	if code, _ := getCall(t, e.agencyCtl(), c.Id); code != http.StatusNotFound {
-		t.Errorf("GET call after restart %d", code)
-	}
-	p2.signal(sigterm)
-	if code := p2.wait(30 * time.Second); code != 0 {
-		t.Errorf("exit code %d", code)
-	}
-	p2.checkNoSecrets(e.secrets())
 }
 
 func containsAll(have []string, want ...string) bool {

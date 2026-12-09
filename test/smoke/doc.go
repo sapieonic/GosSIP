@@ -11,7 +11,8 @@
 // secret values), refusal of bad configuration (exit code 2 naming the variable), the
 // ops and health endpoints, control API authentication, one outbound and one inbound call
 // with media both ways, the recording spool, SIGTERM drain and exit codes, a second
-// SIGTERM, SIGKILL and restart on the same spool, a port already in use, and the
+// SIGTERM, SIGKILL and restart on the same spool (crash recovery of the live calls from
+// the dialog journal, ADR 0030), a port already in use, and the
 // post-deploy smoke checker cmd/gossip-smoke against the running binary.
 //
 // The suite builds two binaries and waits on real drains and process exits: about 20 s

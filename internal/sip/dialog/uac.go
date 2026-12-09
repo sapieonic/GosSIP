@@ -260,6 +260,7 @@ func (d *dialog) on2xx(res *siplib.Response) {
 		ev.SessionTimer = d.sess.interval
 		ev.Refresher = d.sess.weRefresh
 	}
+	ev.Record = d.record()
 	d.emit(ev)
 	if q, ok := u.earlyBye[tag]; ok {
 		// The trunk's BYE overtook its own 2xx.

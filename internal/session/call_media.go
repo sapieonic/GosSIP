@@ -22,6 +22,7 @@ import (
 func (c *call) onAnswered(a dialog.Answered) {
 	c.answered = true
 	c.answeredAt = c.now()
+	defer c.journalDialog(a.Record) // after the answer callback took its sequence
 	c.state = core.StateAnswered
 	c.neg = a.Negotiated
 	c.codec = codecName(a.Negotiated.Codec)

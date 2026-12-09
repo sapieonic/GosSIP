@@ -107,6 +107,8 @@ hangup("callback-hangup-completed-stream-lost.json", "completed", "stream_lost",
 hangup("callback-hangup-completed-stream-unavailable.json", "completed", "stream_unavailable", None, None, "system", 1420, 9880, 12900, 3, 16,
        note="WS could not be opened at answer; BYE at once")
 hangup("callback-hangup-completed-system-shutdown.json", "completed", "system_shutdown", None, None, "system", 1420, 9880, 600000, 3, 17)
+hangup("callback-hangup-completed-edge-restart.json", "completed", "edge_restart", None, None, "system", 1420, 9880, 754300, 3, 61, rec=True,
+       note="the edge process died during the call; its next start sent BYE (Q.850 41 edge_restart) from the crash-recovery journal. ended_at is the restart time, so talk_ms and duration_s are approximate (ADR 0030)")
 
 recording = env("recording", 4, CALL_OUT, "agency", "outbound", 140010, "lead-48213", 18) | {"recording": {
     "status": "uploaded", "bucket": "agency-call-recordings", "key": f"gossip/2026/12/08/{CALL_OUT}.wav",
