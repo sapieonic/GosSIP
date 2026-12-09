@@ -162,10 +162,14 @@ func (d *dialog) call(f func() error) error {
 
 // uasState is the server side of the initial INVITE.
 type uasState struct {
-	invite   *siplib.Request // the INVITE as received; read only
-	tx       siplib.ServerTransaction
-	reliable bool // the caller requires 100rel: no 180
-	offer    []byte
+	invite *siplib.Request // the INVITE as received; read only
+	// remoteTag and seq are the INVITE's From tag and CSeq, immutable, for
+	// merged-request detection under the layer's lock (Layer.register).
+	remoteTag string
+	seq       uint32
+	tx        siplib.ServerTransaction
+	reliable  bool // the caller requires 100rel: no 180
+	offer     []byte
 
 	final      bool // our final response is decided (or the caller cancelled)
 	finalDone  chan struct{}
@@ -209,6 +213,10 @@ func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
 	if err := l.register(d); err != nil {
 		d.send.close()
 		d.events.abandon()
+		if errors.Is(err, errMerged) {
+			respond(l.log, tx, siplib.NewResponseFromRequest(req, 482, "Loop Detected", nil))
+			return
+		}
 		respond(l.log, tx, siplib.NewResponseFromRequest(req, 480, "Temporarily Unavailable", nil))
 		return
 	}
@@ -307,6 +315,8 @@ func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransactio
 	d.peerUpdate = allowsUpdate(req)
 	d.uas = &uasState{
 		invite:    req,
+		remoteTag: fromTag(req),
+		seq:       cseqOf(req),
 		tx:        tx,
 		reliable:  hasTag(info.Require, "100rel"),
 		offer:     info.SDP,
