@@ -325,6 +325,11 @@ func TestViewTimings(t *testing.T) {
 	if ms, ok := v.RingMS(); !ok || ms != 3000 || v.Codec != "pcma" || v.State != core.StateAnswered {
 		t.Fatalf("ring_ms %d %v codec %s state %s", ms, ok, v.Codec, v.State)
 	}
+	// GET /v1/calls/{id} on a live answered call reports answered: true (it reported
+	// false until the call ended).
+	if !v.Answered {
+		t.Fatal("live answered call viewed with answered false")
+	}
 	if _, ok := v.TalkMS(); ok {
 		t.Fatal("talk_ms before end")
 	}
