@@ -244,7 +244,8 @@ trunk_req = {"host": "sip.trunk-provider.example", "port": 5060, "transport": "u
              "auth": {"mode": "digest", "username": "agency_7731", "password": "s3cret-for-tests-only", "realm": "sip.trunk-provider.example"},
              "register": {"enabled": True, "expires_s": 3600, "contact_user": "918045671234"},
              "number_format": "e164_digits", "country_code": "91", "caller_id_header": "p_asserted_identity",
-             "allowed_prefixes": ["+91"], "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
+             "allowed_prefixes": ["+91"], "allowed_caller_ids": ["+918045"],
+             "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
              "max_channels": 60, "cps": 5, "codecs": ["pcma", "pcmu"], "options": {"enabled": True, "interval_s": 30}}
 write("trunk-put-request.json", trunk_req, openapi="#/components/schemas/TrunkPutRequest", kind="request",
       note="PUT /v1/trunks/vobiz-mumbai-1")
@@ -253,7 +254,8 @@ trunk = {"id": TRUNK, "consumer": "agency", "host": "sip.trunk-provider.example"
          "auth": {"mode": "digest", "username": "agency_7731", "realm": "sip.trunk-provider.example", "password_set": True},
          "register": {"enabled": True, "expires_s": 3600, "contact_user": "918045671234"},
          "number_format": "e164_digits", "country_code": "91", "caller_id_header": "p_asserted_identity",
-         "allowed_prefixes": ["+91"], "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
+         "allowed_prefixes": ["+91"], "allowed_caller_ids": ["+918045"],
+         "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
          "max_channels": 60, "cps": 5, "codecs": ["pcma", "pcmu"], "options": {"enabled": True, "interval_s": 30},
          "state": "unknown",
          "options_status": {"last_checked_at": None, "last_result": None, "last_sip_status": None, "consecutive_failures": 0, "rtt_ms": None},

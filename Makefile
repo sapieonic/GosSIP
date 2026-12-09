@@ -15,7 +15,7 @@ all: check build
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/gossip
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o bin/gossip-smoke ./cmd/gossip-smoke
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/gossip-smoke ./cmd/gossip-smoke
 
 # Bundles api/openapi.yaml and regenerates internal/control/api (oapi-codegen, pinned in go.mod).
 generate:

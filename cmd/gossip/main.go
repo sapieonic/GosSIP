@@ -60,8 +60,13 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		"external_ip", cfg.ExternalIP,
 		"sip_udp_port", cfg.SIPPortUDP,
 		"sip_tcp_port", cfg.SIPPortTCP,
+		"rtp_ports", fmt.Sprintf("%d-%d", cfg.RTPPorts.Min, cfg.RTPPorts.Max),
 		"control_addr", cfg.ControlAddr,
-		"consumers", cfg.ConsumerIDs(),
+		"ops_addr", cfg.OpsAddr,
+		"global_channels", cfg.GlobalChannels,
+		"session_expires", cfg.SessionExpires,
+		"allowed_destination_prefixes", cfg.AllowedDestinationPrefixes,
+		"consumers", quotas(cfg),
 	)
 
 	a, err := app.New(cfg, app.Options{Logger: log, Version: version})
@@ -85,6 +90,24 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		log.Error("unclean shutdown", "error", err)
 		return exitShutdown
 	}
-	log.Info("stopped")
+	// The app has logged "stopped" with the boot id.
 	return exitOK
+}
+
+// consumerQuota is one consumer's channel and CPS quota in the starting log line.
+type consumerQuota struct {
+	ID       string  `json:"id"`
+	Reserved int     `json:"reserved_channels"`
+	Max      int     `json:"max_channels"`
+	CPS      float64 `json:"cps"`
+}
+
+// quotas lists every consumer's quotas, sorted by id.
+func quotas(cfg config.Config) []consumerQuota {
+	out := make([]consumerQuota, 0, len(cfg.Consumers))
+	for _, id := range cfg.ConsumerIDs() {
+		c := cfg.Consumers[id]
+		out = append(out, consumerQuota{ID: string(id), Reserved: c.ReservedChannels, Max: c.MaxChannels, CPS: c.CPS})
+	}
+	return out
 }

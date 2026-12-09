@@ -312,7 +312,7 @@ func TestLoadVariables(t *testing.T) {
 			check: func(t *testing.T, c Config) { want(t, c.LogLevel, slog.LevelError) }},
 		{name: "log level malformed", set: map[string]string{"GOSSIP_LOG_LEVEL": "loud"}, wantErr: "GOSSIP_LOG_LEVEL: \"loud\" is not one of"},
 		// insecure URLs
-		{name: "insecure urls", set: map[string]string{"GOSSIP_ALLOW_INSECURE_URLS": "true",
+		{name: "insecure urls", set: map[string]string{"GOSSIP_ALLOW_INSECURE_URLS": "true", "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP": "true",
 			"GOSSIP_CONSUMER_AGENCY_CALLBACK_URL":         "http://127.0.0.1:9000/cb",
 			"GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES": "http://127.0.0.1:9000/,ws://127.0.0.1:9000/"},
 			check: func(t *testing.T, c Config) { want(t, c.AllowInsecureURLs, true) }},
@@ -501,6 +501,9 @@ func TestDescribeCoversEveryVariable(t *testing.T) {
 	})
 	for k := range read {
 		doc := strings.Replace(strings.Replace(k, "CONSUMER_AGENCY_", "CONSUMER_<ID>_", 1), "CONSUMER_VOICE_CORE_", "CONSUMER_<ID>_", 1)
+		if base, ok := strings.CutSuffix(doc, "_FILE"); ok && strings.Contains(names[base].Description, doc) {
+			doc = base // the file variant of a secret, documented with it
+		}
 		if _, ok := names[doc]; !ok {
 			t.Errorf("Load reads %s but Describe does not list %s", k, doc)
 		}
