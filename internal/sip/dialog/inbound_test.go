@@ -646,6 +646,9 @@ func TestInboundRefreshGlareBackoff(t *testing.T) {
 	if a := expect[Answered](t, in); !a.Refresher {
 		t.Fatalf("Answered = %+v", a)
 	}
+	// Answered can reach us before the dialog has armed its refresh timer; advancing
+	// the fake clock first would fire nothing.
+	waitFor(t, func() bool { return in.d.refreshArmed() })
 	clk.Advance(45 * time.Second)
 	upd := r.next(siplib.UPDATE)
 	r.send(r.response(upd, 491, "Request Pending", "", nil))
