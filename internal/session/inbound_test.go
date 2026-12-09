@@ -15,6 +15,7 @@ import (
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/dids"
+	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/media"
 	"github.com/sapieonic/gossip/internal/rtp"
 	"github.com/sapieonic/gossip/internal/sdp"
@@ -554,6 +555,25 @@ func TestInboundRefusals(t *testing.T) {
 			t.Fatalf("rejects %v", got)
 		}
 		r.checkReleased()
+	})
+	t.Run("limit refusals counted as inbound INVITEs", func(t *testing.T) {
+		// Found by TestScenarioMixedTenants: INVITEs refused here were missing from
+		// sip_invites_total, unlike every refusal the router makes itself.
+		var mt *telemetry.Metrics
+		r := newInRig(t, withMetrics(t, &mt))
+		for _, err := range []error{
+			&limits.QuotaError{Limit: limits.LimitConsumerChannels},
+			&limits.CapacityError{Limit: limits.LimitGlobalChannels},
+		} {
+			r.lim.err = err
+			r.m.AcceptInbound(newFakeInDialog(), InboundRoute{DID: testDID("")})
+		}
+		for result, want := range map[string]float64{"quota_exceeded": 1, "capacity_exceeded": 1} {
+			got := counterSum(t, mt, "sip_invites_total", map[string]string{"direction": "inbound", "result": result})
+			if got != want {
+				t.Errorf("sip_invites_total{inbound,%s} = %v, want %v", result, got, want)
+			}
+		}
 	})
 	t.Run("stream_url outside the allowlist", func(t *testing.T) {
 		r := newInRig(t)

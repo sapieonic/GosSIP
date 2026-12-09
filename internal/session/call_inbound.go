@@ -13,6 +13,7 @@ import (
 	"github.com/sapieonic/gossip/internal/clips"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/dids"
+	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/rtp"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
@@ -84,13 +85,22 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		_ = d.Reject(480, sip.Reason{})
 		return
 	}
+	// Refusals here count in sip_invites_total like the router's own (no_trunk, ...).
+	refused := func(result string) { m.d.Metrics.Invite(string(c), string(core.DirectionInbound), result) }
 	if m.Draining() {
+		refused("draining")
 		_ = d.Reject(503, sip.Reason{}, m.retryAfter())
 		return
 	}
 	lease, err := m.d.Limits.AcquireInbound(c, r.Trunk.Limits())
 	if err != nil {
 		adapters.LimitRefusal(m.d.Metrics, c, err)
+		var q *limits.QuotaError
+		if errors.As(err, &q) {
+			refused("quota_exceeded")
+		} else {
+			refused("capacity_exceeded")
+		}
 		m.log.Info("inbound call refused by limits", "consumer", string(c), "error", err)
 		_ = d.Reject(503, sip.Reason{}, retryAfterHeader(1))
 		return
@@ -98,6 +108,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	stream, err := m.d.Streams.Allocate()
 	if err != nil {
 		lease.Release()
+		refused("capacity_exceeded")
 		m.log.Error("inbound call: allocating RTP ports", "error", err)
 		_ = d.Reject(503, sip.Reason{}, retryAfterHeader(1))
 		return
