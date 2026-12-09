@@ -46,7 +46,7 @@ type RTPPacket struct {
 // rtpSession is the trunk's media endpoint for one call.
 type rtpSession struct {
 	call *Call
-	conn *net.UDPConn
+	conn net.PacketConn
 
 	mu       sync.Mutex
 	remote   netip.AddrPort
@@ -74,9 +74,13 @@ func newRTPSession(c *Call, ip netip.Addr) (*rtpSession, error) {
 	if err != nil {
 		return nil, err
 	}
+	var pc net.PacketConn = conn
+	if c.t.opts.WrapRTP != nil {
+		pc = c.t.opts.WrapRTP(c.ID, conn)
+	}
 	s := &rtpSession{
 		call:    c,
-		conn:    conn,
+		conn:    pc,
 		dtmfPT:  -1,
 		lastSeq: make(map[uint32]uint16),
 		seq:     uint16(rand.IntN(1 << 16)),
@@ -186,10 +190,15 @@ func (s *rtpSession) snapshot() (RTPStats, []RTPPacket) {
 func (s *rtpSession) readLoop() {
 	buf := make([]byte, 1500)
 	for {
-		n, from, err := s.conn.ReadFromUDPAddrPort(buf)
+		n, addr, err := s.conn.ReadFrom(buf)
 		if err != nil {
 			return
 		}
+		ua, ok := addr.(*net.UDPAddr)
+		if !ok {
+			continue
+		}
+		from := ua.AddrPort()
 		var p rtp.Packet
 		if err := p.Unmarshal(buf[:n]); err != nil {
 			continue
@@ -267,7 +276,7 @@ func (s *rtpSession) send(pt uint8, payload []byte, marker bool, tsOverride uint
 	if err != nil {
 		return
 	}
-	_, _ = s.conn.WriteToUDPAddrPort(raw, remote)
+	_, _ = s.conn.WriteTo(raw, net.UDPAddrFromAddrPort(remote))
 }
 
 func (s *rtpSession) sendLoop(ctx context.Context) {
