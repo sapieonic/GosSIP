@@ -56,6 +56,9 @@ func TestStartupOpsAndAuth(t *testing.T) {
 	if code, _, _ := get(t, e.ops+"/healthz", ""); code != http.StatusOK {
 		t.Errorf("/healthz %d", code)
 	}
+	if code, _, body := get(t, e.ops+"/readyz", ""); code != http.StatusOK || !strings.Contains(string(body), `"ready":true`) {
+		t.Errorf("/readyz %d %s", code, body)
+	}
 	m := metrics(t, e)
 	for _, fam := range []string{"sip_drain_state", "go_goroutines"} {
 		if !strings.Contains(m, "\n"+fam) && !strings.HasPrefix(m, fam) {
@@ -214,7 +217,8 @@ func TestBadConfiguration(t *testing.T) {
 	}{
 		{"external ip missing", func(v map[string]string) { delete(v, "GOSSIP_EXTERNAL_IP") }, []string{"GOSSIP_EXTERNAL_IP"}},
 		{"loopback external ip without override", func(v map[string]string) { delete(v, "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP") },
-			[]string{"GOSSIP_EXTERNAL_IP", "GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS", "GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS"}},
+			[]string{"GOSSIP_EXTERNAL_IP", "GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS", "GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS",
+				"GOSSIP_ALLOW_INSECURE_URLS"}},
 		{"external ip not an address", func(v map[string]string) { v["GOSSIP_EXTERNAL_IP"] = "gossip.example" }, []string{"GOSSIP_EXTERNAL_IP"}},
 		{"admin token too short", func(v map[string]string) { v["GOSSIP_ADMIN_TOKEN"] = shortSecret }, []string{"GOSSIP_ADMIN_TOKEN"}},
 		{"consumer token missing", func(v map[string]string) { delete(v, "GOSSIP_CONSUMER_AGENCY_TOKENS") }, []string{"GOSSIP_CONSUMER_AGENCY_TOKENS"}},
@@ -226,6 +230,14 @@ func TestBadConfiguration(t *testing.T) {
 		{"bad consumer id", func(v map[string]string) { v["GOSSIP_CONSUMERS"] = "agency,Voice_Core" }, []string{"GOSSIP_CONSUMERS"}},
 		{"http callback without insecure override", func(v map[string]string) { delete(v, "GOSSIP_ALLOW_INSECURE_URLS") },
 			[]string{"GOSSIP_CONSUMER_AGENCY_CALLBACK_URL", "GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES"}},
+		{"token and token file both set", func(v map[string]string) { v["GOSSIP_CONSUMER_AGENCY_TOKENS_FILE"] = "/dev/null" },
+			[]string{"GOSSIP_CONSUMER_AGENCY_TOKENS"}},
+		{"insecure urls on a production edge", func(v map[string]string) {
+			delete(v, "GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP")
+			delete(v, "GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS")
+			delete(v, "GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS")
+			v["GOSSIP_EXTERNAL_IP"] = "203.0.113.10"
+		}, []string{"GOSSIP_ALLOW_INSECURE_URLS"}},
 		{"rtp range too small", func(v map[string]string) { v["GOSSIP_RTP_PORTS"] = "18000-18009" }, []string{"GOSSIP_RTP_PORTS"}},
 		{"sip port inside rtp range", func(v map[string]string) {
 			v["GOSSIP_RTP_PORTS"] = "18000-18039"

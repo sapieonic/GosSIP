@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -20,15 +21,15 @@ import (
 // touchAll records one sample on every metric.
 func touchAll(m *Metrics) {
 	m.CallsActive("acme", DirectionOutbound, 1)
-	m.Invite("acme", DirectionOutbound, "answered")
-	m.FinalResponse("acme", 200)
+	m.Invite("acme", DirectionOutbound, "t1", "answered")
+	m.FinalResponse("acme", DirectionOutbound, "t1", 200)
 	m.CodecReject("acme", DirectionInbound)
 	m.OfferTimeout("acme")
 	m.TrunkUp("acme", "t1", true)
 	m.RegisterFailure("acme", "t1", "timeout")
-	m.RTPPackets("acme", 10, 9)
-	m.RTPLost("acme", 2)
-	m.RTPJitter("acme", 0.004)
+	m.RTPPackets("acme", "t1", 10, 9)
+	m.RTPLost("acme", "t1", 2)
+	m.RTPJitter("acme", "t1", 0.004)
 	m.RTPForeignDrops("acme", 1)
 	m.RTPInvalidDrops("acme", 1)
 	m.RTPUnderruns("acme", 3)
@@ -50,6 +51,11 @@ func touchAll(m *Metrics) {
 	m.LimitRefusal("acme", "consumer_cps")
 	m.DIDPut("acme", "owned_by_other")
 	m.Draining(true)
+	m.CallEnded("acme", DirectionOutbound, "completed", "")
+	m.SetInventory(Inventory{Consumers: []string{"acme"},
+		Trunks: []TrunkInventory{{Consumer: "acme", ID: "t1", State: "up", Registration: RegistrationRegistered, HasRegistration: true}},
+		DIDs:   map[string]int{"acme": 2}})
+	m.BuildInfo("1.2.3")
 }
 
 func newMetrics(t *testing.T, opts Options) *Metrics {
@@ -188,21 +194,29 @@ func TestValues(t *testing.T) {
 			m.CallsActive("a", DirectionInbound, 1)
 			m.CallsActive("a", DirectionInbound, -1)
 		}, "sip_calls_active", map[string]string{"consumer": "a", "direction": "inbound"}, 1},
-		{"code folded", func() { m.FinalResponse("a", 9999) }, "sip_final_responses_total",
+		{"code folded", func() { m.FinalResponse("a", DirectionOutbound, "t", 9999) }, "sip_final_responses_total",
 			map[string]string{"code": "other"}, 1},
-		{"code kept", func() { m.FinalResponse("a", 486) }, "sip_final_responses_total",
-			map[string]string{"code": "486"}, 1},
+		{"code kept", func() { m.FinalResponse("a", DirectionInbound, "t", 486) }, "sip_final_responses_total",
+			map[string]string{"code": "486", "direction": "inbound", "trunk": "t"}, 1},
+		{"empty trunk is none", func() { m.Invite("a", DirectionInbound, "", "no_trunk") }, "sip_invites_total",
+			map[string]string{"trunk": "none", "result": "no_trunk"}, 1},
+		{"call ended without reason", func() { m.CallEnded("a", DirectionInbound, "completed", "") }, "sip_calls_ended_total",
+			map[string]string{"direction": "inbound", "status": "completed", "reason": "none"}, 1},
+		{"call ended with reason", func() { m.CallEnded("a", DirectionOutbound, "failed", "media_timeout") }, "sip_calls_ended_total",
+			map[string]string{"status": "failed", "reason": "media_timeout"}, 1},
+		{"trunk down refusal", func() { m.LimitRefusal("a", LimitTrunkDown) }, "sip_limit_refusals_total",
+			map[string]string{"limit": "trunk_down"}, 1},
 		{"empty consumer is unknown", func() { m.OfferTimeout("") }, "sip_inbound_offer_timeouts_total",
 			map[string]string{"consumer": "unknown"}, 1},
 		{"source drop has consumer none", func() { m.UnknownSourceDrop("banned", "tcp") }, "sip_unknown_source_drops_total",
 			map[string]string{"consumer": "none", "transport": "tcp", "reason": "banned"}, 1},
-		{"zero and negative counts ignored", func() { m.RTPLost("z", 0); m.RTPLost("z", -3); m.RTPLost("z", 5) },
-			"sip_rtp_packets_lost_total", map[string]string{"consumer": "z"}, 5},
+		{"zero and negative counts ignored", func() { m.RTPLost("z", "t", 0); m.RTPLost("z", "t", -3); m.RTPLost("z", "t", 5) },
+			"sip_rtp_packets_lost_total", map[string]string{"consumer": "z", "trunk": "t"}, 5},
 		{"trunk down", func() { m.TrunkUp("a", "t2", true); m.TrunkUp("a", "t2", false) }, "sip_trunk_up",
 			map[string]string{"trunk": "t2"}, 0},
 		{"drain defaults to serving", func() {}, "sip_drain_state", map[string]string{"consumer": "none"}, 0},
-		{"histogram count", func() { m.RTPJitter("h", 0.01); m.RTPJitter("h", 0.02); m.RTPJitter("h", -1) },
-			"sip_rtp_jitter_seconds", map[string]string{"consumer": "h"}, 2},
+		{"histogram count", func() { m.RTPJitter("h", "t", 0.01); m.RTPJitter("h", "t", 0.02); m.RTPJitter("h", "t", -1) },
+			"sip_rtp_jitter_seconds", map[string]string{"consumer": "h", "trunk": "t"}, 2},
 		{"spool gauge", func() { m.RecordingSpool(ConsumerNone, 3, 10) }, "sip_recording_spool_bytes",
 			map[string]string{"consumer": "none"}, 10},
 	}
@@ -214,6 +228,68 @@ func TestValues(t *testing.T) {
 				t.Fatalf("%s%v = %v (found %v), want %v", tt.metric, tt.labels, got, ok, tt.want)
 			}
 		})
+	}
+}
+
+func TestBuildInfo(t *testing.T) {
+	m := newMetrics(t, Options{})
+	m.BuildInfo("1.0.0")
+	m.BuildInfo("1.0.1")
+	f := scrape(t, m)["gossip_build_info"]
+	if f == nil || len(f.GetMetric()) != 1 {
+		t.Fatalf("gossip_build_info: %v", f)
+	}
+	if v, ok := sample(t, scrape(t, m), "gossip_build_info", map[string]string{"version": "1.0.1", "go_version": runtime.Version()}); !ok || v != 1 {
+		t.Fatalf("gossip_build_info = %v (found %v)", v, ok)
+	}
+}
+
+// SetInventory replaces every series: consumers without trunks report zeros, deleted
+// trunks disappear, and trunks without registration have no registration series.
+func TestInventory(t *testing.T) {
+	m := newMetrics(t, Options{})
+	n := 0
+	m.OnCollect(func() {
+		n++
+		inv := Inventory{Consumers: []string{"a", "b"}, DIDs: map[string]int{"a": 3},
+			Trunks: []TrunkInventory{
+				{Consumer: "a", ID: "t1", State: "up", Registration: RegistrationRegistered, HasRegistration: true},
+				{Consumer: "a", ID: "t2", State: "down", Registration: RegistrationFailed, HasRegistration: true},
+				{Consumer: "a", ID: "t3", State: "unknown"},
+			}}
+		if n > 1 { // second scrape: t2 deleted
+			inv.Trunks = inv.Trunks[:1]
+		}
+		m.SetInventory(inv)
+	})
+	fams := scrape(t, m)
+	for _, c := range []struct {
+		name   string
+		labels map[string]string
+		want   float64
+	}{
+		{"sip_trunks", map[string]string{"consumer": "a", "state": "up"}, 1},
+		{"sip_trunks", map[string]string{"consumer": "a", "state": "down"}, 1},
+		{"sip_trunks", map[string]string{"consumer": "a", "state": "unknown"}, 1},
+		{"sip_trunks", map[string]string{"consumer": "b", "state": "up"}, 0},
+		{"sip_dids", map[string]string{"consumer": "a"}, 3},
+		{"sip_dids", map[string]string{"consumer": "b"}, 0},
+		{"sip_registration_state", map[string]string{"trunk": "t1"}, 2},
+		{"sip_registration_state", map[string]string{"trunk": "t2"}, 0},
+	} {
+		if v, ok := sample(t, fams, c.name, c.labels); !ok || v != c.want {
+			t.Errorf("%s%v = %v (found %v), want %v", c.name, c.labels, v, ok, c.want)
+		}
+	}
+	if _, ok := sample(t, fams, "sip_registration_state", map[string]string{"trunk": "t3"}); ok {
+		t.Error("trunk without registration has a registration series")
+	}
+	fams = scrape(t, m)
+	if _, ok := sample(t, fams, "sip_registration_state", map[string]string{"trunk": "t2"}); ok {
+		t.Error("deleted trunk still has a registration series")
+	}
+	if v, _ := sample(t, fams, "sip_trunks", map[string]string{"consumer": "a", "state": "down"}); v != 0 {
+		t.Errorf("sip_trunks{a,down} = %v after delete, want 0", v)
 	}
 }
 

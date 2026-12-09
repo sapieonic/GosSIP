@@ -24,6 +24,9 @@
   "allowed_prefixes": [
     "+91"
   ],
+  "allowed_caller_ids": [
+    "+918045"
+  ],
   "inbound_source_cidrs": [
     "203.0.113.10/32",
     "203.0.113.11/32"

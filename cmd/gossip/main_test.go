@@ -95,6 +95,16 @@ func TestRunStopsOnCancel(t *testing.T) {
 	if strings.Contains(out.String(), validEnv["GOSSIP_ADMIN_TOKEN"]) {
 		t.Error("log contains a secret")
 	}
+	if n := strings.Count(out.String(), `"msg":"stopped"`); n != 1 {
+		t.Errorf("%d stopped lines, want 1:\n%s", n, out.String())
+	}
+	// The starting line carries the RTP range and every consumer's quotas.
+	for _, want := range []string{`"rtp_ports":"47000-47399"`, `"global_channels":100`, `"session_expires":"10m0s"`,
+		`"consumers":[{"id":"agency","reserved_channels":0,"max_channels":100,"cps":5}]`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("starting line lacks %s:\n%s", want, out.String())
+		}
+	}
 }
 
 func TestStopWaitClamped(t *testing.T) {

@@ -113,6 +113,22 @@ func TestSmokeCheckAgainstBinary(t *testing.T) {
 		}
 	})
 
+	// -version prints the stamped version; -wait-trunks-up waits for the trunk the probes
+	// have found up (and fails at once for none, as there is nothing to wait for).
+	t.Run("version_and_wait_trunks_up", func(t *testing.T) {
+		code, out, errOut := runSmoke(t, tok, "-version")
+		if code != 0 || strings.TrimSpace(out) != "gossip-smoke "+smokeVersion {
+			t.Fatalf("-version: exit %d %q %q", code, out, errOut)
+		}
+		code, r := runSmokeJSON(t, tok, with("-expect-trunks", "carrier", "-wait-trunks-up", "20s")...)
+		if ok, detail, _ := r.check("trunks"); code != 0 || !ok || !strings.Contains(detail, "agency/carrier up") {
+			t.Fatalf("-wait-trunks-up: exit %d %v %q", code, ok, detail)
+		}
+		if ok, detail, _ := r.check("ops"); !ok || !strings.Contains(detail, "/readyz ok") {
+			t.Errorf("ops %v %q", ok, detail)
+		}
+	})
+
 	t.Run("healthy_json_admin_view", func(t *testing.T) {
 		dir := t.TempDir()
 		adminFile := filepath.Join(dir, "admin")

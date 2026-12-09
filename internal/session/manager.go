@@ -526,11 +526,16 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 		return CallView{}, &Error{Code: core.ErrDestinationNotAllowed, Message: "destination is not allowed on this trunk",
 			Details: map[string]any{"number": req.To, "allowed_prefixes": append([]string{}, tgt.AllowedPrefixes...)}}
 	}
+	if !tgt.CallerIDAllowed(req.From) {
+		return CallView{}, &Error{Code: core.ErrInvalidRequest, Message: "caller id is not allowed on this trunk",
+			Details: map[string]any{"field": "from", "problem": "caller_id_not_allowed"}}
+	}
 	if err := m.drainingError(); err != nil {
 		return CallView{}, err
 	}
 	switch err := m.d.Trunks.Dialable(key); {
 	case errors.Is(err, trunks.ErrTrunkDown):
+		m.d.Metrics.LimitRefusal(string(c), telemetry.LimitTrunkDown)
 		return CallView{}, &Error{Code: core.ErrTrunkDown, Message: "trunk is down after failed OPTIONS probes",
 			RetryAfterS: m.trunkDownRetry(key), Details: map[string]any{"trunk_id": req.TrunkID}}
 	case errors.Is(err, trunks.ErrNotFound):

@@ -171,7 +171,7 @@ sequenceDiagram
     API->>S: Dial(consumer, request)
     S->>S: take channel leases, wait ≤ 1 s for CPS tokens
     S->>D: Invite(target, SDP offer PCMA/PCMU/telephone-event)
-    D->>T: INVITE (Session-Expires: 1800#59;refresher=uas)
+    D->>T: INVITE (Session-Expires: 600#59;refresher=uas)
     T-->>D: 401/407 (digest trunks only)
     D->>T: INVITE with Authorization (CSeq + 1)
     T-->>D: 100 Trying

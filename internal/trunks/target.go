@@ -25,37 +25,79 @@ type Target struct {
 	Auth     Auth
 	Register Register
 
-	NumberFormat    sip.NumberFormat
-	CountryCode     string
-	CallerIDHeader  sip.CallerIDHeader
+	NumberFormat   sip.NumberFormat
+	CountryCode    string
+	CallerIDHeader sip.CallerIDHeader
+	// AllowedPrefixes is the effective destination allowlist: the trunk's
+	// allowed_prefixes narrowed by the edge-wide Config.AllowedDestinationPrefixes
+	// (each number must match both). Empty allows any number unless noDestination.
 	AllowedPrefixes []string
-	Codecs          []Codec // preference order
+	// AllowedCallerIDs are the caller ids (E.164 prefixes) the trunk accepts in
+	// from; empty allows any.
+	AllowedCallerIDs []string
+	Codecs           []Codec // preference order
 
 	MaxChannels int
 	CPS         float64
 	// Generation changes on every PUT of the trunk.
 	Generation uint64
+
+	// noDestination is set when the trunk's and the edge's allowlists have no
+	// number in common: every destination is refused.
+	noDestination bool
 }
 
 func (r *record) target() Target {
 	s := r.settings.clone()
 	return Target{
-		Key:             r.key,
-		Host:            s.Host,
-		Addresses:       slices.Clone(r.addrs),
-		Port:            s.Port,
-		Transport:       s.Transport,
-		Auth:            s.Auth,
-		Register:        s.Register,
-		NumberFormat:    s.NumberFormat,
-		CountryCode:     s.CountryCode,
-		CallerIDHeader:  s.CallerIDHeader,
-		AllowedPrefixes: s.AllowedPrefixes,
-		Codecs:          s.Codecs,
-		MaxChannels:     s.MaxChannels,
-		CPS:             s.CPS,
-		Generation:      r.gen,
+		Key:              r.key,
+		Host:             s.Host,
+		Addresses:        slices.Clone(r.addrs),
+		Port:             s.Port,
+		Transport:        s.Transport,
+		Auth:             s.Auth,
+		Register:         s.Register,
+		NumberFormat:     s.NumberFormat,
+		CountryCode:      s.CountryCode,
+		CallerIDHeader:   s.CallerIDHeader,
+		AllowedPrefixes:  s.AllowedPrefixes,
+		AllowedCallerIDs: s.AllowedCallerIDs,
+		Codecs:           s.Codecs,
+		MaxChannels:      s.MaxChannels,
+		CPS:              s.CPS,
+		Generation:       r.gen,
 	}
+}
+
+// withEdgePrefixes narrows the target's destination allowlist by the edge-wide one.
+// A number matches the result exactly when it matches both lists: of each pair of
+// prefixes where one extends the other, the longer is kept.
+func (t Target) withEdgePrefixes(edge []string) Target {
+	if len(edge) == 0 {
+		return t
+	}
+	if len(t.AllowedPrefixes) == 0 {
+		t.AllowedPrefixes = slices.Clone(edge)
+		return t
+	}
+	out := []string{}
+	for _, a := range t.AllowedPrefixes {
+		for _, b := range edge {
+			longer := ""
+			switch {
+			case strings.HasPrefix(a, b):
+				longer = a
+			case strings.HasPrefix(b, a):
+				longer = b
+			}
+			if longer != "" && !slices.Contains(out, longer) {
+				out = append(out, longer)
+			}
+		}
+	}
+	t.AllowedPrefixes = out
+	t.noDestination = len(out) == 0
+	return t
 }
 
 // Destinations returns the pinned addresses with the trunk's port, in the
@@ -69,13 +111,29 @@ func (t Target) Destinations() []netip.AddrPort {
 }
 
 // DestinationAllowed reports whether the E.164 number e164 ("+" and digits)
-// matches the trunk's allowed_prefixes. An empty list allows any number.
+// matches the effective destination allowlist (the trunk's allowed_prefixes and
+// the edge-wide list). An empty list allows any number.
 func (t Target) DestinationAllowed(e164 string) bool {
-	if len(t.AllowedPrefixes) == 0 {
+	if t.noDestination {
+		return false
+	}
+	return matchesAny(e164, t.AllowedPrefixes)
+}
+
+// CallerIDAllowed reports whether the E.164 caller id matches the trunk's
+// allowed_caller_ids. An empty list allows any caller id.
+func (t Target) CallerIDAllowed(e164 string) bool {
+	return matchesAny(e164, t.AllowedCallerIDs)
+}
+
+// matchesAny reports whether s starts with one of prefixes; an empty list matches
+// everything.
+func matchesAny(s string, prefixes []string) bool {
+	if len(prefixes) == 0 {
 		return true
 	}
-	for _, p := range t.AllowedPrefixes {
-		if strings.HasPrefix(e164, p) {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
 			return true
 		}
 	}

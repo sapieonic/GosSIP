@@ -262,6 +262,32 @@ the tests below to fail; the mutants and their test commands are in
 | SIGKILL then restart on the same spool: recording repaired and queued, new boot id, empty trunk table | `test/smoke/calls_test.go:TestSIGKILLAndRestart` | smoke |
 | Address in use (control, ops, SIP): exit 1 with an error naming it | `test/smoke/startup_test.go:TestPortInUse/*` | smoke |
 | Post-deploy checker `cmd/gossip-smoke`: every check, JSON and text output, exit code per failure class, optional test call | `test/smoke/smokecheck_test.go:TestSmokeCheckAgainstBinary/*`, `cmd/gossip-smoke/smoke_test.go` | smoke, unit |
+| Go-live settings: `GOSSIP_SESSION_EXPIRES` bounds and use on the INVITE; edge-wide destination allowlist (403, effective list, no INVITE); trunk `allowed_caller_ids` (400 `caller_id_not_allowed`, no INVITE); identical trunk PUT is a no-op | `internal/config/golive_test.go`, `internal/app/golive_it_test.go:TestSessionExpiresFromConfig`, `TestDialAllowlists`, `internal/trunks/golive_test.go` | unit, integration |
+| Secrets from `<VAR>_FILE` (trimmed; both set, unreadable or empty refused without echoing values); `GOSSIP_ALLOW_INSECURE_URLS` refused on a production configuration; the env example holds no secret and draws no warning | `internal/config/golive_test.go:TestSecretFiles`, `TestInsecureURLsNeedPrivateExternalIP`, `readme_test.go:TestEnvExampleLoads`, `test/smoke/startup_test.go:TestBadConfiguration/token_and_token_file_both_set`, `/insecure_urls_on_a_production_edge` | unit, smoke |
+| Consumer TLS: `GOSSIP_CONSUMER_CA_FILE` trusted by the egress client (and refused without it); `SSL_CERT_FILE` honoured | `internal/app/golive_it_test.go:TestEgressConsumerCAFile`, `TestEgressSSLCertFile` | integration |
+| `/readyz`: SIP served, spool writable, not draining, `?min_trunks=N`; `/healthz` stays liveness; `gossip-smoke` checks it, `-wait-trunks-up`, `-version` | `internal/app/golive_it_test.go:TestReadyz`, `cmd/gossip-smoke/smoke_test.go:TestReadyzFailsOps`, `TestWaitTrunksUp`, `TestVersionFlag`, `test/smoke/smokecheck_test.go:TestSmokeCheckAgainstBinary/version_and_wait_trunks_up` | integration, unit, smoke |
+| Start-up warnings: no destination allowlist, a consumer that can take every channel; one `stopped` line; quotas and RTP range on `starting` | `internal/config/golive_test.go:TestWarnings`, `internal/app/golive_it_test.go:TestStartupWarnings`, `cmd/gossip/main_test.go:TestRunStopsOnCancel` | unit, integration |
+
+## Chaos, fault injection and soak (tags `chaos`, `soak`; nightly)
+
+Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairment comes from
+`test/netem` (seeded; `GOSSIP_CHAOS_SEED` replays a run).
+
+| Fault | Test (`test/e2e/`) | What must hold |
+|---|---|---|
+| SIP over UDP with 20 % loss, duplicates, reordering, jitter (both directions); CANCEL and CANCEL/200 races; inbound BYE and CANCEL | `chaos_sip_test.go:TestChaosSIPLossy` | calls set up by retransmission or fail cleanly (504 `not_sent`, 502 `refused`); one ending per call; no trunk leg left up; no leak |
+| SIP through a standalone UDP proxy (netem.Proxy) with loss and delay | `chaos_sip_test.go:TestChaosSIPViaProxy` | full calls with local and remote BYE; in-dialog requests cross the proxy |
+| RTP loss 5–20 %, bursts, jitter to 80 ms, reordering, duplicates; SSRC change; 10 s blackhole; permanent blackhole with the production 30 s no-RTP timeout | `chaos_rtp_test.go:TestChaosRTP` | 50 media frames/s to the consumer throughout; a 10 s gap does not end the call; the timer fires at 30 s, not before |
+| Corrupted, truncated and absurd SIP and RTP from an allowed source at about 4000 packets/s | `chaos_malformed_test.go:TestChaosMalformedFlood` | no panic; the attacked call keeps 50 frames/s; other calls set up and end normally; drops counted |
+| Callback endpoint answering 500, dropping the connection, timing out or slow for `GOSSIP_CHAOS_OUTAGE` | `chaos_consumer_test.go:TestChaosCallbackOutage` | calls end on time; afterwards every callback arrives in order, none dropped |
+| Media socket dropped repeatedly, reconnect refused, upgrade refused, never-reading consumer, garbage frames | `chaos_consumer_test.go:TestChaosMediaSocket` | reconnects up to 5 then `stream_lost`; `stream_unavailable`; garbage counted, socket kept; one ending per call |
+| Offer endpoint flapping (500, invalid JSON, time-out, reject, out-of-prefix URL, stream) | `chaos_consumer_test.go:TestChaosOfferFlapping` | only valid stream answers stream; one inbound-status each |
+| Object store failing then recovering; spool unusable mid-call; spool full (tmpfs, root only) | `chaos_storage_test.go:TestChaosStorage` | call outcomes unchanged; one recording callback per pending recording; spool drains |
+| SIGKILL of the edge process mid-call; restart on the same SIP port, spool and durable outbox | `chaos_crash_test.go:TestChaosCrashRestart` | outbox re-sends pending callbacks with their ids; recordings recovered; orphaned trunk legs documented (`docs/operations.md` §5) |
+| RTP pool exactly at the channel ceiling under churn, with a squatted port; channel ceilings under bursts (outbound and inbound) | `chaos_resource_test.go:TestChaosPortPoolAtCeiling`, `TestChaosChannelLimitsBurst` | refusals are 503 `capacity_exceeded` / 429 `quota_exceeded` / SIP 503; never over the ceiling |
+| Edge process with GOMAXPROCS=1 and 20 calls; with RLIMIT_NOFILE=96 | `chaos_resource_test.go:TestChaosChildGOMAXPROCS1`, `TestChaosChildFDPressure` | pacing kept, no lost frames; under fd pressure the edge refuses or ends calls cleanly and recovers |
+| Wall-clock steps | `internal/rtp/stream_test.go:TestStreamLastRTPKeepsMonotonicClock`, `internal/netguard/filter_test.go:TestSourceFilterSurvivesClockStepBack` | timers use the monotonic clock |
+| Soak: 10 CPS mixed traffic (outbound, inbound, recordings, consumer hang-ups), echo media | `soak_test.go:TestSoak` | zero violations; no drift in goroutines, heap, fds, RTP pool; back to the idle baseline |
 
 ## Known gaps
 

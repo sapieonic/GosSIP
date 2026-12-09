@@ -34,12 +34,28 @@ func TestManifest(t *testing.T) {
 }
 
 var (
-	nameRE  = regexp.MustCompile(`^sip_[a-z][a-z0-9_]*[a-z0-9]$`)
+	nameRE  = regexp.MustCompile(`^(sip|gossip)_[a-z][a-z0-9_]*[a-z0-9]$`)
 	labelRE = regexp.MustCompile(`^[a-z][a-z_]*[a-z]$`)
 )
 
 // High-cardinality or personal data must never be a label.
 var forbiddenLabels = []string{"call_id", "callid", "from", "to", "number", "uri", "ip", "user", "event_id", "nonce"}
+
+// trunkLabelled are the metrics that may carry a trunk label. Trunk ids are
+// chosen by consumers but capped (MAX_TRUNKS per consumer, default 50), so a
+// trunk label multiplies a family by at most that; keep it off per-call and
+// per-frame families with other unbounded-ish labels.
+var trunkLabelled = map[string]bool{
+	"sip_trunk_up":                   true,
+	"sip_register_failures_total":    true,
+	"sip_registration_state":         true,
+	"sip_invites_total":              true,
+	"sip_final_responses_total":      true,
+	"sip_rtp_packets_received_total": true,
+	"sip_rtp_packets_sent_total":     true,
+	"sip_rtp_packets_lost_total":     true,
+	"sip_rtp_jitter_seconds":         true,
+}
 
 func TestTableInvariants(t *testing.T) {
 	seen := map[string]bool{}
@@ -54,11 +70,14 @@ func TestTableInvariants(t *testing.T) {
 		if d.Help == "" || d.Unit == "" {
 			t.Errorf("%s: help and unit are required", d.Name)
 		}
-		if len(d.Labels) == 0 || d.Labels[0] != LabelConsumer {
+		if strings.HasPrefix(d.Name, "gossip_") != (d.Name == "gossip_build_info") {
+			t.Errorf("%s: only gossip_build_info is not sip_", d.Name)
+		}
+		if d.Name != "gossip_build_info" && (len(d.Labels) == 0 || d.Labels[0] != LabelConsumer) {
 			t.Errorf("%s: consumer must be the first label", d.Name)
 		}
-		if slices.Contains(d.Labels, LabelTrunk) && !strings.HasPrefix(d.Name, "sip_trunk_") && !strings.HasPrefix(d.Name, "sip_register_") {
-			t.Errorf("%s: trunk label only on trunk-level metrics", d.Name)
+		if slices.Contains(d.Labels, LabelTrunk) && !trunkLabelled[d.Name] {
+			t.Errorf("%s: trunk label only on the metrics listed in trunkLabelled", d.Name)
 		}
 		labels := map[string]bool{}
 		for _, l := range d.Labels {

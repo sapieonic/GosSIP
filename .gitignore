@@ -26,3 +26,6 @@ coverage.*
 
 # Go fuzz cache output
 testdata/fuzz/**/corpus-cache/
+
+# Secret files for the compose deployment (Docker secrets)
+/deploy/secrets/

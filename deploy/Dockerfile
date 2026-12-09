@@ -38,7 +38,7 @@ ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip ./cmd/gossip && \
-    go build -trimpath -ldflags "-s -w" -o /out/gossip-smoke ./cmd/gossip-smoke
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip-smoke ./cmd/gossip-smoke
 
 # Empty spool directory owned by the distroless nonroot user (uid/gid 65532). A named
 # volume mounted here starts with this ownership.

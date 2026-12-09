@@ -1,22 +1,32 @@
 # Example deployment of GosSIP on one host (for example an EC2 instance with an Elastic IP).
 #
-#   cp deploy/gossip.env.example deploy/gossip.env   # then fill in real values
-#   mkdir -p deploy/clips                              # fallback clips, readable by uid 65532
-#   docker compose -f deploy/docker-compose.yml up -d --build
+# The image is built and pushed by CI, and pinned here by digest (or an immutable tag); the
+# host never builds from a source tree. Both variables are required:
 #
-# Read docs/operations.md first: security groups, GOSSIP_EXTERNAL_IP, kernel UDP buffers
-# and the drain procedure.
+#   export GOSSIP_IMAGE=123456789012.dkr.ecr.ap-south-1.amazonaws.com/gossip@sha256:<digest>
+#   export GOSSIP_VERSION=v1.4.2           # what that image reports; checked by gossip-smoke
+#   cp deploy/gossip.env.example deploy/gossip.env   # then fill in real values (no secrets)
+#   install -d -m 0700 deploy/secrets                # one file per secret, see `secrets:`
+#   mkdir -p deploy/clips                            # fallback clips, readable by uid 65532
+#   docker compose -f deploy/docker-compose.yml pull
+#   docker compose -f deploy/docker-compose.yml up -d
+#   docker exec gossip-gossip-1 gossip-smoke -expect-version "$GOSSIP_VERSION" ...
+#
+# Read docs/operations.md first: security groups, GOSSIP_EXTERNAL_IP, kernel UDP buffers,
+# the drain procedure and host stop timeouts (section 5).
 
 name: gossip
 
 services:
   gossip:
-    image: gossip:${GOSSIP_IMAGE_TAG:-dev}
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-      args:
-        VERSION: ${GOSSIP_VERSION:-dev}
+    image: ${GOSSIP_IMAGE:?set GOSSIP_IMAGE to the image built by CI, pinned by digest}
+    # Building on the host instead (development only; the image then reports
+    # GOSSIP_VERSION but is not the one CI tested):
+    # build:
+    #   context: ..
+    #   dockerfile: deploy/Dockerfile
+    #   args:
+    #     VERSION: ${GOSSIP_VERSION:?set GOSSIP_VERSION}
 
     # Host networking is required (ADR 0012): SIP writes GOSSIP_EXTERNAL_IP into Via,
     # Contact and SDP, and RTP uses the whole GOSSIP_RTP_PORTS range. No `ports:` section.
@@ -24,20 +34,45 @@ services:
 
     env_file:
       - gossip.env
+    labels:
+      # Makes a missing version fail `docker compose up`, and records on the container what
+      # gossip-smoke -expect-version must see.
+      org.opencontainers.image.version: ${GOSSIP_VERSION:?set GOSSIP_VERSION to the version of GOSSIP_IMAGE}
+    environment:
+      # Go's soft memory limit, about 90 % of mem_limit: the GC works harder before the
+      # container is OOM-killed (an OOM kill is a crash: docs/operations.md, "Edge crash").
+      GOMEMLIMIT: 3600MiB
+    # Secrets are read from files (GOSSIP_*_FILE in gossip.env point at /run/secrets/...),
+    # never from gossip.env itself, so they do not show up in `docker inspect` or the
+    # process environment.
+    secrets:
+      - admin_token
+      - agency_tokens
+      - agency_callback_secrets
+      - voice_core_tokens
+      - voice_core_callback_secrets
 
     volumes:
       # Recordings not yet uploaded. Must survive restarts (start-up scan resumes uploads).
       - spool:/var/spool/gossip
       # Inbound fallback clips, set GOSSIP_CLIPS_DIR=/etc/gossip/clips to use them.
       - ./clips:/etc/gossip/clips:ro
+      # A private CA for https:// and wss:// consumer URLs, added to the system roots; set
+      # GOSSIP_CONSUMER_CA_FILE=/etc/gossip/consumer-ca.pem (docs/operations.md, "Consumer TLS").
+      # - ./consumer-ca.pem:/etc/gossip/consumer-ca.pem:ro
 
     restart: unless-stopped
+
+    # Measure RSS under SIPp at peak in staging before sizing (docs/operations.md,
+    # "Capacity"); 4 GiB fits a few hundred calls with recording. Keep GOMEMLIMIT ~90 % of it.
+    mem_limit: 4g
 
     # On SIGTERM GosSIP drains: it refuses new calls, waits for live calls up to
     # GOSSIP_DRAIN_DEADLINE (600 s in gossip.env.example), ends the rest, lets uploads finish,
     # flushes callbacks and exits (docs/operations.md section 5). The grace period must be at
     # least GOSSIP_DRAIN_DEADLINE + 90 s, plus any increase of GOSSIP_SHUTDOWN_CALLBACK_FLUSH
-    # above 30 s: 600 + 90 s = 11.5 min, so 12m. Keep the values in step.
+    # above 30 s: 600 + 90 s = 11.5 min, so 12m. Keep the values in step, and keep the
+    # host's own stop timeout (docker.service TimeoutStopSec) above it.
     stop_signal: SIGTERM
     stop_grace_period: 12m
 
@@ -59,6 +94,23 @@ services:
       options:
         max-size: "50m"
         max-file: "5"
+
+# One file per secret. Compose bind-mounts each into /run/secrets with its host owner and
+# mode, and the edge runs as uid 65532 (distroless nonroot), so: chown 65532:65532, chmod
+# 0400, in a directory only root can list (deploy/secrets, mode 0700). Two comma-separated
+# values in a file during a rotation. Write them from your secret store (for example AWS
+# Secrets Manager) at deploy time; never commit them.
+secrets:
+  admin_token:
+    file: ./secrets/admin_token
+  agency_tokens:
+    file: ./secrets/agency_tokens
+  agency_callback_secrets:
+    file: ./secrets/agency_callback_secrets
+  voice_core_tokens:
+    file: ./secrets/voice_core_tokens
+  voice_core_callback_secrets:
+    file: ./secrets/voice_core_callback_secrets
 
 volumes:
   spool:

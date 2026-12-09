@@ -25,7 +25,10 @@ func (c *call) endPre1xx(p Pre1xx) {
 	}
 	c.decided = true
 	c.endedAt = c.now()
-	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), string(r.Code))
+	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), c.req.TrunkID, string(r.Code))
+	c.m.d.Metrics.CallEnded(string(c.cons.ID), string(c.dir), string(r.Call.Status), string(r.Call.Reason))
+	c.log.Info("call failed before any provisional response", "code", string(r.Code), "sip_status", r.SIPStatus,
+		"q850", c.q850, "status", string(r.Call.Status), "reason", string(r.Call.Reason), "transport", string(p.Transport))
 	c.finishResources()
 	c.state = core.StateEnded
 	c.publishFinal()
@@ -73,9 +76,15 @@ func (c *call) finish() {
 	if !c.result.Answered {
 		result = string(c.result.Status)
 	}
-	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), result)
-	c.log.Info("call ended", "status", string(c.result.Status), "reason", string(c.result.Reason),
-		"ended_by", string(c.result.EndedBy), "ending", string(c.ending))
+	c.m.d.Metrics.Invite(string(c.cons.ID), string(c.dir), c.req.TrunkID, result)
+	c.m.d.Metrics.CallEnded(string(c.cons.ID), string(c.dir), string(c.result.Status), string(c.result.Reason))
+	ring, _ := v.RingMS()
+	talk, _ := v.TalkMS()
+	// sip_status and q850 are what the trunk (or, inbound, the edge) sent, 0 for none,
+	// whoever ended the call: they help find the call in the trunk's records.
+	c.log.Info("call ended", "direction", string(c.dir), "status", string(c.result.Status), "reason", string(c.result.Reason),
+		"ended_by", string(c.result.EndedBy), "answered", c.result.Answered, "ending", string(c.ending),
+		"sip_status", c.sipFinal, "q850", c.q850, "ring_ms", ring, "talk_ms", talk)
 	c.retire()
 }
 
@@ -234,9 +243,10 @@ func (c *call) outcome(v CallView) callbacks.Outcome {
 	return out
 }
 
-// countFinal records a final INVITE response in the metrics.
+// countFinal records a final INVITE response in the metrics: outbound, one the trunk sent;
+// inbound, one we sent.
 func (c *call) countFinal(code int, err error) {
-	c.m.d.Metrics.FinalResponse(string(c.cons.ID), code)
+	c.m.d.Metrics.FinalResponse(string(c.cons.ID), string(c.dir), c.req.TrunkID, code)
 	if code == 488 || code == 606 || errors.Is(err, dialog.ErrAnswerSDP) {
 		c.m.d.Metrics.CodecReject(string(c.cons.ID), string(c.dir))
 	}

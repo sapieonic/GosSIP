@@ -41,6 +41,10 @@ type StreamBehaviour struct {
 	Echo bool
 	// OnStart is called (in its own goroutine) when the start frame arrives.
 	OnStart func(s *Stream)
+	// DiscardMedia checks every frame as usual but keeps no media frame (Frames, WaitFrame
+	// and Count see only the other events; MediaFrames counts them), so a soak test does
+	// not hold every frame of every call in memory.
+	DiscardMedia bool
 	// RefuseReconnectStatus, when not zero, answers with this HTTP status every (verified)
 	// upgrade for a call that already had a socket here: the edge's reconnects after a drop
 	// (ADR 0027) fail and the call ends stream_lost when the window passes.
@@ -97,6 +101,8 @@ type Stream struct {
 	// guarded by c.mu
 	callID      string
 	frames      []Frame
+	received    int   // frames received, kept or not
+	mediaN      int64 // media frames received
 	lastSeq     int64
 	lastTS      int64 // of the last media frame
 	gaps        int64
@@ -158,6 +164,13 @@ func (s *Stream) Count(event string) int {
 		}
 	}
 	return n
+}
+
+// MediaFrames returns how many media frames the socket received (kept or discarded).
+func (s *Stream) MediaFrames() int64 {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.mediaN
 }
 
 // SequenceGaps returns how many edge sequence numbers were skipped (dropped frames).
@@ -450,9 +463,9 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
-	case len(s.frames) == 0 && (f.Event != "start" || f.Sequence != 1 || (f.Timestamp != 0 && !ff.Resumed)):
+	case s.received == 0 && (f.Event != "start" || f.Sequence != 1 || (f.Timestamp != 0 && !ff.Resumed)):
 		c.violateLocked(where, s.callID, "first frame is %s seq %d ts %d, want start seq 1 ts 0", f.Event, f.Sequence, f.Timestamp)
-	case len(s.frames) > 0 && f.Event == "start":
+	case s.received > 0 && f.Event == "start":
 		c.violateLocked(where, s.callID, "second start frame")
 	case s.stopped:
 		c.violateLocked(where, s.callID, "%s frame after stop", f.Event)
@@ -467,7 +480,7 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 		}
 		s.checkStartLocked(ff, f.Timestamp)
 	}
-	if ff.Sequence != nil && len(s.frames) > 0 {
+	if ff.Sequence != nil && s.received > 0 {
 		switch {
 		case f.Sequence <= s.lastSeq:
 			c.violateLocked(where, s.callID, "%s sequence %d after %d", f.Event, f.Sequence, s.lastSeq)
@@ -490,7 +503,13 @@ func (s *Stream) record(data []byte) (Frame, bool) {
 	if f.Event == "stop" {
 		s.stopped = true
 	}
-	s.frames = append(s.frames, f)
+	s.received++
+	if f.Event == "media" {
+		s.mediaN++
+	}
+	if f.Event != "media" || !s.behaviour.DiscardMedia {
+		s.frames = append(s.frames, f)
+	}
 	c.notifyLocked()
 	return f, true
 }

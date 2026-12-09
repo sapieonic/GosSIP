@@ -172,10 +172,13 @@ func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (session
 }
 
 func (r *Router) refuse(d session.InboundDialog, consumer, result string, code int, extra ...siplib.Header) {
-	r.cfg.Metrics.Invite(consumer, telemetry.DirectionInbound, result)
+	// The INVITE matched no DID on a trunk: the trunk label is none.
+	r.cfg.Metrics.Invite(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, result)
 	if err := d.Reject(code, sip.Reason{}, extra...); err != nil {
 		r.log.Debug("reject not sent", "error", err)
+		return
 	}
+	r.cfg.Metrics.FinalResponse(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, code)
 }
 
 var (

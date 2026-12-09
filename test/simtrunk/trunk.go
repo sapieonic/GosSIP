@@ -61,6 +61,15 @@ type Options struct {
 
 	// Now is the clock for registration expiry (default time.Now).
 	Now func() time.Time
+
+	// WrapSIP, when set, wraps the UDP SIP socket (for example with test/netem to impair
+	// every SIP message the trunk sends and receives over UDP). The returned connection
+	// is what the trunk reads from and writes to; closing it must close pc.
+	WrapSIP func(pc net.PacketConn) net.PacketConn
+	// WrapRTP, when set, wraps each call's RTP socket in the same way; callID is the SIP
+	// Call-ID of the call. The trunk keeps its address and SDP, so the peer sees the
+	// same single RTP source.
+	WrapRTP func(callID string, pc net.PacketConn) net.PacketConn
 }
 
 // Trunk is a simulated SIP trunk bound to one IP address. It answers calls
@@ -200,7 +209,11 @@ func (t *Trunk) setup() error {
 			return fmt.Errorf("simtrunk: listen udp: %w", err)
 		}
 		t.udpAddr = pc.LocalAddr().(*net.UDPAddr).AddrPort()
-		t.udpConn = &recordingPacketConn{PacketConn: pc, t: t}
+		var sipConn net.PacketConn = pc
+		if t.opts.WrapSIP != nil {
+			sipConn = t.opts.WrapSIP(pc)
+		}
+		t.udpConn = &recordingPacketConn{PacketConn: sipConn, t: t}
 		t.wg.Go(func() { _ = srv.ServeUDP(t.udpConn) })
 		cli, err := sipgo.NewClient(ua,
 			sipgo.WithClientLogger(sipLog),

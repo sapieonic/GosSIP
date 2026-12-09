@@ -95,6 +95,9 @@ func TestInboundResourceExhaustionRefused(t *testing.T) {
 			if got := counterSum(t, mt, "sip_limit_refusals_total", map[string]string{"consumer": string(agency), "limit": tt.limit}); got != 1 {
 				t.Fatalf("sip_limit_refusals_total{limit=%s} = %v", tt.limit, got)
 			}
+			if got := counterSum(t, mt, "sip_final_responses_total", map[string]string{"direction": "inbound", "code": "503"}); got != 1 {
+				t.Fatalf("sip_final_responses_total{inbound,503} = %v, want 1", got)
+			}
 			if len(r.offers.calls) != 0 {
 				t.Fatal("offer sent")
 			}

@@ -175,7 +175,7 @@ exact header lines into the results table and note the pcap file and time.
 ### 2.9 Session timers
 
 * **Do:** answer and keep a call up longer than the negotiated `Session-Expires` (for example
-  35 minutes with 1800 s). Play audio both ways.
+  11 minutes with the default `GOSSIP_SESSION_EXPIRES=600s`). Play audio both ways.
 * **Record:** `Session-Expires` and `refresher` in the 200 OK; `Min-SE`; any 422; who refreshes
   (uac = trunk, uas = us on outbound); whether refreshes use **UPDATE or re-INVITE**; the
   interval; for inbound calls, what the trunk's INVITE asks for.
@@ -270,7 +270,23 @@ exact header lines into the results table and note the pcap file and time.
   (the default cap is 32 per source IP, `too_many_connections` drops). Over UDP, whether large
   messages (fragmented above ~1500 bytes) arrive; if not, use TCP.
 * **Record:** whether the trunk keeps the connection, opens its own connections for in-dialog
-  requests, and closes idle ones.
+  requests, and closes idle ones. With OPTIONS disabled, keep one call up longer than
+  `GOSSIP_SIP_TCP_IDLE_TIMEOUT` (11 minutes with the default 10 m) and record whether it survives.
+
+### 2.18 Edge crash (kill test)
+
+* **Do:** on each trunk, answer an outbound call (and, separately, an inbound one), then kill
+  the edge without a drain: `docker kill -s KILL gossip-gossip-1`. Restart it (consumers
+  re-push) and keep the callee's phone off-hook.
+* **Record:** how long the trunk keeps the leg up (callee still connected, carrier portal or
+  CDR end time) and what it bills; whether the trunk sends a session refresh (UPDATE or
+  re-INVITE) at `Session-Expires`/2 and what our `481` (or no answer, before the re-push)
+  makes it do; whether it has its own RTP-inactivity or maximum-duration timer; for inbound
+  calls, what Session-Expires the carrier's INVITE asked for.
+* **GosSIP assumes:** a trunk that honours RFC 4028 tears the leg down within about
+  `GOSSIP_SESSION_EXPIRES` (600 s) of the crash (`docs/operations.md`, "Edge crash"). A trunk
+  that keeps the leg longer needs a lower `GOSSIP_SESSION_EXPIRES`, a trunk-side timer, or the
+  crash recovery journal (ADR 0030) before go-live.
 
 ## 3. After the spike
 
@@ -357,6 +373,7 @@ Trunk: ______  Provider: ______  Date: ______  Tested by: ______  GosSIP version
 | 2.15 | Max CPS, response when exceeded, Retry-After | `rate_limited` before 1xx | | | |
 | 2.16 | Inbound source IPs, DID format, caller headers, patience after 100 | DID matched, 4 s budget fits | | | |
 | 2.17 | TCP behaviour (if used) | | | | |
+| 2.18 | Kill test: how long the trunk keeps the leg, what it bills, refresh/481 behaviour | leg torn down within ~`GOSSIP_SESSION_EXPIRES` | | | |
 
 Settings to push for this trunk:
 

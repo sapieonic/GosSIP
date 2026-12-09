@@ -12,6 +12,7 @@ import (
 	"github.com/sapieonic/gossip/internal/session"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/trunks"
 )
 
@@ -140,5 +141,43 @@ func TestRoute(t *testing.T) {
 func TestNewRequiresDeps(t *testing.T) {
 	if _, err := New(Config{}); err == nil {
 		t.Fatal("empty config accepted")
+	}
+}
+
+// S5: every refusal the router sends is counted once as an INVITE (trunk none) and once
+// as a final response with direction inbound and the code sent.
+func TestRefusalsCounted(t *testing.T) {
+	m, err := telemetry.New(telemetry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Shutdown(t.Context()) })
+	r := newTestRouter(t, &fakeCalls{})
+	r.cfg.Metrics = m
+	r.Route(&fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(srcA, 5060), ToUser: "08000000099"}})
+	r.Route(&fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(srcX, 5060), ToUser: "+918000000001"}})
+	mfs, err := m.Gatherer().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, f := range mfs {
+		for _, s := range f.GetMetric() {
+			key := f.GetName()
+			for _, l := range s.GetLabel() {
+				key += "," + l.GetName() + "=" + l.GetValue()
+			}
+			got[key] += s.GetCounter().GetValue()
+		}
+	}
+	for _, k := range []string{
+		"sip_final_responses_total,code=404,consumer=none,direction=inbound,trunk=none",
+		"sip_final_responses_total,code=403,consumer=none,direction=inbound,trunk=none",
+		"sip_invites_total,consumer=none,direction=inbound,result=unknown_number,trunk=none",
+		"sip_invites_total,consumer=none,direction=inbound,result=no_trunk,trunk=none",
+	} {
+		if got[k] != 1 {
+			t.Errorf("%s = %v, want 1 (all: %v)", k, got[k], got)
+		}
 	}
 }
