@@ -303,7 +303,20 @@ func (c *Conn) pingLoop() {
 		}
 		pctx, cancel := context.WithTimeout(c.ctx, c.opts.PongTimeout)
 		err := c.ws.Ping(pctx)
+		timedOut := pctx.Err() != nil
 		cancel()
+		if err != nil && !timedOut {
+			// The connection failed under the ping (closed by the peer, reset): the reader
+			// sees the same failure and reports its cause; fail here only if it does not.
+			grace := time.NewTimer(c.opts.PongTimeout)
+			select {
+			case <-c.ctx.Done():
+			case <-grace.C:
+				c.fail(fmt.Errorf("%w: %w", ErrPeerClosed, err))
+			}
+			grace.Stop()
+			return
+		}
 		if err != nil {
 			c.fail(fmt.Errorf("%w: %w", ErrPingTimeout, err))
 			return

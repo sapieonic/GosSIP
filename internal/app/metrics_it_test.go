@@ -118,10 +118,13 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no reconnect: %v", err)
 	}
-	// The resumed start follows the reconnect's bookkeeping (and its metric).
 	if _, err := s2.WaitFrame(ctx, fakeconsumer.IsEvent("start")); err != nil {
 		t.Fatal(err)
 	}
+	// The reconnect counts as ok once the new socket has answered the edge's first ping.
+	itEventually(t, 5*time.Second, "reconnect ok", func() bool {
+		return value(e.scrape(), "sip_media_ws_reconnects_total", `consumer="agency"`) >= 1
+	})
 	if _, err := e.agencyCtl.Hangup(ctx, callID); err != nil {
 		t.Fatal(err)
 	}
