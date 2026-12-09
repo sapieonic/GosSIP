@@ -383,13 +383,3 @@ func paceAudio(ctx context.Context, s *fakeconsumer.Stream, audio []byte, sizes 
 	}
 	return sent, nil
 }
-
-// trunkCall finds the simulated trunk's call with this SIP Call-ID on any of trs.
-func trunkCall(sipCallID string, trs ...*simtrunk.Trunk) *simtrunk.Call {
-	for _, tr := range trs {
-		if c := tr.Call(sipCallID); c != nil {
-			return c
-		}
-	}
-	return nil
-}

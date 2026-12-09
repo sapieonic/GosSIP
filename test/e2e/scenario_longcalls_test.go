@@ -260,9 +260,11 @@ func TestScenarioLongCalls(t *testing.T) {
 }
 
 // inDialogRequests counts the re-INVITEs and UPDATEs the trunk sent inside the dialog and
-// how many got a 200.
+// how many got a 200. A refresh sent in the last 300 ms of the call may cross the BYE and
+// is not counted.
 func inDialogRequests(c *simtrunk.Call) (sent, ok int, bad []string) {
 	pending := map[string]bool{}
+	endedAt := c.State().EndedAt
 	defer func() {
 		st := c.State()
 		for cs := range pending {
@@ -280,7 +282,7 @@ func inDialogRequests(c *simtrunk.Call) (sent, ok int, bad []string) {
 	for _, m := range c.Messages() {
 		switch {
 		case m.Dir == simtrunk.DirOut && m.Request() != nil && (m.Method() == siplib.INVITE || m.Method() == siplib.UPDATE) &&
-			strings.Contains(m.Header("To"), "tag="):
+			strings.Contains(m.Header("To"), "tag=") && m.Time.Before(endedAt.Add(-300*time.Millisecond)):
 			if cs := m.Header("CSeq"); !pending[cs] {
 				pending[cs] = true
 				sent++

@@ -249,6 +249,11 @@ func runAICall(t *testing.T, sc *scenario, e *edge, tr *simtrunk.Trunk, target s
 	case <-a.done:
 	}
 	<-a.done
+	// The caller hears the goodbye out (the echo goes out with its last frame), then hangs up.
+	_ = c.Wait(ctxT(t, 2*time.Second), func() bool {
+		_, pkts := c.RTP()
+		return countByte(pkts, byeByte) >= 4800
+	})
 	sc.check(c.Bye(ctx, 16) == nil, "%s: caller BYE", what)
 
 	ev, err := e.voice.WaitEvent(ctx, offer.CallID, "inbound-status")
