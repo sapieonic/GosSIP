@@ -199,3 +199,51 @@ func TestInboundTelURIs(t *testing.T) {
 	r.send(r.response(bye, 200, "OK", "", nil))
 	expect[ByeCompleted](t, in)
 }
+
+// TestInboundInviteRetransmissions pins RFC 3261 §17.2.1 / RFC 6026: the
+// caller's INVITE retransmissions (same branch) before and after our 200
+// reach neither the handler nor a second dialog; the 200 keeps being
+// retransmitted until the ACK, and the call is unaffected.
+func TestInboundInviteRetransmissions(t *testing.T) {
+	t.Parallel()
+	e, ch := inboundEnv(t, nil)
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, callerOffer())
+	r.send(inv) // before any final response: the transaction absorbs it (and may resend 100)
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var ok *siplib.Response
+	for ok == nil {
+		if res := r.nextResponse(); res.StatusCode == 200 {
+			ok = res
+		}
+	}
+	r.send(inv) // after the 200, before the ACK
+	if res := r.nextResponse(); res.StatusCode != 200 || toTag(res) != in.LocalTag() {
+		t.Fatalf("got %s, want the 200 retransmitted", res.Short())
+	}
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	expect[Answered](t, in)
+	r.send(inv) // after the ACK
+	select {
+	case other := <-ch:
+		t.Fatalf("retransmitted INVITE offered as call %s", other.CallID())
+	case <-time.After(200 * time.Millisecond):
+	}
+	if e.layer.Len() != 1 {
+		t.Errorf("Len = %d, want 1", e.layer.Len())
+	}
+	// Still one confirmed call: the caller's BYE ends it.
+	r.send(r.callerRequest(inv, ok, siplib.BYE, 2, nil))
+	for {
+		res := r.nextResponse(siplib.ACK)
+		if res.CSeq().MethodName == siplib.BYE {
+			if res.StatusCode != 200 {
+				t.Fatalf("BYE answered %d", res.StatusCode)
+			}
+			break
+		}
+	}
+	expect[RemoteBye](t, in)
+}
