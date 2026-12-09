@@ -532,6 +532,7 @@ func (d *dialog) onInitialAck(p *pendingReInvite, ack *siplib.Request) {
 		ev.SessionTimer = d.sess.interval
 		ev.Refresher = d.sess.weRefresh
 	}
+	ev.Record = d.record()
 	d.emit(ev)
 	d.restartSessionTimer()
 }
