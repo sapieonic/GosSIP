@@ -162,6 +162,7 @@ func TestScriptedCancelGuard(t *testing.T) {
 			t.Errorf("CANCEL branch %q, INVITE %q", b1, b2)
 		}
 		c.reply(200, "OK")
+		u.sync() // the guard timer is armed just after the CANCEL is sent
 		u.advance(5*time.Second - time.Millisecond)
 		expectNoEvent(t, u.od, 20*time.Millisecond)
 		u.advance(time.Millisecond)
@@ -247,9 +248,8 @@ func TestScriptedAbandonLateResponses(t *testing.T) {
 		if b1 != b2 || toTag(ack) != "t1" || ack.CSeq().MethodName != siplib.ACK {
 			t.Errorf("non-2xx ACK must reuse the INVITE's branch (RFC 3261 §17.1.1.3):\n%s", ack.String())
 		}
-		if u.counts.get(CountLateResponse) != 1 {
-			t.Errorf("late_response counted %d", u.counts.get(CountLateResponse))
-		}
+		// Counted just after the ACK is written.
+		waitUntil(t, func() bool { return u.counts.get(CountLateResponse) == 1 }, "late_response counted once")
 	})
 	t.Run("Abandon after the outcome", func(t *testing.T) {
 		t.Parallel()

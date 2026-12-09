@@ -352,6 +352,10 @@ func (d *dialog) onTxStarted(m txStarted) {
 	case kindRefresh:
 		if d.pendingOut != nil && d.pendingOut.seq == cseqOf(m.req) {
 			d.pendingOut.tx = m.tx
+		} else {
+			// The refresh already ended (its guard fired, or the call
+			// ended) before its transaction was handed to us.
+			go m.tx.Terminate()
 		}
 	}
 }
