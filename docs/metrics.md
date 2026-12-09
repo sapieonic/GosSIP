@@ -41,6 +41,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_limit_refusals_total` | counter | `{call}` | `consumer`, `limit` | Calls refused by a quota or capacity limit. |
 | `sip_did_puts_total` | counter | `{request}` | `consumer`, `result` | PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration. |
 | `sip_drain_state` | gauge | `1` | `consumer` | 1 while the process is draining, 0 while serving (consumer is always none). |
+| `sip_panics_total` | counter | `{panic}` | `consumer`, `component` | Panics recovered in a per-call goroutine (component session, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost. |
 
 ## Histogram buckets
 

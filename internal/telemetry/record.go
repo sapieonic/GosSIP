@@ -205,3 +205,8 @@ func (m *Metrics) DIDPut(consumer, result string) {
 func (m *Metrics) Draining(draining bool) {
 	m.set(mDrainState, boolValue(draining), ConsumerNone)
 }
+
+// Panic counts a panic recovered in a per-call goroutine of component.
+func (m *Metrics) Panic(consumer, component string) {
+	m.add(mPanics, 1, consumer, component)
+}

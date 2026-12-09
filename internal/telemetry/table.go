@@ -55,6 +55,7 @@ const (
 	LabelMethod    = "method"
 	LabelOutcome   = "outcome"
 	LabelLimit     = "limit"
+	LabelComponent = "component"
 )
 
 // Consumer label values for samples that are not attributed to a consumer.
@@ -106,6 +107,7 @@ const (
 	mLimitRefusals
 	mDIDPuts
 	mDrainState
+	mPanics
 	numMetrics
 )
 
@@ -220,6 +222,9 @@ var table = [numMetrics]Def{
 	mDrainState: {"sip_drain_state", Gauge, "1",
 		[]string{LabelConsumer},
 		"1 while the process is draining, 0 while serving (consumer is always none).", nil},
+	mPanics: {"sip_panics_total", Counter, "{panic}",
+		[]string{LabelConsumer, LabelComponent},
+		"Panics recovered in a per-call goroutine (component session, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
 }
 
 // Definitions returns a copy of the metric table, in table order.

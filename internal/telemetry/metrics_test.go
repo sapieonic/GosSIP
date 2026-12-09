@@ -49,6 +49,7 @@ func touchAll(m *Metrics) {
 	m.LimitRefusal("acme", "consumer_cps")
 	m.DIDPut("acme", "owned_by_other")
 	m.Draining(true)
+	m.Panic("acme", "rtp")
 }
 
 func newMetrics(t *testing.T, opts Options) *Metrics {
