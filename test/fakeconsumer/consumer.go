@@ -67,6 +67,8 @@ type Consumer struct {
 	attempts   map[string]int    // event id → verified, valid delivery attempts
 	inflight   map[string]string // call id → event id being delivered
 	failures   []*failurePlan    // callback failure injection, in order
+	down       bool              // callback endpoint outage (SetCallbackOutage)
+	downStatus int
 	offerPol   map[string]OfferPolicy
 	streamBeh  map[string]StreamBehaviour
 	streams    []*Stream

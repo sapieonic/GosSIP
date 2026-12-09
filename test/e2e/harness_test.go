@@ -76,6 +76,15 @@ type edgeConfig struct {
 	reconnectWindow time.Duration
 	// callbackFlush is GOSSIP_SHUTDOWN_CALLBACK_FLUSH (0: 30 s).
 	callbackFlush time.Duration
+	// callbackRetry, when set, replaces the short test retry policy (a zero policy is the
+	// contract policy: 0.5 s doubling to 30 s, for 10 minutes).
+	callbackRetry *callbacks.RetryPolicy
+	// callbackStore is the callback outbox (nil: none).
+	callbackStore callbacks.Store
+	// agencyCPS and voiceCPS are the consumers' CPS budgets (0: 200).
+	agencyCPS, voiceCPS float64
+	// rtpPorts overrides the RTP port range (zero: the next free test slot).
+	rtpPorts config.PortRange
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -147,6 +156,9 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	if ec.store == nil {
 		ec.store = recording.NewMemStore()
 	}
+	if ec.rtpPorts == (config.PortRange{}) {
+		ec.rtpPorts = nextRTPRange()
+	}
 	if ec.globalChannels == 0 {
 		ec.globalChannels = 150
 	}
@@ -167,13 +179,19 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		agencyCfg.CallbackSecrets = []core.Secret{core.Secret(ec.agencySecret)}
 	}
 	voiceCfg := consumerConfig(ec.voice, ec.voiceMax)
+	if ec.agencyCPS > 0 {
+		agencyCfg.CPS = ec.agencyCPS
+	}
+	if ec.voiceCPS > 0 {
+		voiceCfg.CPS = ec.voiceCPS
+	}
 	limitsCfg := netguard.Limits{Rate: 1e6, Burst: 1e6}
 	if ec.sourceLimits != (netguard.Limits{}) {
 		limitsCfg = ec.sourceLimits
 	}
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
-		RTPPorts:              nextRTPRange(),
+		RTPPorts:              ec.rtpPorts,
 		ControlAddr:           netip.AddrPortFrom(loopback, 0),
 		OpsAddr:               netip.AddrPortFrom(loopback, 0),
 		AdminToken:            adminTok,
@@ -206,9 +224,13 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		AllowLoopbackMedia:   true,
 		AllowLoopbackEgress:  !ec.productionEgress,
 		// Every simulated trunk shares 127.0.0.1 and the suites run many calls at once.
-		SourceLimits: limitsCfg,
-		Dialog:       ec.dialog,
-		ProbeJitter:  ec.probeJitter,
+		SourceLimits:  limitsCfg,
+		Dialog:        ec.dialog,
+		ProbeJitter:   ec.probeJitter,
+		CallbackStore: ec.callbackStore,
+	}
+	if ec.callbackRetry != nil {
+		opts.CallbackRetry = *ec.callbackRetry
 	}
 	if !ec.productionGuard {
 		opts.TrunkGuard = trunks.PublicGuard{}.AllowLoopbackForTests()

@@ -152,15 +152,17 @@ func (l *Limiter) tryOutbound(c core.ConsumerID, t Trunk, deadline time.Time) (L
 		return nil, 0, err
 	}
 	// guard:M3 — the consumer's own CPS budget; another consumer's calls never draw from it.
+	// A wait of zero always passes, even after the deadline: a caller woken a little late
+	// by a busy scheduler finds its token and is not refused.
 	waitC := cs.cps.wait(now)
-	if waitC > remaining {
+	if waitC > 0 && waitC > remaining {
 		return nil, 0, &QuotaError{Limit: LimitConsumerCPS}
 	}
 	if err := l.checkCapacity(cs, ts, t); err != nil {
 		return nil, 0, err
 	}
 	waitT := ts.cps.wait(now)
-	if waitT > remaining {
+	if waitT > 0 && waitT > remaining {
 		return nil, 0, &CapacityError{Limit: LimitTrunkCPS}
 	}
 	if w := max(waitC, waitT); w > 0 {

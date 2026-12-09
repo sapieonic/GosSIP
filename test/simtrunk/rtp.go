@@ -63,7 +63,9 @@ type rtpSession struct {
 	ts       uint32
 	ssrc     uint32
 	dtmfQ    []DTMF // pending digits, sorted by At
-	t0       time.Time
+	// patternGen counts setPattern calls, so the send loop restarts the new pattern.
+	patternGen int
+	t0         time.Time
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -123,6 +125,17 @@ func (s *rtpSession) isStarted() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.started
+}
+
+// setPattern switches to MediaPattern with pattern; the send loop restarts the cycle.
+func (s *rtpSession) setPattern(pattern []byte) {
+	s.mu.Lock()
+	s.media.Mode = MediaPattern
+	s.media.Pattern = slices.Clone(pattern)
+	s.patternGen++
+	s.sending = !s.held
+	s.stats.Sending = s.sending
+	s.mu.Unlock()
 }
 
 // setRemote changes where the trunk sends (after a re-INVITE).
@@ -279,6 +292,7 @@ func (s *rtpSession) sendLoop(ctx context.Context) {
 	}
 	var (
 		patternOff int
+		gen        int
 		first      = true
 		ev         *dtmfState
 	)
@@ -289,7 +303,10 @@ func (s *rtpSession) sendLoop(ctx context.Context) {
 		case <-tick.C:
 		}
 		s.mu.Lock()
-		sending, mode, pt, dtmfPT := s.sending, s.media.Mode, s.pt, s.dtmfPT
+		sending, mode, pt, dtmfPT, pattern := s.sending, s.media.Mode, s.pt, s.dtmfPT, s.media.Pattern
+		if s.patternGen != gen {
+			gen, patternOff = s.patternGen, 0
+		}
 		if ev == nil && len(s.dtmfQ) > 0 && time.Since(s.t0) >= s.dtmfQ[0].At {
 			d := s.dtmfQ[0]
 			s.dtmfQ = s.dtmfQ[1:]
@@ -333,11 +350,11 @@ func (s *rtpSession) sendLoop(ctx context.Context) {
 		case MediaPattern:
 			payload = make([]byte, 160)
 			for i := range payload {
-				if len(s.media.Pattern) == 0 {
+				if len(pattern) == 0 {
 					payload[i] = 0xD5
 					continue
 				}
-				payload[i] = s.media.Pattern[patternOff%len(s.media.Pattern)]
+				payload[i] = pattern[patternOff%len(pattern)]
 				patternOff++
 			}
 		default:

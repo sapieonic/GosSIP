@@ -47,6 +47,7 @@ make mutation         # disable each security guard and require its tests to fai
 make generate         # re-bundle api/openapi.yaml and regenerate internal/control/api
 make e2e              # end-to-end tests only (simulated trunk and fake consumer)
 make smoke            # the real binary as a process, plus the post-deploy checker (build tag smoke)
+make scenario         # multi-call scenario stories (build tag scenario, a few minutes)
 make docker           # build the image from deploy/Dockerfile
 ```
 

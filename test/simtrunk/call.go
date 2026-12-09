@@ -231,6 +231,19 @@ func (c *Call) SendDTMF(digits string, d time.Duration) error {
 	return m.queueDTMF(digits, d)
 }
 
+// SetPattern switches the call's RTP to MediaPattern with pattern (cycled from its start)
+// from the next frame: a caller who starts or stops talking. Media must have started.
+func (c *Call) SetPattern(pattern []byte) error {
+	c.mu.Lock()
+	m := c.media
+	c.mu.Unlock()
+	if m == nil || !m.isStarted() {
+		return errors.New("simtrunk: media not started")
+	}
+	m.setPattern(pattern)
+	return nil
+}
+
 // CloseTCP closes the call's TCP connection, if it has one.
 func (c *Call) CloseTCP() error {
 	c.mu.Lock()
