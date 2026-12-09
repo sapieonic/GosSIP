@@ -18,11 +18,13 @@ func TestRefreshDelayBoundaries(t *testing.T) {
 		{35*time.Second + time.Nanosecond, 5*time.Second + time.Nanosecond},
 		{10 * time.Second, 5 * time.Second}, // floor, half the grant
 		{MaxExpires, MaxExpires / 2},
+		{5 * time.Second, 2500 * time.Millisecond}, // short grant: refreshed before it lapses
+		{3 * time.Second, 1500 * time.Millisecond},
 	} {
 		if got := RefreshDelay(tc.granted); got != tc.want {
 			t.Errorf("RefreshDelay(%v) = %v, want %v", tc.granted, got, tc.want)
 		}
-		if got := RefreshDelay(tc.granted); tc.granted > MinRefresh && got >= tc.granted {
+		if got := RefreshDelay(tc.granted); tc.granted > 2*MinShortRefresh && got >= tc.granted {
 			t.Errorf("RefreshDelay(%v) = %v: refresh at or after the expiry", tc.granted, got)
 		}
 	}

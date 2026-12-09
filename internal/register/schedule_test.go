@@ -14,8 +14,12 @@ func TestRefreshDelay(t *testing.T) {
 		{50 * time.Second, 20 * time.Second}, // granted − 30 s is earlier
 		{40 * time.Second, 10 * time.Second},
 		{30 * time.Second, 5 * time.Second}, // floor
-		{2 * time.Second, 5 * time.Second},
-		{0, 5 * time.Second},
+		{10 * time.Second, 5 * time.Second},
+		{8 * time.Second, 5 * time.Second}, // floor still lands before the expiry
+		{5 * time.Second, 2500 * time.Millisecond},
+		{2 * time.Second, time.Second},
+		{time.Second, time.Second}, // MinShortRefresh
+		{0, time.Second},
 	}
 	for _, tt := range tests {
 		if got := RefreshDelay(tt.granted); got != tt.want {
