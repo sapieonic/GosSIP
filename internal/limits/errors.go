@@ -17,6 +17,11 @@ const (
 	LimitTrunkChannels    Limit = "trunk_channels"
 	LimitTrunkCPS         Limit = "trunk_cps"
 	LimitGlobalChannels   Limit = "global_channels"
+	// LimitRTPPorts and LimitSystemResources are not counters of this package: the
+	// session manager reports them when the RTP port pool is empty or the process is out
+	// of file descriptors or socket buffers (EMFILE, ENFILE, ENOBUFS).
+	LimitRTPPorts        Limit = "rtp_ports"
+	LimitSystemResources Limit = "system_resources"
 )
 
 // QuotaError means the consumer's own channel maximum or CPS budget is

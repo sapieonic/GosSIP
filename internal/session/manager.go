@@ -548,6 +548,11 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 	stream, err := m.d.Streams.Allocate()
 	if err != nil {
 		lease.Release()
+		if l, ok := resourceLimit(err); ok {
+			m.d.Metrics.LimitRefusal(string(c), string(l))
+			m.log.Warn("outbound call refused: out of resources", "consumer", string(c), "limit", string(l), "error", err)
+			return CallView{}, capacityError(l, err)
+		}
 		return CallView{}, internalError("allocating RTP ports", err)
 	}
 	cl := m.newCall(cons, req, tgt, lease, stream)

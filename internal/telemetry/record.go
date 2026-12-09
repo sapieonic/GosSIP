@@ -190,7 +190,7 @@ func (m *Metrics) IdempotencyHit(consumer, outcome string) {
 
 // LimitRefusal counts a call refused by a limit; limit is a limits.Limit
 // value (consumer_channels, consumer_cps, trunk_channels, trunk_cps,
-// global_channels).
+// global_channels, rtp_ports, system_resources).
 func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }

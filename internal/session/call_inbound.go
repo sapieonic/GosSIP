@@ -109,7 +109,12 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	if err != nil {
 		lease.Release()
 		refused("capacity_exceeded")
-		m.log.Error("inbound call: allocating RTP ports", "error", err)
+		if l, ok := resourceLimit(err); ok {
+			m.d.Metrics.LimitRefusal(string(c), string(l))
+			m.log.Warn("inbound call refused: out of resources", "consumer", string(c), "limit", string(l), "error", err)
+		} else {
+			m.log.Error("inbound call: allocating RTP ports", "error", err)
+		}
 		_ = d.Reject(503, sip.Reason{}, retryAfterHeader(1))
 		return
 	}

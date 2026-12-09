@@ -108,6 +108,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | Channel ceiling per trunk | `test/e2e/limits_test.go:TestChannelCeilings` (`trunk_channels`, unsent, health `active_channels`) | e2e |
 | Channel ceiling per consumer | `test/e2e/ops_test.go:TestQuotaIsolation` (`consumer_channels`) | e2e |
 | Global ceiling, reservations kept | `test/e2e/limits_test.go:TestChannelCeilings` (`global_channels`; the other consumer's reserved channel still works) | e2e |
+| Out of RTP ports or file descriptors → retryable 503, not 500 | `test/e2e/exhaustion_test.go:TestRTPPortExhaustion` (one-pair range: dial `503 capacity_exceeded` `rtp_ports` with Retry-After 1, inbound SIP 503 Retry-After 1, metrics, calls work again when the pair frees), `internal/session/exhaustion_test.go` (EMFILE/ENFILE/ENOBUFS → `system_resources`, other bind errors stay 500) | e2e, unit |
 | OPTIONS every 30 s; three failures → down, dials refused unsent | `test/e2e/ops_test.go:TestTrunkDown`, `test/e2e/api_test.go:TestTrunkCheck/options_timeout_three_times_is_down`, `internal/trunks/prober_test.go:TestProbeLoopStateMachine` | e2e, unit |
 
 ## Phase 2 — recording and operations

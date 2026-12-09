@@ -405,7 +405,7 @@ always has the same HTTP status.
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
 | `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. |
 | `trunk_down` | 503 | Three OPTIONS probes failed. Use another trunk or wait `retry_after_s`. |
-| `capacity_exceeded` | 503 | Trunk or global limit (`details.limit`). Retry after `retry_after_s`. |
+| `capacity_exceeded` | 503 | Trunk or global limit, or the edge is out of RTP ports or file descriptors (`details.limit`: `trunk_channels`, `trunk_cps`, `global_channels`, `rtp_ports`, `system_resources`). Retry after `retry_after_s`. |
 | `draining` | 503 | GosSIP is about to restart. Retry after `retry_after_s`; watch for a new boot id. |
 | `not_sent` | 504 | The trunk did not answer. Safe to treat as "not dialled"; a later retry needs a new key. |
 

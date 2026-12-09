@@ -1,7 +1,12 @@
 package session
 
 import (
+	"errors"
+	"syscall"
+
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/limits"
+	"github.com/sapieonic/gossip/internal/rtp"
 )
 
 // Error is a typed failure of a Manager method, carrying a contract error code. It
@@ -62,6 +67,25 @@ func notFound(resource, id string) *Error {
 
 func internalError(msg string, err error) *Error {
 	return &Error{Code: core.ErrInternalError, Message: "internal error", Details: map[string]any{}, Err: wrapMsg(msg, err)}
+}
+
+// resourceLimit classifies an RTP allocation failure that means the edge is out of
+// capacity for now: the port pool is empty (rtp_ports) or the process is out of file
+// descriptors or socket buffers (system_resources). ok is false for any other failure.
+func resourceLimit(err error) (l limits.Limit, ok bool) {
+	switch {
+	case errors.Is(err, rtp.ErrPoolExhausted):
+		return limits.LimitRTPPorts, true
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE), errors.Is(err, syscall.ENOBUFS):
+		return limits.LimitSystemResources, true
+	}
+	return "", false
+}
+
+// capacityError is the 503 capacity_exceeded for a resource limit, with err as its cause.
+func capacityError(l limits.Limit, err error) *Error {
+	return &Error{Code: core.ErrCapacityExceeded, Message: "capacity exceeded: " + string(l), RetryAfterS: 1,
+		Details: map[string]any{"limit": string(l)}, Err: err}
 }
 
 type msgError struct {

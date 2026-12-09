@@ -57,7 +57,7 @@ info:
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
     | `refused` | 502 | The trunk answered 3xx, 403, any other 4xx, 5xx (without Retry-After) or 6xx before any 1xx. |
     | `trunk_down` | 503 | The trunk failed three OPTIONS probes in a row; nothing was sent. |
-    | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached. `details.limit`. |
+    | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached, or the edge has no free RTP port pair (`rtp_ports`) or is out of file descriptors (`system_resources`). `details.limit`. Retry after `retry_after_s`. |
     | `draining` | 503 | The edge is draining and refuses new calls. |
     | `not_sent` | 504 | No SIP response within about 4 s, or DNS/connect/transport failure. The attempt is abandoned. |
 

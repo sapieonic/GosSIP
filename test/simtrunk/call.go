@@ -44,10 +44,12 @@ type CallState struct {
 	Provisionals []int // 1xx codes sent (incoming) or received (outgoing), 100 included
 	PRACKs       int   // PRACKs received (incoming) or sent (outgoing)
 	FinalCode    int   // final INVITE status sent (incoming) or received (outgoing)
-	Answered     bool
-	AnsweredAt   time.Time
-	Acked        bool
-	Canceled     bool // CANCEL received (incoming) or sent (outgoing)
+	// FinalRetryAfter is the Retry-After of a final error response received (outgoing).
+	FinalRetryAfter string
+	Answered        bool
+	AnsweredAt      time.Time
+	Acked           bool
+	Canceled        bool // CANCEL received (incoming) or sent (outgoing)
 
 	Ended     bool
 	EndedAt   time.Time
