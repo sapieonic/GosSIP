@@ -22,6 +22,7 @@ import (
 	"github.com/sapieonic/gossip/internal/dids"
 	"github.com/sapieonic/gossip/internal/egress"
 	"github.com/sapieonic/gossip/internal/inbound"
+	"github.com/sapieonic/gossip/internal/journal"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/netguard"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -53,6 +54,9 @@ const (
 	DefaultCallbackFlush = 30 * time.Second
 	// HTTPShutdownTimeout bounds the HTTP servers' graceful shutdown.
 	HTTPShutdownTimeout = 5 * time.Second
+	// RecoveryTimeout bounds the crash recovery of journaled calls at Start (ADR 0030):
+	// their BYEs and final callbacks. Calls not reached stay in the journal.
+	RecoveryTimeout = 30 * time.Second
 )
 
 // StopTimeout is the longest Stop can take with cfg when its ctx allows the full drain:
@@ -146,6 +150,7 @@ type App struct {
 	store       recording.ObjectStore
 	uploader    *recording.Uploader
 	recObserver *lateRecordingObserver
+	journal     *journal.Journal
 	clips       *clips.Library
 	own         []netip.Addr
 	egress      *http.Client
@@ -413,6 +418,14 @@ func (a *App) buildRecording() error {
 	}
 	a.uploader = up
 	a.recObserver = obs
+	// The journal is always opened so that entries a previous run left are recovered;
+	// GOSSIP_DIALOG_JOURNAL only decides whether new calls are journaled.
+	j, err := journal.Open(journal.Options{SpoolDir: a.cfg.SpoolDir, Logger: a.log})
+	if err != nil {
+		return err
+	}
+	a.journal = j
+	a.onUndo(j.Close)
 	return nil
 }
 
@@ -440,6 +453,7 @@ func (a *App) buildCalls() error {
 		Clips:     a.clips,
 		URLs:      urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
 		Metrics:   a.metrics, Logger: a.log,
+		Journal: a.dialogJournal(),
 	})
 	if err != nil {
 		return err
@@ -513,6 +527,9 @@ func (a *App) start(ctx context.Context) error {
 	if _, err := a.callbacks.Restore(ctx); err != nil {
 		a.log.Error("callback outbox not restored", "error", err)
 	}
+	// Calls a crashed process left answered: BYE and final callback, before the uploader
+	// scans the spool (their recordings' callbacks come after) and before traffic.
+	a.recoverDialogs(ctx)
 
 	regCtx, stopReg := context.WithCancel(context.Background())
 	a.stopRegister, a.registerDone = stopReg, make(chan struct{})
@@ -595,6 +612,9 @@ func (a *App) stop(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	a.calls.Close()
+	// Every call that ended queued its journal deletion; calls still live (an unclean stop)
+	// keep their entries, and the next start ends them.
+	a.journal.Close()
 
 	// 2. Stop uploading: uploads in flight may finish within UploaderStopTimeout, then
 	// they are cancelled; whatever is not uploaded stays in the spool for the next start.

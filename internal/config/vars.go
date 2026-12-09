@@ -122,6 +122,8 @@ var globalVars = []globalVar{
 		}},
 	{Var{Prefix + "SPOOL_DIR", "/var/spool/gossip", "Directory where recordings wait for upload.", false},
 		func(v string, c *Config) error { c.SpoolDir = v; return nil }},
+	{Var{Prefix + "DIALOG_JOURNAL", "true", "Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it.", false},
+		func(v string, c *Config) (err error) { c.DialogJournal, err = parseBool(v); return }},
 	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds).", false},
 		func(v string, c *Config) (err error) {
 			c.RecordingPresignTTL, err = parseDurationMax(v, maxPresignTTL)
