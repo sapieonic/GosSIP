@@ -27,6 +27,10 @@ jobs:
         run: go mod tidy -diff
       - name: contract tools regenerate the fixtures
         run: ./scripts/check-contract-tools.sh
+      - name: Prometheus alert rules are valid PromQL
+        run: >
+          docker run --rm -v "$PWD/deploy/prometheus:/r:ro" --entrypoint promtool
+          prom/prometheus:v3.5.0 check rules /r/gossip-alerts.yml
       - name: vet
         run: go vet ./...
       - name: generated code is up to date
