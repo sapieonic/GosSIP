@@ -29,7 +29,7 @@ adapters, the alert rules, and the host and config work in the checklist.
 | Log volume at info | 2 lines per call, about 240 B each: the 5 × 50 MB json-file budget holds about 500 000 calls |
 | Binary on loopback | `/healthz`, `/v1/health`, `/metrics` as documented; bad configuration exits 2 with one line per variable; 48 metric families |
 | `gossip-smoke` against the binary | behaves as documented |
-| Probe: outbound TCP call, OPTIONS off, SIP TCP idle timeout shorter than the call | **the edge closed its own idle connection and the call ended `transport_error`** (in progress, below) |
+| Probe: outbound TCP call, OPTIONS off, SIP TCP idle timeout shorter than the call | **the edge closed its own idle connection and the call ended `transport_error`** (fixed, below) |
 | `govulncheck` | not reachable from the review environment; CI runs it: require a green run on the release commit |
 | `docker build` | no Docker daemon in the review environment; Dockerfile reviewed by hand (multi-stage, static, distroless nonroot pinned by digest, spool owned by 65532) |
 
@@ -37,13 +37,14 @@ Capacity: a `c6i/c7i.large` (2 vCPU) is enough for 200 calls by CPU, but prefer 
 (4 vCPU, 8 GB) for headroom (softirq for ~40 kpps, GC and TLS share the cores). Above
 `GOSSIP_GLOBAL_CHANNELS` the edge refuses new calls (`503`/`429`); it does not degrade media of
 calls already up. Memory per call could not be separated in-process: measure RSS under SIPp in
-staging. No soak test exists yet.
+staging. A soak test (`make soak`, nightly in CI) checks that goroutines, heap, file descriptors
+and RTP ports return to their idle level; it does not replace the staging soak of item 9.
 
 ## Findings and their state
 
 | Finding | State |
 |---|---|
-| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **in progress**, ADR 0030 (crash recovery journal) |
+| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **fixed**, ADR 0030 (crash recovery journal, final `hangup` callback with reason `edge_restart`) |
 | `GOSSIP_ALLOW_INSECURE_URLS` could be switched on in production with only a warning | **fixed**: refused (exit 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`, like the other development switches |
 | Consumer TLS trust path unspecified | **fixed**: `GOSSIP_CONSUMER_CA_FILE` adds a private CA to the system roots for consumer connections; `SSL_CERT_FILE`/`SSL_CERT_DIR` documented (and tested); see [`operations.md`](operations.md#consumer-tls) |
 | Toll fraud: empty `allowed_prefixes` allows any destination; no caller-id control | **fixed**: edge-wide `GOSSIP_ALLOWED_DESTINATION_PREFIXES` on every dial (warning when empty); per-trunk `allowed_caller_ids` (`400 invalid_request`, `caller_id_not_allowed`) |
@@ -55,13 +56,13 @@ staging. No soak test exists yet.
 | `gossip-smoke` passes on `unknown` trunks right after a re-push; no spool check; not version-stamped; broken example in the docs | **fixed**: `-wait-trunks-up`, `/readyz` in the ops check, `-version` stamped at build, example corrected |
 | A consumer re-pushing an unchanged trunk reset its probes and registration | **fixed**: an identical PUT is a no-op |
 | Start-up line lacked the RTP range and quotas; `stopped` logged twice | **fixed** |
-| Several documented alerts cannot fire or are noisy (register failures, outbound capacity refusals, callback drops, RTP loss denominator, jitter bucket, trunk-up series); missing alerts; no media-outcome or per-trunk metrics | **in progress** (telemetry and alerts rework, operations.md §6) |
-| Outbound TCP call ends `transport_error` after `GOSSIP_SIP_TCP_IDLE_TIMEOUT` when OPTIONS is off; VAD/CN media timeouts; `call ended` and outbound lines lack `sip_call_id`; pre-1xx refusals not logged | **in progress** (session, SIP and media fixes) |
+| Several documented alerts cannot fire or are noisy (register failures, outbound capacity refusals, callback drops, RTP loss denominator, jitter bucket, trunk-up series); missing alerts; no media-outcome or per-trunk metrics | **fixed**: rules in `deploy/prometheus/gossip-alerts.yml`, checked against the metric table by `TestAlertRulesUseRealMetrics` and by `promtool` in CI; per-trunk and direction labels, `sip_calls_ended_total`, `sip_registration_state`, `sip_trunks`, `sip_dids`, `gossip_build_info` (operations.md §6) |
+| Outbound TCP call ends `transport_error` after `GOSSIP_SIP_TCP_IDLE_TIMEOUT` when OPTIONS is off; VAD/CN media timeouts; `call ended` and outbound lines lack `sip_call_id`; pre-1xx refusals not logged | **fixed**: the edge keeps a TCP connection open while a dialog uses it; comfort noise (PT 13) and payload types we do not decode keep a call alive; `sip_call_id` on every call line; refusals logged |
 | Out of RTP ports or file descriptors answered `500 internal_error` (dials) and was not counted as a limit refusal (inbound) | **fixed**: `503 capacity_exceeded` with `details.limit` `rtp_ports` / `system_resources` (EMFILE, ENFILE, ENOBUFS) and `Retry-After: 1`; inbound SIP 503 with `Retry-After`; counted in `sip_limit_refusals_total{limit}` and alert `GossipOutOfRTPPortsOrFileDescriptors`; e2e `TestRTPPortExhaustion` |
 | A recording cut short by a spool write error (disk full) was reported `uploaded` like a complete one | **fixed**: `truncated: true` in the `recording` callback (persisted in the spool metadata), `sip_recording_truncated_total{consumer}`, alert `GossipRecordingsTruncated`; ADR 0026 amended |
 | A consumer whose reader stalls (accepts upgrades, never answers pings) held a call ~90 s (one ping timeout per reconnect) | **fixed**: a reconnect completes only when the new socket answers a ping or sends a frame (first ping at open); otherwise the window from the drop keeps running and the call ends `stream_lost` when it passes; ADR 0027 amended; e2e `TestReconnectToStalledConsumerBoundedByWindow` |
 | Callbacks not persisted across restarts (`NopStore` ships) | open: ADR 0028; a durable store is not implemented |
-| Panics in a call goroutine kill the process | open: per-call panic isolation; until then a panic is a crash (runbook above) |
+| Panics in a call goroutine kill the process | **fixed**: each per-call goroutine recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
 
 ## Go-live checklist
@@ -71,12 +72,12 @@ Before the first real call, in order.
 1. **Alerts.** Load the corrected alert rules of [`operations.md`](operations.md) §6 into
    Prometheus, with the missing ones (callbacks retrying, inbound offer timeouts, unplanned
    restart, clock offset, UDP `RcvbufErrors`, file descriptors, exit code 3 / `unclean
-   shutdown` log alert). Induce each once in staging. *In progress: telemetry and alerts
-   rework.*
+   shutdown` log alert). Induce each once in staging. *Rules are written and checked in
+   CI; loading and inducing them is open.*
 2. **Crash exposure.** *Fixed in code and docs:* `GOSSIP_SESSION_EXPIRES` (keep 300–600 s) and
    the "Edge crash" runbook. *Still to do:* run spike check 2.18 (`docker kill -s KILL` during an
    answered call on each trunk; record how long the trunk keeps the leg and what it bills).
-   *In progress:* ADR 0030 (crash recovery journal) so the next start ends orphaned dialogs.
+   *Fixed:* ADR 0030 (crash recovery journal): the next start BYEs orphaned dialogs.
 3. **Consumer TLS.** *Fixed:* consumer URLs are `https`/`wss` (insecure URLs are refused in
    production); trust is the system roots or `GOSSIP_CONSUMER_CA_FILE`. *To decide:* public-CA
    certificate on an internal ALB, or a private CA mounted into the container.

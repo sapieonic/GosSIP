@@ -71,7 +71,9 @@ func TestStopWithCallsInEveryState(t *testing.T) {
 		_, _, b := raw(t, ag, "POST", "/v1/calls", itDialReq(e.agency, "sim", "+919800000001", "d"), nil)
 		dialled <- b
 	}()
-	deadline := time.Now().Add(2 * time.Second)
+	// Well inside the 8 s offer budget that keeps the inbound call live; generous for
+	// loaded CI runners.
+	deadline := time.Now().Add(5 * time.Second)
 	for e.app.Calls().Active() != 5 {
 		if time.Now().After(deadline) {
 			for _, id := range []string{ringing, answered, reconnecting} {
