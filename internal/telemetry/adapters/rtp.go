@@ -14,14 +14,16 @@ import (
 type RTPReporter struct {
 	m        *telemetry.Metrics
 	consumer string
+	trunk    string
 
 	mu   sync.Mutex
 	last rtp.Stats
 }
 
-// NewRTPReporter returns a reporter for one stream of consumer.
-func NewRTPReporter(m *telemetry.Metrics, consumer core.ConsumerID) *RTPReporter {
-	return &RTPReporter{m: m, consumer: string(consumer)}
+// NewRTPReporter returns a reporter for one stream of consumer on trunk (the
+// trunk id, a bounded label: see sip_rtp_packets_received_total).
+func NewRTPReporter(m *telemetry.Metrics, consumer core.ConsumerID, trunk string) *RTPReporter {
+	return &RTPReporter{m: m, consumer: string(consumer), trunk: trunk}
 }
 
 // Report records the change since the previous snapshot and one jitter
@@ -33,16 +35,16 @@ func (r *RTPReporter) Report(s rtp.Stats) {
 	r.last = s
 	r.mu.Unlock()
 
-	c := r.consumer
-	r.m.RTPPackets(c, udelta(s.PacketsIn, prev.PacketsIn), udelta(s.PacketsOut, prev.PacketsOut))
+	c, t := r.consumer, r.trunk
+	r.m.RTPPackets(c, t, udelta(s.PacketsIn, prev.PacketsIn), udelta(s.PacketsOut, prev.PacketsOut))
 	if s.Lost > prev.Lost {
-		r.m.RTPLost(c, s.Lost-prev.Lost)
+		r.m.RTPLost(c, t, s.Lost-prev.Lost)
 	}
 	r.m.RTPForeignDrops(c, udelta(s.ForeignDrops, prev.ForeignDrops))
 	r.m.RTPInvalidDrops(c, udelta(s.InvalidDrops, prev.InvalidDrops))
 	r.m.RTPUnderruns(c, udelta(s.Underruns, prev.Underruns))
 	if s.PacketsIn > prev.PacketsIn {
-		r.m.RTPJitter(c, s.Jitter.Seconds())
+		r.m.RTPJitter(c, t, s.Jitter.Seconds())
 	}
 }
 
