@@ -457,8 +457,8 @@ func TestScriptedGlare(t *testing.T) {
 			t.Fatal(err)
 		}
 		bye := h.nextTx(siplib.BYE)
-		if c := h.status(fuzzRequest("INVITE", "INVITE", 5, "", fuzzOffer)); c != 491 {
-			t.Errorf("re-INVITE answered %d, want 491", c)
+		if c := h.status(fuzzRequest("INVITE", "INVITE", 5, "", fuzzOffer)); c != 481 {
+			t.Errorf("re-INVITE answered %d, want 481 once we are hanging up", c)
 		}
 		// Crossing BYEs: both get 200, ByeCompleted ends the stream.
 		if c := h.status(fuzzRequest("BYE", "BYE", 6, "", "")); c != 200 {
