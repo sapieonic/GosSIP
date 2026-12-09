@@ -46,6 +46,30 @@ func (c *Consumer) FailCallbacks(p FailurePlan) {
 	c.failures = append(c.failures, &failurePlan{FailurePlan: p, left: p.Count})
 }
 
+// SetCallbackOutage takes the callback endpoint down until EndCallbackOutage: every
+// verified delivery fails, with status, or with status 0 by closing the connection without
+// an answer (the edge sees a transport error, like a dead load balancer target). Failed
+// deliveries are recorded like injected failures; sequence and in-flight checks still apply.
+// Inbound offers and media sockets are not affected.
+func (c *Consumer) SetCallbackOutage(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.down, c.downStatus = true, status
+}
+
+// EndCallbackOutage brings the callback endpoint back.
+func (c *Consumer) EndCallbackOutage() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.down = false
+}
+
+func (c *Consumer) outage() (status int, down bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.downStatus, c.down
+}
+
 // FailNextCallbacks answers the next n callback deliveries (any event, any call) with status.
 func (c *Consumer) FailNextCallbacks(n, status int) {
 	c.FailCallbacks(FailurePlan{Count: n, Status: status})
@@ -247,6 +271,22 @@ func (c *Consumer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	d := Delivery{
 		Label: rc.label, Event: rc.env.Event, EventID: rc.env.EventID, CallID: rc.env.CallID,
 		Attempt: r.Header.Get("X-Gossip-Delivery-Attempt"), At: time.Now(), Status: http.StatusNoContent,
+	}
+	if status, down := c.outage(); down {
+		d.Injected, d.Status = true, status
+		c.fail(rc, d)
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		return
 	}
 	if p, ok := c.takeFailure(rc.env); ok {
 		d.Injected = true
