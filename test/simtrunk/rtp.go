@@ -65,7 +65,7 @@ type rtpSession struct {
 	dtmfQ    []DTMF // pending digits, sorted by At
 	// patternGen counts setPattern calls, so the send loop restarts the new pattern.
 	patternGen int
-	t0       time.Time
+	t0         time.Time
 
 	cancel context.CancelFunc
 	done   chan struct{}

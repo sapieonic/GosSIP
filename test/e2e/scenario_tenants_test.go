@@ -21,8 +21,8 @@ import (
 // tenantLoad counts what one consumer's workers did.
 type tenantLoad struct {
 	dials, refusals, inbound, inboundRefused atomic.Int64
-	mu                       sync.Mutex
-	callIDs                  []string
+	mu                                       sync.Mutex
+	callIDs                                  []string
 }
 
 func (l *tenantLoad) add(id string) {

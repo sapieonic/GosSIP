@@ -63,8 +63,8 @@ type campaignCall struct {
 	dtmf        bool
 
 	// Filled while the call runs.
-	callID string
-	dialAt time.Time
+	callID  string
+	dialAt  time.Time
 	refused map[string]int // CPS refusals by limit, retried after retry_after_s
 }
 
