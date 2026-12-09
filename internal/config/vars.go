@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -47,14 +48,32 @@ func ConsumerVarName(id core.ConsumerID, suffix string) string {
 func Describe() []Var {
 	out := make([]Var, 0, len(globalVars)+len(consumerVars))
 	for _, g := range globalVars {
-		out = append(out, g.Var)
+		out = append(out, withFileNote(g.Var, fileVariant(g.Name)))
 	}
 	for _, cv := range consumerVars {
 		v := cv.Var
 		v.Name = Prefix + "CONSUMER_<ID>_" + cv.suffix
-		out = append(out, v)
+		out = append(out, withFileNote(v, fileVariant(cv.suffix)))
 	}
 	return out
+}
+
+// fileVariants are the secret variables (global names, consumer suffixes) that may
+// instead be read from the file named by <name>_FILE, for Docker or Kubernetes secrets.
+// Trunk passwords arrive through the API, not the environment.
+var fileVariants = map[string]bool{
+	Prefix + "ADMIN_TOKEN": true,
+	"TOKENS":               true,
+	"CALLBACK_SECRETS":     true,
+}
+
+func fileVariant(nameOrSuffix string) bool { return fileVariants[nameOrSuffix] }
+
+func withFileNote(v Var, file bool) Var {
+	if file {
+		v.Description += fmt.Sprintf(" May instead be read from the file named by %s_FILE (surrounding white space trimmed); setting both is an error.", v.Name)
+	}
+	return v
 }
 
 // Name of the variable listing consumers; validation messages refer to it.
@@ -142,7 +161,19 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.ClipsDir, err = parseDir(v); return }},
 	{Var{Prefix + "LOG_LEVEL", "info", "Minimum log level: debug, info, warn or error.", false},
 		func(v string, c *Config) (err error) { c.LogLevel, err = parseLevel(v); return }},
-	{Var{Prefix + "ALLOW_INSECURE_URLS", "false", "Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up).", false},
+	{Var{Prefix + "SESSION_EXPIRES", "600s", "Session-Expires we ask for on outbound INVITEs (RFC 4028, refresher=uas), 90s to 7200s in whole seconds; it bounds how long a trunk that honours session timers keeps a leg up after the edge dies (see docs/operations.md, \"Edge crash\").", false},
+		func(v string, c *Config) (err error) { c.SessionExpires, err = parseSessionExpires(v); return }},
+	{Var{Prefix + "ALLOWED_DESTINATION_PREFIXES", "", "Comma-separated E.164 prefixes (for example +91) every outbound call must match, on top of each trunk's allowed_prefixes (403 destination_not_allowed, nothing sent); empty allows any destination and logs a warning at start-up.", false},
+		func(v string, c *Config) (err error) { c.AllowedDestinationPrefixes, err = parseE164Prefixes(v); return }},
+	{Var{Prefix + "CONSUMER_CA_FILE", "", "PEM file of extra CA certificates trusted, on top of the system roots, for https:// and wss:// consumer URLs (callbacks, offers, media); empty uses the system roots only.", false},
+		func(v string, c *Config) (err error) {
+			if _, err = ConsumerCAPool(v); err != nil {
+				return err
+			}
+			c.ConsumerCAFile = v
+			return nil
+		}},
+	{Var{Prefix + "ALLOW_INSECURE_URLS", "false", "Development only: allow ws:// and http:// consumer URLs (a warning is logged at start-up); refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set.", false},
 		func(v string, c *Config) (err error) { c.AllowInsecureURLs, err = parseBool(v); return }},
 	{Var{varConsumers, "", "Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core.", true},
 		nil}, // parsed by Load, which then reads the per-consumer variables

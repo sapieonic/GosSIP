@@ -163,7 +163,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
-| `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). |
+| `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). May instead be read from the file named by GOSSIP_ADMIN_TOKEN_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
 | `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
 | `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
@@ -179,10 +179,13 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
-| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up). |
+| `GOSSIP_SESSION_EXPIRES` | `600s` | no | Session-Expires we ask for on outbound INVITEs (RFC 4028, refresher=uas), 90s to 7200s in whole seconds; it bounds how long a trunk that honours session timers keeps a leg up after the edge dies (see docs/operations.md, "Edge crash"). |
+| `GOSSIP_ALLOWED_DESTINATION_PREFIXES` | — | no | Comma-separated E.164 prefixes (for example +91) every outbound call must match, on top of each trunk's allowed_prefixes (403 destination_not_allowed, nothing sent); empty allows any destination and logs a warning at start-up. |
+| `GOSSIP_CONSUMER_CA_FILE` | — | no | PEM file of extra CA certificates trusted, on top of the system roots, for https:// and wss:// consumer URLs (callbacks, offers, media); empty uses the system roots only. |
+| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Development only: allow ws:// and http:// consumer URLs (a warning is logged at start-up); refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set. |
 | `GOSSIP_CONSUMERS` | — | **yes** | Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core. |
-| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. |
-| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. |
+| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |
 | `GOSSIP_CONSUMER_<ID>_INBOUND_OFFER_URL` | — | no | Default inbound offer URL; empty when the consumer takes no inbound calls. |
 | `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. |
