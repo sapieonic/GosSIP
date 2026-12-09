@@ -44,6 +44,9 @@ func (c *call) onStreamLost(err error) {
 		return
 	}
 	c.sock = nil // finished; the ws.Conn released itself
+	if c.endOnPanic(err) {
+		return // the socket failed after a panic in it: no reconnect
+	}
 	c.lostStreamID = c.streamID
 	if c.reconnects >= c.m.cfg.StreamReconnectMax {
 		c.log.Info("media socket lost; reconnect limit reached", "reconnects", c.reconnects, "error", redactErr(err))
@@ -65,6 +68,9 @@ func (c *call) onRedial(r socketResult) {
 		if r.err == nil {
 			c.stopSocket(r.sock)
 		}
+		return
+	}
+	if c.endOnPanic(r.err) {
 		return
 	}
 	if r.err != nil {

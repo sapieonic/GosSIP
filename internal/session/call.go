@@ -72,6 +72,8 @@ type call struct {
 	in        chan any
 	done      chan struct{}
 	dialReply chan dialResult
+	events    <-chan dialog.Event // the dialog's events; nil once closed
+	panics    int                 // panics recovered in the actor (panics.go)
 
 	ringTimeout, maxDuration time.Duration
 
@@ -195,45 +197,56 @@ func (c *call) after(d time.Duration, kind timerKind) Timer {
 	return c.m.clock.AfterFunc(d, func() { c.post(timerFired{kind: kind}) })
 }
 
-// run is the actor loop.
+// run is the actor loop. Each step runs contained: a panic ends this call with
+// internal_error and nothing else (panics.go).
 func (c *call) run() {
 	defer close(c.done)
+	c.contained(c.begin)
+	for !c.finished {
+		c.contained(c.step)
+	}
+}
+
+// begin sends the INVITE (outbound) or the offer (inbound).
+func (c *call) begin() {
 	if c.in2 != nil {
+		c.events = c.dlg.Events()
 		c.startOffer()
-	} else {
-		c.dialTimer = c.after(c.m.cfg.DialResponseTimeout, timerDialResponse)
-		c.ringTimer = c.after(c.ringTimeout, timerRing)
-		if !c.invite() {
+		return
+	}
+	c.dialTimer = c.after(c.m.cfg.DialResponseTimeout, timerDialResponse)
+	c.ringTimer = c.after(c.ringTimeout, timerRing)
+	if c.invite() {
+		c.events = c.dlg.Events()
+	}
+}
+
+// step handles one input of the actor.
+func (c *call) step() {
+	select {
+	case ev, ok := <-c.events:
+		if !ok {
+			c.events = nil
+			c.onEventsClosed()
 			return
 		}
-	}
-	events := c.dlg.Events()
-	for !c.finished {
-		select {
-		case ev, ok := <-events:
-			if !ok {
-				events = nil
-				c.onEventsClosed()
-				continue
-			}
-			c.onEvent(ev)
-		case msg := <-c.in:
-			c.onInput(msg)
-		case r := <-c.sockets:
-			c.socketDial = false
-			c.onSocket(r)
-		case err := <-c.bridgeRes:
-			c.bridgeOn = false
-			c.onMedia(err)
-		case err := <-c.lostSockets():
-			c.onStreamLost(err)
-		case r := <-c.offerResults():
-			c.in2.offerPending = false
-			c.onOffer(r)
-		case <-c.playDone():
-			c.in2.playing = nil
-			c.applyLocal(EndInboundOfferFallback)
-		}
+		c.onEvent(ev)
+	case msg := <-c.in:
+		c.onInput(msg)
+	case r := <-c.sockets:
+		c.socketDial = false
+		c.onSocket(r)
+	case err := <-c.bridgeRes:
+		c.bridgeOn = false
+		c.onMedia(err)
+	case err := <-c.lostSockets():
+		c.onStreamLost(err)
+	case r := <-c.offerResults():
+		c.in2.offerPending = false
+		c.onOffer(r)
+	case <-c.playDone():
+		c.in2.playing = nil
+		c.applyLocal(EndInboundOfferFallback)
 	}
 }
 

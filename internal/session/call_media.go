@@ -59,6 +59,7 @@ func (c *call) dialSocket() {
 	ctx, url, dialer := c.mediaCtx, c.req.StreamURL, c.m.d.Sockets
 	c.socketDial = true
 	go func() {
+		defer recoverInto(core.ComponentWS, func(err error) { c.sockets <- socketResult{err: err} })
 		s, err := dialer.Dial(ctx, url, opts)
 		c.sockets <- socketResult{sock: s, err: err}
 	}()
@@ -68,6 +69,9 @@ func (c *call) dialSocket() {
 func (c *call) onSocket(r socketResult) {
 	if c.reconnecting {
 		c.onRedial(r)
+		return
+	}
+	if c.endOnPanic(r.err) {
 		return
 	}
 	if r.err != nil {
@@ -101,7 +105,10 @@ func (c *call) onSocket(r socketResult) {
 	}
 	b, ctx := c.bridge, c.mediaCtx
 	c.bridgeOn = true
-	go func() { c.bridgeRes <- b.Run(ctx) }()
+	go func() {
+		defer recoverInto(core.ComponentMedia, func(err error) { c.bridgeRes <- err })
+		c.bridgeRes <- b.Run(ctx)
+	}()
 }
 
 // startFrame is the start frame of a socket with the given stream id (not resumed).
@@ -125,6 +132,14 @@ func (c *call) startFrame(streamID string) *ws.Start {
 // onMedia handles the end of bridge.Run.
 func (c *call) onMedia(err error) {
 	if c.decided {
+		return
+	}
+	if errors.Is(err, media.ErrTrunkClosed) {
+		if perr := c.streamPanic(); perr != nil {
+			err = perr // the RTP stream closed itself after a panic
+		}
+	}
+	if c.endOnPanic(err) {
 		return
 	}
 	switch {
@@ -180,7 +195,14 @@ func (c *call) stopSocket(s MediaSocket) {
 	if reason == "" {
 		reason = ws.StopSystemShutdown
 	}
-	c.m.goBG(func() { s.Stop(reason) })
+	c.m.goBG(func() {
+		defer recoverInto(core.ComponentWS, func(err error) {
+			if pe, ok := core.AsPanic(err); ok {
+				c.reportPanic(pe, "panic stopping a media socket")
+			}
+		})
+		s.Stop(reason)
+	})
 }
 
 // startRecording handles POST /v1/calls/{id}/recording.

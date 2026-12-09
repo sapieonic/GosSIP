@@ -380,6 +380,7 @@ func (a *App) buildTrunks() error {
 	disp, err := callbacks.NewDispatcher(callbacks.Options{
 		Consumers: cbs, Retry: a.opts.CallbackRetry, HTTPClient: a.egressClient(),
 		Observer: a.cbDrops, Logger: a.log, Store: a.opts.CallbackStore,
+		OnPanic: a.countPanic(core.ComponentCallbacks),
 	})
 	if err != nil {
 		return err
@@ -390,7 +391,8 @@ func (a *App) buildTrunks() error {
 }
 
 func (a *App) buildRecording() error {
-	spool, err := recording.NewSpool(recording.SpoolOptions{Dir: a.cfg.SpoolDir, Logger: a.log})
+	spool, err := recording.NewSpool(recording.SpoolOptions{Dir: a.cfg.SpoolDir, Logger: a.log,
+		OnPanic: a.countPanic(core.ComponentRecorder)})
 	if err != nil {
 		return err
 	}
@@ -699,4 +701,9 @@ func (a *App) rtpConfig() rtp.Config {
 		}
 	}
 	return c
+}
+
+// countPanic counts panics a component contains itself (sip_panics_total).
+func (a *App) countPanic(component string) func(core.ConsumerID) {
+	return func(c core.ConsumerID) { a.metrics.Panic(string(c), component) }
 }
