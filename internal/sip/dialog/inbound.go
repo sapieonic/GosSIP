@@ -39,8 +39,9 @@ type IncomingCall struct {
 	// (TCP); Transport the transport it arrived on.
 	Source    netip.AddrPort
 	Transport sip.Transport
-	// RequestUser and ToUser are the user parts of the Request-URI and To,
-	// as written by the trunk (parse them with sip.ParseNumber).
+	// RequestUser and ToUser are the user parts of the Request-URI and To
+	// (the number of a tel: URI), as written by the trunk (parse them with
+	// sip.ParseNumber).
 	RequestUser string
 	ToUser      string
 	// Caller is the calling party (P-Asserted-Identity, then
@@ -277,8 +278,8 @@ func (l *Layer) checkInvite(req *siplib.Request) (*siplib.Response, IncomingCall
 	info = IncomingCall{
 		Source:            netip.AddrPortFrom(src.Addr().Unmap(), src.Port()),
 		Transport:         tr,
-		RequestUser:       req.Recipient.User,
-		ToUser:            req.To().Address.User,
+		RequestUser:       sip.URIUser(req.Recipient),
+		ToUser:            sip.URIUser(req.To().Address),
 		CallID:            callIDOf(req),
 		Require:           sip.OptionTags(req, sip.HeaderRequire),
 		Supported:         sip.OptionTags(req, sip.HeaderSupported),

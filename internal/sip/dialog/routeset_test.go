@@ -150,3 +150,52 @@ func TestInboundMergedInvite(t *testing.T) {
 	}
 	r.expectStatus(486)
 }
+
+// TestInboundTelURIs: carriers address calls with tel: URIs (RFC 3966) in
+// the Request-URI, To and From. The number is what routing sees (it was
+// empty, so such calls got 404), and the dialog works on: our 200 and BYE
+// keep the tel: To and From.
+func TestInboundTelURIs(t *testing.T) {
+	t.Parallel()
+	e, ch := inboundEnv(t, nil)
+	r := newRawPeer(t, e)
+	inv := r.newInvite("in-tel-"+siplib.GenerateTagN(6), callerOffer())
+	var ruri, to, from siplib.Uri
+	for s, u := range map[string]*siplib.Uri{"tel:+918000000001;npdi": &ruri, "tel:08000000001;phone-context=+91": &to, "tel:+919800000000": &from} {
+		if err := siplib.ParseUri(s, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv.Recipient = ruri
+	inv.To().Address = to
+	inv.From().Address = from
+	r.send(inv)
+	r.expectStatus(100)
+	in := nextInbound(t, ch)
+	info := in.Info()
+	if info.RequestUser != "+918000000001" || info.ToUser != "08000000001" {
+		t.Errorf("RequestUser %q ToUser %q", info.RequestUser, info.ToUser)
+	}
+	if !info.HasCaller || info.Caller.User != "+919800000000" {
+		t.Errorf("Caller = %+v", info.Caller)
+	}
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ok := r.expectStatus(200)
+	if !strings.HasPrefix(ok.To().Address.String(), "tel:08000000001") {
+		t.Errorf("200 To %s", ok.To().Value())
+	}
+	r.send(r.callerRequest(inv, ok, siplib.ACK, 1, nil))
+	expect[Answered](t, in)
+	if err := in.Bye(sip.Reason{}); err != nil {
+		t.Fatal(err)
+	}
+	bye := r.next(siplib.BYE, siplib.ACK)
+	if !strings.HasPrefix(bye.From().Address.String(), "tel:08000000001") || !strings.HasPrefix(bye.To().Address.String(), "tel:+919800000000") ||
+		fromTag(bye) != in.LocalTag() || toTag(bye) != "caller" {
+		t.Errorf("BYE From %s To %s", bye.From().Value(), bye.To().Value())
+	}
+	r.send(r.response(bye, 200, "OK", "", nil))
+	expect[ByeCompleted](t, in)
+}
