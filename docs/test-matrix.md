@@ -203,6 +203,7 @@ pool and no goroutine left once the edge, trunks and consumers are closed.
 | Mixed tenants at their quotas on one trunk IP, 30 s callback outage of one consumer | `TestScenarioMixedTenants` |
 | Trunk OPTIONS flap during a campaign (failover, no INVITE while down); registrar refusal and recovery; trunk re-PUT with a new address under live calls | `TestScenarioTrunkFlap`, `TestScenarioRegisterRecovery`, `TestScenarioTrunkReaddress` |
 | Edge restart: boot id noticed through health and tables re-pushed, recording spool and callback outbox (MemoryStore) delivered after the restart | `TestScenarioEdgeRestart` |
+| Campaign through a digest aggregator over TCP: one challenge per call, CPS on first INVITEs, one TCP connection | `TestScenarioAggregatorCampaignTCP` |
 | Admin drain during a campaign with inbound calls up | `TestScenarioDrainDuringCampaign` |
 | Long calls: 30+ session refreshes, hold/unhold, one media socket reconnect | `TestScenarioLongCalls` |
 
