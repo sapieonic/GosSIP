@@ -57,7 +57,7 @@ info:
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
     | `refused` | 502 | The trunk answered 3xx, 403, any other 4xx, 5xx (without Retry-After) or 6xx before any 1xx. |
     | `trunk_down` | 503 | The trunk failed three OPTIONS probes in a row; nothing was sent. |
-    | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached. `details.limit`. |
+    | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached, or the edge has no free RTP port pair (`rtp_ports`) or is out of file descriptors (`system_resources`). `details.limit`. Retry after `retry_after_s`. |
     | `draining` | 503 | The edge is draining and refuses new calls. |
     | `not_sent` | 504 | No SIP response within about 4 s, or DNS/connect/transport failure. The attempt is abandoned. |
 
@@ -732,7 +732,10 @@ webhooks:
       description: |
         Exactly one per recording announced by `recording_pending: true` on the `hangup` or
         `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
-        or `status: failed` (with `failure_reason`) when the edge gave up on it. A failed
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. An uploaded
+        recording has `truncated: true` when a spool write error (disk full) stopped the
+        recording early: the object then holds only the audio written until then, and
+        `duration_ms` is shorter than the call. A failed
         recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
         while the call is retained.
       parameters: *callbackHeaders
@@ -744,6 +747,8 @@ webhooks:
             examples:
               uploaded:
                 externalValue: fixtures/callback-recording.json
+              truncated:
+                externalValue: fixtures/callback-recording-truncated.json
               failed:
                 externalValue: fixtures/callback-recording-failed.json
       responses: *callbackResponses

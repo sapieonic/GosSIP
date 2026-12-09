@@ -354,8 +354,12 @@ func (r *Recorder) finalise() (SpoolItem, error) {
 		writeErr = r.bw.Flush()
 	}
 	dataLen := r.flushed * slotBytes
+	// base is returned when the file cannot be completed; the uploader repairs it from
+	// disk and keeps its Truncated flag.
+	base := r.meta
 	if writeErr != nil {
 		dataLen = -1 // keep whatever reached the disk
+		base.Truncated = true
 	}
 	r.pending = [2][]pcmFrame{}
 	_, err := finalizeOpen(r.f, dataLen)
@@ -364,22 +368,22 @@ func (r *Recorder) finalise() (SpoolItem, error) {
 	}
 	if err != nil {
 		// The item stays as recording on disk; the start-up scan repairs it.
-		return r.meta, errors.Join(writeErr, fmt.Errorf("recording: completing file: %w", err))
+		return base, errors.Join(writeErr, fmt.Errorf("recording: completing file: %w", err))
 	}
-	it := r.meta
+	it := base
 	it.EndedAt = now
 	it.ClosedAt = now
 	if err := s.completeFromFile(&it, s.tmpWavPath(it.CallID)); err != nil {
-		return r.meta, errors.Join(writeErr, err)
+		return base, errors.Join(writeErr, err)
 	}
 	if err := os.Rename(s.tmpWavPath(it.CallID), s.wavPath(it.CallID)); err != nil {
-		return r.meta, errors.Join(writeErr, err)
+		return base, errors.Join(writeErr, err)
 	}
 	if err := syncDir(s.dir); err != nil {
-		return r.meta, errors.Join(writeErr, err)
+		return base, errors.Join(writeErr, err)
 	}
 	if err := s.save(it); err != nil {
-		return r.meta, errors.Join(writeErr, err)
+		return base, errors.Join(writeErr, err)
 	}
 	if writeErr != nil {
 		writeErr = fmt.Errorf("recording: audio truncated after a write error: %w", writeErr)

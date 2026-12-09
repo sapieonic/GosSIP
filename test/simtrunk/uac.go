@@ -241,7 +241,11 @@ func (c *Call) onUACResponse(res *sip.Response) {
 		if h := firstHeader(res, "Reason"); h != nil {
 			reason = h.Value()
 		}
-		c.update(func(st *CallState) { st.FinalCode = code })
+		retry := ""
+		if h := firstHeader(res, "Retry-After"); h != nil {
+			retry = h.Value()
+		}
+		c.update(func(st *CallState) { st.FinalCode, st.FinalRetryAfter = code, retry })
 		c.markEnded("peer", reason)
 		return
 	}

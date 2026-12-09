@@ -27,6 +27,7 @@
     "size_bytes": 3918924,
     "sha256": "4f6c1d0b9a2e8f7c3b5a6d4e2f1c0b9a8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b",
     "started_at": "2026-12-08T10:15:09.880Z",
-    "ended_at": "2026-12-08T10:17:12.345Z"
+    "ended_at": "2026-12-08T10:17:12.345Z",
+    "truncated": false
   }
 }

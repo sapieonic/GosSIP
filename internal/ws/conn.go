@@ -26,6 +26,9 @@ type Conn struct {
 	wg     sync.WaitGroup
 	done   chan struct{} // closed once every goroutine has exited
 
+	alive     chan struct{} // closed once the consumer has shown it reads the socket
+	aliveOnce sync.Once
+
 	mu       sync.Mutex
 	err      error
 	stopping atomic.Bool
@@ -58,6 +61,7 @@ func newConn(ws *websocket.Conn, opts Options) *Conn {
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
+		alive:  make(chan struct{}),
 	}
 	c.wg.Add(3)
 	go c.writeLoop()
@@ -115,6 +119,14 @@ func (c *Conn) Recv() <-chan InFrame { return c.in }
 
 // Done is closed once the socket is finished: closed by the peer, failed, or stopped.
 func (c *Conn) Done() <-chan struct{} { return c.done }
+
+// Alive is closed once the consumer has shown that it reads the socket: a pong to one of
+// the edge's pings (the first is sent as soon as the socket opens) or any message from it.
+// An accepted upgrade alone does not count: a consumer whose reader is stalled accepts the
+// upgrade but never answers (ADR 0027).
+func (c *Conn) Alive() <-chan struct{} { return c.alive }
+
+func (c *Conn) markAlive() { c.aliveOnce.Do(func() { close(c.alive) }) }
 
 // Err returns why the socket finished (nil while it is open). ErrStopped means Stop was
 // called; anything else (ErrPeerClosed, ErrPingTimeout, ErrWriteFailed, ErrControlOverflow)
@@ -232,6 +244,9 @@ func (c *Conn) readLoop() {
 	defer close(c.in)
 	for {
 		typ, data, err := c.ws.Read(c.ctx)
+		if err == nil {
+			c.markAlive()
+		}
 		if err != nil {
 			if d := c.writeDeadline.Load(); d != 0 && time.Now().UnixNano() >= d {
 				// A blocked write timed out and the library closed the socket under us.
@@ -276,18 +291,36 @@ func (c *Conn) pingLoop() {
 	defer c.wg.Done()
 	t := time.NewTicker(c.opts.PingInterval)
 	defer t.Stop()
-	for {
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-t.C:
+	// The first ping goes out at once, so a healthy consumer proves it reads the socket
+	// (Alive) within a round trip and a stalled one is found after PongTimeout.
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-t.C:
+			}
 		}
 		pctx, cancel := context.WithTimeout(c.ctx, c.opts.PongTimeout)
 		err := c.ws.Ping(pctx)
+		timedOut := pctx.Err() != nil
 		cancel()
+		if err != nil && !timedOut {
+			// The connection failed under the ping (closed by the peer, reset): the reader
+			// sees the same failure and reports its cause; fail here only if it does not.
+			grace := time.NewTimer(c.opts.PongTimeout)
+			select {
+			case <-c.ctx.Done():
+			case <-grace.C:
+				c.fail(fmt.Errorf("%w: %w", ErrPeerClosed, err))
+			}
+			grace.Stop()
+			return
+		}
 		if err != nil {
 			c.fail(fmt.Errorf("%w: %w", ErrPingTimeout, err))
 			return
 		}
+		c.markAlive()
 	}
 }

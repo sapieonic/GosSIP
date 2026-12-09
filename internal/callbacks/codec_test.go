@@ -121,13 +121,6 @@ func TestEncodeValidatesAgainstSchemas(t *testing.T) {
 // The recording schema ties the fields to the status: an uploaded recording has no
 // failure_reason and all object fields; a failed one has a failure_reason and none.
 func TestRecordingSchemaStatusFields(t *testing.T) {
-	up := fixture(t, "callback-recording.json")
-	failed := fixture(t, "callback-recording-failed.json")
-	for _, ok := range [][]byte{up, failed} {
-		if err := contract.ValidateCallback(ok); err != nil {
-			t.Fatalf("fixture: %v", err)
-		}
-	}
 	edit := func(raw []byte, f func(r map[string]any)) []byte {
 		var m map[string]any
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -137,12 +130,23 @@ func TestRecordingSchemaStatusFields(t *testing.T) {
 		b, _ := json.Marshal(m)
 		return b
 	}
+	up := fixture(t, "callback-recording.json")
+	failed := fixture(t, "callback-recording-failed.json")
+	truncated := fixture(t, "callback-recording-truncated.json")
+	noFlag := edit(up, func(r map[string]any) { delete(r, "truncated") }) // edges before the field
+	for _, ok := range [][]byte{up, failed, truncated, noFlag} {
+		if err := contract.ValidateCallback(ok); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+	}
 	bad := map[string][]byte{
 		"uploaded with failure_reason": edit(up, func(r map[string]any) { r["failure_reason"] = "audio_lost" }),
 		"uploaded without sha256":      edit(up, func(r map[string]any) { delete(r, "sha256") }),
 		"failed without reason":        edit(failed, func(r map[string]any) { delete(r, "failure_reason") }),
 		"failed with size_bytes":       edit(failed, func(r map[string]any) { r["size_bytes"] = 44 }),
 		"unknown failure_reason":       edit(failed, func(r map[string]any) { r["failure_reason"] = "oops" }),
+		"failed with truncated":        edit(failed, func(r map[string]any) { r["truncated"] = true }),
+		"truncated not a boolean":      edit(up, func(r map[string]any) { r["truncated"] = "yes" }),
 	}
 	for name, b := range bad {
 		if contract.ValidateCallback(b) == nil {

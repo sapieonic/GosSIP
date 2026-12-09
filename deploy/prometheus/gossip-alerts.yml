@@ -101,6 +101,12 @@ groups:
         labels: {severity: warn}
         annotations:
           summary: 'Calls of {{ $labels.consumer }} refused by {{ $labels.limit }}.'
+      - alert: GossipOutOfRTPPortsOrFileDescriptors
+        expr: sum by (instance, consumer, limit) (increase(sip_limit_refusals_total{limit=~"rtp_ports|system_resources"}[5m])) > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: 'Calls of {{ $labels.consumer }} refused 503 capacity_exceeded: the edge is out of {{ $labels.limit }}.'
       - alert: GossipDialsRefused
         expr: sum by (instance, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429|503"}[5m])) > 0
         for: 5m
@@ -223,13 +229,12 @@ groups:
         labels: {severity: warn}
         annotations:
           summary: Over 5 GB of recordings wait for upload (set to about a quarter of the spool volume).
-      # After merging the branch that adds sip_recording_truncated_total (R2), enable:
-      # - alert: GossipRecordingsTruncated
-      #   expr: sum by (instance, consumer) (increase(sip_recording_truncated_total[1h])) > 0
-      #   for: 0m
-      #   labels: {severity: warn}
-      #   annotations:
-      #     summary: 'Recordings of {{ $labels.consumer }} were truncated.'
+      - alert: GossipRecordingsTruncated
+        expr: sum by (instance, consumer) (increase(sip_recording_truncated_total[1h])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Recordings of {{ $labels.consumer }} were uploaded truncated after a spool write error (disk full?).'
 
   - name: gossip.host
     rules:

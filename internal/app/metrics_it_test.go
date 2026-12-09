@@ -1,9 +1,12 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/control/api"
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/test/fakeconsumer"
@@ -56,6 +60,9 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 		c.RecordingMaxSpoolAge = 1500 * time.Millisecond
 		c.OfferBudget = 700 * time.Millisecond
 		c.NoRTPTimeout = 10 * time.Second
+		// A truncated recording left in the spool by a previous run: uploaded at start
+		// (sip_recording_truncated_total).
+		seedTruncatedRecording(t, c.SpoolDir)
 	}})
 	ctx := itCtx(t, 60*time.Second)
 	e.putTrunk(e.agencyCtl, "sim", e.trunkSpec())
@@ -111,10 +118,13 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no reconnect: %v", err)
 	}
-	// The resumed start follows the reconnect's bookkeeping (and its metric).
 	if _, err := s2.WaitFrame(ctx, fakeconsumer.IsEvent("start")); err != nil {
 		t.Fatal(err)
 	}
+	// The reconnect counts as ok once the new socket has answered the edge's first ping.
+	itEventually(t, 5*time.Second, "reconnect ok", func() bool {
+		return value(e.scrape(), "sip_media_ws_reconnects_total", `consumer="agency"`) >= 1
+	})
 	if _, err := e.agencyCtl.Hangup(ctx, callID); err != nil {
 		t.Fatal(err)
 	}
@@ -318,5 +328,43 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// seedTruncatedRecording leaves a closed agency recording marked truncated in the spool, as
+// a previous run whose spool writes failed mid-call would.
+func seedTruncatedRecording(t *testing.T, dir string) {
+	t.Helper()
+	s, err := recording.NewSpool(recording.SpoolOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const callID = "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"
+	r, err := s.Start(recording.Meta{CallID: callID, Consumer: "agency", Direction: core.DirectionOutbound,
+		Bucket: "agency-recordings", Region: "ap-south-1", Prefix: "gossip/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, callID+".json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["truncated"] = true
+	if b, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

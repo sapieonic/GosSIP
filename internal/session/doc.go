@@ -38,7 +38,9 @@
 //   - Bridge results: ErrMediaTimeout → media_timeout. A lost socket (ADR 0027): with
 //     StreamReconnectWindow > 0 the bridge keeps the trunk leg up and the actor redials
 //     stream_url with back-off (0, 0.25, 0.5, 1, 2, 2 … s) until a socket opens (resumed
-//     start, the bridge carries on) or the window passes (BYE, stream_lost); at most
+//     start, the bridge carries on) and is alive (MediaSocket.Alive: the consumer answered
+//     a ping or sent a frame), or the window passes (BYE, stream_lost). A resumed socket
+//     that dies before it is alive is redialled within the same window; at most
 //     StreamReconnectMax reconnects per call. With a zero window a lost socket ends the
 //     call stream_lost at once.
 //   - MediaUpdate (re-INVITE/UPDATE) → new RTP target and bridge hold state.

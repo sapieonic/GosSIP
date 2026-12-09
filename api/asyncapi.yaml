@@ -100,7 +100,11 @@ info:
       drop is echoed with `cleared: true`, in order. Each mark is echoed exactly once over the
       call; an echo the edge had already written to the dropped socket is not repeated, even
       if the consumer never read it. Then media flows as before.
-    * If the window passes without a socket, the edge sends BYE (`stream_lost`). A call
+    * The reconnect is complete only when the new socket is alive: the consumer answered a
+      ping (the edge pings as soon as a socket opens) or sent any frame. Until then the window
+      that started at the drop keeps running; a resumed socket that dies before it is alive
+      is redialled within the same window, which is not renewed.
+    * If the window passes without an alive socket, the edge sends BYE (`stream_lost`). A call
       reconnects at most 5 times; the next drop ends it at once (`stream_lost`).
     * A hang-up during the gap (DELETE, the trunk's BYE, `max_duration`, no RTP, drain)
       cancels the reconnect and ends the call as usual.
@@ -110,8 +114,8 @@ info:
     already ended can be closed). To end a call, use `DELETE /v1/calls/{id}`; closing the
     socket only makes the edge reconnect.
 
-    **Keep-alive.** The edge sends a WebSocket ping every 5 s and treats 10 s without a pong as
-    a failed socket.
+    **Keep-alive.** The edge sends a WebSocket ping as soon as the socket opens and then every
+    5 s, and treats 10 s without a pong as a failed socket.
 
     **Hold.** While the trunk has the call on hold (`a=sendonly`, `a=inactive` or
     `c=0.0.0.0` towards the edge) no media frames flow to the consumer and the 30 s no-RTP timer is suspended. Audio

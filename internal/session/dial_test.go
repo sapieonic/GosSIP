@@ -237,7 +237,7 @@ func TestDialRefusedBeforeInvite(t *testing.T) {
 				r.m.cfg.Consumers[agency] = c
 				req.Record = true
 			}},
-		{name: "RTP ports exhausted", code: core.ErrInternalError,
+		{name: "RTP ports exhausted", code: core.ErrCapacityExceeded,
 			setup: func(r *rig, _ *DialRequest) { r.alloc.err = rtp.ErrPoolExhausted }},
 	}
 	for _, tt := range tests {

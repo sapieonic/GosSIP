@@ -146,7 +146,9 @@ also increments `sip_codec_rejections_total{consumer,direction}`.
 `ended_by`, `status` and `reason` for calls that arrived on a DID and were offered to a consumer.
 INVITEs that match no trunk source, no DID, or a DID on another trunk get 403 or 404 (or are
 silently dropped for unknown source IPs) and **never** produce a call or a callback. During drain
-new INVITEs get 503 with Retry-After and no callback.
+new INVITEs get 503 with Retry-After and no callback. So do INVITEs refused by a channel limit,
+or because the edge has no free RTP port pair or is out of file descriptors (503, `Retry-After: 1`,
+counted in `sip_invites_total{result="capacity_exceeded"}` and `sip_limit_refusals_total{limit}`).
 
 | Situation | status | reason | ended_by | answered | sip_status |
 |---|---|---|---|---|---|
@@ -212,6 +214,7 @@ Checked in this order before any INVITE is built:
 | Trunk is `down` (three failed OPTIONS in a row) | `trunk_down` | 503 | the trunk's probe interval |
 | Consumer at its channel maximum, or its CPS budget empty after waiting up to 1 s | `quota_exceeded` (`details.limit` = `consumer_channels` / `consumer_cps`) | 429 | 1 |
 | Trunk `max_channels` or trunk `cps` reached, or the shared global pool is full | `capacity_exceeded` (`details.limit` = `trunk_channels` / `trunk_cps` / `global_channels`) | 503 | 1 |
+| No free RTP port pair, or the process is out of file descriptors or socket buffers (EMFILE, ENFILE, ENOBUFS) | `capacity_exceeded` (`details.limit` = `rtp_ports` / `system_resources`) | 503 | 1 |
 | Same `Idempotency-Key` with a different body, or still in progress | `idempotency_conflict` | 409 | `in_progress`: 1 |
 
 These are not stored under the `Idempotency-Key`.

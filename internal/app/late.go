@@ -55,6 +55,9 @@ type recordingMetrics struct{ m *telemetry.Metrics }
 
 func (r recordingMetrics) Uploaded(it recording.SpoolItem, _ int, _ time.Duration) {
 	r.m.RecordingUpload(string(it.Consumer))
+	if it.Truncated {
+		r.m.RecordingTruncated(string(it.Consumer))
+	}
 }
 func (r recordingMetrics) UploadFailed(it recording.SpoolItem, _ error) {
 	r.m.RecordingUploadFailure(string(it.Consumer))

@@ -269,6 +269,7 @@ func (u *Uploader) Enqueue(it SpoolItem) error {
 func (u *Uploader) awaitFinal(callID string) {
 	log := u.log.With("call_id", callID)
 	final, _, err := u.o.Spool.waitFinal(callID)
+	truncated := final.Truncated
 	if final.State != StateClosed {
 		// Finalisation failed, or finished before Enqueue: (re)load and complete it from
 		// disk, serialised with the start-up scan, which may have done it already.
@@ -286,6 +287,7 @@ func (u *Uploader) awaitFinal(callID string) {
 			if err != nil {
 				log.Warn("recording: finalisation failed; recording repaired", "error", err)
 			}
+			repaired.Truncated = repaired.Truncated || truncated
 			final, err = repaired, nil
 		} else {
 			final, err = repaired, errors.Join(err, rerr)
@@ -317,8 +319,9 @@ func (u *Uploader) awaitFinal(callID string) {
 		u.signal()
 		return
 	}
-	if err != nil {
-		log.Warn("recording: uploading truncated audio", "error", err)
+	if err != nil || final.Truncated {
+		log.Warn("recording: audio truncated by a write error; uploading what was written",
+			"consumer", string(final.Consumer), "duration_ms", final.DurationMS, "error", err)
 	}
 	u.diskMu.Lock()
 	defer u.diskMu.Unlock()

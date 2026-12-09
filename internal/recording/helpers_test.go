@@ -196,18 +196,29 @@ func (s *fakeSink) wait(t *testing.T) sinkEvent {
 type recObserver struct {
 	mu       sync.Mutex
 	uploaded []int // attempts
-	failed   int
-	gaveUp   []string
-	sizes    [][2]int64
-	gaveCh   chan string
+	// truncated counts uploads of truncated recordings.
+	truncated int
+	failed    int
+	gaveUp    []string
+	sizes     [][2]int64
+	gaveCh    chan string
 }
 
 func newRecObserver() *recObserver { return &recObserver{gaveCh: make(chan string, 8)} }
 
-func (o *recObserver) Uploaded(_ SpoolItem, attempts int, _ time.Duration) {
+func (o *recObserver) Uploaded(it SpoolItem, attempts int, _ time.Duration) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.uploaded = append(o.uploaded, attempts)
+	if it.Truncated {
+		o.truncated++
+	}
+}
+
+func (o *recObserver) truncatedUploads() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.truncated
 }
 
 func (o *recObserver) UploadFailed(SpoolItem, error) {

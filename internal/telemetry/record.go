@@ -163,6 +163,12 @@ func (m *Metrics) RecordingGiveUp(consumer string) {
 	m.add(mRecordingGiveUps, 1, consumer)
 }
 
+// RecordingTruncated counts an uploaded recording whose audio was cut short by a
+// spool write error (recording.truncated: true).
+func (m *Metrics) RecordingTruncated(consumer string) {
+	m.add(mRecordingTruncated, 1, consumer)
+}
+
 // RecordingSpool sets the spool gauges. Use ConsumerNone for a process-wide
 // total.
 func (m *Metrics) RecordingSpool(consumer string, files, bytes int64) {
@@ -220,7 +226,7 @@ const LimitTrunkDown = "trunk_down"
 
 // LimitRefusal counts a call refused by a limit; limit is a limits.Limit
 // value (consumer_channels, consumer_cps, trunk_channels, trunk_cps,
-// global_channels) or LimitTrunkDown.
+// global_channels, rtp_ports, system_resources) or LimitTrunkDown.
 func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }

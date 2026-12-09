@@ -39,6 +39,7 @@ func touchAll(m *Metrics) {
 	m.RecordingUpload("acme")
 	m.RecordingUploadFailure("acme")
 	m.RecordingGiveUp("acme")
+	m.RecordingTruncated("acme")
 	m.RecordingSpool(ConsumerNone, 2, 2048)
 	m.UnknownSourceDrop("unknown_source", "udp")
 	m.CallbackDelivered("acme", "answer", 0.2)

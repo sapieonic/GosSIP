@@ -197,7 +197,7 @@ func TestRecordingDiskFullMidCall(t *testing.T) {
 	}
 	e.run(t)
 	ev := e.sink.wait(t)
-	if ev.Event.Recording.Status != callbacks.RecordingUploaded || ev.Event.Recording.SizeBytes != it.SizeBytes {
+	if ev.Event.Recording.Status != callbacks.RecordingUploaded || ev.Event.Recording.SizeBytes != it.SizeBytes || !ev.Event.Recording.Truncated {
 		t.Fatalf("callback %+v, want the truncated recording uploaded", ev.Event.Recording)
 	}
 }

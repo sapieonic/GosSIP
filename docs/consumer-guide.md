@@ -97,7 +97,12 @@ exactly one `recording` callback follows: `recording.status: uploaded` when the 
 bucket (minutes later, or after a GosSIP restart), or `recording.status: failed` with a
 `failure_reason` when GosSIP gave up on it (`upload_gave_up`: your bucket refused the upload for
 the operator's maximum spool age, 7 days by default; `audio_lost`; `spool_error`). A failed
-recording is gone: there is nothing to fetch. `recording_pending: false` means no `recording`
+recording is gone: there is nothing to fetch. An uploaded recording with `recording.truncated:
+true` is incomplete: GosSIP's spool disk filled up (or a write failed) during the call, so the
+file holds only the audio up to that point and `duration_ms` is shorter than the call; treat it
+as partial (for example, do not bill or transcribe it as the whole call). `truncated: false` (or
+the field missing, from older GosSIP versions) means the recording covers the whole call, or
+the rest of it for a recording started mid-call. `recording_pending: false` means no `recording`
 callback will come (nothing was recorded, or recording could not start; `GET /v1/calls/{id}`
 then shows `recording.status: failed` if it was asked for).
 
@@ -257,13 +262,20 @@ Rules:
 * Back-pressure: GosSIP never blocks. If you read too slowly it drops the oldest media frames
   (gaps in `sequence`); `start`, `dtmf`, mark echoes and `stop` are never dropped. If you send
   more than 2 s ahead, the oldest queued audio is dropped.
-* Keep the socket healthy: GosSIP pings every 5 s and treats 10 s without a pong as a dead socket.
+* Keep the socket healthy: GosSIP pings as soon as the socket opens and then every 5 s, and treats
+  10 s without a pong as a dead socket. Keep reading your socket (your WebSocket library answers
+  pings while it reads): a socket you accept but do not read does not count as reconnected.
 * **Reconnect** (ADR 0027). If the socket drops mid-call (your side closes it with any code, it
   dies, or pings go unanswered), GosSIP keeps the call up and opens your `stream_url` again:
   at once, then after 0.25 s, 0.5 s, 1 s and every 2 s, for up to the operator's reconnect
   window (`GOSSIP_STREAM_RECONNECT_WINDOW`, default 10 s). Each attempt is a normal, freshly
-  signed upgrade. Only if none succeeds does GosSIP hang up the trunk (`completed` /
-  `stream_lost`). A call reconnects at most 5 times; the next drop ends it. If the upgrade
+  signed upgrade. A reconnect succeeds only when the new socket is **alive**: you answered a
+  ping (GosSIP sends one at once) or sent any frame. Until then the window keeps running, and
+  if that socket dies too it is redialled within the same window. Only if no socket is alive
+  within the window after the drop does GosSIP hang up the trunk (`completed` / `stream_lost`),
+  so a consumer that accepts upgrades but has stopped reading costs the call at most the
+  window, not a ping timeout per attempt. A call reconnects at most 5 times; the next drop
+  ends it. If the upgrade
   fails at answer (refused, 401, 3 s timeout) the call ends at once (`completed` /
   `stream_unavailable`, `answered: true`): the first socket is not retried.
 * **Handling a resumed `start`.** The new socket's `start` has the same `call_id` and call
@@ -424,7 +436,7 @@ always has the same HTTP status.
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
 | `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. |
 | `trunk_down` | 503 | Three OPTIONS probes failed. Use another trunk or wait `retry_after_s`. |
-| `capacity_exceeded` | 503 | Trunk or global limit (`details.limit`). Retry after `retry_after_s`. |
+| `capacity_exceeded` | 503 | Trunk or global limit, or the edge is out of RTP ports or file descriptors (`details.limit`: `trunk_channels`, `trunk_cps`, `global_channels`, `rtp_ports`, `system_resources`). Retry after `retry_after_s`. |
 | `draining` | 503 | GosSIP is about to restart. Retry after `retry_after_s`; watch for a new boot id. |
 | `not_sent` | 504 | The trunk did not answer. Safe to treat as "not dialled"; a later retry needs a new key. |
 

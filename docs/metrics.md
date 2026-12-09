@@ -23,10 +23,11 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_rtp_underruns_total` | counter | `{frame}` | `consumer` | Silence frames played for lack of audio (jitter buffer underruns). |
 | `sip_media_ws_dropped_frames_total` | counter | `{frame}` | `consumer`, `direction` | Media frames dropped (to_consumer: full WebSocket send queue, or no socket while reconnecting; to_trunk: full play-out queue). |
 | `sip_media_ws_invalid_frames_total` | counter | `{frame}` | `consumer`, `reason` | Frames from the consumer's media WebSocket dropped as invalid. |
-| `sip_media_ws_reconnects_total` | counter | `{reconnect}` | `consumer`, `result` | Media WebSocket reconnects after a mid-call drop (result: ok, or failed when the reconnect window passed). |
+| `sip_media_ws_reconnects_total` | counter | `{reconnect}` | `consumer`, `result` | Media WebSocket reconnects after a mid-call drop (result: ok when a resumed socket is alive, or failed when the reconnect window passed without one). |
 | `sip_recording_uploads_total` | counter | `{upload}` | `consumer` | Recordings uploaded to object storage. |
 | `sip_recording_upload_failures_total` | counter | `{failure}` | `consumer` | Failed recording upload attempts (the file stays in the spool). |
 | `sip_recording_give_ups_total` | counter | `{recording}` | `consumer` | Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent. |
+| `sip_recording_truncated_total` | counter | `{recording}` | `consumer` | Recordings uploaded truncated: a spool write failed (disk full, I/O error) and only the audio written until then was uploaded; the recording callback has truncated: true. |
 | `sip_recording_spool_files` | gauge | `{file}` | `consumer` | Recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_recording_spool_bytes` | gauge | `By` | `consumer` | Bytes of recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_unknown_source_drops_total` | counter | `{packet}` | `consumer`, `transport`, `reason` | SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections). |
