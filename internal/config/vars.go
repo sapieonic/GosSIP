@@ -164,7 +164,10 @@ var globalVars = []globalVar{
 	{Var{Prefix + "SESSION_EXPIRES", "600s", "Session-Expires we ask for on outbound INVITEs (RFC 4028, refresher=uas), 90s to 7200s in whole seconds; it bounds how long a trunk that honours session timers keeps a leg up after the edge dies (see docs/operations.md, \"Edge crash\").", false},
 		func(v string, c *Config) (err error) { c.SessionExpires, err = parseSessionExpires(v); return }},
 	{Var{Prefix + "ALLOWED_DESTINATION_PREFIXES", "", "Comma-separated E.164 prefixes (for example +91) every outbound call must match, on top of each trunk's allowed_prefixes (403 destination_not_allowed, nothing sent); empty allows any destination and logs a warning at start-up.", false},
-		func(v string, c *Config) (err error) { c.AllowedDestinationPrefixes, err = parseE164Prefixes(v); return }},
+		func(v string, c *Config) (err error) {
+			c.AllowedDestinationPrefixes, err = parseE164Prefixes(v)
+			return
+		}},
 	{Var{Prefix + "CONSUMER_CA_FILE", "", "PEM file of extra CA certificates trusted, on top of the system roots, for https:// and wss:// consumer URLs (callbacks, offers, media); empty uses the system roots only.", false},
 		func(v string, c *Config) (err error) {
 			if _, err = ConsumerCAPool(v); err != nil {
