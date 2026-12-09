@@ -79,6 +79,10 @@ response, or about 4 s:
 | `504 not_sent` | No answer from the trunk in time, or DNS/connect failure. The attempt is abandoned. | **none** |
 | other 4xx/5xx | Refused locally; nothing was sent, no call exists. | none |
 
+Handle the same outcome on both paths. A trunk that sends `180` and then a final failure
+within a millisecond or so can be seen in either order, so the same number may give a `502
+refused` one time and `201` followed by a `failed` `hangup` the next.
+
 After `201`, everything else comes as callbacks. Use `GET /v1/calls/{id}` (live calls, and ended
 calls for 24 h) to reconcile, not to poll.
 

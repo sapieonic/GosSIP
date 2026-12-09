@@ -477,6 +477,13 @@ func dialGated(t *testing.T, cs *consumerServer, opts Options) (*Conn, *peer, *g
 	opts.HTTPClient = client
 	c, p := cs.dial(opts)
 	t.Cleanup(g.open)
+	// The first ping goes out as the socket opens: let it through before a test holds
+	// writes, so the held write is the test's frame.
+	select {
+	case <-c.Alive():
+	case <-time.After(5 * time.Second):
+		t.Fatal("socket never alive")
+	}
 	return c, p, g, writing
 }
 

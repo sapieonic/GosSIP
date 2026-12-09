@@ -41,9 +41,14 @@ func TestLoopPanicFailsOnlyThatSocket(t *testing.T) {
 		}},
 		{"pinger", func(o *Options) {
 			o.PingInterval = 20 * time.Millisecond
+			n := 0
 			o.testHook = func(loop string) {
+				// Not the first ping, which goes out as the socket opens (before
+				// the test's first frame).
 				if loop == "pinger" {
-					panic("injected panic in the pinger")
+					if n++; n == 2 {
+						panic("injected panic in the pinger")
+					}
 				}
 			}
 		}, func(*testing.T, *Conn, *peer) {}},

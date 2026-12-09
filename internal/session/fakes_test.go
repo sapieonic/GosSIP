@@ -871,6 +871,9 @@ func (r *rig) checkReleased() {
 
 func (r *rig) oneHangup(id string) *callbacks.Hangup {
 	r.t.Helper()
+	// The call's state reads ended just before its hangup is queued.
+	eventually(r.t, "a hangup callback", func() bool { return len(r.cbs.hangups(id)) > 0 })
+	time.Sleep(10 * time.Millisecond) // room for a duplicate to show
 	hs := r.cbs.hangups(id)
 	if len(hs) != 1 {
 		r.t.Fatalf("hangup callbacks: %d, want exactly 1 (events %v)", len(hs), r.cbs.names(id))

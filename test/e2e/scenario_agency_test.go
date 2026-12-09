@@ -125,11 +125,14 @@ func planCampaign(r *rand.Rand) []*campaignCall {
 			c.want = outcome{status: "no_answer", endedBy: "remote", sip: 480, q850: 19}
 		case kInvalidNumber:
 			c.script = reject(404, 1)
-			c.script.Final.After = ms(r, 0, 300)
+			// At least 20 ms after the 180: sipgo handles each response on its own
+			// goroutine, so a final sent microseconds after the 180 can overtake it and
+			// the dial is then (correctly) a pre-1xx refusal.
+			c.script.Final.After = ms(r, 20, 300)
 			c.want = outcome{status: "failed", reason: "invalid_number", endedBy: "remote", sip: 404, q850: 1}
 		case kCongestion:
 			c.script = reject(503, 34)
-			c.script.Final.After = ms(r, 0, 300)
+			c.script.Final.After = ms(r, 20, 300) // see kInvalidNumber
 			c.want = outcome{status: "failed", reason: "carrier_congestion", endedBy: "remote", sip: 503, q850: 34}
 		case kCongestionPre1xx:
 			c.script = simtrunk.Script{NoTrying: true, Final: simtrunk.Final{Code: 503}}

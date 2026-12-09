@@ -244,12 +244,14 @@ func (c *Conn) writeLoop() {
 				c.writeDeadline.Store(dl.UnixNano())
 			}
 			err = c.ws.Write(wctx, websocket.MessageText, b)
-			c.writeDeadline.Store(0)
 			cancel()
 			if err != nil {
+				// writeDeadline stays set, so a reader that sees the closed socket
+				// first still reports ErrWriteFailed.
 				c.fail(fmt.Errorf("%w: %w", ErrWriteFailed, err))
 				return
 			}
+			c.writeDeadline.Store(0)
 			c.sent.Add(1)
 			if last {
 				c.closeNormal()
