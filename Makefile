@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
+.PHONY: all build generate test race e2e scenario load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
 
 all: check build
 
@@ -28,6 +28,12 @@ race:
 
 e2e:
 	$(GO) test -race -count=1 -v ./test/e2e/...
+
+# Scenario stories (test/e2e/scenario_*_test.go, build tag scenario): long, multi-call
+# end-to-end runs of how Agency and voice-core use the edge. Not part of check; a few minutes.
+SCENARIO ?= .
+scenario:
+	$(GO) test -tags scenario -race -count=1 -p 1 -timeout 30m -v -run 'TestScenario$(SCENARIO)' ./test/e2e/
 
 # Load smoke against SIPp (needs sipp on PATH: apt-get install sip-tester). Not part of check.
 load:
