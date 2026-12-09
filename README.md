@@ -46,6 +46,7 @@ make check            # vet, golangci-lint, race tests, fuzz smoke, govulncheck 
 make mutation         # disable each security guard and require its tests to fail (slow)
 make generate         # re-bundle api/openapi.yaml and regenerate internal/control/api
 make e2e              # end-to-end tests only (simulated trunk and fake consumer)
+make scenario         # multi-call scenario stories (build tag scenario, a few minutes)
 make docker           # build the image from deploy/Dockerfile
 ```
 

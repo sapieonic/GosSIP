@@ -37,6 +37,11 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
+      - name: golangci-lint (scenario build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags scenario ./test/e2e/...
 
   test:
     runs-on: ubuntu-latest
@@ -47,6 +52,20 @@ jobs:
           go-version-file: go.mod
       - name: race tests (unit, conformance, e2e)
         run: go test -race -count=1 ./...
+
+  # Multi-call end-to-end stories (test/e2e/scenario_*_test.go, build tag scenario): a
+  # predictive campaign, AI calls, announcements, tenants, trunk lifecycle, restart, drain,
+  # long calls. A few minutes; each story checks for leaked calls, ports and goroutines.
+  scenario:
+    runs-on: ubuntu-latest
+    needs: [test]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make scenario
 
   fuzz-smoke:
     runs-on: ubuntu-latest

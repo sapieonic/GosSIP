@@ -187,6 +187,25 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 | DID ownership conflict | `TestInbound/did_ownership` |
 | Trunk down after failed OPTIONS | `TestTrunkDown`, `TestTrunkCheck/options_timeout_three_times_is_down` |
 
+## Scenario stories (`make scenario`, build tag `scenario`)
+
+Multi-call, multi-minute (compressed timers) stories of how the two consumers use the edge.
+Each one ends by checking the whole contract: callbacks signed and in order (fakeconsumer),
+exactly one hangup / inbound-status per call with the right status and reason, metrics that
+add up to the calls made, and no leak: no live call, `sip_calls_active` 0, a full RTP port
+pool and no goroutine left once the edge, trunks and consumers are closed.
+
+| Story | Test (`test/e2e/scenario_*_test.go`) |
+|---|---|
+| Agency predictive campaign: 200 dials in bursts over two 10 CPS trunks, realistic outcome mix, agents' audio both ways and DTMF, random DELETEs, abandons, max_duration; INVITE arrival times respect each token bucket | `TestScenarioAgencyPredictiveCampaign` |
+| voice-core AI calls: inbound streams, TTS in irregular chunks, marks, barge-in by DTMF or speech then clear (exact echo order and cleared flags), recording on demand, caller BYE | `TestScenarioVoiceCoreAI` |
+| Announcements: whole prompt heard byte for byte at the trunk over its length, hang up on mark echo; a 4 s burst keeps the newest 2 s and counts drops | `TestScenarioAnnouncements` |
+| Mixed tenants at their quotas on one trunk IP, 30 s callback outage of one consumer | `TestScenarioMixedTenants` |
+| Trunk OPTIONS flap during a campaign (failover, no INVITE while down); registrar refusal and recovery; trunk re-PUT with a new address under live calls | `TestScenarioTrunkFlap`, `TestScenarioRegisterRecovery`, `TestScenarioTrunkReaddress` |
+| Edge restart: boot id noticed through health and tables re-pushed, recording spool and callback outbox (MemoryStore) delivered after the restart | `TestScenarioEdgeRestart` |
+| Admin drain during a campaign with inbound calls up | `TestScenarioDrainDuringCampaign` |
+| Long calls: 30+ session refreshes, hold/unhold, one media socket reconnect | `TestScenarioLongCalls` |
+
 ## Security guards
 
 The guards carry `guard:Mn` comments in the code. `scripts/mutation-guards.sh` (`make
@@ -229,7 +248,8 @@ the tests below to fail; the mutants and their test commands are in
   `internal/rtp` with real sockets; the simulated trunk cannot send from another port.
 - Consumer CPS budget, `transport_error` and `internal_error` endings, and the TCP reset
   `not_sent` row are unit-level only.
-- Inbound drain (`in_drain`) and inbound calls refused by channel ceilings are not e2e.
+- Inbound drain (`in_drain`) is not e2e; inbound calls refused by the consumer's channel
+  quota are covered by `TestScenarioMixedTenants` only.
 - The default 30 s no-RTP and 4 s dial budgets are only checked as configuration defaults;
   e2e uses short values.
 - Periodic RTCP (every 5 s) is unit-level; e2e checks the closing SR + BYE.
