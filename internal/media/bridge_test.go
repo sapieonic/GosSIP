@@ -113,6 +113,43 @@ func TestBridgeStartRefused(t *testing.T) {
 	}
 }
 
+// TestBridgeStartOnClosedSocketReconnects: with Reconnect, a socket that closed before its
+// start frame could be queued (the consumer dropped right after accepting the upgrade) is
+// a loss like any other: Run reports it and carries on, and a resumed socket takes over.
+// Before the fix Run returned at once and the call ended stream_lost without a reconnect.
+func TestBridgeStartOnClosedSocketReconnects(t *testing.T) {
+	c := newFakeConsumer()
+	c.sendErr = ws.ErrClosed
+	c.finish(ws.ErrPeerClosed)
+	b := NewBridge(newFakeTrunk(), c, nil, BridgeConfig{Reconnect: true,
+		Start: &ws.Start{Direction: core.DirectionOutbound, Codec: ws.CodecPCMA}})
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { errc <- b.Run(ctx) }()
+	select {
+	case err := <-b.Lost():
+		if !errors.Is(err, ErrStreamLost) || !errors.Is(err, ws.ErrPeerClosed) {
+			t.Fatalf("lost = %v", err)
+		}
+	case err := <-errc:
+		t.Fatalf("Run returned %v instead of reporting the loss", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no loss reported")
+	}
+	next := newFakeConsumer()
+	if err := b.Resume(next, resumedStartFrame()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "resumed start", func() bool { return len(next.frames()) >= 1 })
+	if st, ok := next.frames()[0].(*ws.Start); !ok || !st.Resumed {
+		t.Fatalf("first frame on the new socket: %+v", next.frames()[0])
+	}
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v", err)
+	}
+}
+
 func TestBridgeForwardsDTMF(t *testing.T) {
 	h := startBridge(t, nil, BridgeConfig{})
 	h.trunk.dtmf <- rtp.DTMFEvent{Digit: '5', Duration: 160 * time.Millisecond}

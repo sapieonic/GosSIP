@@ -285,7 +285,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return ErrAlreadyRunning
 	}
 	if b.cfg.Start != nil {
-		if err := b.consumer.Send(b.cfg.Start); err != nil {
+		// A socket that closed between its upgrade and the start frame is a loss like any
+		// other: with Reconnect the loop below sees its Done and reports it (ADR 0027).
+		if err := b.consumer.Send(b.cfg.Start); err != nil && (!b.cfg.Reconnect || !errors.Is(err, ws.ErrClosed)) {
 			return fmt.Errorf("media: sending start: %w", err)
 		}
 	}
