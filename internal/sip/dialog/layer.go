@@ -125,6 +125,16 @@ func (l *Layer) register(d *dialog) error {
 	if _, dup := l.table[d.key]; dup {
 		return fmt.Errorf("%w: duplicate Call-ID", ErrInvalidTarget)
 	}
+	if u := d.uas; u != nil && l.callIDs[d.key.callID] > 0 {
+		// RFC 3261 §8.2.2.2: a new INVITE with the Call-ID, From tag and
+		// CSeq of one we already have, arriving outside its transaction
+		// (forked to us twice, or retransmitted after it ended), is merged.
+		for k, o := range l.table {
+			if k.callID == d.key.callID && o.uas != nil && o.uas.remoteTag == u.remoteTag && o.uas.seq == u.seq {
+				return errMerged
+			}
+		}
+	}
 	l.table[d.key] = d
 	l.callIDs[d.key.callID]++
 	return nil

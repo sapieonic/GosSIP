@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -158,5 +159,44 @@ func TestBridgeResumedSocketAlreadyGone(t *testing.T) {
 	eventually(t, "parked echo on the third socket", func() bool { return len(next.marks()) == 1 })
 	if m := next.marks()[0]; m.Name != "a" || !m.Cleared {
 		t.Fatalf("echo = %+v", m)
+	}
+}
+
+// TestBridgeLossWithFramesInFlight: frames the consumer sent just before
+// its socket died (still buffered in the receive channel) are not lost:
+// their audio is flushed with the queue and their marks are echoed, as
+// cleared, in order, on the next socket.
+func TestBridgeLossWithFramesInFlight(t *testing.T) {
+	for range 20 {
+		h := &harness{t: t, trunk: newFakeTrunk(), consumer: newFakeConsumer(), clock: newFakeClock(), errc: make(chan error, 1)}
+		h.consumer.recv = make(chan ws.InFrame, 8)
+		h.bridge = NewBridge(h.trunk, h.consumer, nil, BridgeConfig{Clock: h.clock, Reconnect: true,
+			Start: &ws.Start{Direction: core.DirectionOutbound, Codec: ws.CodecPCMA}})
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { h.errc <- h.bridge.Run(ctx) }()
+		eventually(t, "frame source installed", func() bool { return h.trunk.source() != nil })
+		h.consumer.recv <- ws.InMedia{Payload: seqBytes(0, 480)}
+		h.consumer.recv <- ws.InMark{Name: "x"}
+		h.consumer.recv <- ws.InMark{Name: "y"}
+		h.consumer.finish(ws.ErrPeerClosed)
+		_ = h.lost()
+		if _, ok := h.trunk.pull(t); ok {
+			t.Fatal("audio from the lost socket played")
+		}
+		next := newFakeConsumer()
+		if err := h.bridge.Resume(next, resumedStartFrame()); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "echoes on the new socket", func() bool { return len(next.marks()) == 2 })
+		if m := next.marks(); m[0].Name != "x" || m[1].Name != "y" || !m[0].Cleared || !m[1].Cleared {
+			t.Fatalf("echoes %+v", m)
+		}
+		if len(h.consumer.marks()) != 0 {
+			t.Fatalf("old socket got echoes %+v", h.consumer.marks())
+		}
+		cancel()
+		if err := <-h.errc; err != nil && !errors.Is(err, context.Canceled) {
+			t.Logf("Run = %v", err)
+		}
 	}
 }
