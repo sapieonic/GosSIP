@@ -268,12 +268,10 @@ func (c *call) invite() bool {
 
 // onEvent handles one dialog event.
 func (c *call) onEvent(ev dialog.Event) {
-	switch ev.(type) {
-	case dialog.Answered, dialog.AnswerUnusable:
-		if c.dir == core.DirectionOutbound {
-			// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent).
-			c.countFinal(200, nil)
-		}
+	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
+		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
+		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).
+		c.countFinal(200, nil)
 	}
 	if !c.replied {
 		c.onEventPre1xx(ev)

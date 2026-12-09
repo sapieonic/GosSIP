@@ -134,6 +134,10 @@ func TestCallMetricsPerEnd(t *testing.T) {
 	id3, d3 := r.connect(baseReq())
 	d3.push(dialog.Failed{Code: 480})
 	r.waitEnded(id3)
+	// A 2xx with an unusable answer is not a final response (failure-mapping.md).
+	id4, d4 := r.connect(baseReq())
+	d4.push(dialog.AnswerUnusable{Err: dialog.ErrAnswerSDP})
+	r.waitEnded(id4)
 
 	for _, c := range []struct {
 		name   string
@@ -143,12 +147,12 @@ func TestCallMetricsPerEnd(t *testing.T) {
 		{"sip_calls_ended_total", map[string]string{"direction": "outbound", "status": "completed", "reason": "none"}, 1},
 		{"sip_calls_ended_total", map[string]string{"direction": "outbound", "status": "busy"}, 1},
 		{"sip_calls_ended_total", map[string]string{"direction": "outbound", "status": "no_answer"}, 1},
-		{"sip_calls_ended_total", map[string]string{"consumer": string(agency)}, 3},
+		{"sip_calls_ended_total", map[string]string{"consumer": string(agency)}, 4},
 		{"sip_final_responses_total", map[string]string{"direction": "outbound", "trunk": trunkID, "code": "200"}, 1},
 		{"sip_final_responses_total", map[string]string{"direction": "outbound", "trunk": trunkID, "code": "486"}, 1},
 		{"sip_final_responses_total", map[string]string{"direction": "outbound", "trunk": trunkID, "code": "480"}, 1},
 		{"sip_final_responses_total", map[string]string{"direction": "inbound"}, 0},
-		{"sip_invites_total", map[string]string{"direction": "outbound", "trunk": trunkID}, 3},
+		{"sip_invites_total", map[string]string{"direction": "outbound", "trunk": trunkID}, 4},
 	} {
 		if got := counterSum(t, mt, c.name, c.labels); got != c.want {
 			t.Errorf("%s%v = %v, want %v", c.name, c.labels, got, c.want)
