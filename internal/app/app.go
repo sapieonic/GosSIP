@@ -650,6 +650,10 @@ func (a *App) Calls() *session.Manager { return a.calls }
 // Trunks returns the trunk registry (for tests and diagnostics).
 func (a *App) Trunks() *trunks.Registry { return a.trunks }
 
+// RTPPorts returns how many RTP port pairs are free and the size of the pool (for
+// operational checks and leak tests).
+func (a *App) RTPPorts() (free, size int) { return a.ports.Free(), a.ports.Size() }
+
 // Drain starts drain mode with deadline, as POST /v1/admin/drain does.
 func (a *App) Drain(deadline time.Time) session.DrainStatus { return a.calls.Drain(deadline) }
 
