@@ -87,6 +87,8 @@ const (
 	DropInvalidURL      DropReason = "invalid_url"
 	DropUnknownConsumer DropReason = "unknown_consumer"
 	DropInvalidEvent    DropReason = "invalid_event"
+	// DropInternalError: delivering the event panicked (a bug); retrying would panic again.
+	DropInternalError DropReason = "internal_error"
 )
 
 // errBadRequest marks failures to build the request (bad URL): never retried.

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Conn is one media socket. Send, Stop, Recv, Done, Err, Stats and AdvanceMediaTime are safe
@@ -201,13 +203,31 @@ func (c *Conn) closeNormal() {
 	c.fail(ErrStopped)
 }
 
+// recoverLoop is deferred by each of the socket's goroutines. A panic there (a bug, on
+// one call's socket) is logged and fails the socket with the *core.PanicError, so Err
+// reports it, the media bridge stops and the session ends the call with internal_error;
+// the process and every other call carry on.
+func (c *Conn) recoverLoop(loop string) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	pe := core.NewPanicError(core.ComponentWS, v)
+	pe.Log(c.log, "panic in media socket; closing it", "loop", loop)
+	c.fail(pe)
+}
+
 func (c *Conn) writeLoop() {
 	defer c.wg.Done()
+	defer c.recoverLoop("writer")
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
 		case <-c.q.notEmpty:
+		}
+		if c.opts.testHook != nil {
+			c.opts.testHook("writer")
 		}
 		for {
 			item, seq, last, ok := c.q.pop()
@@ -242,6 +262,7 @@ func (c *Conn) writeLoop() {
 func (c *Conn) readLoop() {
 	defer c.wg.Done()
 	defer close(c.in)
+	defer c.recoverLoop("reader")
 	for {
 		typ, data, err := c.ws.Read(c.ctx)
 		if err == nil {
@@ -289,6 +310,7 @@ func (c *Conn) countInvalid(reason InvalidReason, err error) {
 
 func (c *Conn) pingLoop() {
 	defer c.wg.Done()
+	defer c.recoverLoop("pinger")
 	t := time.NewTicker(c.opts.PingInterval)
 	defer t.Stop()
 	// The first ping goes out at once, so a healthy consumer proves it reads the socket
@@ -300,6 +322,9 @@ func (c *Conn) pingLoop() {
 				return
 			case <-t.C:
 			}
+		}
+		if c.opts.testHook != nil {
+			c.opts.testHook("pinger")
 		}
 		pctx, cancel := context.WithTimeout(c.ctx, c.opts.PongTimeout)
 		err := c.ws.Ping(pctx)

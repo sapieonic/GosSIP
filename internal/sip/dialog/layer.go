@@ -26,7 +26,8 @@ type Layer struct {
 
 	mu      sync.RWMutex
 	table   map[dialogKey]*dialog
-	callIDs map[string]int // live entries of table per Call-ID (HasCallID)
+	callIDs map[string]int         // live entries of table per Call-ID (HasCallID)
+	tcpUse  map[netip.AddrPort]int // TCP entries of table per peer (ConnInUse)
 	closed  bool
 	inbound atomic.Pointer[InboundHandler]
 }
@@ -56,6 +57,7 @@ func newLayer(n network, cfg Config) (*Layer, error) {
 		log:     cfg.Logger.With("component", "sip_dialog"),
 		table:   make(map[dialogKey]*dialog),
 		callIDs: make(map[string]int),
+		tcpUse:  make(map[netip.AddrPort]int),
 	}
 	for _, m := range handledMethods {
 		if err := n.handle(m, l.serve); err != nil {
@@ -116,6 +118,18 @@ func (l *Layer) HasCallID(callID string) bool {
 	return l.callIDs[callID] > 0
 }
 
+// ConnInUse reports whether a dialog in the routing table, lingering ones
+// included, runs over TCP with remote as its peer address (the trunk
+// address an outbound INVITE went to, or the source of an inbound one). It
+// only takes a read lock and a map lookup (sip.Config.ConnInUse), so the
+// stack keeps that connection open past its idle timeout for as long as
+// the call lasts.
+func (l *Layer) ConnInUse(remote netip.AddrPort) bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.tcpUse[remote] > 0
+}
+
 func (l *Layer) register(d *dialog) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -137,6 +151,9 @@ func (l *Layer) register(d *dialog) error {
 	}
 	l.table[d.key] = d
 	l.callIDs[d.key.callID]++
+	if d.transport == sip.TCP {
+		l.tcpUse[d.dest]++
+	}
 	return nil
 }
 
@@ -148,6 +165,13 @@ func (l *Layer) unregister(d *dialog) {
 			l.callIDs[d.key.callID] = n
 		} else {
 			delete(l.callIDs, d.key.callID)
+		}
+		if d.transport == sip.TCP {
+			if n := l.tcpUse[d.dest] - 1; n > 0 {
+				l.tcpUse[d.dest] = n
+			} else {
+				delete(l.tcpUse, d.dest)
+			}
 		}
 	}
 	l.mu.Unlock()

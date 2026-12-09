@@ -317,3 +317,8 @@ func (m *Metrics) SetInventory(inv Inventory) {
 	m.gauges[mDIDs].replace(dids)
 	m.gauges[mRegistrationState].replace(regs)
 }
+
+// Panic counts a panic recovered in a per-call goroutine of component.
+func (m *Metrics) Panic(consumer, component string) {
+	m.add(mPanics, 1, consumer, component)
+}

@@ -50,6 +50,7 @@ type Stack struct {
 	tcpLn   *filterListener
 	streams tcpStreams     // framing state of TCP connections (readFilter)
 	conns   connLimiter    // accepted TCP connections per source IP
+	peers   tcpPeers       // remotes of TCP connections, for cfg.ConnInUse
 	udpAddr netip.AddrPort // bound
 	tcpAddr netip.AddrPort // bound
 
@@ -208,6 +209,9 @@ func (s *Stack) Start(ctx context.Context) error {
 		case <-s.closing:
 		}
 	}()
+	if s.cfg.ConnInUse != nil {
+		go s.keepConnsInUse()
+	}
 	go func() {
 		s.wg.Wait()
 		close(s.done)

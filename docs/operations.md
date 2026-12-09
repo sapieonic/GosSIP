@@ -456,6 +456,7 @@ How the rules are written so they can fire:
 | `GossipUnplannedRestart` | `(changes(process_start_time_seconds{job="gossip"}[30m]) > 0) unless on (instance, job) (count by (instance, job) (count_over_time(gossip_build_info{job="gossip"}[30m])) > 1)` | 0m | warn | The process restarted without a new `gossip_build_info` version: crash, OOM kill, or host reboot (a planned restart with the same version also matches; ignore it inside a deploy window). Live calls were lost and their trunk legs may stay up until the trunk's session timer ends them; consumers got no `hangup`. Check `docker inspect` (exit code, `OOMKilled`), the last log lines before the restart, and `dmesg`. Consumers must re-push trunks and DIDs (new boot id). |
 | `GossipDrainingTooLong` | `max by (instance) (sip_drain_state{job="gossip"}) == 1` | 20m | warn | A drain normally ends when the last call does (or at the drain deadline). Check `GET /v1/health` and whether a deploy got stuck; new calls get `503 draining` meanwhile. |
 | `GossipFileDescriptorsNearLimit` | `process_open_fds{job="gossip"} / process_max_fds{job="gossip"} > 0.8` | 5m | page | Each call uses RTP sockets and a media WebSocket. Look for a leak (fds growing with no calls), or raise `ulimit -n` in the compose file. Needs the process collector (on in the service). |
+| `GossipPanics` | `sum by (instance, consumer, component) (increase(sip_panics_total[15m])) > 0` | 0m | page | A bug: a per-call goroutine panicked and was recovered (see "Recovered panics" below for what each `component` means for the call). The process and every other call carried on. Find the `panic in ...` log line (level `error`, with `call_id`, `component` and the `stack`) and report it with the stack; a burst on one `component` after a deploy calls for a rollback. |
 | `GossipTrunkDown` | `sip_trunk_up == 0` | 2m | page | Three OPTIONS probes failed; dials to it get `503 trunk_down` (counted in `sip_limit_refusals_total{limit="trunk_down"}`). Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. Page only if the consumer has no other trunk. |
 | `GossipConsumerHasNoTrunks` | `sum by (instance, consumer) (sip_trunks) == 0` | 5m | page | `sip_trunks` has series for every configured consumer from start-up, so this catches the case `sip_trunk_up` cannot: trunks never (re-)pushed after a restart have no `sip_trunk_up` series at all. Ask the consumer to re-push (it should on a new boot id). |
 | `GossipTrunkCountDropped` | `sum by (instance, consumer) (sip_trunks) < sum by (instance, consumer) (sip_trunks offset 1h)` | 10m | warn | Fewer trunks than an hour ago: a consumer deleted trunks, or re-pushed only some after a restart. Silence it if the deletion was intended. |
@@ -493,8 +494,35 @@ Not in the rules file, because they need per-deployment constants or logs:
 | Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. |
 | Unclean shutdown (exit code 3) | logs: `msg` is `unclean shutdown` or `callbacks dropped at shutdown; they are not persisted and will not be retried` (level `error`); in Loki for example `sum(count_over_time({container="gossip"} \| json \| msg=~"unclean shutdown\|callbacks dropped at shutdown.*" [15m])) > 0` | 0m | warn | The process stopped with calls still live or callbacks unsent (exit code 3 is only visible in logs and `docker inspect`). The callbacks named in the log line were lost: tell the consumer which calls to reconcile with `GET /v1/calls/{id}`. |
 
-One rule is written but commented out in the rules file until the metric it reads is merged:
-recovered panics (`sip_panics_total`).
+### Recovered panics (decision record)
+
+**Context.** Every call runs in its own goroutines (the call actor, the RTP reader, RTCP reader
+and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
+inbound offer, the callback delivery worker and the recording writer). An unrecovered panic in
+any of them used to kill the process and every live call with it (readiness review S3).
+
+**Decision.** Each of these goroutines recovers a panic at its entry, logs it once at level
+`error` with the stack, `call_id` and `component`, and counts it in
+`sip_panics_total{consumer,component}`. What happens next depends on whether the component
+carries the call:
+
+| `component` | Effect on the call |
+|---|---|
+| `session`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
+| `callbacks` | Only the event being delivered is lost (dropped with reason `internal_error`, counted in `sip_callbacks_dropped_total`). The call, and its later callbacks, carry on. |
+| `recorder` | The recording is handled as after a disk write error: it stops taking audio, is kept with what reached the disk, and is reported truncated or failed. The call carries on. |
+
+**Why callbacks and recorder panics do not end the call.** Callback delivery and recording
+are side services of a call; their other failures (an unreachable endpoint, a full disk, an S3
+outage) never end calls either, and a bug there should not cut a conversation that is working.
+The consumer still learns of the loss (a dropped-callback metric, a failed or truncated
+`recording` callback).
+
+**Consequences.** A panic costs at most one call (or one event, or one recording), not the
+host. A second panic while a call is being ended after the first one aborts the call: every
+release step runs guarded and the call is retired, so nothing leaks. A panic outside these
+per-call goroutines (start-up, the SIP transport, the control API) still stops the process,
+and the crash journal (section 5) recovers its calls.
 
 ## 7. Logs
 
@@ -776,6 +804,13 @@ that drops IP fragments will lose such messages; push that trunk with `transport
 | `GOSSIP_SIP_TCP_MAX_CONNS_PER_IP` | `32` | more connections from one source IP are closed at accept |
 | `GOSSIP_SIP_TCP_MAX_CONNS` | `4096` | more connections in total are closed at accept |
 
+A TCP connection that carries a live dialog is never closed by the idle timeout: while any
+call uses it (outbound or inbound, with the trunk on the other end), the edge keeps pushing
+its idle deadline forward, so a call longer than `GOSSIP_SIP_TCP_IDLE_TIMEOUT` with no SIP
+traffic (no re-INVITE, no session-timer refresh) is not cut with `transport_error`. The
+timeout applies again once the connection's last call has ended. Connections that are opened
+again to a caller's Contact port after it closed its own (below) are not covered.
+
 Connections refused by the caps are counted in
 `sip_unknown_source_drops_total{transport="tcp",reason="too_many_connections"}`; a steady rate
 from a trunk IP means the trunk opens more parallel connections than allowed (raise the per-IP
@@ -788,6 +823,13 @@ re-INVITE, UPDATE) use the caller's connection while it is open and otherwise op
 the caller's source IP at its Contact port (5060 when the Contact has none). Open TCP 5060
 outbound to those addresses (section 1). Outbound TCP calls still end if their connection
 fails.
+
+**Media liveness.** An answered call with no RTP from the trunk for `GOSSIP_NO_RTP_TIMEOUT`
+(default 30 s) ends `media_timeout`. Every packet from the latched source counts, including
+comfort noise (payload type 13, RFC 3389) and payload types the edge does not decode: a trunk
+with silence suppression that sends only comfort noise while the callee is quiet keeps the
+call up. Comfort noise is not played to the consumer; it hears silence frames instead. The
+edge does not offer comfort noise in its SDP.
 
 **Session timers (ADR 0024, RFC 4028).** Outbound INVITEs ask the trunk to refresh
 (`Session-Expires: <GOSSIP_SESSION_EXPIRES>;refresher=uas`, default 600 s, `Min-SE: 90`). The

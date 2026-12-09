@@ -222,6 +222,7 @@ func (c *call) startOffer() {
 	}
 	go func() {
 		defer cancel()
+		defer recoverInto(core.ComponentInbound, func(err error) { out <- offerResult{err: err} })
 		ans, st, err := offers.Offer(ctx, consumer, url, ev)
 		out <- offerResult{ans: ans, stats: st, err: err}
 	}()
@@ -233,6 +234,9 @@ func (c *call) onOffer(r offerResult) {
 	in.stats = r.stats
 	if c.decided {
 		return // the caller cancelled, or the edge ended the call meanwhile
+	}
+	if c.endOnPanic(r.err) {
+		return
 	}
 	if r.err == nil && r.ans.Action == callbacks.ActionStream &&
 		(c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, r.ans.StreamURL, urlpolicy.WebSocket)) {
@@ -369,6 +373,8 @@ func (c *call) rejectLocal(e Ending) {
 		c.rejectWith(EndInboundConsumerReject, callbacks.DefaultRejectStatus)
 	case EndDrainUnanswered:
 		c.rejectWith(EndDrainUnanswered, 503)
+	case EndInternalErrorBeforeAnswer:
+		c.rejectWith(EndInternalErrorBeforeAnswer, 500)
 	default:
 		c.rejectWith(e, 480)
 	}

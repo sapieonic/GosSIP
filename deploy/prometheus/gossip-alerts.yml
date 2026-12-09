@@ -40,13 +40,12 @@ groups:
         labels: {severity: page}
         annotations:
           summary: GosSIP uses over 80 % of its file descriptor limit; new sockets will fail.
-      # After merging the branch that adds sip_panics_total (P1), enable:
-      # - alert: GossipPanics
-      #   expr: sum by (instance) (increase(sip_panics_total[15m])) > 0
-      #   for: 0m
-      #   labels: {severity: page}
-      #   annotations:
-      #     summary: GosSIP recovered from a panic; see the logs for the stack.
+      - alert: GossipPanics
+        expr: sum by (instance, consumer, component) (increase(sip_panics_total[15m])) > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: 'GosSIP recovered from a panic in {{ $labels.component }} ({{ $labels.consumer }}); see the logs for the stack.'
 
   - name: gossip.trunks
     rules:

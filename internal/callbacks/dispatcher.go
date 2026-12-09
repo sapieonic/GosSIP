@@ -81,6 +81,10 @@ type Options struct {
 	Store Store
 	// StoreTimeout bounds each Store operation (default 5 s).
 	StoreTimeout time.Duration
+	// OnPanic is told about a panic recovered in a call's delivery worker
+	// (sip_panics_total{component="callbacks"}); the event is dropped with
+	// DropInternalError and the call's later events are still delivered. Optional.
+	OnPanic func(consumer core.ConsumerID)
 }
 
 // CallConfig is the per-call routing state.
@@ -110,6 +114,7 @@ type Dispatcher struct {
 	ua        string
 	store     Store // nil: no outbox
 	storeTO   time.Duration
+	onPanic   func(core.ConsumerID)
 
 	ctx    context.Context // cancelled to abort in-flight work at the end of Close
 	cancel context.CancelFunc
@@ -184,6 +189,7 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 		ua:        opts.UserAgent,
 		store:     opts.Store,
 		storeTO:   opts.StoreTimeout,
+		onPanic:   opts.OnPanic,
 		calls:     map[string]*callQueue{},
 		pendingBy: map[core.ConsumerID]int{},
 	}
@@ -414,11 +420,7 @@ func (d *Dispatcher) run(callID string, q *callQueue) {
 		it := q.items[0]
 		d.mu.Unlock()
 
-		d.saveQueued(q)
-		o := d.deliver(it, q)
-		if it.persist && o.Reason != DropShutdown {
-			d.storeDelete(it)
-		}
+		o := d.deliverContained(it, q)
 
 		d.mu.Lock()
 		q.items[0] = nil
@@ -432,9 +434,48 @@ func (d *Dispatcher) run(callID string, q *callQueue) {
 		d.mu.Unlock()
 		// Notified once the event has left the queue, so done may emit again.
 		if it.done != nil {
-			it.done(o)
+			d.contain(it, "panic in a callback's done function", func() { it.done(o) })
 		}
 	}
+}
+
+// deliverContained saves, delivers and settles one event. A panic there (a bug, on one
+// call's callbacks) drops that event with DropInternalError and leaves the worker, the
+// queue's bookkeeping and every other call's callbacks intact (readiness review S3).
+func (d *Dispatcher) deliverContained(it *item, q *callQueue) (o Result) {
+	o = Result{Delivery: it.delivery(), Reason: DropInternalError}
+	d.contain(it, "panic delivering a callback; dropping it", func() {
+		d.saveQueued(q)
+		r := d.deliver(it, q)
+		if it.persist && r.Reason != DropShutdown {
+			d.storeDelete(it)
+		}
+		o = r
+	})
+	if o.Reason == DropInternalError {
+		d.stats.dropped.Add(1)
+		if d.obs != nil {
+			d.contain(it, "panic in the callback observer", func() { d.obs.Dropped(o.Delivery, DropInternalError) })
+		}
+	}
+	return o
+}
+
+// contain runs f and recovers a panic in it: logged with its stack and counted (OnPanic).
+func (d *Dispatcher) contain(it *item, msg string, f func()) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		pe := core.NewPanicError(core.ComponentCallbacks, v)
+		pe.Log(d.log, msg, "consumer", string(it.consumer), "call_id", it.callID, "event", string(it.event),
+			"event_id", it.eventID, "sequence", it.seq)
+		if d.onPanic != nil {
+			d.onPanic(it.consumer)
+		}
+	}()
+	f()
 }
 
 // deliver makes attempts until the event is delivered, dropped, expired or shut down,

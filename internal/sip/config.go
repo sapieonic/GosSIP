@@ -95,9 +95,17 @@ type Config struct {
 	KnownDialog func(callID string) bool
 
 	// TCPIdleTimeout closes a TCP connection, accepted or dialled, on which
-	// nothing has been read for this long (sipgo's ReadTimeout). Default 10
-	// minutes.
+	// nothing has been read for this long (sipgo's ReadTimeout), unless
+	// ConnInUse says it carries a live dialog. Default 10 minutes.
 	TCPIdleTimeout time.Duration
+	// ConnInUse reports whether the TCP connection to or from remote (the
+	// peer's address and port) carries a live dialog (dialog.Layer.ConnInUse).
+	// Such a connection is not closed by TCPIdleTimeout: its read deadline is
+	// pushed forward a few times per idle period (connkeep.go), so a call on
+	// a trunk that sends nothing in-dialog outlives the timeout. It runs on
+	// the stack's keeper goroutine: it must be fast and must not call into
+	// the Stack. Optional; nil applies TCPIdleTimeout to every connection.
+	ConnInUse func(remote netip.AddrPort) bool
 	// TCPFirstMessageTimeout closes an accepted TCP connection that has not
 	// sent the header section of a first SIP message this long after it was
 	// accepted. Default 30 s.

@@ -56,6 +56,7 @@ func touchAll(m *Metrics) {
 		Trunks: []TrunkInventory{{Consumer: "acme", ID: "t1", State: "up", Registration: RegistrationRegistered, HasRegistration: true}},
 		DIDs:   map[string]int{"acme": 2}})
 	m.BuildInfo("1.2.3")
+	m.Panic("acme", "rtp")
 }
 
 func newMetrics(t *testing.T, opts Options) *Metrics {

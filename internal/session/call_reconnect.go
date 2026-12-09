@@ -48,6 +48,9 @@ func (c *call) onStreamLost(err error) {
 		return
 	}
 	c.sock = nil // finished; the ws.Conn released itself
+	if c.endOnPanic(err) {
+		return // the socket failed after a panic in it: no reconnect
+	}
 	c.lostStreamID = c.streamID
 	// A resumed socket that never answered did not end the outage: its window runs on.
 	sameOutage := c.probation
@@ -74,6 +77,9 @@ func (c *call) onRedial(r socketResult) {
 		if r.err == nil {
 			c.stopSocket(r.sock)
 		}
+		return
+	}
+	if c.endOnPanic(r.err) {
 		return
 	}
 	if r.err != nil {

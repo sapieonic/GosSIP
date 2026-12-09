@@ -15,7 +15,8 @@ import (
 
 // Why Run ended, besides ctx.Err() for a normal hang-up.
 var (
-	// ErrMediaTimeout means no valid RTP arrived for NoRTPTimeout while not on hold. The call
+	// ErrMediaTimeout means no RTP (of any payload type, comfort noise included) arrived from the
+	// trunk's latched source for NoRTPTimeout while not on hold. The call
 	// ends completed/media_timeout (BYE with Q.850 cause 16).
 	ErrMediaTimeout = errors.New("media: no RTP from trunk")
 	// ErrStreamLost means the media socket closed or failed mid-call; it wraps the socket's

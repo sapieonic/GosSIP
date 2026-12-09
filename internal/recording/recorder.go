@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/rtp"
 )
 
@@ -94,6 +95,9 @@ type Recorder struct {
 	// The finalised item and error; valid once done is closed.
 	final    SpoolItem
 	finalErr error
+
+	// Writer goroutine only: finalising has begun; done has been closed.
+	finishing, finished bool
 }
 
 // Start begins recording a call now: it writes the metadata, then creates
@@ -203,8 +207,49 @@ func (r *Recorder) slotAt(t time.Time) int64 {
 }
 
 // write is the writer goroutine: it places tapped frames until Close, then writes what
-// is still queued and finalises the file.
+// is still queued and finalises the file. A panic there (a bug, on one call's recording)
+// is contained like a write error: the recording stops taking audio, is completed with
+// what reached the disk when the call ends and reported as failed or truncated, the
+// call itself carries on, and the process and every other recording are untouched.
 func (r *Recorder) write() {
+	for !r.writeContained() {
+	}
+}
+
+// writeContained runs the writer loop until the file is finalised (true) or a panic is
+// recovered (false: the loop is entered again, the recording now in error).
+func (r *Recorder) writeContained() (finished bool) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		pe := core.NewPanicError(core.ComponentRecorder, v)
+		pe.Log(r.spool.log, "panic in recording writer; stopping the recording", "call_id", r.meta.CallID,
+			"consumer", string(r.meta.Consumer))
+		if r.spool.onPanic != nil {
+			r.spool.onPanic(r.meta.Consumer)
+		}
+		r.mu.Lock()
+		if r.err == nil {
+			r.err = pe
+		}
+		r.mu.Unlock()
+		if r.finishing && !r.finished {
+			// Finalising itself panicked: publish what we have so Wait and the uploader
+			// do not wait forever; the start-up scan repairs the file.
+			r.final, r.finalErr = r.meta, pe
+			r.spool.deactivate(r.meta.CallID)
+			r.finished = true
+			close(r.done)
+		}
+		finished = r.finished
+	}()
+	r.writeLoop()
+	return true
+}
+
+func (r *Recorder) writeLoop() {
 	for {
 		select {
 		case tf := <-r.ch:
@@ -215,6 +260,7 @@ func (r *Recorder) write() {
 				case tf := <-r.ch:
 					r.place(&tf)
 				default:
+					r.finishing = true
 					r.finish()
 					return
 				}
@@ -335,6 +381,7 @@ func (r *Recorder) finish() {
 	it, err := r.finalise()
 	r.final, r.finalErr = it, err
 	r.spool.deactivate(r.meta.CallID)
+	r.finished = true
 	close(r.done)
 }
 

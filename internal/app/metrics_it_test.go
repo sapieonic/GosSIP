@@ -266,6 +266,9 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	want["sip_recording_spool_bytes"] = `consumer="none"`
 	// A token that matches no consumer cannot be attributed.
 	want["sip_control_auth_failures_total"] = `consumer="unknown"`
+	// Only a bug produces a panic: its series are checked where one is injected
+	// (internal/session, callbacks, recording, rtp and ws panic tests).
+	delete(want, "sip_panics_total")
 
 	// The build info has no consumer label.
 	want["gossip_build_info"] = `version="`

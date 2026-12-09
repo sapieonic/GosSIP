@@ -85,6 +85,8 @@ type edgeConfig struct {
 	agencyCPS, voiceCPS float64
 	// rtpPorts overrides the RTP port range (zero: the next free test slot).
 	rtpPorts config.PortRange
+	// tcpIdle is GOSSIP_SIP_TCP_IDLE_TIMEOUT (0: 10 min).
+	tcpIdle time.Duration
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -209,6 +211,7 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 		OfferBudget:           ec.offerBudget,
 		DrainDeadline:         ec.drainDeadline,
 		NoRTPTimeout:          ec.noRTP,
+		SIPTCPIdleTimeout:     ec.tcpIdle,
 		StreamReconnectWindow: ec.reconnectWindow,
 		ShutdownCallbackFlush: ec.callbackFlush,
 		SpoolDir:              ec.spoolDir,

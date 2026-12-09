@@ -11,6 +11,7 @@ import (
 
 func (s *Stream) readRTCP() {
 	defer s.wg.Done()
+	defer s.recoverLoop("rtcp_reader")
 	buf := make([]byte, readBuf)
 	for {
 		n, src, err := s.rtcpConn.ReadFromUDPAddrPort(buf)
@@ -73,31 +74,37 @@ func (s *Stream) readReports(reports []rtcp.ReceptionReport, now time.Time) {
 // RTCP address: where its RTCP comes from, else its RTP port + 1.
 func (s *Stream) sendRTCP(bye bool) {
 	now := s.clock.Now()
-	s.mu.Lock()
-	target := s.rtcpPeer
-	if !target.IsValid() {
-		rtpTarget, ok := s.latch.Target()
-		if !ok || rtpTarget.Port() == 65535 {
-			s.mu.Unlock()
-			return
+	var (
+		target netip.AddrPort
+		pkts   []rtcp.Packet
+	)
+	s.locked(func() {
+		target = s.rtcpPeer
+		if !target.IsValid() {
+			rtpTarget, ok := s.latch.Target()
+			if !ok || rtpTarget.Port() == 65535 {
+				return
+			}
+			target = netip.AddrPortFrom(rtpTarget.Addr(), rtpTarget.Port()+1)
 		}
-		target = netip.AddrPortFrom(rtpTarget.Addr(), rtpTarget.Port()+1)
+		sr := &rtcp.SenderReport{
+			SSRC:        s.pk.SSRC,
+			NTPTime:     NTPTime(now),
+			RTPTime:     s.pk.TS,
+			PacketCount: uint32(s.stats.PacketsOut),
+			OctetCount:  uint32(s.stats.OctetsOut),
+		}
+		if rep, ok := s.rs.Report(now); ok {
+			sr.Reports = []rtcp.ReceptionReport{rep}
+		}
+		pkts = []rtcp.Packet{sr, rtcp.NewCNAMESourceDescription(s.pk.SSRC, s.cfg.CNAME)}
+		if bye {
+			pkts = append(pkts, &rtcp.Goodbye{Sources: []uint32{s.pk.SSRC}})
+		}
+	})
+	if pkts == nil {
+		return
 	}
-	sr := &rtcp.SenderReport{
-		SSRC:        s.pk.SSRC,
-		NTPTime:     NTPTime(now),
-		RTPTime:     s.pk.TS,
-		PacketCount: uint32(s.stats.PacketsOut),
-		OctetCount:  uint32(s.stats.OctetsOut),
-	}
-	if rep, ok := s.rs.Report(now); ok {
-		sr.Reports = []rtcp.ReceptionReport{rep}
-	}
-	pkts := []rtcp.Packet{sr, rtcp.NewCNAMESourceDescription(s.pk.SSRC, s.cfg.CNAME)}
-	if bye {
-		pkts = append(pkts, &rtcp.Goodbye{Sources: []uint32{s.pk.SSRC}})
-	}
-	s.mu.Unlock()
 
 	raw, err := rtcp.Marshal(pkts)
 	if err != nil || s.rtcpConn == nil {
@@ -106,7 +113,5 @@ func (s *Stream) sendRTCP(bye bool) {
 	if _, err := s.rtcpConn.WriteToUDPAddrPort(raw, target); err != nil {
 		return
 	}
-	s.mu.Lock()
-	s.stats.RTCPOut++
-	s.mu.Unlock()
+	s.locked(func() { s.stats.RTCPOut++ })
 }

@@ -15,6 +15,8 @@ import (
 
 	"github.com/pion/rtp"
 
+	"github.com/sapieonic/gossip/internal/core"
+
 	"github.com/sapieonic/gossip/internal/netguard"
 )
 
@@ -93,7 +95,7 @@ type Config struct {
 
 // Stats is a snapshot of a Stream's counters.
 type Stats struct {
-	PacketsIn, OctetsIn   uint64 // accepted RTP (audio and telephone-event)
+	PacketsIn, OctetsIn   uint64 // accepted RTP (audio, telephone-event and comfort noise)
 	PacketsOut, OctetsOut uint64
 	Lost                  int64         // RFC 3550 cumulative loss of the current source
 	Jitter                time.Duration // RFC 3550 interarrival jitter
@@ -145,6 +147,8 @@ type Stream struct {
 	epoch   time.Time
 	lastRTP atomic.Int64
 	hasRTP  atomic.Bool
+
+	panicked atomic.Pointer[core.PanicError] // the first panic of a loop (Err)
 
 	mu        sync.Mutex
 	remote    Remote
@@ -277,7 +281,8 @@ func (s *Stream) Inbound() <-chan Frame { return s.inbound }
 // DTMF returns received RFC 4733 digits, one per key press.
 func (s *Stream) DTMF() <-chan DTMFEvent { return s.dtmfCh }
 
-// LastRTP returns when the last accepted RTP packet arrived (zero if none).
+// LastRTP returns when the last RTP packet from the latched source arrived, whatever its
+// payload type (audio, telephone-event, comfort noise or one we do not decode); zero if none.
 func (s *Stream) LastRTP() time.Time {
 	if !s.hasRTP.Load() {
 		return time.Time{}
@@ -408,8 +413,44 @@ func (s *Stream) closed() bool {
 	}
 }
 
+// Err returns the *core.PanicError that closed the stream when one of its goroutines
+// panicked, and nil otherwise (including after an ordinary Close).
+func (s *Stream) Err() error {
+	if pe := s.panicked.Load(); pe != nil {
+		return pe
+	}
+	return nil
+}
+
+// recoverLoop is deferred by each of the stream's goroutines. A panic there (a bug, on
+// one call's media) is logged, kept for Err, and closes the stream from another
+// goroutine (Close waits for this one): Inbound and DTMF close, the media bridge stops
+// with media.ErrTrunkClosed and the session ends the call with internal_error. The
+// process and every other call carry on. Every lock the loops take is released by a
+// defer, so the stream is never left locked.
+func (s *Stream) recoverLoop(loop string) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	pe := core.NewPanicError(core.ComponentRTP, v)
+	if !s.panicked.CompareAndSwap(nil, pe) {
+		pe = s.panicked.Load()
+	}
+	pe.Log(s.log, "panic in RTP stream; closing it", "loop", loop, "local", s.LocalAddr())
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				core.NewPanicError(core.ComponentRTP, v).Log(s.log, "panic closing RTP stream")
+			}
+		}()
+		_ = s.Close()
+	}()
+}
+
 func (s *Stream) readRTP() {
 	defer s.wg.Done()
+	defer s.recoverLoop("rtp_reader")
 	buf := make([]byte, readBuf)
 	for {
 		n, src, err := s.rtpConn.ReadFromUDPAddrPort(buf)
@@ -427,18 +468,22 @@ func (s *Stream) readRTP() {
 // handleRTP is the entry point for every received datagram. It never
 // panics on any input.
 func (s *Stream) handleRTP(b []byte, src netip.AddrPort, now time.Time) {
-	s.mu.Lock()
-	events := s.handleRTPLocked(b, src, now)
-	s.mu.Unlock()
+	var events []DTMFEvent
+	s.locked(func() { events = s.handleRTPLocked(b, src, now) })
 	for _, ev := range events {
 		select {
 		case s.dtmfCh <- ev:
 		default:
-			s.mu.Lock()
-			s.stats.DTMFDrops++
-			s.mu.Unlock()
+			s.locked(func() { s.stats.DTMFDrops++ })
 		}
 	}
+}
+
+// locked runs f under s.mu, released even if f panics (recoverLoop).
+func (s *Stream) locked(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
 }
 
 func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []DTMFEvent {
@@ -463,6 +508,7 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	isDTMF := s.remote.DTMFPT != 0 && (h.PayloadType == s.remote.DTMFPT ||
 		(s.remote.AltDTMFPT != 0 && h.PayloadType == s.remote.AltDTMFPT))
 	isAudio := h.PayloadType == s.remote.PT
+	isCN := !isAudio && !isDTMF && h.PayloadType == PayloadTypeCN && len(payload) >= 1
 	valid := (isAudio && len(payload) > 0 && len(payload) <= maxAudioBytes) || (isDTMF && len(payload) >= 4)
 	prev, _ := s.latch.Latched()
 	if !s.latch.Accept(src, h.SSRC, h.SequenceNumber, valid, now) {
@@ -472,15 +518,28 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	if cur, _ := s.latch.Latched(); cur != prev {
 		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
 	}
+	// Accept only lets an invalid packet through from the latched source:
+	// whatever it carries, the peer is alive, so it holds off the no-RTP
+	// timer (a trunk with silence suppression sends only comfort noise, or
+	// nothing, while the callee is quiet).
+	s.lastRTP.Store(int64(now.Sub(s.epoch)))
+	s.hasRTP.Store(true)
+	if isCN {
+		// Comfort noise (RFC 3389): nothing is played, so the consumer gets
+		// the jitter buffer's silence frames; its sequence numbers count as
+		// received, or the silence would read as loss.
+		s.stats.PacketsIn++
+		s.stats.OctetsIn += uint64(len(b))
+		s.rs.Update(h.SSRC, h.SequenceNumber, h.Timestamp, now, false)
+		return nil
+	}
 	if !valid {
-		s.stats.InvalidDrops++ // comfort noise, unknown payload type, bad size
+		s.stats.InvalidDrops++ // unknown payload type, bad size
 		return nil
 	}
 	s.stats.PacketsIn++
 	s.stats.OctetsIn += uint64(len(b))
 	s.rs.Update(h.SSRC, h.SequenceNumber, h.Timestamp, now, isAudio)
-	s.lastRTP.Store(int64(now.Sub(s.epoch)))
-	s.hasRTP.Store(true)
 
 	if isDTMF {
 		ev, err := ParseTelephoneEvent(payload)
@@ -501,6 +560,7 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 
 func (s *Stream) clockLoop() {
 	defer s.wg.Done()
+	defer s.recoverLoop("pacer")
 	t := s.clock.NewTicker(FrameDuration)
 	defer t.Stop()
 	var (
@@ -519,23 +579,25 @@ func (s *Stream) clockLoop() {
 		now := s.clock.Now()
 		produce, skip := fc.Due(now)
 
-		s.mu.Lock()
-		events = s.dtmf.Poll(now, events[:0])
-		s.stats.DTMFEvents += uint64(len(events))
-		active := s.hasRemote
-		src := s.source
-		for range skip {
-			s.jb.Pop(now)
-		}
-		s.pk.Skip(skip)
-		s.mu.Unlock()
+		var (
+			active bool
+			src    FrameSource
+		)
+		s.locked(func() {
+			events = s.dtmf.Poll(now, events[:0])
+			s.stats.DTMFEvents += uint64(len(events))
+			active = s.hasRemote
+			src = s.source
+			for range skip {
+				s.jb.Pop(now)
+			}
+			s.pk.Skip(skip)
+		})
 		for _, ev := range events {
 			select {
 			case s.dtmfCh <- ev:
 			default:
-				s.mu.Lock()
-				s.stats.DTMFDrops++
-				s.mu.Unlock()
+				s.locked(func() { s.stats.DTMFDrops++ })
 			}
 		}
 		if !active {
@@ -548,15 +610,12 @@ func (s *Stream) clockLoop() {
 
 		for range produce {
 			// Play out one frame towards the consumer.
-			s.mu.Lock()
-			in, _ := s.jb.Pop(now)
-			s.mu.Unlock()
+			var in Frame
+			s.locked(func() { in, _ = s.jb.Pop(now) })
 			select {
 			case s.inbound <- in:
 			default:
-				s.mu.Lock()
-				s.stats.InboundDrops++
-				s.mu.Unlock()
+				s.locked(func() { s.stats.InboundDrops++ })
 			}
 
 			// Pace one frame towards the trunk.
@@ -567,9 +626,7 @@ func (s *Stream) clockLoop() {
 			if src != nil {
 				out, ok = src.NextFrame()
 			} else {
-				s.mu.Lock()
-				out, ok = s.dequeue()
-				s.mu.Unlock()
+				s.locked(func() { out, ok = s.dequeue() })
 			}
 			if !ok {
 				out.Silence()
@@ -593,29 +650,36 @@ func (s *Stream) dequeue() (Frame, bool) {
 // sendFrame stamps and sends one frame, or only advances the timestamp
 // while held or without a target.
 func (s *Stream) sendFrame(f *Frame, speech bool, pkt *[12 + FrameSamples]byte, uframe *Frame) {
-	s.mu.Lock()
-	target, ok := s.latch.Target()
-	if s.hold || !ok {
-		s.pk.Skip(1)
-		s.mu.Unlock()
-		return
-	}
-	payload := f[:]
-	if s.remote.Encoding == ULaw {
-		ALawToULaw(uframe[:], f[:])
-		payload = uframe[:]
-	}
-	n, err := s.pk.Marshal(pkt[:], payload, speech)
-	s.mu.Unlock()
-	if err != nil {
+	var (
+		target netip.AddrPort
+		n      int
+		err    error
+		send   bool
+	)
+	s.locked(func() {
+		var ok bool
+		target, ok = s.latch.Target()
+		if s.hold || !ok {
+			s.pk.Skip(1)
+			return
+		}
+		payload := f[:]
+		if s.remote.Encoding == ULaw {
+			ALawToULaw(uframe[:], f[:])
+			payload = uframe[:]
+		}
+		n, err = s.pk.Marshal(pkt[:], payload, speech)
+		send = err == nil
+	})
+	if !send {
 		return
 	}
 	if _, err := s.rtpConn.WriteToUDPAddrPort(pkt[:n], target); err != nil {
 		s.log.Debug("rtp write failed", "error", err)
 		return
 	}
-	s.mu.Lock()
-	s.stats.PacketsOut++
-	s.stats.OctetsOut += uint64(n)
-	s.mu.Unlock()
+	s.locked(func() {
+		s.stats.PacketsOut++
+		s.stats.OctetsOut += uint64(n)
+	})
 }

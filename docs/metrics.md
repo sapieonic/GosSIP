@@ -47,6 +47,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_trunks` | gauge | `{trunk}` | `consumer`, `state` | Trunks pushed by each consumer, by health state (up, down, unknown), read at scrape time. Every configured consumer always has the three series, so a drop of the sum (for example to 0 after a restart) shows trunks were not re-pushed. |
 | `sip_dids` | gauge | `{did}` | `consumer` | DIDs owned by each consumer, read at scrape time (every configured consumer has a series). |
 | `gossip_build_info` | gauge | `1` | `version`, `go_version` | Always 1; the labels carry the running version and Go version (the only metric without a consumer label). |
+| `sip_panics_total` | counter | `{panic}` | `consumer`, `component` | Panics recovered in a per-call goroutine (component session, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost. |
 
 ## Histogram buckets
 
