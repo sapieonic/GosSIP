@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Spool file name suffixes.
@@ -37,6 +38,9 @@ type SpoolOptions struct {
 	TapQueue int
 	Clock    Clock
 	Logger   *slog.Logger
+	// OnPanic is told about a panic recovered in a recorder's writer
+	// (sip_panics_total{component="recorder"}). Optional.
+	OnPanic func(consumer core.ConsumerID)
 }
 
 // Spool is the local directory where recordings are written and wait for upload. It is
@@ -46,6 +50,7 @@ type Spool struct {
 	tapQueue int
 	clock    Clock
 	log      *slog.Logger
+	onPanic  func(core.ConsumerID)
 
 	mu     sync.Mutex
 	active map[string]*Recorder // call ids with a Recorder in this process, until it is finalised
@@ -59,7 +64,7 @@ func NewSpool(o SpoolOptions) (*Spool, error) {
 	if err := os.MkdirAll(filepath.Join(o.Dir, FailedDir), 0o750); err != nil {
 		return nil, fmt.Errorf("recording: creating spool: %w", err)
 	}
-	s := &Spool{dir: o.Dir, tapQueue: o.TapQueue, clock: o.Clock, log: o.Logger, active: map[string]*Recorder{}}
+	s := &Spool{dir: o.Dir, tapQueue: o.TapQueue, clock: o.Clock, log: o.Logger, onPanic: o.OnPanic, active: map[string]*Recorder{}}
 	if s.clock == nil {
 		s.clock = realClock{}
 	}
