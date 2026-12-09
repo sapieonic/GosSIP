@@ -138,7 +138,13 @@ type Stream struct {
 	inbound chan Frame
 	dtmfCh  chan DTMFEvent
 
-	lastRTP atomic.Int64 // unix nanoseconds of the last accepted packet
+	// lastRTP is when the last accepted packet arrived, as an offset from epoch (a reading
+	// of the stream's clock taken at NewStream), so that LastRTP keeps the clock's
+	// monotonic reading: a wall-clock step (NTP) must not make the no-RTP timer fire or
+	// stall. hasRTP is set once the first packet was accepted.
+	epoch   time.Time
+	lastRTP atomic.Int64
+	hasRTP  atomic.Bool
 
 	mu        sync.Mutex
 	remote    Remote
@@ -209,6 +215,7 @@ func newStream(cfg Config) *Stream {
 		cfg:     cfg,
 		log:     cfg.Logger,
 		clock:   cfg.Clock,
+		epoch:   cfg.Clock.Now(),
 		inbound: make(chan Frame, cfg.InboundQueue),
 		dtmfCh:  make(chan DTMFEvent, dtmfQueue),
 		latch: Latcher{
@@ -272,11 +279,10 @@ func (s *Stream) DTMF() <-chan DTMFEvent { return s.dtmfCh }
 
 // LastRTP returns when the last accepted RTP packet arrived (zero if none).
 func (s *Stream) LastRTP() time.Time {
-	n := s.lastRTP.Load()
-	if n == 0 {
+	if !s.hasRTP.Load() {
 		return time.Time{}
 	}
-	return time.Unix(0, n)
+	return s.epoch.Add(time.Duration(s.lastRTP.Load()))
 }
 
 // SetRemote sets or changes the peer's media. A new address (first call, or
@@ -473,7 +479,8 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	s.stats.PacketsIn++
 	s.stats.OctetsIn += uint64(len(b))
 	s.rs.Update(h.SSRC, h.SequenceNumber, h.Timestamp, now, isAudio)
-	s.lastRTP.Store(now.UnixNano())
+	s.lastRTP.Store(int64(now.Sub(s.epoch)))
+	s.hasRTP.Store(true)
 
 	if isDTMF {
 		ev, err := ParseTelephoneEvent(payload)
