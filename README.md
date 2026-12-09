@@ -72,9 +72,12 @@ export GOSSIP_SPOOL_DIR=$PWD/spool
 A bad configuration stops the binary at start-up with exit code 2 and one line per problem, each
 naming the variable.
 
-For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) with
+For a server, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) (a CI-built image
+pinned by digest, secrets as Docker secrets) with
 [`deploy/gossip.env.example`](deploy/gossip.env.example), and read
-[`docs/operations.md`](docs/operations.md) first (security groups, Elastic IP, drain, alerts).
+[`docs/operations.md`](docs/operations.md) first (security groups, Elastic IP, drain, crash
+exposure, alerts). Before the first real call, work through the go-live checklist in
+[`docs/production-readiness.md`](docs/production-readiness.md).
 
 ## Repository layout
 
@@ -126,7 +129,10 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 ## Documentation
 
 * [`docs/architecture.md`](docs/architecture.md): components, call flows, media path, concurrency.
-* [`docs/operations.md`](docs/operations.md): ports, AWS security groups, NAT, drain, alerts.
+* [`docs/operations.md`](docs/operations.md): ports, AWS security groups, NAT, drain, readiness,
+  crash exposure, consumer TLS, toll fraud controls, alerts.
+* [`docs/production-readiness.md`](docs/production-readiness.md): go-live readiness review,
+  verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
 * [`docs/metrics.md`](docs/metrics.md): every metric and label (generated from the code).
@@ -138,7 +144,8 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 GosSIP is configured only through environment variables. All of them are checked at start-up and
 every problem is reported at once. Durations take Go syntax (`4s`, `10m`) or whole seconds.
 Per-consumer variables use the consumer id in upper case with `-` as `_` in place of `<ID>`
-(for example `GOSSIP_CONSUMER_VOICE_CORE_TOKENS` for `voice-core`).
+(for example `GOSSIP_CONSUMER_VOICE_CORE_TOKENS` for `voice-core`). Every secret can instead be
+read from a file named by the same variable with `_FILE` appended (Docker secrets).
 
 Secrets (tokens and callback secrets) are kept in memory only and are never logged. Trunk
 passwords are not configuration: consumers push them with each trunk.
@@ -163,7 +170,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
-| `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). |
+| `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). May instead be read from the file named by GOSSIP_ADMIN_TOKEN_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
 | `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
 | `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
@@ -172,6 +179,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds). |
 | `GOSSIP_STREAM_RECONNECT_WINDOW` | `10s` | no | How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect). |
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
+| `GOSSIP_DIALOG_JOURNAL` | `true` | no | Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it. |
 | `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
 | `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
 | `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
@@ -179,10 +187,13 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
-| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Allow ws:// and http:// consumer URLs; local development only (a warning is logged at start-up). |
+| `GOSSIP_SESSION_EXPIRES` | `600s` | no | Session-Expires we ask for on outbound INVITEs (RFC 4028, refresher=uas), 90s to 7200s in whole seconds; it bounds how long a trunk that honours session timers keeps a leg up after the edge dies (see docs/operations.md, "Edge crash"). |
+| `GOSSIP_ALLOWED_DESTINATION_PREFIXES` | — | no | Comma-separated E.164 prefixes (for example +91) every outbound call must match, on top of each trunk's allowed_prefixes (403 destination_not_allowed, nothing sent); empty allows any destination and logs a warning at start-up. |
+| `GOSSIP_CONSUMER_CA_FILE` | — | no | PEM file of extra CA certificates trusted, on top of the system roots, for https:// and wss:// consumer URLs (callbacks, offers, media); empty uses the system roots only. |
+| `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Development only: allow ws:// and http:// consumer URLs (a warning is logged at start-up); refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set. |
 | `GOSSIP_CONSUMERS` | — | **yes** | Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core. |
-| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. |
-| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. |
+| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |
 | `GOSSIP_CONSUMER_<ID>_INBOUND_OFFER_URL` | — | no | Default inbound offer URL; empty when the consumer takes no inbound calls. |
 | `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. |

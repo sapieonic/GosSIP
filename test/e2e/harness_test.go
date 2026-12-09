@@ -102,7 +102,16 @@ type edge struct {
 	stopped                       atomic.Bool
 }
 
+// childMain, when set (by the chaos suite), runs the edge in a child process: TestMain
+// hands over to it when the test binary is re-executed with childEnv set.
+var childMain func() int
+
+const childEnv = "GOSSIP_E2E_CHILD"
+
 func TestMain(m *testing.M) {
+	if childMain != nil && os.Getenv(childEnv) != "" {
+		os.Exit(childMain())
+	}
 	sip.SetLibraryLogger(testLogger())
 	siplib.SIPDebug = os.Getenv("GOSSIP_E2E_SIP_DEBUG") != ""
 	os.Exit(m.Run())

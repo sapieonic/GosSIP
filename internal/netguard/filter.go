@@ -170,8 +170,13 @@ type bucket struct {
 }
 
 func (b *bucket) refill(r rate, ns int64) {
-	if d := ns - b.last; d > 0 {
+	switch d := ns - b.last; {
+	case d > 0:
 		b.tokens = min(r.burst, b.tokens+float64(d)*r.perNano)
+		b.last = ns
+	case d < 0:
+		// The wall clock stepped back (NTP): re-anchor instead of waiting for it to catch
+		// up, which would starve an empty bucket for the length of the step.
 		b.last = ns
 	}
 }

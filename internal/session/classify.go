@@ -39,6 +39,9 @@ const (
 	// 200); the edge ACKed it and sent BYE (cause 88). No final non-2xx
 	// response exists, the call never connected.
 	EndAnswerUnusable Ending = "answer_unusable"
+	// EndEdgeRestart: the edge process died with the call answered; its next start ended
+	// the trunk leg from the crash-recovery journal (Manager.RecoverDialogs, ADR 0030).
+	EndEdgeRestart Ending = "edge_restart"
 
 	// Inbound only (§3).
 	EndInboundConsumerReject     Ending = "inbound_consumer_reject"
@@ -98,6 +101,7 @@ var fixed = map[Ending]Result{
 	EndInternalErrorBeforeAnswer:  {core.StatusFailed, core.ReasonInternalError, core.EndedBySystem, false},
 	EndInternalErrorAfterAnswer:   {core.StatusCompleted, core.ReasonInternalError, core.EndedBySystem, true},
 	EndAnswerUnusable:             {core.StatusFailed, core.ReasonMediaNotAcceptable, core.EndedBySystem, false},
+	EndEdgeRestart:                {core.StatusCompleted, core.ReasonEdgeRestart, core.EndedBySystem, true},
 	EndInboundConsumerReject:      {core.StatusCanceled, core.ReasonDeclined, core.EndedByLocal, false},
 	EndInboundOfferTimeout:        {core.StatusNoAnswer, core.ReasonOfferTimeout, core.EndedBySystem, false},
 	EndInboundOfferInvalidAnswer:  {core.StatusNoAnswer, core.ReasonOfferTimeout, core.EndedBySystem, false},

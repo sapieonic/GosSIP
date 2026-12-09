@@ -331,3 +331,24 @@ func BenchmarkSourceFilterAllow(b *testing.B) {
 		f.Allow(ip, TrafficNew, t0.Add(time.Duration(i)))
 	}
 }
+
+// Check is given wall-clock times (Unix nanoseconds inside). A step back of the wall clock
+// (NTP) used to freeze the refill until the clock caught up again, so a trunk whose bucket
+// happened to be empty had every new INVITE dropped for the length of the step.
+func TestSourceFilterSurvivesClockStepBack(t *testing.T) {
+	f := NewSourceFilter(Limits{Rate: 10, Burst: 2})
+	ip := netip.MustParseAddr("52.66.1.20")
+	f.Update(prefixes("52.66.1.20/32"))
+	for range 2 {
+		if v := f.Check(ip, TrafficNew, t0); v != Allowed {
+			t.Fatalf("burst: %v", v)
+		}
+	}
+	back := t0.Add(-time.Hour)
+	if v := f.Check(ip, TrafficNew, back); v != DropRateLimited {
+		t.Fatalf("empty bucket after the step: %v", v)
+	}
+	if v := f.Check(ip, TrafficNew, back.Add(time.Second)); v != Allowed {
+		t.Fatalf("one second after a step back the bucket must have refilled: %v", v)
+	}
+}

@@ -85,6 +85,10 @@ type Config struct {
 
 	// SpoolDir holds recordings until they are uploaded.
 	SpoolDir string
+	// DialogJournal keeps a crash-recovery journal of answered calls in SpoolDir/journal
+	// (ADR 0030). Load sets it from GOSSIP_DIALOG_JOURNAL, true by default; the zero
+	// Config has it off.
+	DialogJournal bool
 	// RecordingPresignTTL is the validity of presigned recording URLs.
 	RecordingPresignTTL time.Duration
 	// RecordingMaxSpoolAge is how long the uploader retries before giving up.
@@ -102,8 +106,20 @@ type Config struct {
 	ClipsDir string
 	// LogLevel is the minimum slog level.
 	LogLevel slog.Level
-	// AllowInsecureURLs permits ws:// and http:// consumer URLs (local development only).
+	// AllowInsecureURLs permits ws:// and http:// consumer URLs (local development only;
+	// Load refuses it without AllowPrivateExternalIP).
 	AllowInsecureURLs bool
+	// SessionExpires is the Session-Expires asked for on outbound INVITEs
+	// (dialog.Config.SessionExpires), between MinSessionExpires and MaxSessionExpires.
+	SessionExpires time.Duration
+	// AllowedDestinationPrefixes is the edge-wide destination allowlist (E.164 prefixes)
+	// applied to every outbound dial on top of each trunk's allowed_prefixes; nil allows
+	// any destination.
+	AllowedDestinationPrefixes []string
+	// ConsumerCAFile is a PEM file of CA certificates trusted on top of the system roots for
+	// consumer URLs; empty uses the system roots only (which SSL_CERT_FILE and SSL_CERT_DIR
+	// can change). See ConsumerCAPool.
+	ConsumerCAFile string
 
 	// Consumers by id.
 	Consumers map[core.ConsumerID]Consumer

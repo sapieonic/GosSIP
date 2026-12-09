@@ -1,6 +1,9 @@
 package telemetry
 
-import "strconv"
+import (
+	"runtime"
+	"strconv"
+)
 
 // Label values used by more than one caller.
 const (
@@ -31,15 +34,38 @@ func (m *Metrics) CallsActive(consumer, direction string, delta int64) {
 	m.addUpDown(mCallsActive, delta, consumer, direction)
 }
 
+// TrunkNone is the trunk label of a sample that belongs to no trunk (an inbound
+// INVITE that matched none).
+const TrunkNone = "none"
+
 // Invite counts one INVITE in sip_invites_total. result is a short enum such
-// as answered, rejected, failed, no_route, refused.
-func (m *Metrics) Invite(consumer, direction, result string) {
-	m.add(mInvites, 1, consumer, direction, result)
+// as answered, rejected, failed, no_route, refused. An empty trunk is
+// recorded as TrunkNone.
+func (m *Metrics) Invite(consumer, direction, trunk, result string) {
+	m.add(mInvites, 1, consumer, direction, trunkLabel(trunk), result)
 }
 
-// FinalResponse counts a final INVITE response in sip_final_responses_total.
-func (m *Metrics) FinalResponse(consumer string, code int) {
-	m.add(mFinalResponses, 1, consumer, codeLabel(code))
+// FinalResponse counts a final INVITE response in sip_final_responses_total:
+// for DirectionOutbound a response the trunk sent to our INVITE, for
+// DirectionInbound a response the edge sent to the trunk's INVITE.
+func (m *Metrics) FinalResponse(consumer, direction, trunk string, code int) {
+	m.add(mFinalResponses, 1, consumer, direction, trunkLabel(trunk), codeLabel(code))
+}
+
+func trunkLabel(trunk string) string {
+	if trunk == "" {
+		return TrunkNone
+	}
+	return trunk
+}
+
+// CallEnded counts one ended call in sip_calls_ended_total. An empty reason
+// is recorded as "none".
+func (m *Metrics) CallEnded(consumer, direction, status, reason string) {
+	if reason == "" {
+		reason = "none"
+	}
+	m.add(mCallsEnded, 1, consumer, direction, status, reason)
 }
 
 // CodecReject counts a call refused for lack of G.711 (488).
@@ -69,19 +95,19 @@ func (m *Metrics) RegisterFailure(consumer, trunk, reason string) {
 }
 
 // RTPPackets adds packets received from and sent to the trunk.
-func (m *Metrics) RTPPackets(consumer string, received, sent int64) {
-	m.add(mRTPPacketsReceived, received, consumer)
-	m.add(mRTPPacketsSent, sent, consumer)
+func (m *Metrics) RTPPackets(consumer, trunk string, received, sent int64) {
+	m.add(mRTPPacketsReceived, received, consumer, trunkLabel(trunk))
+	m.add(mRTPPacketsSent, sent, consumer, trunkLabel(trunk))
 }
 
 // RTPLost adds n lost packets to sip_rtp_packets_lost_total.
-func (m *Metrics) RTPLost(consumer string, n int64) {
-	m.add(mRTPPacketsLost, n, consumer)
+func (m *Metrics) RTPLost(consumer, trunk string, n int64) {
+	m.add(mRTPPacketsLost, n, consumer, trunkLabel(trunk))
 }
 
 // RTPJitter records one jitter sample in sip_rtp_jitter_seconds.
-func (m *Metrics) RTPJitter(consumer string, seconds float64) {
-	m.observe(mRTPJitter, seconds, consumer)
+func (m *Metrics) RTPJitter(consumer, trunk string, seconds float64) {
+	m.observe(mRTPJitter, seconds, consumer, trunkLabel(trunk))
 }
 
 // RTPForeignDrops adds packets dropped because latching refused their source.
@@ -188,9 +214,13 @@ func (m *Metrics) IdempotencyHit(consumer, outcome string) {
 	m.add(mIdempotencyHits, 1, consumer, outcome)
 }
 
+// LimitTrunkDown is the limit label of an outbound call refused because its
+// trunk is down after failed OPTIONS probes.
+const LimitTrunkDown = "trunk_down"
+
 // LimitRefusal counts a call refused by a limit; limit is a limits.Limit
 // value (consumer_channels, consumer_cps, trunk_channels, trunk_cps,
-// global_channels).
+// global_channels) or LimitTrunkDown.
 func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }
@@ -204,6 +234,82 @@ func (m *Metrics) DIDPut(consumer, result string) {
 // Draining sets sip_drain_state.
 func (m *Metrics) Draining(draining bool) {
 	m.set(mDrainState, boolValue(draining), ConsumerNone)
+}
+
+// BuildInfo sets gossip_build_info{version,go_version} to 1. Calling it again
+// replaces the previous series.
+func (m *Metrics) BuildInfo(version string) {
+	if m == nil {
+		return
+	}
+	m.gauges[mBuildInfo].replace([]gaugeSeries{{set: attrs(mBuildInfo, []string{version, runtime.Version()}), v: 1}})
+}
+
+// Registration states of sip_registration_state.
+const (
+	RegistrationFailed      = 0
+	RegistrationRegistering = 1
+	RegistrationRegistered  = 2
+)
+
+// TrunkInventory is one trunk in an Inventory.
+type TrunkInventory struct {
+	Consumer, ID string
+	// State is the health state: up, down or unknown.
+	State string
+	// Registration is RegistrationFailed, RegistrationRegistering or
+	// RegistrationRegistered; HasRegistration is false when registration is
+	// disabled (no sip_registration_state series).
+	Registration    int
+	HasRegistration bool
+}
+
+// Inventory is the configuration state exported by sip_trunks, sip_dids and
+// sip_registration_state.
+type Inventory struct {
+	// Consumers are the configured consumers: each gets sip_trunks (one series
+	// per state) and sip_dids series, zero when it has none.
+	Consumers []string
+	Trunks    []TrunkInventory
+	// DIDs counts each consumer's DIDs.
+	DIDs map[string]int
+}
+
+// Trunk health states of sip_trunks.
+var trunkStates = []string{"up", "down", "unknown"}
+
+// SetInventory replaces every sip_trunks, sip_dids and sip_registration_state
+// series with inv, so deleted trunks and consumers disappear at once.
+func (m *Metrics) SetInventory(inv Inventory) {
+	if m == nil {
+		return
+	}
+	type key struct{ consumer, state string }
+	counts := map[key]int{}
+	var regs []gaugeSeries
+	for _, t := range inv.Trunks {
+		counts[key{t.Consumer, t.State}]++
+		if t.HasRegistration {
+			regs = append(regs, gaugeSeries{set: attrs(mRegistrationState, []string{t.Consumer, t.ID}), v: float64(t.Registration)})
+		}
+	}
+	var trunks, dids []gaugeSeries
+	consumers := map[string]bool{}
+	for _, c := range inv.Consumers {
+		consumers[c] = true
+	}
+	for _, t := range inv.Trunks {
+		consumers[t.Consumer] = true
+	}
+	for c := range consumers {
+		for _, st := range trunkStates {
+			trunks = append(trunks, gaugeSeries{set: attrs(mTrunks, []string{c, st}), v: float64(counts[key{c, st}])})
+		}
+		dids = append(dids, gaugeSeries{set: attrs(mDIDs, []string{c}), v: float64(inv.DIDs[c])})
+	}
+	m.gauges[mTrunks].replace(trunks)
+	m.gauges[mDIDs].replace(dids)
+	m.gauges[mRegistrationState].replace(regs)
 }
 
 // Panic counts a panic recovered in a per-call goroutine of component.

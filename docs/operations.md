@@ -16,7 +16,7 @@ and [`../deploy/gossip.env.example`](../deploy/gossip.env.example).
 | SIP signalling | TCP 5060 (`GOSSIP_SIP_TCP_PORT`) | `GOSSIP_BIND_IP` | trunk signalling IPs only |
 | RTP and RTCP | UDP 10000–19999 (`GOSSIP_RTP_PORTS`; RTP on even ports, RTCP on the next odd port) | `GOSSIP_BIND_IP` | trunk media IPs |
 | Control API | TCP 8080 (`GOSSIP_CONTROL_ADDR`) | private address only | consumers' services in the VPC |
-| Ops: `/metrics`, `/healthz` | TCP 9090 (`GOSSIP_OPS_ADDR`) | private address only | Prometheus and operators in the VPC |
+| Ops: `/metrics`, `/healthz`, `/readyz` | TCP 9090 (`GOSSIP_OPS_ADDR`) | private address only | Prometheus, health checks and operators in the VPC |
 
 Outbound traffic from the host:
 
@@ -46,7 +46,7 @@ GosSIP instance in its own security group.
 | TCP 5060 | same | only for trunks with `transport: tcp` |
 | UDP 10000–19999 | each trunk's media IPs | see "RTP sources" below |
 | TCP 8080 | security groups of Agency and voice-core | control API |
-| TCP 9090 | Prometheus security group, bastion | metrics and /healthz |
+| TCP 9090 | Prometheus security group, bastion | metrics, /healthz and /readyz |
 
 **Outbound rules**: allow all, or tighten to the list in section 1.
 
@@ -84,10 +84,12 @@ puts addresses inside messages, so GosSIP must write the public address itself:
   address (the edge is IPv4-only): start-up refuses IPv6 and loopback, private, link-local and
   shared (CGNAT, `100.64.0.0/10`) addresses. `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` lifts the
   public-address check for local development and tests only; never set it in production (a
-  warning is logged at start-up, as for `GOSSIP_ALLOW_INSECURE_URLS`).
-* Two more development-only switches relax the address guards for a laptop or lab setup, and
-  start-up refuses each of them (exit code 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` is
-  also set, so a production configuration cannot turn them on:
+  warning is logged at start-up).
+* Three more development-only switches relax guards for a laptop or lab setup, and start-up
+  refuses each of them (exit code 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true` is also set,
+  so a production configuration (a public external address) cannot turn them on:
+  `GOSSIP_ALLOW_INSECURE_URLS=true` accepts `http://` and `ws://` consumer URLs (production
+  consumers must use `https://` and `wss://`, see "Consumer TLS" in section 8);
   `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS=true` accepts loopback and private (RFC 1918, CGNAT, ULA)
   trunk hosts, inbound source CIDRs and trunk media addresses (the edge's own addresses,
   link-local and multicast stay refused, so a simulated trunk on the same machine must use
@@ -158,7 +160,11 @@ While draining:
 
 ### Planned restart (deploy)
 
-1. Pick a quiet time. Inbound callers are refused while draining.
+1. Pick a quiet time. With one instance a deploy is a **full outage for new calls in both
+   directions** for the whole drain (up to `GOSSIP_DRAIN_DEADLINE`, 10 minutes by default) plus
+   the restart: the new container cannot bind the SIP and RTP ports until the old one has
+   exited. Dials get `503 draining`, inbound callers get `503` (trunks with a second route may
+   fail over). Shorten the drain with `deadline_s` when live calls matter less than the gap.
 2. Start the drain (admin token, from inside the VPC):
 
    ```sh
@@ -186,12 +192,14 @@ While draining:
 5. Start the new version: `docker compose -f deploy/docker-compose.yml up -d`.
 6. Check `GET /v1/health`: new `boot_id`, `status: ok`. Within a minute consumers should have
    pushed their trunks and DIDs; with the admin token every trunk should be listed, `state: up`,
-   and `registration_state: registered` for registering trunks.
+   and `registration_state: registered` for registering trunks. `gossip-smoke` (below) checks
+   all of it, including `/readyz`, with `-wait-trunks-up 2m`.
 
 You can also skip step 2: `docker compose stop` sends SIGTERM, which starts the same drain with
 `GOSSIP_DRAIN_DEADLINE`. `stop_grace_period` in the compose file (12 minutes) must stay longer
 than the whole shutdown, or Docker will kill the process (SIGKILL) and cut live calls without
-callbacks. On SIGTERM the edge:
+callbacks; answered ones are only ended (BYE, `hangup` with `edge_restart`) at the next start,
+from the crash-recovery journal ("Unplanned restart" below). On SIGTERM the edge:
 
 1. drains with `GOSSIP_DRAIN_DEADLINE` (or the sooner deadline of a drain already running) and
    waits for the live calls, at most until that deadline plus 40 s for the BYE/CANCEL
@@ -238,6 +246,61 @@ inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers shou
 `GET /v1/health` every few seconds and re-push as soon as the boot id changes
 ([`consumer-guide.md`](consumer-guide.md#5-push-trunks-and-dids-on-every-new-boot-id)).
 
+### Liveness and readiness (`/healthz`, `/readyz`)
+
+Both live on the ops listener (`GOSSIP_OPS_ADDR`), without a token.
+
+* `GET /healthz` is **liveness**: 200 while the process serves HTTP. A draining edge is alive;
+  never restart on a failing readiness check.
+* `GET /readyz` is **readiness**: `200` only when the edge can take new calls, else `503`, with
+  a JSON body `{"ready": …, "checks": {…}}` naming each check as `"ok"` or the reason:
+
+  | Check | Fails when |
+  |---|---|
+  | `sip` | the SIP UDP/TCP listeners are not bound and served (not started yet, or stopping) |
+  | `spool` | a file cannot be created and written in `GOSSIP_SPOOL_DIR` (read-only or full disk, wrong ownership); recordings would be lost |
+  | `draining` | the edge is draining (admin drain or SIGTERM): it refuses new calls |
+  | `trunks` | only with `?min_trunks=N`: fewer than N trunks (of all consumers) are stored, for example right after a restart before the consumers re-push |
+
+What readiness means here: SIP is **not** load-balanced. Trunks send to the Elastic IP whatever
+any load balancer thinks, and there is only one instance (ADR 0013). `/readyz` is for whatever
+sends new **work** through the control API or watches the deploy: a deploy pipeline (wait for
+`200` before declaring the deploy done; `gossip-smoke` does), an orchestrator health check, or a
+consumer-side gate before starting a campaign. A `503 draining` tells them to stop sending; it
+does not move SIP traffic anywhere. Docker Compose has no healthcheck for it: the distroless image
+has no shell or curl, so check from outside the container.
+
+### Host stop timeouts and maintenance
+
+`stop_grace_period: 12m` only applies to `docker compose stop`/`down`. Stops that come from the
+host bypass it:
+
+* **Docker daemon restart** (a `docker-ce` package upgrade, `systemctl restart docker`): without
+  `live-restore` every container is stopped, and systemd kills what is left after the
+  `docker.service` stop timeout (90 s by default on most distributions). Set in
+  `/etc/docker/daemon.json`:
+
+  ```json
+  { "live-restore": true }
+  ```
+
+  so containers keep running while the daemon restarts (`systemctl reload docker` applies it).
+* **Host shutdown or reboot**: systemd stops `docker.service` with its `TimeoutStopSec`. Add a
+  drop-in so a drain can finish (it must exceed `stop_grace_period`):
+
+  ```ini
+  # /etc/systemd/system/docker.service.d/gossip-stop-timeout.conf
+  [Service]
+  TimeoutStopSec=13min
+  ```
+
+  then `systemctl daemon-reload`. Check the value on the AMI with
+  `systemctl show docker -p TimeoutStopUSec`.
+* **Any planned host maintenance** (kernel patching, instance type change, AWS scheduled
+  events): drain through the admin API first and stop the container (planned restart above,
+  steps 2 to 4) before touching the host. EC2 stop/terminate gives the OS only a short shutdown
+  window, and an AWS hardware retirement may give none: treat those as a crash (below).
+
 ### Post-deploy smoke check
 
 `gossip-smoke` (`cmd/gossip-smoke`, built by `make build` into `bin/gossip-smoke` and shipped in
@@ -249,11 +312,16 @@ consumer token from `$GOSSIP_SMOKE_TOKEN` or `-token-file`, and optionally the a
 never taken from flags, so they do not show in the process list, and never printed.
 
 ```sh
-docker exec -e GOSSIP_SMOKE_TOKEN="$AGENCY_TOKEN" gossip gossip-smoke \
+# PREVIOUS_BOOT_ID: the boot id before the deploy (GET /v1/health)
+docker exec -e GOSSIP_SMOKE_TOKEN="$AGENCY_TOKEN" gossip-gossip-1 gossip-smoke \
   -control http://10.0.1.20:8080 -ops http://10.0.1.20:9090 \
-  -previous-boot-id boot_01J...   # the boot id before the deploy (GET /v1/health)
-  -expect-version v1.4.2 -expect-trunks vobiz-mumbai-1,vobiz-mumbai-2
+  -previous-boot-id "$PREVIOUS_BOOT_ID" \
+  -expect-version "$GOSSIP_VERSION" -expect-trunks vobiz-mumbai-1,vobiz-mumbai-2 \
+  -wait-trunks-up 2m
 ```
+
+(No comment may follow a `\` line continuation: the shell would end the command there.)
+`gossip-smoke -version` prints the checker's own version, stamped at build like the edge's.
 
 Checks, in order, each with its own exit code (the run exits with the first failure's code;
 every check still runs and is reported):
@@ -261,9 +329,9 @@ every check still runs and is reported):
 | Check | Passes when | Exit code on failure |
 |---|---|---|
 | `health` | `GET /v1/health` answers 200 with `status: ok`, a `boot_…` id equal to `X-Gossip-Boot-Id`, `draining: false`; the version matches `-expect-version` and the boot id differs from `-previous-boot-id` when given | 10 |
-| `ops` | `GET /healthz` is 200 and `GET /metrics` exports the families in `-metrics` (default `sip_drain_state`, `sip_recording_spool_files`, `sip_recording_spool_bytes`, which exist from start-up) | 11 |
+| `ops` | `GET /healthz` is 200, `GET /readyz` is 200 (SIP served, spool writable, not draining) and `GET /metrics` exports the families in `-metrics` (default `sip_drain_state`, `sip_recording_spool_files`, `sip_recording_spool_bytes`, which exist from start-up) | 11 |
 | `auth` | `GET /v1/trunks` without a token and with a wrong token get `401 unauthorized`, with the consumer token 200 (and the admin token is accepted on `/v1/health` when given) | 12 |
-| `trunks` | the consumer's trunks (all trunks with the admin token) are listed with `state`, `registration_state` and active channels; fails when one is `down`, a registration `failed`, or an `-expect-trunks` id is missing (the consumer has not re-pushed after the new boot id). `unknown` (no probe yet) passes. `-allow-trunk-down` reports without failing | 13 |
+| `trunks` | the consumer's trunks (all trunks with the admin token) are listed with `state`, `registration_state` and active channels; fails when one is `down`, a registration `failed`, or an `-expect-trunks` id is missing (the consumer has not re-pushed after the new boot id). `unknown` (no probe yet) passes, unless `-wait-trunks-up D`: then the check polls `/v1/health` for up to `D` until every listed and expected trunk is `up` and, where registration is enabled, `registered`, and fails on any still `unknown` or `registering`. `-allow-trunk-down` reports down trunks and failed registrations without failing | 13 |
 | `call` | only with `-call-to`: one real outbound call to that number on `-call-trunk`, streaming to `-call-stream-url`, from `-call-from`; it must be answered within `-call-timeout` (60 s), is held `-call-hold` (5 s), hung up with `DELETE` and must end `completed` | 14 |
 
 Exit code 0 means every check passed; 2 is a usage error (bad flags, no token). Text output is
@@ -278,40 +346,184 @@ the call carries `max_duration_s` so the edge ends it even if the checker dies h
 
 The checker itself is tested against the real binary in `test/smoke` (`make smoke`).
 
-### Unplanned restart (crash, host failure)
+### Edge crash (unplanned restart: crash, panic, OOM kill, SIGKILL, host failure)
 
-Live calls are lost and consumers get no `hangup` for them; they should time calls out on their
-side. Recordings already in the spool are uploaded after the restart (start-up scan), with their
+A crash (SIGKILL, OOM kill, panic, host failure) cannot end live calls itself: no BYE leaves,
+and the carrier would keep an answered leg up (and billing) until its own timers end it, which
+without session timers can take hours. GosSIP therefore keeps a **crash-recovery journal** of
+answered calls (ADR 0030, `GOSSIP_DIALOG_JOURNAL`, on by default): when a call is answered
+(outbound: our ACK of the 200; inbound: the caller's ACK) it writes
+`<spool>/journal/<call_id>.json` (mode `0600`, written atomically with fsync, off the call's hot
+path) with what is needed to send a BYE later and to tell the consumer, and deletes it when the
+call ends normally. At the next start, **before** the control API serves and before the
+recording uploader resumes, the edge:
+
+1. logs `recovering calls a previous run left answered` with the count;
+2. sends each call a BYE with `Reason: Q.850;cause=41;text="edge_restart"` to the trunk address
+   the call used, over its transport (up to 3 attempts of 2 s each, 32 calls at a time; the
+   addresses are let through the SIP source filter for this, as no trunk is pushed yet). A
+   `481` means the carrier had already ended the leg;
+3. sends the consumer the call's `hangup` (outbound) or `inbound-status` (inbound) with
+   `status: completed`, `reason: edge_restart`, `ended_by: system`, `ended_at` = the restart
+   time (so `talk_ms`/`duration_s` include the downtime and are approximate), and
+   `recording_pending: true` when the spool holds the call's recording, whose `recording`
+   callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
+4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
+   `bye_refused`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   entries not reached stay for the next start. A `bye_failed` call may still be up at the
+   carrier: check it with the carrier if it matters.
+
+Limits:
+
+* Only **answered** calls are journaled. Calls still ringing at the crash get no callback (the
+  carrier's own INVITE timers end them); consumers should still time calls out on their side.
+* A crash in the short window between the 200 OK and the journal write (the write is queued,
+  then one fsync, about a millisecond) still orphans that leg.
+* The spool must **survive the restart**: keep `GOSSIP_SPOOL_DIR` on a persistent volume (the
+  compose file's `spool` volume), not on the container's own filesystem or a `tmpfs`. A host
+  replaced with an empty disk recovers nothing.
+* Refreshes that changed the carrier's Contact after the answer are not journaled: the BYE uses
+  the Contact as it was at answer time (it always goes to the same pinned address). A BYE is
+  never answered with digest credentials (the journal holds none); a carrier that challenges it
+  shows up as `bye_failed`.
+* If the restart happens long after the crash, the carrier has usually ended the leg already
+  (`bye_refused`), and the consumer gets the `hangup` late.
+* With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
+  are still recovered at start-up.
+
+Corrupt entries (a torn write, a disk error) are renamed to `<name>.corrupt`, logged at error
+level and not recovered; delete them once looked at. The journal holds call ids, numbers and
+callback URLs (which may carry consumer tokens): treat it like the rest of the spool.
+
+Recordings already in the spool are uploaded after the restart (start-up scan), with their
 `recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
 again.
 
+**Backstop: session timers.** The journal cannot help when the host does not come back, or for
+legs orphaned in the short window above. On outbound calls the edge asks for
+`Session-Expires: GOSSIP_SESSION_EXPIRES;refresher=uas` (default 600 s): a trunk that honours
+RFC 4028 refreshes by half the interval, the restarted edge answers `481` (or drops it until the
+trunk is re-pushed), and the trunk tears the leg down. Values of 300–600 s are recommended. A
+trunk without session timers relies on its own RTP-inactivity or maximum-duration timer; record
+which each trunk has in the spike checklist. Inbound legs depend on the Session-Expires the
+caller's INVITE carries.
+
+Runbook after a crash (`sip_*` series reset, `process_start_time_seconds` changed outside a
+deploy, a new boot id, or `docker inspect` showing `OOMKilled: true` / exit code 137):
+
+1. Find the cause first: `docker logs --since 30m gossip-gossip-1` for a `panic:` stack or the
+   last lines, `dmesg | grep -i oom` for an OOM kill, the host's system log for a dockerd restart
+   or reboot. Keep the logs.
+2. Check the recovery line `recovered calls of the previous run`: `bye_failed` calls may still be
+   up at the carrier; ask the carrier (or check its portal/CDRs) to clear them.
+3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push on the new boot
+   id).
+4. Tell the consumers the crash time and both boot ids: answered calls got a `hangup` with
+   `reason: edge_restart`, but calls that were still ringing got none.
+5. If the cause was memory, check `mem_limit`/`GOMEMLIMIT` against the measured RSS (section 9)
+   and the live calls at the time.
+
 ## 6. Alerts
 
-Metric names follow the brief and every metric has a `consumer` label. The authoritative list,
-with types and labels, is generated into [`metrics.md`](metrics.md); adjust the queries below if
-a name or label differs there. Thresholds are starting points: tune them after a few weeks.
+The alerts are shipped as a Prometheus rules file,
+[`deploy/prometheus/gossip-alerts.yml`](../deploy/prometheus/gossip-alerts.yml): load it with
+`rule_files`, name the scrape job of the ops address `gossip`, and run node_exporter on the host
+for the host rows. The table below repeats each rule. Every metric and label they use is in
+[`metrics.md`](metrics.md) (generated from the code), and `TestAlertRulesUseRealMetrics`
+(`go test ./internal/telemetry -run TestAlertRules`, part of the default suite) fails when a rule
+reads a metric or label the code does not expose, when a rule is missing from this table, or when
+this table's PromQL differs from the file's. Thresholds are starting points: tune them after a few
+weeks, and induce each alert once in staging before go-live.
 
-| Alert | PromQL (starting point) | For | Severity | What to do |
+How the rules are written so they can fire:
+
+* Rare events that matter one at a time (a dropped callback, a failed media reconnect, a
+  REGISTER failure, a given-up recording) use `increase(...[window]) > 0` with `for: 0m`, so one
+  event fires once; `rate(...) > 0` with a `for` would need the event to repeat for the whole
+  `for` period.
+* Absent series do not fire: `sip_trunk_up` exists only once a trunk's OPTIONS state changed,
+  so the trunk rows also use `sip_trunks{consumer,state}`, which has series for every configured
+  consumer from start-up.
+* Ratios are normalised by the right denominator: RTP loss by packets expected
+  (lost + received), carrier failures by outbound INVITEs on the same trunk.
+* Labels: `trunk` (on INVITE, final-response, RTP and trunk metrics) tells which trunk fails;
+  `direction` on `sip_final_responses_total` separates what trunks answer us (`outbound`) from
+  what we answer them (`inbound`).
+
+| Alert | PromQL | For | Severity | What to do |
 |---|---|---|---|---|
-| GosSIP down | `up{job="gossip"} == 0` | 1m | page | Check the container and host. Consumers cannot dial. |
-| Trunk down | `sip_trunk_up == 0` | 2m | page if the consumer has no other trunk | Three OPTIONS probes failed; dials to it get `503 trunk_down`. Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. |
-| Register failures | `increase(sip_register_failures_total[15m]) > 3` | 0m | warn | Wrong credentials or realm (auth failures retry only every 10 min), or the registrar is down. Inbound calls on that trunk may stop. |
-| Unknown-source drop spike | `sum(rate(sip_unknown_source_drops_total[5m])) > 20 and sum(rate(sip_unknown_source_drops_total[5m])) > 5 * sum(rate(sip_unknown_source_drops_total[1d]))` | 10m | warn | A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in `sngrep`/`tcpdump` with the trunk's real IPs. |
-| RTP loss | `sum by (consumer) (rate(sip_rtp_packets_lost_total[5m])) / (50 * sum by (consumer) (sip_calls_active)) > 0.02` | 10m | warn | More than about 2 % of expected packets lost (50 packets/s per active call). Check host UDP drops (`RcvbufErrors`), network, the trunk. |
-| RTP jitter | `histogram_quantile(0.95, sum by (le, consumer) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06` | 10m | warn | Jitter above the 60 ms buffer: audio will break up. Usually the trunk's network. |
-| Media WebSocket drops | `sum by (consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
-| Media WebSocket reconnects failing | `sum by (consumer) (rate(sip_media_ws_reconnects_total{result="failed"}[10m])) > 0` | 10m | warn | Sockets drop mid-call and the consumer does not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: calls end `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
-| Recording upload failures | `increase(sip_recording_upload_failures_total[30m]) > 0` | 0m | warn; page after 2h | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. |
-| Spool backlog | `sum(sip_recording_spool_bytes) > 5e9` (set to about a quarter of the spool volume) | 30m | warn; page if it keeps growing for 2h | Recordings are waiting for upload (per consumer: `sum by (consumer) (sip_recording_spool_bytes)`, files in `sip_recording_spool_files`). Usually the upload failures above; otherwise S3 is slow or the uplink is saturated. Items that stay past `GOSSIP_RECORDING_MAX_SPOOL_AGE` are given up (next row). |
-| Recordings given up | `increase(sip_recording_give_ups_total[1h]) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook below. |
-| Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
-| Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. |
-| Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
-| Calls refused for capacity | `sum by (consumer, result) (rate(sip_invites_total{result=~"quota_exceeded\|capacity_exceeded\|trunk_down"}[5m])) > 0` (if `result` carries local refusals) | 5m | warn | Consumers are hitting limits. |
-| Carrier failures | `sum by (consumer) (rate(sip_final_responses_total{code=~"5.."}[10m])) / sum by (consumer) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.2` | 10m | warn | The trunk is congested or refusing calls (`carrier_congestion`). |
-| Callback failures | `sum by (consumer, reason) (rate(sip_callbacks_dropped_total[5m])) > 0` | 10m | warn | `http_4xx` usually means a signing secret mismatch (consumer answers 401). Otherwise the consumer is down. |
-| Codec rejections | `increase(sip_codec_rejections_total[1h]) > 0` | 0m | info | A trunk offered or accepted no G.711. |
-| Foreign RTP | `sum(rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
+| `GossipDown` | `up{job="gossip"} == 0` | 1m | page | Check the container and host. Consumers cannot dial. |
+| `GossipUnplannedRestart` | `(changes(process_start_time_seconds{job="gossip"}[30m]) > 0) unless on (instance, job) (count by (instance, job) (count_over_time(gossip_build_info{job="gossip"}[30m])) > 1)` | 0m | warn | The process restarted without a new `gossip_build_info` version: crash, OOM kill, or host reboot (a planned restart with the same version also matches; ignore it inside a deploy window). Live calls were lost and their trunk legs may stay up until the trunk's session timer ends them; consumers got no `hangup`. Check `docker inspect` (exit code, `OOMKilled`), the last log lines before the restart, and `dmesg`. Consumers must re-push trunks and DIDs (new boot id). |
+| `GossipDrainingTooLong` | `max by (instance) (sip_drain_state{job="gossip"}) == 1` | 20m | warn | A drain normally ends when the last call does (or at the drain deadline). Check `GET /v1/health` and whether a deploy got stuck; new calls get `503 draining` meanwhile. |
+| `GossipFileDescriptorsNearLimit` | `process_open_fds{job="gossip"} / process_max_fds{job="gossip"} > 0.8` | 5m | page | Each call uses RTP sockets and a media WebSocket. Look for a leak (fds growing with no calls), or raise `ulimit -n` in the compose file. Needs the process collector (on in the service). |
+| `GossipPanics` | `sum by (instance, consumer, component) (increase(sip_panics_total[15m])) > 0` | 0m | page | A bug: a per-call goroutine panicked and was recovered (see "Recovered panics" below for what each `component` means for the call). The process and every other call carried on. Find the `panic in ...` log line (level `error`, with `call_id`, `component` and the `stack`) and report it with the stack; a burst on one `component` after a deploy calls for a rollback. |
+| `GossipTrunkDown` | `sip_trunk_up == 0` | 2m | page | Three OPTIONS probes failed; dials to it get `503 trunk_down` (counted in `sip_limit_refusals_total{limit="trunk_down"}`). Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. Page only if the consumer has no other trunk. |
+| `GossipConsumerHasNoTrunks` | `sum by (instance, consumer) (sip_trunks) == 0` | 5m | page | `sip_trunks` has series for every configured consumer from start-up, so this catches the case `sip_trunk_up` cannot: trunks never (re-)pushed after a restart have no `sip_trunk_up` series at all. Ask the consumer to re-push (it should on a new boot id). |
+| `GossipTrunkCountDropped` | `sum by (instance, consumer) (sip_trunks) < sum by (instance, consumer) (sip_trunks offset 1h)` | 10m | warn | Fewer trunks than an hour ago: a consumer deleted trunks, or re-pushed only some after a restart. Silence it if the deletion was intended. |
+| `GossipTrunkHealthUnknown` | `sum by (instance, consumer) (sip_trunks{state="unknown"}) > 0` | 15m | info | Trunks with OPTIONS disabled (or not answered yet) have no `sip_trunk_up` series, so `GossipTrunkDown` cannot fire for them. Enable OPTIONS on every production trunk. |
+| `GossipRegisterFailures` | `sum by (instance, consumer, trunk, reason) (increase(sip_register_failures_total[30m])) > 0` | 0m | warn | Wrong credentials or realm (`reason="auth"`, retried only every 10 min), or the registrar is down or refusing (`timeout`, `rejected`, `error`). One failure in 30 min is enough: retries are too sparse for a higher threshold. |
+| `GossipNotRegistered` | `sip_registration_state < 2` | 10m | page | `sip_registration_state` is 0 (failed) or stuck at 1 (registering): the trunk will not route inbound calls to us once its binding expires. See `GossipRegisterFailures` for the reason and `GET /v1/trunks/{id}` for `last_sip_status` and `last_error`. |
+| `GossipCallsRefusedByLimits` | `sum by (instance, consumer, limit) (rate(sip_limit_refusals_total[5m])) > 0` | 5m | warn | Calls keep being refused by `limit`: `consumer_channels`/`consumer_cps` (the consumer's quota), `trunk_channels`/`trunk_cps` (the trunk's), `global_channels` (the host's ceiling) or `trunk_down`. Raise the limit, or the consumer must slow down. |
+| `GossipDialsRefused` | `sum by (instance, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429\|503"}[5m])) > 0` | 5m | warn | What consumers see: `POST /v1/calls` answered 429 (quota, CPS) or 503 (capacity, draining, trunk down). Read with `GossipCallsRefusedByLimits` for the reason. |
+| `GossipCarrierFailures` | `( sum by (instance, consumer, trunk) (rate(sip_final_responses_total{direction="outbound",code=~"5.."}[10m])) / sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) ) > 0.2 and sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.05` | 10m | warn | Over 20 % of our INVITEs on a trunk get a 5xx from it (congestion, `carrier_congestion`; or the trunk refusing calls), with at least one call every 20 s so a few failures do not page. `direction="outbound"` counts only responses the trunk sent; responses we send to inbound calls are `direction="inbound"`. |
+| `GossipInboundOfferTimeouts` | `sum by (instance, consumer) (increase(sip_inbound_offer_timeouts_total[15m])) > 0` | 0m | warn | The consumer's inbound offer endpoint did not answer within `GOSSIP_OFFER_BUDGET`: callers got the DID's fallback clip or 480. Check the consumer's offer service and its latency. |
+| `GossipCodecRejections` | `sum by (instance, consumer, direction) (increase(sip_codec_rejections_total[1h])) > 0` | 0m | info | A trunk offered or accepted no G.711. |
+| `GossipControlAuthFailures` | `sum by (instance, consumer, reason) (rate(sip_control_auth_failures_total[5m])) > 0.1` | 10m | warn | A consumer is using a stale token or callback secret after a rotation, or someone is probing the control API (`consumer="none"`/`unknown`). |
+| `GossipUnknownSourceDropSpike` | `sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 20 and sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 5 * sum by (instance) (rate(sip_unknown_source_drops_total[1d]))` | 10m | warn | A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in `sngrep`/`tcpdump` with the trunk's real IPs. |
+| `GossipRTPLoss` | `sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m])) / ( sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m])) + sum by (instance, consumer, trunk) (rate(sip_rtp_packets_received_total[5m])) ) > 0.02` | 10m | warn | Over 2 % of the packets a trunk should have sent were lost (lost / (lost + received)). Check host UDP drops (`GossipUDPReceiveBufferErrors`), the network path, then the trunk. RTP counters are reported when a call ends, so long calls show up late. |
+| `GossipRTPJitter` | `histogram_quantile(0.95, sum by (instance, consumer, trunk, le) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06` | 10m | warn | Jitter above the 60 ms jitter buffer: audio breaks up. Usually the trunk's network. One sample per call, taken at the call's end. |
+| `GossipMediaWebSocketDrops` | `sum by (instance, consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
+| `GossipMediaWebSocketReconnectsFailing` | `sum by (instance, consumer) (increase(sip_media_ws_reconnects_total{result="failed"}[15m])) > 0` | 0m | warn | A media socket dropped mid-call and the consumer did not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: the call ended `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
+| `GossipForeignRTP` | `sum by (instance) (rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
+| `GossipCallbacksRetrying` | `sum by (instance, consumer) (rate(sip_callbacks_retried_total[5m])) > 0.2` | 5m | warn | Callbacks to the consumer fail and are being retried: its endpoint is down or answers 5xx. Catches the outage before callbacks are dropped (after 10 minutes of retries). |
+| `GossipCallbacksDropped` | `sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total[15m])) > 0` | 0m | warn | A single drop fires (a lost `hangup` matters). `http_4xx` usually means a signing secret mismatch (the consumer answers 401); `retries_exhausted`/`expired` that the consumer was down for over 10 minutes. |
+| `GossipRecordingUploadFailures` | `sum by (instance, consumer) (increase(sip_recording_upload_failures_total[30m])) > 0` | 0m | warn | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. Page if it lasts 2 h. |
+| `GossipRecordingsGivenUp` | `sum by (instance, consumer) (increase(sip_recording_give_ups_total[1h])) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook in §9. |
+| `GossipSpoolBacklog` | `sum by (instance) (sip_recording_spool_bytes) > 5e9` | 30m | warn | Recordings are waiting for upload (files in `sip_recording_spool_files`). Usually the upload failures above; otherwise S3 is slow or the uplink is saturated. Set the threshold to about a quarter of the spool volume. |
+| `GossipUDPReceiveBufferErrors` | `rate(node_netstat_Udp_RcvbufErrors[5m]) > 0` | 5m | warn | The kernel dropped UDP datagrams (SIP or RTP) because a socket buffer was full: one-way or choppy audio. Check the sysctls in §4 and CPU. node_exporter (netstat collector). |
+| `GossipClockOffset` | `abs(node_timex_offset_seconds) > 1` | 5m | warn | The host clock drifts: callbacks and offer answers are signed with a ±300 s window. Check chrony and the Amazon Time Sync source. node_exporter (timex collector). |
+| `GossipSpoolDiskFilling` | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` | 15m | page | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. Page below 10 %. node_exporter. |
+
+Not in the rules file, because they need per-deployment constants or logs:
+
+| Alert | Query | For | Severity | What to do |
+|---|---|---|---|---|
+| Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. Write the ceiling as a recording rule so the query needs no constant. |
+| Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. |
+| Unclean shutdown (exit code 3) | logs: `msg` is `unclean shutdown` or `callbacks dropped at shutdown; they are not persisted and will not be retried` (level `error`); in Loki for example `sum(count_over_time({container="gossip"} \| json \| msg=~"unclean shutdown\|callbacks dropped at shutdown.*" [15m])) > 0` | 0m | warn | The process stopped with calls still live or callbacks unsent (exit code 3 is only visible in logs and `docker inspect`). The callbacks named in the log line were lost: tell the consumer which calls to reconcile with `GET /v1/calls/{id}`. |
+
+One rule is written but commented out in the rules file until the metric it reads is merged:
+truncated recordings (`sip_recording_truncated_total`).
+
+### Recovered panics (decision record)
+
+**Context.** Every call runs in its own goroutines (the call actor, the RTP reader, RTCP reader
+and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
+inbound offer, the callback delivery worker and the recording writer). An unrecovered panic in
+any of them used to kill the process and every live call with it (readiness review S3).
+
+**Decision.** Each of these goroutines recovers a panic at its entry, logs it once at level
+`error` with the stack, `call_id` and `component`, and counts it in
+`sip_panics_total{consumer,component}`. What happens next depends on whether the component
+carries the call:
+
+| `component` | Effect on the call |
+|---|---|
+| `session`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
+| `callbacks` | Only the event being delivered is lost (dropped with reason `internal_error`, counted in `sip_callbacks_dropped_total`). The call, and its later callbacks, carry on. |
+| `recorder` | The recording is handled as after a disk write error: it stops taking audio, is kept with what reached the disk, and is reported truncated or failed. The call carries on. |
+
+**Why callbacks and recorder panics do not end the call.** Callback delivery and recording
+are side services of a call; their other failures (an unreachable endpoint, a full disk, an S3
+outage) never end calls either, and a bug there should not cut a conversation that is working.
+The consumer still learns of the loss (a dropped-callback metric, a failed or truncated
+`recording` callback).
+
+**Consequences.** A panic costs at most one call (or one event, or one recording), not the
+host. A second panic while a call is being ended after the first one aborts the call: every
+release step runs guarded and the call is retired, so nothing leaks. A panic outside these
+per-call goroutines (start-up, the SIP transport, the control API) still stops the process,
+and the crash journal (section 5) recovers its calls.
 
 ## 7. Logs
 
@@ -320,7 +532,7 @@ GosSIP writes JSON lines (`log/slog`) to standard output; Docker keeps them with
 usual agent. `GOSSIP_LOG_LEVEL` sets the minimum level (`info` in production; `debug` is very
 verbose and may include SIP traces).
 
-Every line has `time`, `level` and `msg`. Fields to search on (the call-session code is still being finished, so check a live log before you build dashboards on them):
+Every line has `time`, `level` and `msg`. Fields to search on:
 
 | Field | Where |
 |---|---|
@@ -328,10 +540,21 @@ Every line has `time`, `level` and `msg`. Fields to search on (the call-session 
 | `consumer` | every line about a call, trunk or DID |
 | `trunk` | the trunk id on trunk registry, OPTIONS prober and REGISTER lines |
 | `trunk_id` | the trunk id on call lines (session, inbound), matching the API field name |
-| `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
+| `sip_call_id` | every call line once the Call-ID is known (outbound: from the first line; inbound: from `inbound call routed`), and SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
-| `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
+| `version`, `external_ip`, `sip_udp_port`, `sip_tcp_port`, `rtp_ports`, `control_addr`, `ops_addr`, `global_channels`, `session_expires`, `allowed_destination_prefixes`, `consumers` (each with `reserved_channels`, `max_channels`, `cps`) | the `starting` line; risky settings follow as `WARN` lines (development switches, no destination allowlist, a consumer that can take every channel) |
 | `error` | the failure, on every warning or error line that has one |
+
+Call lines worth a dashboard (all at `info`):
+
+| `msg` | When | Fields besides `call_id`, `consumer`, `trunk_id`, `sip_call_id` |
+|---|---|---|
+| `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms` |
+| `call failed before any provisional response` | once per outbound call that ended before any 1xx (the dial got `auth_rejected`, `refused`, `rate_limited` or `not_sent`) | `code` (the API error code), `sip_status` (0 when nothing was received), `q850`, `status`, `reason`, `transport` (`response`, `transport_error`, `no_response`, ...) |
+| `inbound call routed` | once per inbound INVITE matched to a DID | `did` (this line has no `call_id` yet: match it on `sip_call_id`) |
+| `ending call` | when the edge or the consumer ends a call | `ending` |
+
+The same outcomes are counted in `sip_calls_ended_total{consumer,direction,status,reason}`.
 
 Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
 logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal
@@ -344,17 +567,27 @@ the `sip_call_id`, and look that up in `sngrep` or a pcap.
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| Admin token (`GOSSIP_ADMIN_TOKEN`) | environment, from your secret store | change and restart (with drain) |
-| Consumer control tokens (`…_TOKENS`) | environment | list old and new (two values), restart, let the consumer switch, remove the old one, restart |
-| Callback secrets (`…_CALLBACK_SECRETS`) | environment | as in [`api/signing.md`](../api/signing.md) §7: add the new secret next to the old, consumer deploys it, remove the old |
+| Admin token (`GOSSIP_ADMIN_TOKEN`) | a file named by `GOSSIP_ADMIN_TOKEN_FILE` (Docker secret), from your secret store | change and restart (with drain) |
+| Consumer control tokens (`…_TOKENS`) | a file named by `…_TOKENS_FILE` | list old and new (two values), restart, let the consumer switch, remove the old one, restart |
+| Callback secrets (`…_CALLBACK_SECRETS`) | a file named by `…_CALLBACK_SECRETS_FILE` | as in [`api/signing.md`](../api/signing.md) §7: add the new secret next to the old, consumer deploys it, remove the old |
 | Trunk digest passwords | GosSIP memory only, pushed by consumers | consumers re-push the trunk |
 | AWS credentials | instance role (IMDSv2), never in the environment | automatic |
 
 Rules:
 
-* Keep the real `gossip.env` out of git (the repository ignores `.env` files; only
-  `gossip.env.example` with placeholders is committed). Render it at deploy time from AWS
-  Secrets Manager or SSM Parameter Store, owned by root, mode `0600`.
+* Every secret variable has a `_FILE` variant (`GOSSIP_ADMIN_TOKEN_FILE`,
+  `GOSSIP_CONSUMER_<ID>_TOKENS_FILE`, `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE`): the edge reads
+  the value from that file (surrounding white space, such as a final newline, is trimmed; two
+  values are comma-separated as usual). Setting both a variable and its `_FILE` is refused at
+  start-up. Use the files: a secret in the environment is visible to anyone who can run
+  `docker inspect` or read `/proc/<pid>/environ`. Trunk passwords never touch the environment;
+  they arrive through the API.
+* The compose file mounts the files as Docker secrets under `/run/secrets/`, from
+  `deploy/secrets/` on the host (ignored by git). Compose bind-mounts them with their host owner
+  and mode, and the edge runs as uid 65532, so write them at deploy time from AWS Secrets Manager
+  or SSM Parameter Store with `chown 65532:65532` and `chmod 0400`, in a directory of mode
+  `0700`. `gossip.env` then holds no secrets (as `gossip.env.example` shows) but keep it out of
+  git all the same (the repository ignores `.env` files).
 * Every token and secret must be at least 32 characters, printable ASCII, no spaces, and every
   token must be unique (start-up refuses duplicates). Generate them with
   `openssl rand -hex 24` (48 characters).
@@ -362,10 +595,52 @@ Rules:
   each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
-* The recording spool holds secrets too: each `<call_id>.json` stores the call's callback URLs,
-  which may carry a consumer's token in their query string. GosSIP creates spool files with
+* The recording spool holds secrets too: each `<call_id>.json` (and each crash-recovery journal
+  entry in `journal/`) stores the call's callback URLs, which may carry a consumer's token in
+  their query string. GosSIP creates spool files with
   mode `0600` in `0750` directories; keep the spool volume (and its backups, and anything
   copied out of `failed/`) as private as `gossip.env`.
+
+### Consumer TLS
+
+Consumer URLs (callbacks, inbound offers, media WebSockets) must be `https://` and `wss://` in
+production (`GOSSIP_ALLOW_INSECURE_URLS` is refused on a production configuration). The edge
+verifies the consumer's certificate against:
+
+* the **system roots** of the image (distroless ships Debian's `ca-certificates`), which is
+  enough when the consumers sit behind a certificate from a public CA, for example an internal
+  ALB with an ACM certificate. This is the simplest option;
+* plus a **private CA** when the consumers use one: put its PEM bundle on the host, mount it
+  read-only and set `GOSSIP_CONSUMER_CA_FILE` (see the commented lines in
+  `deploy/docker-compose.yml`). The certificates are **added** to the system roots for consumer
+  connections only; start-up refuses a file that cannot be read or holds no PEM certificate.
+
+Go also honours `SSL_CERT_FILE` and `SSL_CERT_DIR` on Linux, and the edge's consumer client uses
+them (tested). Prefer `GOSSIP_CONSUMER_CA_FILE`: `SSL_CERT_FILE` **replaces** the system bundle
+for the whole process, including S3 uploads, so it must then hold the public roots too;
+`SSL_CERT_DIR=/etc/ssl/certs:/etc/gossip/ca` adds a directory but needs the files named by
+their subject hash. A certificate error shows up as callbacks retried and dropped
+(`sip_callbacks_dropped_total`), offers timing out, and calls ending `stream_unavailable`, with
+`x509: certificate signed by unknown authority` in the logs.
+
+### Toll fraud controls
+
+A leaked consumer token can dial any number the trunk accepts, up to the trunk's CPS and
+channels, for up to `max_duration_s` (4 h) per call. Limit what can be dialled:
+
+* `GOSSIP_ALLOWED_DESTINATION_PREFIXES` (for example `+91`): an edge-wide allowlist checked on
+  every outbound dial **in addition to** each trunk's `allowed_prefixes`. A number must match
+  both, else `403 destination_not_allowed` and nothing is sent; the error's
+  `details.allowed_prefixes` is the effective list. Empty allows any destination and logs a
+  warning at start-up.
+* Each trunk's `allowed_prefixes` (pushed by the consumer): ask consumers to push them with
+  the destinations they need, for example `["+91"]`.
+* Each trunk's `allowed_caller_ids` (pushed by the consumer): the E.164 prefixes allowed in
+  `from`, for example the numbers the carrier assigned (Indian CLI rules). A dial with another
+  caller id gets `400 invalid_request` (`details.field: from`,
+  `details.problem: caller_id_not_allowed`) and nothing is sent. Empty allows any caller id.
+* Watch `sip_control_requests_total{route="POST /v1/calls",code="403"}` and the trunk
+  provider's spend alerts.
 
 DID ownership: operators do not assign number ranges to consumers (ADR 0002, update). Each
 consumer claims the numbers it owns with `PUT /v1/dids/{number}`; the edge only enforces that a
@@ -398,6 +673,29 @@ Examples:
   match what the provider sold you.
 * CPS: set each consumer's `CPS` and each trunk's `cps` to what the provider allows. Dials
   above the budget wait up to 1 s, then get `429 quota_exceeded` or `503 capacity_exceeded`.
+  The default of 5 CPS is low for a predictive dialler; set it per contract.
+* Memory: measure the binary's RSS under SIPp at expected peak in staging (with wss and
+  recording on), then set the compose `mem_limit` with headroom and `GOMEMLIMIT` to about 90 %
+  of it. An OOM kill is a crash (section 5, "Edge crash").
+
+### Channel quotas
+
+With two or more consumers, `GOSSIP_CONSUMER_<ID>_RESERVED_CHANNELS` defaults to 0 and
+`MAX_CHANNELS` to `GOSSIP_GLOBAL_CHANNELS`, so **one consumer can take every channel** and starve
+the others (a start-up warning names each consumer in that state). Give every consumer either a
+reservation or a ceiling below the global one; usually both:
+
+| Setting | Recommended |
+|---|---|
+| `GOSSIP_GLOBAL_CHANNELS` | the capacity sold by the trunks (and sized for the host) |
+| `…_RESERVED_CHANNELS` | what the consumer must always get, for example its committed peak; the sum over consumers ≤ `GOSSIP_GLOBAL_CHANNELS` (start-up refuses more) |
+| `…_MAX_CHANNELS` | `GOSSIP_GLOBAL_CHANNELS` minus the other consumers' reservations, or lower to cap a campaign |
+| `…_CPS` | the consumer's contract; the trunk's own `cps` still applies |
+
+For example, 200 channels shared by a dialler and a voice bot: `AGENCY_RESERVED_CHANNELS=60`,
+`AGENCY_MAX_CHANNELS=150`, `VOICE_CORE_RESERVED_CHANNELS=40`, `VOICE_CORE_MAX_CHANNELS=140`
+(as in `gossip.env.example`): each always gets its reservation, and the 100 unreserved channels
+are shared up to each ceiling.
 
 ### Recording spool and `failed/`
 
@@ -507,6 +805,13 @@ that drops IP fragments will lose such messages; push that trunk with `transport
 | `GOSSIP_SIP_TCP_MAX_CONNS_PER_IP` | `32` | more connections from one source IP are closed at accept |
 | `GOSSIP_SIP_TCP_MAX_CONNS` | `4096` | more connections in total are closed at accept |
 
+A TCP connection that carries a live dialog is never closed by the idle timeout: while any
+call uses it (outbound or inbound, with the trunk on the other end), the edge keeps pushing
+its idle deadline forward, so a call longer than `GOSSIP_SIP_TCP_IDLE_TIMEOUT` with no SIP
+traffic (no re-INVITE, no session-timer refresh) is not cut with `transport_error`. The
+timeout applies again once the connection's last call has ended. Connections that are opened
+again to a caller's Contact port after it closed its own (below) are not covered.
+
 Connections refused by the caps are counted in
 `sip_unknown_source_drops_total{transport="tcp",reason="too_many_connections"}`; a steady rate
 from a trunk IP means the trunk opens more parallel connections than allowed (raise the per-IP
@@ -520,8 +825,16 @@ the caller's source IP at its Contact port (5060 when the Contact has none). Ope
 outbound to those addresses (section 1). Outbound TCP calls still end if their connection
 fails.
 
+**Media liveness.** An answered call with no RTP from the trunk for `GOSSIP_NO_RTP_TIMEOUT`
+(default 30 s) ends `media_timeout`. Every packet from the latched source counts, including
+comfort noise (payload type 13, RFC 3389) and payload types the edge does not decode: a trunk
+with silence suppression that sends only comfort noise while the callee is quiet keeps the
+call up. Comfort noise is not played to the consumer; it hears silence frames instead. The
+edge does not offer comfort noise in its SDP.
+
 **Session timers (ADR 0024, RFC 4028).** Outbound INVITEs ask the trunk to refresh
-(`Session-Expires: 1800;refresher=uas`, `Min-SE: 90`). For every request from the trunk (the
+(`Session-Expires: <GOSSIP_SESSION_EXPIRES>;refresher=uas`, default 600 s, `Min-SE: 90`). The
+interval also bounds how long a trunk keeps a leg up after an edge crash (section 5). For every request from the trunk (the
 initial INVITE and later re-INVITEs and UPDATEs) RFC 4028 §9 applies: a trunk that does not list
 `timer` in `Supported` gets no `Require: timer` and `refresher=uas`, so the edge refreshes at
 half the interval (UPDATE if the trunk allows it, else re-INVITE, same SDP); a refresh without

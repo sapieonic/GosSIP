@@ -21,6 +21,7 @@ type Spec struct {
 	CountryCode        *string       `json:"country_code,omitempty"`
 	CallerIDHeader     string        `json:"caller_id_header"`
 	AllowedPrefixes    []string      `json:"allowed_prefixes,omitempty"`
+	AllowedCallerIDs   []string      `json:"allowed_caller_ids,omitempty"`
 	InboundSourceCIDRs []string      `json:"inbound_source_cidrs,omitempty"`
 	MaxChannels        int           `json:"max_channels"`
 	CPS                float64       `json:"cps"`
@@ -84,6 +85,7 @@ type Settings struct {
 	CountryCode        string
 	CallerIDHeader     sip.CallerIDHeader
 	AllowedPrefixes    []string       // E.164 prefixes with '+'; empty means any destination
+	AllowedCallerIDs   []string       // E.164 prefixes with '+'; empty means any caller id
 	InboundSourceCIDRs []netip.Prefix // as given; the pinned addresses are added on top
 	MaxChannels        int
 	CPS                float64
@@ -117,6 +119,7 @@ type Options struct {
 
 func (s Settings) clone() Settings {
 	s.AllowedPrefixes = append([]string(nil), s.AllowedPrefixes...)
+	s.AllowedCallerIDs = append([]string(nil), s.AllowedCallerIDs...)
 	s.InboundSourceCIDRs = append([]netip.Prefix(nil), s.InboundSourceCIDRs...)
 	s.Codecs = append([]Codec(nil), s.Codecs...)
 	return s

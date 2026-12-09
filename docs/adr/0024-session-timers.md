@@ -33,6 +33,11 @@ tears the call down if we do not.
   running timer and echoes it in our 2xx (interval at least the request's `Min-SE`, same
   refresher); answering without it would turn the timer off at the trunk (§7.4).
 
+Update (go-live review): the interval we ask for on outbound INVITEs is configurable,
+`GOSSIP_SESSION_EXPIRES` (90–7200 s), and defaults to **600 s** instead of 1800 s. It is also
+the bound on how long a timer-aware trunk keeps a leg up after the edge crashes without sending
+BYE (`docs/operations.md`, "Edge crash"); 1800 s left orphaned legs up for about 15 minutes.
+
 ## Consequences
 
 - Our dialog layer needs a small refresher (glare handling included), tested with simulated-trunk

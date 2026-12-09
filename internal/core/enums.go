@@ -48,6 +48,9 @@ const (
 	ReasonFallbackPlayed     Reason = "fallback_played"
 	ReasonTransportError     Reason = "transport_error"
 	ReasonInternalError      Reason = "internal_error"
+	// ReasonEdgeRestart: the edge process died with the call answered; at its next start
+	// it ended the trunk leg from the crash-recovery journal (ADR 0030).
+	ReasonEdgeRestart Reason = "edge_restart"
 )
 
 // Reasons lists every non-null Reason in contract order.
@@ -57,7 +60,7 @@ func Reasons() []Reason {
 		ReasonMediaNotAcceptable, ReasonMediaTimeout, ReasonSessionExpired, ReasonMaxDuration,
 		ReasonSystemShutdown, ReasonAuthRejected, ReasonRefused, ReasonRateLimited, ReasonNotSent,
 		ReasonStreamLost, ReasonStreamUnavailable, ReasonOfferTimeout, ReasonFallbackPlayed,
-		ReasonTransportError, ReasonInternalError,
+		ReasonTransportError, ReasonInternalError, ReasonEdgeRestart,
 	}
 }
 

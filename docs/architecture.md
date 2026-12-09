@@ -171,7 +171,7 @@ sequenceDiagram
     API->>S: Dial(consumer, request)
     S->>S: take channel leases, wait ≤ 1 s for CPS tokens
     S->>D: Invite(target, SDP offer PCMA/PCMU/telephone-event)
-    D->>T: INVITE (Session-Expires: 1800#59;refresher=uas)
+    D->>T: INVITE (Session-Expires: 600#59;refresher=uas)
     T-->>D: 401/407 (digest trunks only)
     D->>T: INVITE with Authorization (CSeq + 1)
     T-->>D: 100 Trying
@@ -472,7 +472,9 @@ for the bounded steps of the shutdown.
 
 ## 9. State, and what a second instance would need
 
-Everything lives in memory in one process, except recordings waiting in the spool. The boot id
+Everything lives in memory in one process, except recordings waiting in the spool and the
+crash-recovery journal of answered calls (ADR 0030), which a start after a crash uses to end
+the calls the dead process left up. The boot id
 (`boot_` + ULID, new for every start) tells consumers that the in-memory tables were lost.
 
 | State | Where it lives today | Lost on restart? | With two instances |
@@ -486,6 +488,7 @@ Everything lives in memory in one process, except recordings waiting in the spoo
 | Callback sequence per call | call actor | yes (call is gone) | unchanged: a call never moves between instances |
 | Signing nonce cache | consumer side | — | unchanged |
 | Recording spool | local disk | **no**: start-up scan resumes | unchanged per instance; S3 is already shared |
+| Answered calls' dialogs (crash-recovery journal, ADR 0030) | spool disk, `journal/` | **no**: the next start sends BYE (`edge_restart`) and the final callback | unchanged per instance (each instance recovers its own calls) |
 | RTP ports, SIP sockets, Elastic IP | host | — | each instance has its own EIP; trunks must allow both |
 | Boot id | process | new every start | per instance; health reports it per instance |
 

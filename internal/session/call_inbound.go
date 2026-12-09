@@ -86,10 +86,18 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		return
 	}
 	// Refusals here count in sip_invites_total like the router's own (no_trunk, ...).
-	refused := func(result string) { m.d.Metrics.Invite(string(c), string(core.DirectionInbound), result) }
+	refused := func(result string) {
+		m.d.Metrics.Invite(string(c), string(core.DirectionInbound), r.DID.TrunkID, result)
+	}
+	// reject sends a final response to the trunk and counts it (direction inbound).
+	reject := func(code int, extra ...siplib.Header) {
+		if err := d.Reject(code, sip.Reason{}, extra...); err == nil {
+			m.d.Metrics.FinalResponse(string(c), string(core.DirectionInbound), r.DID.TrunkID, code)
+		}
+	}
 	if m.Draining() {
 		refused("draining")
-		_ = d.Reject(503, sip.Reason{}, m.retryAfter())
+		reject(503, m.retryAfter())
 		return
 	}
 	lease, err := m.d.Limits.AcquireInbound(c, r.Trunk.Limits())
@@ -102,7 +110,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 			refused("capacity_exceeded")
 		}
 		m.log.Info("inbound call refused by limits", "consumer", string(c), "error", err)
-		_ = d.Reject(503, sip.Reason{}, retryAfterHeader(1))
+		reject(503, retryAfterHeader(1))
 		return
 	}
 	stream, err := m.d.Streams.Allocate()
@@ -110,7 +118,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		lease.Release()
 		refused("capacity_exceeded")
 		m.log.Error("inbound call: allocating RTP ports", "error", err)
-		_ = d.Reject(503, sip.Reason{}, retryAfterHeader(1))
+		reject(503, retryAfterHeader(1))
 		return
 	}
 	cl := m.newCall(cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
@@ -118,13 +126,13 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.did = r.DID.Number
 	cl.state = core.StateOffering
 	cl.replied = true
-	cl.sipCallID = d.Info().CallID
-	cl.dlg = inboundDialog{d}
+	cl.setSIPCallID(d.Info().CallID)
+	cl.dlg = inboundDialog{d: d, rejected: func(code int) { cl.countFinal(code, nil) }}
 	cl.in2 = &inboundState{dlg: d, route: r, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
 		cl.releaseResources()
-		_ = d.Reject(503, sip.Reason{}, m.retryAfter())
+		reject(503, m.retryAfter())
 		return
 	}
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionInbound), 1)
@@ -140,12 +148,22 @@ func (m *Manager) retryAfter() siplib.Header {
 }
 
 // inboundDialog adapts an InboundDialog to the Dialog the actor uses after answer.
-type inboundDialog struct{ d InboundDialog }
+// rejected (optional) counts a final response sent by Cancel or Abandon.
+type inboundDialog struct {
+	d        InboundDialog
+	rejected func(code int)
+}
 
 func (i inboundDialog) Events() <-chan dialog.Event { return i.d.Events() }
 func (i inboundDialog) Bye(r sip.Reason) error      { return i.d.Bye(r) }
-func (i inboundDialog) Cancel(r sip.Reason)         { _ = i.d.Reject(480, r) }
-func (i inboundDialog) Abandon()                    { _ = i.d.Reject(480, sip.Reason{}) }
+func (i inboundDialog) Cancel(r sip.Reason)         { i.reject(r) }
+func (i inboundDialog) Abandon()                    { i.reject(sip.Reason{}) }
+
+func (i inboundDialog) reject(r sip.Reason) {
+	if err := i.d.Reject(480, r); err == nil && i.rejected != nil {
+		i.rejected(480)
+	}
+}
 
 // offerResults and playDone are nil channels for outbound calls.
 func (c *call) offerResults() <-chan offerResult {
@@ -308,6 +326,7 @@ func (c *call) acceptInbound() {
 	switch {
 	case err == nil:
 		c.in2.accepted = true
+		c.countFinal(200, nil)
 		c.publish()
 	case errors.Is(err, sdp.ErrNoG711):
 		c.rejectWith(EndInboundCodecReject, 488) // counts the 488 (and the codec reject) once

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -695,5 +696,24 @@ func TestStreamComfortNoiseKeepsStreamAlive(t *testing.T) {
 	s.handleRTP(rawRTP(PayloadTypeCN, 11, 1760, 9, []byte{60}), evilAddr, at(42000))
 	if !s.LastRTP().Equal(at(41000)) {
 		t.Fatalf("foreign CN moved LastRTP to %v", s.LastRTP())
+	}
+}
+
+// LastRTP feeds the no-RTP timer (media.Bridge compares it with clock.Now()). It used to
+// be rebuilt from Unix nanoseconds, which drops the monotonic reading, so the subtraction
+// fell back to the wall clock: an NTP step forward of 30 s ended every live call with
+// media_timeout, and a step back stalled the timer for the length of the step.
+func TestStreamLastRTPKeepsMonotonicClock(t *testing.T) {
+	s := newStream(withDefaults(Config{}))
+	audio := make([]byte, 160)
+	s.SetRemote(Remote{Addr: sdpAddr, PT: 8, DTMFPT: 101})
+	now := time.Now()
+	s.handleRTP(rawRTP(8, 1, 0, 1, audio), sdpAddr, now)
+	last := s.LastRTP()
+	if !strings.Contains(last.String(), " m=") {
+		t.Fatalf("LastRTP %v has no monotonic reading: elapsed time would follow wall-clock steps", last)
+	}
+	if !last.Equal(now) {
+		t.Fatalf("LastRTP %v, want %v", last, now)
 	}
 }

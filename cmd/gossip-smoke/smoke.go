@@ -53,6 +53,8 @@ type options struct {
 	families         []string
 	expectTrunks     []string
 	allowTrunkDown   bool
+	waitTrunksUp     time.Duration
+	pollInterval     time.Duration
 	callTo, callFrom string
 	callTrunk        string
 	callStreamURL    string
@@ -84,6 +86,10 @@ func run(ctx context.Context, args []string, env func(string) (string, bool), st
 	o, err := parseFlags(args, env, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		if errors.Is(err, errVersion) {
+			_, _ = fmt.Fprintln(stdout, "gossip-smoke", version)
 			return exitOK
 		}
 		_, _ = fmt.Fprintf(stderr, "gossip-smoke: %v\n", err)
@@ -120,8 +126,12 @@ func run(ctx context.Context, args []string, env func(string) (string, bool), st
 	return c.rep.ExitCode
 }
 
+// errVersion is returned by parseFlags for -version.
+var errVersion = errors.New("version requested")
+
 func parseFlags(args []string, env func(string) (string, bool), stderr io.Writer) (options, error) {
-	var o options
+	o := options{pollInterval: time.Second}
+	var showVersion bool
 	fs := flag.NewFlagSet("gossip-smoke", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -147,6 +157,8 @@ Flags:
 	fs.StringVar(&families, "metrics", strings.Join(defaultFamilies, ","), "comma-separated metric families /metrics must export")
 	fs.StringVar(&trunks, "expect-trunks", "", "comma-separated trunk ids the consumer must have (each up or unknown, not down)")
 	fs.BoolVar(&o.allowTrunkDown, "allow-trunk-down", false, "report down trunks and failed registrations without failing")
+	fs.DurationVar(&o.waitTrunksUp, "wait-trunks-up", 0, "wait up to this long for every listed trunk to be up (answered OPTIONS) and registered where enabled; unknown or registering then fails (0: unknown passes)")
+	fs.BoolVar(&showVersion, "version", false, "print the version and exit")
 	fs.StringVar(&o.callTo, "call-to", "", "place a real test call to this E.164 number (off when empty)")
 	fs.StringVar(&o.callFrom, "call-from", "", "caller id of the test call (E.164)")
 	fs.StringVar(&o.callTrunk, "call-trunk", "", "trunk id of the test call")
@@ -155,6 +167,9 @@ Flags:
 	fs.DurationVar(&o.callTimeout, "call-timeout", 60*time.Second, "how long the test call may take to be answered")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	if showVersion {
+		return o, errVersion
 	}
 	if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected arguments %q", fs.Args())
@@ -178,8 +193,8 @@ Flags:
 	}
 	o.families = splitList(families)
 	o.expectTrunks = splitList(trunks)
-	if o.timeout <= 0 || o.callHold < 0 || o.callTimeout <= 0 {
-		return o, errors.New("-timeout and -call-timeout must be positive, -call-hold not negative")
+	if o.timeout <= 0 || o.callHold < 0 || o.callTimeout <= 0 || o.waitTrunksUp < 0 {
+		return o, errors.New("-timeout and -call-timeout must be positive, -call-hold and -wait-trunks-up not negative")
 	}
 	if o.callTo != "" && (o.callFrom == "" || o.callTrunk == "" || o.callStreamURL == "") {
 		return o, errors.New("-call-to needs -call-from, -call-trunk and -call-stream-url")
@@ -325,7 +340,17 @@ func (c *checker) ops(ctx context.Context) {
 		c.add("ops", exitOps, false, nil, "GET /healthz: HTTP %d %v", code, err)
 		return
 	}
-	code, _, body, err := c.do(ctx, http.MethodGet, c.o.ops+"/metrics", "", nil)
+	// Readiness: SIP serving, spool writable, not draining.
+	code, _, body, err := c.do(ctx, http.MethodGet, c.o.ops+"/readyz", "", nil)
+	switch {
+	case err != nil:
+		c.add("ops", exitOps, false, nil, "GET /readyz: %v", err)
+		return
+	case code != http.StatusOK:
+		c.add("ops", exitOps, false, nil, "GET /readyz: HTTP %d %s", code, truncate(body))
+		return
+	}
+	code, _, body, err = c.do(ctx, http.MethodGet, c.o.ops+"/metrics", "", nil)
 	if err != nil || code != http.StatusOK {
 		c.add("ops", exitOps, false, nil, "GET /metrics: HTTP %d %v", code, err)
 		return
@@ -347,7 +372,7 @@ func (c *checker) ops(ctx context.Context) {
 		c.add("ops", exitOps, false, data, "/metrics lacks %s", strings.Join(missing, ", "))
 		return
 	}
-	c.add("ops", exitOps, true, data, "/healthz ok, /metrics exports %d families including %s",
+	c.add("ops", exitOps, true, data, "/healthz ok, /readyz ok, /metrics exports %d families including %s",
 		len(present), strings.Join(c.o.families, ", "))
 }
 
@@ -427,23 +452,63 @@ func (c *checker) auth(ctx context.Context) {
 	c.add("auth", exitAuth, true, nil, "%s", detail)
 }
 
+// settling reports whether a trunk is still waiting for its first probe answer or its
+// registration.
+func settling(t api.TrunkHealth) bool {
+	return t.State == api.Unknown || t.RegistrationState == api.TrunkHealthRegistrationStateRegistering
+}
+
+// trunkList fetches the trunk list of the health view; with -wait-trunks-up it polls until
+// every expected trunk is listed and no listed trunk is settling, or the wait is over.
+func (c *checker) trunkList(ctx context.Context, token string) ([]api.TrunkHealth, error) {
+	deadline := time.Now().Add(c.o.waitTrunksUp)
+	for {
+		code, _, body, err := c.do(ctx, http.MethodGet, c.o.control+"/v1/health", token, nil)
+		var h api.Health
+		if err != nil {
+			return nil, err
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &h) != nil || h.Trunks == nil {
+			return nil, fmt.Errorf("HTTP %d %s", code, truncate(body))
+		}
+		list := *h.Trunks
+		if c.o.waitTrunksUp == 0 || time.Now().After(deadline) {
+			return list, nil
+		}
+		done := true
+		ids := map[string]bool{}
+		for _, t := range list {
+			ids[t.Id] = true
+			if settling(t) {
+				done = false
+			}
+		}
+		for _, id := range c.o.expectTrunks {
+			if !ids[id] {
+				done = false
+			}
+		}
+		if done || !sleep(ctx, min(c.o.pollInterval, time.Until(deadline)+time.Millisecond)) {
+			return list, nil
+		}
+	}
+}
+
 func (c *checker) trunks(ctx context.Context) {
 	token, view := c.o.token, "consumer"
 	if c.o.admin != "" {
 		token, view = c.o.admin, "admin"
 	}
-	code, _, body, err := c.do(ctx, http.MethodGet, c.o.control+"/v1/health", token, nil)
-	var h api.Health
-	if err != nil || code != http.StatusOK || json.Unmarshal(body, &h) != nil || h.Trunks == nil {
-		c.add("trunks", exitTrunks, false, nil, "GET /v1/health (%s view): HTTP %d %v", view, code, err)
+	list, err := c.trunkList(ctx, token)
+	if err != nil {
+		c.add("trunks", exitTrunks, false, nil, "GET /v1/health (%s view): %v", view, err)
 		return
 	}
-	list := *h.Trunks
 	slices.SortFunc(list, func(a, b api.TrunkHealth) int {
 		return strings.Compare(a.Consumer+"/"+a.Id, b.Consumer+"/"+b.Id)
 	})
 	var rows []map[string]any
-	var lines, problems []string
+	var lines, problems, unsettled []string
 	ids := map[string]bool{}
 	for _, t := range list {
 		ids[t.Id] = true
@@ -456,6 +521,10 @@ func (c *checker) trunks(ctx context.Context) {
 		}
 		if t.RegistrationState == api.TrunkHealthRegistrationStateFailed {
 			problems = append(problems, fmt.Sprintf("%s/%s registration failed", t.Consumer, t.Id))
+		}
+		if c.o.waitTrunksUp > 0 && settling(t) {
+			unsettled = append(unsettled, fmt.Sprintf("%s/%s still %s (registration %s) after %v",
+				t.Consumer, t.Id, t.State, t.RegistrationState, c.o.waitTrunksUp))
 		}
 	}
 	var missing []string
@@ -475,6 +544,8 @@ func (c *checker) trunks(ctx context.Context) {
 			strings.Join(missing, ", "), listed)
 	case len(problems) > 0 && !c.o.allowTrunkDown:
 		c.add("trunks", exitTrunks, false, data, "%s; listed: %s", strings.Join(problems, "; "), listed)
+	case len(unsettled) > 0:
+		c.add("trunks", exitTrunks, false, data, "%s; listed: %s", strings.Join(unsettled, "; "), listed)
 	default:
 		c.add("trunks", exitTrunks, true, data, "%d listed (%s view): %s", len(list), view, listed)
 	}

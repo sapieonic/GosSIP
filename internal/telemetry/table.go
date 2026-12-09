@@ -55,6 +55,10 @@ const (
 	LabelMethod    = "method"
 	LabelOutcome   = "outcome"
 	LabelLimit     = "limit"
+	LabelStatus    = "status"
+	LabelState     = "state"
+	LabelVersion   = "version"
+	LabelGoVersion = "go_version"
 	LabelComponent = "component"
 )
 
@@ -107,12 +111,17 @@ const (
 	mLimitRefusals
 	mDIDPuts
 	mDrainState
+	mCallsEnded
+	mRegistrationState
+	mTrunks
+	mDIDs
+	mBuildInfo
 	mPanics
 	numMetrics
 )
 
 var (
-	jitterBuckets   = []float64{0.001, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2}
+	jitterBuckets   = []float64{0.001, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.06, 0.08, 0.12, 0.2}
 	latencyBuckets  = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 	deliveryBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}
 )
@@ -124,11 +133,11 @@ var table = [numMetrics]Def{
 		[]string{LabelConsumer, LabelDirection},
 		"Calls currently in progress (from INVITE to teardown).", nil},
 	mInvites: {"sip_invites_total", Counter, "{invite}",
-		[]string{LabelConsumer, LabelDirection, LabelResult},
-		"INVITEs sent (outbound) or received (inbound), by outcome.", nil},
+		[]string{LabelConsumer, LabelDirection, LabelTrunk, LabelResult},
+		"INVITEs sent (outbound) or received (inbound), counted once at their outcome (answered, a call status, or an inbound refusal such as no_trunk); trunk is the trunk id, none for an inbound INVITE that matched no DID on a trunk. Outbound requests refused before an INVITE is sent are in sip_limit_refusals_total.", nil},
 	mFinalResponses: {"sip_final_responses_total", Counter, "{response}",
-		[]string{LabelConsumer, LabelCode},
-		"Final SIP responses to INVITEs, by status code.", nil},
+		[]string{LabelConsumer, LabelDirection, LabelTrunk, LabelCode},
+		"Final responses to INVITEs, by status code: direction outbound counts the responses the trunk sent to our INVITEs (carrier view), inbound the responses the edge sent to the trunk's INVITEs (our refusals and answers). A 2xx counts as 200; codes outside 100-699 are other.", nil},
 	mCodecRejects: {"sip_codec_rejections_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelDirection},
 		"Calls refused because the peer offered no G.711 codec (488).", nil},
@@ -142,16 +151,16 @@ var table = [numMetrics]Def{
 		[]string{LabelConsumer, LabelTrunk, LabelReason},
 		"Failed REGISTER attempts, by reason.", nil},
 	mRTPPacketsReceived: {"sip_rtp_packets_received_total", Counter, "{packet}",
-		[]string{LabelConsumer},
+		[]string{LabelConsumer, LabelTrunk},
 		"RTP packets accepted from trunks.", nil},
 	mRTPPacketsSent: {"sip_rtp_packets_sent_total", Counter, "{packet}",
-		[]string{LabelConsumer},
+		[]string{LabelConsumer, LabelTrunk},
 		"RTP packets sent to trunks.", nil},
 	mRTPPacketsLost: {"sip_rtp_packets_lost_total", Counter, "{packet}",
-		[]string{LabelConsumer},
+		[]string{LabelConsumer, LabelTrunk},
 		"RTP packets lost on receive (RFC 3550 cumulative loss).", nil},
 	mRTPJitter: {"sip_rtp_jitter_seconds", Histogram, "s",
-		[]string{LabelConsumer},
+		[]string{LabelConsumer, LabelTrunk},
 		"RTP interarrival jitter samples (RFC 3550).", jitterBuckets},
 	mRTPForeignDrops: {"sip_rtp_foreign_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer},
@@ -215,13 +224,28 @@ var table = [numMetrics]Def{
 		"Requests that reused an Idempotency-Key (replayed, conflict, in_progress).", nil},
 	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelLimit},
-		"Calls refused by a quota or capacity limit.", nil},
+		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
 	mDIDPuts: {"sip_did_puts_total", Counter, "{request}",
 		[]string{LabelConsumer, LabelResult},
 		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration.", nil},
 	mDrainState: {"sip_drain_state", Gauge, "1",
 		[]string{LabelConsumer},
 		"1 while the process is draining, 0 while serving (consumer is always none).", nil},
+	mCallsEnded: {"sip_calls_ended_total", Counter, "{call}",
+		[]string{LabelConsumer, LabelDirection, LabelStatus, LabelReason},
+		"Calls ended, counted exactly once per call id (failures before any 1xx included), by final status and reason (none when the status has no reason).", nil},
+	mRegistrationState: {"sip_registration_state", Gauge, "1",
+		[]string{LabelConsumer, LabelTrunk},
+		"REGISTER state of each trunk with registration enabled, read at scrape time: 0 failed, 1 registering, 2 registered. Trunks without registration have no series.", nil},
+	mTrunks: {"sip_trunks", Gauge, "{trunk}",
+		[]string{LabelConsumer, LabelState},
+		"Trunks pushed by each consumer, by health state (up, down, unknown), read at scrape time. Every configured consumer always has the three series, so a drop of the sum (for example to 0 after a restart) shows trunks were not re-pushed.", nil},
+	mDIDs: {"sip_dids", Gauge, "{did}",
+		[]string{LabelConsumer},
+		"DIDs owned by each consumer, read at scrape time (every configured consumer has a series).", nil},
+	mBuildInfo: {"gossip_build_info", Gauge, "1",
+		[]string{LabelVersion, LabelGoVersion},
+		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
 	mPanics: {"sip_panics_total", Counter, "{panic}",
 		[]string{LabelConsumer, LabelComponent},
 		"Panics recovered in a per-call goroutine (component session, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},

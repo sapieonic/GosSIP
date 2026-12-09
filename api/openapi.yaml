@@ -43,7 +43,7 @@ info:
     |---|---|---|
     | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. |
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
-    | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes`. |
+    | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
     | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
@@ -71,7 +71,10 @@ info:
     The request blocks until the first SIP 1xx (100 Trying counts), a final response, or the
     dial response timeout (default 4 s):
     * **first 1xx** → `201 Created` with the call. Everything after that (ringing, answer,
-      busy, no answer, …) arrives as callbacks, ending with exactly one `hangup`.
+      busy, no answer, …) arrives as callbacks, ending with exactly one `hangup`. If the edge
+      process dies while the call is answered, its next start ends the trunk leg and sends that
+      `hangup` with `reason: edge_restart` (`ended_at` is the restart time, so talk time is
+      approximate); a call still ringing at the crash gets none.
     * **final non-2xx before any 1xx** → a typed error: `auth_rejected` (502), `refused` (502),
       `rate_limited` (429). `details` carries `call_id`, `q850`, and the `call_status` /
       `call_reason` that `api/failure-mapping.md` gives for that response, so the consumer can
@@ -147,8 +150,10 @@ paths:
         outcomes" in the API description. Checks run in this order, and the first failure is
         returned: schema → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
-        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-        draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+        (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+        caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+        `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
         (channels, CPS).
         CPS checks wait up to 1 s for a token before failing.
       parameters:
@@ -362,7 +367,10 @@ paths:
         (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
         documentation ranges and the edge's own addresses are refused with
         `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-        use the new settings. Changing `register` restarts registration.
+        use the new settings. Changing `register` restarts registration. A PUT whose body
+        and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+        as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+        unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 
         Per-consumer caps, set by the operator: creating one trunk more than
         `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -713,6 +721,9 @@ webhooks:
                 externalValue: fixtures/callback-hangup-completed.json
               busy:
                 externalValue: fixtures/callback-hangup-busy.json
+              edge_restart:
+                summary: The edge crashed mid-call; its next start ended the leg (ADR 0030)
+                externalValue: fixtures/callback-hangup-completed-edge-restart.json
       responses: *callbackResponses
   recording:
     post:
@@ -1219,7 +1230,19 @@ components:
           default: '91'
         caller_id_header: { $ref: '#/components/schemas/CallerIdHeader' }
         allowed_prefixes:
-          description: Destination allowlist. Empty or absent means any destination.
+          description: |
+            Destination allowlist. Empty or absent means any destination. The operator's
+            edge-wide allowlist (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`) applies on top: a number
+            must match both, else `403 destination_not_allowed`.
+          type: array
+          maxItems: 64
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        allowed_caller_ids:
+          description: |
+            Caller-id allowlist (E.164 prefixes) for outbound calls, for example the numbers the
+            carrier has assigned to the account. Empty or absent means any caller id. A call whose
+            `from` matches none is refused before any INVITE with `400 invalid_request`
+            (`details.field = from`, `details.problem = caller_id_not_allowed`).
           type: array
           maxItems: 64
           items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
@@ -1302,6 +1325,7 @@ components:
         - country_code
         - caller_id_header
         - allowed_prefixes
+        - allowed_caller_ids
         - inbound_source_cidrs
         - max_channels
         - cps
@@ -1335,6 +1359,9 @@ components:
         country_code: { type: string }
         caller_id_header: { $ref: '#/components/schemas/CallerIdHeader' }
         allowed_prefixes:
+          type: array
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        allowed_caller_ids:
           type: array
           items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
         inbound_source_cidrs:

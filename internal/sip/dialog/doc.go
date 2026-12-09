@@ -67,6 +67,16 @@
 // through a per-dialog sender goroutine, so the state machine never blocks
 // on the network or on a slow event reader. Timers use the injected Clock.
 //
+// # Crash recovery (ADR 0030)
+//
+// Answered carries a Record of the confirmed dialog: Call-ID, tags, our From
+// and To URIs, remote target, route set, pinned destination and transport,
+// and a CSeq CSeqReserve above the dialog's current one, so the Record stays
+// valid through the refreshes that follow without being rewritten. After a
+// crash, the restarted edge ends the trunk's leg with Layer.ByeFromRecord: a
+// BYE built from the Record, sent to its pinned destination only, without
+// credentials and without entering the routing table.
+//
 // # Inbound calls (UAS)
 //
 // Layer.SetInbound installs the handler for new INVITEs. The layer first

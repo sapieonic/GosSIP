@@ -107,6 +107,8 @@ hangup("callback-hangup-completed-stream-lost.json", "completed", "stream_lost",
 hangup("callback-hangup-completed-stream-unavailable.json", "completed", "stream_unavailable", None, None, "system", 1420, 9880, 12900, 3, 16,
        note="WS could not be opened at answer; BYE at once")
 hangup("callback-hangup-completed-system-shutdown.json", "completed", "system_shutdown", None, None, "system", 1420, 9880, 600000, 3, 17)
+hangup("callback-hangup-completed-edge-restart.json", "completed", "edge_restart", None, None, "system", 1420, 9880, 754300, 3, 61, rec=True,
+       note="the edge process died during the call; its next start sent BYE (Q.850 41 edge_restart) from the crash-recovery journal. ended_at is the restart time, so talk_ms and duration_s are approximate (ADR 0030)")
 
 recording = env("recording", 4, CALL_OUT, "agency", "outbound", 140010, "lead-48213", 18) | {"recording": {
     "status": "uploaded", "bucket": "agency-call-recordings", "key": f"gossip/2026/12/08/{CALL_OUT}.wav",
@@ -244,7 +246,8 @@ trunk_req = {"host": "sip.trunk-provider.example", "port": 5060, "transport": "u
              "auth": {"mode": "digest", "username": "agency_7731", "password": "s3cret-for-tests-only", "realm": "sip.trunk-provider.example"},
              "register": {"enabled": True, "expires_s": 3600, "contact_user": "918045671234"},
              "number_format": "e164_digits", "country_code": "91", "caller_id_header": "p_asserted_identity",
-             "allowed_prefixes": ["+91"], "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
+             "allowed_prefixes": ["+91"], "allowed_caller_ids": ["+918045"],
+             "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
              "max_channels": 60, "cps": 5, "codecs": ["pcma", "pcmu"], "options": {"enabled": True, "interval_s": 30}}
 write("trunk-put-request.json", trunk_req, openapi="#/components/schemas/TrunkPutRequest", kind="request",
       note="PUT /v1/trunks/vobiz-mumbai-1")
@@ -253,7 +256,8 @@ trunk = {"id": TRUNK, "consumer": "agency", "host": "sip.trunk-provider.example"
          "auth": {"mode": "digest", "username": "agency_7731", "realm": "sip.trunk-provider.example", "password_set": True},
          "register": {"enabled": True, "expires_s": 3600, "contact_user": "918045671234"},
          "number_format": "e164_digits", "country_code": "91", "caller_id_header": "p_asserted_identity",
-         "allowed_prefixes": ["+91"], "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
+         "allowed_prefixes": ["+91"], "allowed_caller_ids": ["+918045"],
+         "inbound_source_cidrs": ["203.0.113.10/32", "203.0.113.11/32"],
          "max_channels": 60, "cps": 5, "codecs": ["pcma", "pcmu"], "options": {"enabled": True, "interval_s": 30},
          "state": "unknown",
          "options_status": {"last_checked_at": None, "last_result": None, "last_sip_status": None, "consecutive_failures": 0, "rtt_ms": None},

@@ -22,6 +22,7 @@ type Trunk struct {
 	CountryCode        string             `json:"country_code"`
 	CallerIDHeader     sip.CallerIDHeader `json:"caller_id_header"`
 	AllowedPrefixes    []string           `json:"allowed_prefixes"`
+	AllowedCallerIDs   []string           `json:"allowed_caller_ids"`
 	InboundSourceCIDRs []string           `json:"inbound_source_cidrs"`
 	MaxChannels        int                `json:"max_channels"`
 	CPS                float64            `json:"cps"`
@@ -116,6 +117,7 @@ func (r *record) view(active int) Trunk {
 		CountryCode:        s.CountryCode,
 		CallerIDHeader:     s.CallerIDHeader,
 		AllowedPrefixes:    append([]string{}, s.AllowedPrefixes...),
+		AllowedCallerIDs:   append([]string{}, s.AllowedCallerIDs...),
 		InboundSourceCIDRs: make([]string, 0, len(s.InboundSourceCIDRs)),
 		MaxChannels:        s.MaxChannels,
 		CPS:                s.CPS,

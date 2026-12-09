@@ -54,16 +54,17 @@ const inboxSize = 16
 // call is the actor of one call (ADR 0020). Every field below is owned by run's goroutine;
 // other goroutines talk to it through in, and read the published view in e.
 type call struct {
-	m      *Manager
-	e      *entry
-	log    *slog.Logger
-	cons   Consumer
-	req    DialRequest
-	target trunks.Target
-	lease  limits.Lease
-	stream MediaStream
-	dlg    Dialog
-	dir    core.Direction
+	m       *Manager
+	e       *entry
+	log     *slog.Logger
+	logBase *slog.Logger // log without sip_call_id
+	cons    Consumer
+	req     DialRequest
+	target  trunks.Target
+	lease   limits.Lease
+	stream  MediaStream
+	dlg     Dialog
+	dir     core.Direction
 
 	// Inbound only.
 	in2 *inboundState
@@ -131,6 +132,9 @@ type call struct {
 	rec         Recorder
 	recView     *RecordingView
 	recItem     *recording.SpoolItem
+
+	// journaled: the call's dialog is in the crash-recovery journal (ADR 0030).
+	journaled bool
 }
 
 func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lease limits.Lease, stream MediaStream) *call {
@@ -147,7 +151,7 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 		dir:       core.DirectionOutbound,
 		createdAt: now,
 		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
-		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID),
+		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID, req.TrunkID),
 	}
 	c.mediaCtx, c.mediaCancel = context.WithCancel(context.Background())
 	c.ringTimeout = req.RingTimeout
@@ -163,9 +167,19 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 		c.recView = &RecordingView{CallID: id, Status: RecordingRequested, RequestedAt: now}
 	}
 	c.e = &entry{id: id, consumer: cons.ID, actor: c}
+	// sip_call_id is known from the start for outbound calls; AcceptInbound adds the
+	// trunk's Call-ID for inbound ones (setSIPCallID).
 	c.log = m.log.With("call_id", id, "consumer", string(cons.ID), "trunk_id", req.TrunkID)
+	c.logBase = c.log
+	c.setSIPCallID(c.sipCallID)
 	c.e.view = c.snapshot()
 	return c
+}
+
+// setSIPCallID sets the SIP Call-ID and adds it to every later log line of the call.
+func (c *call) setSIPCallID(id string) {
+	c.sipCallID = id
+	c.log = c.logBase.With("sip_call_id", id)
 }
 
 func ulid16() string { return strings.TrimPrefix(newCallID(), "call_") }
@@ -270,6 +284,11 @@ func (c *call) invite() bool {
 
 // onEvent handles one dialog event.
 func (c *call) onEvent(ev dialog.Event) {
+	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
+		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
+		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).
+		c.countFinal(200, nil)
+	}
 	if !c.replied {
 		c.onEventPre1xx(ev)
 		return

@@ -64,6 +64,17 @@
 // recording_pending is always followed by one. A call that never connected has no
 // recording (GET recording is not_found).
 //
+// # Crash-recovery journal (ADR 0030)
+//
+// With Deps.Journal set, an answered call (outbound at the ACK of the 2xx, inbound at the
+// caller's ACK) hands the journal an entry right after its answer callback: the dialog's
+// Record and what its final callback needs, with the next callback sequence. The journal
+// writes it on its own goroutines. The entry is deleted first thing when the call
+// finishes, before the hangup, so a crash can never end a call twice. RecoverDialogs, run
+// at the next start, ends what a crashed process left: BYE (Q.850 41 edge_restart) and
+// hangup or inbound-status with completed/edge_restart/system, ended_at the restart time,
+// and the spooled recording's callback sequence moved after it.
+//
 // # Drain (ADR 0013)
 //
 // Drain refuses new calls with draining (retry_after_s = time to the deadline); at the

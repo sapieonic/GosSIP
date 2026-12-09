@@ -34,10 +34,19 @@ func (l *loader) value(name string) (string, bool) {
 	return v, ok && v != ""
 }
 
-// read applies one variable: the set value, else its default, else a
-// "required" problem. It reports whether the variable was set explicitly.
-func (l *loader) read(name string, v Var, parse func(string) error) bool {
+// read applies one variable: the set value (or, for a secret with a file variant, the
+// content of the file named by name_FILE), else its default, else a "required" problem.
+// It reports whether the variable was set explicitly.
+func (l *loader) read(name string, v Var, file bool, parse func(string) error) bool {
 	val, set := l.value(name)
+	if file {
+		if fval, fset, handled := l.readFileVariant(name); handled {
+			if !fset {
+				return false // the problem is reported
+			}
+			val, set = fval, true
+		}
+	}
 	if !set {
 		if v.Required {
 			l.addf(name, "required but not set")
@@ -66,7 +75,7 @@ func Load(env func(string) (string, bool)) (Config, error) {
 		if g.parse == nil {
 			continue
 		}
-		l.read(g.Name, g.Var, func(v string) error { return g.parse(v, &cfg) })
+		l.read(g.Name, g.Var, fileVariant(g.Name), func(v string) error { return g.parse(v, &cfg) })
 	}
 	ids := l.consumerIDs()
 	for _, id := range ids {
@@ -110,7 +119,7 @@ func (l *loader) consumer(id core.ConsumerID, cfg *Config) Consumer {
 	c := Consumer{ID: id}
 	maxSet := false
 	for _, cv := range consumerVars {
-		set := l.read(ConsumerVarName(id, cv.suffix), cv.Var, func(v string) error { return cv.parse(v, cfg, &c) })
+		set := l.read(ConsumerVarName(id, cv.suffix), cv.Var, fileVariant(cv.suffix), func(v string) error { return cv.parse(v, cfg, &c) })
 		if cv.suffix == "MAX_CHANNELS" {
 			maxSet = set
 		}
@@ -136,6 +145,7 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 	}{
 		{Prefix + "ALLOW_PRIVATE_TRUNK_HOSTS", cfg.AllowPrivateTrunkHosts},
 		{Prefix + "ALLOW_LOOPBACK_CONSUMER_HOSTS", cfg.AllowLoopbackConsumerHosts},
+		{Prefix + "ALLOW_INSECURE_URLS", cfg.AllowInsecureURLs},
 	} {
 		if dev.set && !cfg.AllowPrivateExternalIP {
 			l.addf(dev.name, "development only; refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true is also set")

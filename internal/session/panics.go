@@ -103,6 +103,7 @@ func (c *call) abort(pe *core.PanicError) {
 		c.replied = true
 		c.dialReply <- dialResult{err: internalError("call failed", pe)}
 	}
+	c.guarded(c.unjournal) // the BYE below ends the dialog: a restart must not end it again
 	if c.dlg != nil {
 		reason := sip.Q850Reason(41, "internal_error")
 		c.guarded(func() {

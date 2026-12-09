@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/sapieonic/gossip/internal/dids"
 	"github.com/sapieonic/gossip/internal/egress"
 	"github.com/sapieonic/gossip/internal/inbound"
+	"github.com/sapieonic/gossip/internal/journal"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/netguard"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -53,6 +55,9 @@ const (
 	DefaultCallbackFlush = 30 * time.Second
 	// HTTPShutdownTimeout bounds the HTTP servers' graceful shutdown.
 	HTTPShutdownTimeout = 5 * time.Second
+	// RecoveryTimeout bounds the crash recovery of journaled calls at Start (ADR 0030):
+	// their BYEs and final callbacks. Calls not reached stay in the journal.
+	RecoveryTimeout = 30 * time.Second
 )
 
 // StopTimeout is the longest Stop can take with cfg when its ctx allows the full drain:
@@ -146,6 +151,7 @@ type App struct {
 	store       recording.ObjectStore
 	uploader    *recording.Uploader
 	recObserver *lateRecordingObserver
+	journal     *journal.Journal
 	clips       *clips.Library
 	own         []netip.Addr
 	egress      *http.Client
@@ -186,7 +192,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		stoppedSignal: make(chan struct{}),
 	}
 	for _, build := range []func() error{
-		a.buildMetrics, a.buildSIP, a.buildTrunks, a.buildRecording, a.buildCalls,
+		a.buildMetrics, a.buildEgress, a.buildSIP, a.buildTrunks, a.buildRecording, a.buildCalls,
 		a.buildControl, a.setupInbound,
 	} {
 		if err := build(); err != nil {
@@ -216,6 +222,11 @@ func (a *App) buildMetrics() error {
 		a.metrics, a.ownMetric = m, true
 		a.onUndo(func() { _ = m.Shutdown(context.Background()) })
 	}
+	version := a.opts.Version
+	if version == "" {
+		version = control.Version
+	}
+	a.metrics.BuildInfo(version)
 	return nil
 }
 
@@ -241,6 +252,9 @@ func (a *App) buildSIP() error {
 	a.onUndo(func() { _ = stack.Close() })
 	dcfg := a.opts.Dialog
 	dcfg.Logger = a.log
+	if dcfg.SessionExpires == 0 && cfg.SessionExpires > 0 {
+		dcfg.SessionExpires = int(cfg.SessionExpires / time.Second)
+	}
 	layer, err := dialog.New(stack, dcfg)
 	if err != nil {
 		return err
@@ -278,18 +292,28 @@ func (a *App) ownAddrs() []netip.Addr {
 	return own
 }
 
-// egressClient is the HTTP client of every connection to a consumer service (callbacks,
-// inbound offers, media WebSocket upgrades): it checks each address it connects to, after
-// DNS resolution, against the egress policy. One client (and transport) is shared.
-func (a *App) egressClient() *http.Client {
-	if a.egress == nil {
-		a.egress = egress.Policy{
-			Own:           a.ownAddrs(),
-			AllowLoopback: a.opts.AllowLoopbackEgress || a.cfg.AllowLoopbackConsumerHosts,
-		}.Client()
+// buildEgress builds the HTTP client of every connection to a consumer service
+// (callbacks, inbound offers, media WebSocket upgrades): it checks each address it
+// connects to, after DNS resolution, against the egress policy, and trusts the system
+// roots plus GOSSIP_CONSUMER_CA_FILE. One client (and transport) is shared.
+func (a *App) buildEgress() error {
+	pool, err := config.ConsumerCAPool(a.cfg.ConsumerCAFile)
+	if err != nil {
+		return fmt.Errorf("app: consumer CA file: %w", err)
 	}
-	return a.egress
+	t := egress.Policy{
+		Own:           a.ownAddrs(),
+		AllowLoopback: a.opts.AllowLoopbackEgress || a.cfg.AllowLoopbackConsumerHosts,
+	}.Transport()
+	if pool != nil {
+		t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	a.egress = &http.Client{Transport: t}
+	return nil
 }
+
+// egressClient returns the client built by buildEgress.
+func (a *App) egressClient() *http.Client { return a.egress }
 
 // allowedPrefixes maps each consumer to its allowed URL prefixes.
 func allowedPrefixes(cfg config.Config) map[core.ConsumerID][]string {
@@ -332,15 +356,16 @@ func (a *App) buildTrunks() error {
 	}
 	trunkDeleted := adapters.TrunkDeleted(a.metrics)
 	a.trunks = trunks.New(trunks.Config{
-		Guard:         guard,
-		Sources:       a.filter,
-		DIDs:          didCount,
-		Channels:      lim,
-		Prober:        trunks.NewSIPProber(a.stack, a.opts.ProbeTimeout),
-		Quota:         trunkQuota(cfg),
-		OnStateChange: adapters.TrunkStateChange(a.metrics),
-		Jitter:        a.opts.ProbeJitter,
-		OnPut:         func(core.TrunkKey, bool) { kick() },
+		Guard:                      guard,
+		Sources:                    a.filter,
+		DIDs:                       didCount,
+		Channels:                   lim,
+		Prober:                     trunks.NewSIPProber(a.stack, a.opts.ProbeTimeout),
+		Quota:                      trunkQuota(cfg),
+		OnStateChange:              adapters.TrunkStateChange(a.metrics),
+		Jitter:                     a.opts.ProbeJitter,
+		AllowedDestinationPrefixes: cfg.AllowedDestinationPrefixes,
+		OnPut:                      func(core.TrunkKey, bool) { kick() },
 		OnDelete: func(k core.TrunkKey) {
 			trunkDeleted(k)
 			lim.ForgetTrunk(k)
@@ -357,6 +382,7 @@ func (a *App) buildTrunks() error {
 	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
 		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
+	adapters.Inventory(a.metrics, cfg.ConsumerIDs(), a.trunks, a.dids)
 
 	regMgr, err = register.New(register.Config{
 		Registry:    a.trunks,
@@ -418,6 +444,14 @@ func (a *App) buildRecording() error {
 	}
 	a.uploader = up
 	a.recObserver = obs
+	// The journal is always opened so that entries a previous run left are recovered;
+	// GOSSIP_DIALOG_JOURNAL only decides whether new calls are journaled.
+	j, err := journal.Open(journal.Options{SpoolDir: a.cfg.SpoolDir, Logger: a.log})
+	if err != nil {
+		return err
+	}
+	a.journal = j
+	a.onUndo(j.Close)
 	return nil
 }
 
@@ -445,6 +479,7 @@ func (a *App) buildCalls() error {
 		Clips:     a.clips,
 		URLs:      urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
 		Metrics:   a.metrics, Logger: a.log,
+		Journal: a.dialogJournal(),
 	})
 	if err != nil {
 		return err
@@ -487,7 +522,7 @@ func (a *App) buildControl() error {
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)
 	a.controlSrv = newHTTPServer(srv.Handler(), controlWriteTimeout(a.cfg.DialResponseTimeout), errLog)
-	a.opsSrv = newHTTPServer(a.metrics.Handler(), opsWriteTimeout, errLog)
+	a.opsSrv = newHTTPServer(a.opsHandler(), opsWriteTimeout, errLog)
 	return nil
 }
 
@@ -518,6 +553,9 @@ func (a *App) start(ctx context.Context) error {
 	if _, err := a.callbacks.Restore(ctx); err != nil {
 		a.log.Error("callback outbox not restored", "error", err)
 	}
+	// Calls a crashed process left answered: BYE and final callback, before the uploader
+	// scans the spool (their recordings' callbacks come after) and before traffic.
+	a.recoverDialogs(ctx)
 
 	regCtx, stopReg := context.WithCancel(context.Background())
 	a.stopRegister, a.registerDone = stopReg, make(chan struct{})
@@ -557,6 +595,9 @@ func (a *App) start(ctx context.Context) error {
 	if a.cfg.AllowPrivateExternalIP {
 		a.log.Warn("GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set: the external address may be non-public; local development only",
 			"external_ip", a.cfg.ExternalIP)
+	}
+	for _, w := range a.cfg.Warnings() {
+		a.log.Warn(w)
 	}
 	a.log.Info("started",
 		"boot_id", a.bootID,
@@ -600,6 +641,9 @@ func (a *App) stop(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	a.calls.Close()
+	// Every call that ended queued its journal deletion; calls still live (an unclean stop)
+	// keep their entries, and the next start ends them.
+	a.journal.Close()
 
 	// 2. Stop uploading: uploads in flight may finish within UploaderStopTimeout, then
 	// they are cancelled; whatever is not uploaded stays in the spool for the next start.
@@ -656,8 +700,8 @@ func (a *App) OpsURL() string { return "http://" + a.opsLn.Addr().String() }
 // SIPAddr returns the bound SIP listening address for a transport.
 func (a *App) SIPAddr(t sip.Transport) netip.AddrPort { return a.stack.LocalAddr(t) }
 
-// MetricsHandler returns the ops handler (/metrics and /healthz).
-func (a *App) MetricsHandler() http.Handler { return a.metrics.Handler() }
+// MetricsHandler returns the ops handler (/metrics, /healthz and /readyz).
+func (a *App) MetricsHandler() http.Handler { return a.opsHandler() }
 
 // Metrics returns the metric set.
 func (a *App) Metrics() *telemetry.Metrics { return a.metrics }

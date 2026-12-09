@@ -332,6 +332,7 @@ const (
 	CommonCallReasonAuthRejected       CommonCallReason = "auth_rejected"
 	CommonCallReasonCarrierCongestion  CommonCallReason = "carrier_congestion"
 	CommonCallReasonDeclined           CommonCallReason = "declined"
+	CommonCallReasonEdgeRestart        CommonCallReason = "edge_restart"
 	CommonCallReasonFallbackPlayed     CommonCallReason = "fallback_played"
 	CommonCallReasonInternalError      CommonCallReason = "internal_error"
 	CommonCallReasonInvalidNumber      CommonCallReason = "invalid_number"
@@ -358,6 +359,8 @@ func (e CommonCallReason) Valid() bool {
 	case CommonCallReasonCarrierCongestion:
 		return true
 	case CommonCallReasonDeclined:
+		return true
+	case CommonCallReasonEdgeRestart:
 		return true
 	case CommonCallReasonFallbackPlayed:
 		return true
@@ -885,9 +888,10 @@ type Transport string
 
 // Trunk defines model for Trunk.
 type Trunk struct {
-	ActiveChannels  int                `json:"active_channels"`
-	AllowedPrefixes []CommonE164Prefix `json:"allowed_prefixes"`
-	Auth            TrunkAuth          `json:"auth"`
+	ActiveChannels   int                `json:"active_channels"`
+	AllowedCallerIds []CommonE164Prefix `json:"allowed_caller_ids"`
+	AllowedPrefixes  []CommonE164Prefix `json:"allowed_prefixes"`
+	Auth             TrunkAuth          `json:"auth"`
 
 	// CallerIdHeader Where the caller ID goes. from: only the From user part. p_asserted_identity /
 	// p_preferred_identity: the header is added with the caller ID, and From carries it too.
@@ -1049,7 +1053,15 @@ type TrunkOptionsStatus struct {
 
 // TrunkPutRequest defines model for TrunkPutRequest.
 type TrunkPutRequest struct {
-	// AllowedPrefixes Destination allowlist. Empty or absent means any destination.
+	// AllowedCallerIds Caller-id allowlist (E.164 prefixes) for outbound calls, for example the numbers the
+	// carrier has assigned to the account. Empty or absent means any caller id. A call whose
+	// `from` matches none is refused before any INVITE with `400 invalid_request`
+	// (`details.field = from`, `details.problem = caller_id_not_allowed`).
+	AllowedCallerIds *[]CommonE164Prefix `json:"allowed_caller_ids,omitempty"`
+
+	// AllowedPrefixes Destination allowlist. Empty or absent means any destination. The operator's
+	// edge-wide allowlist (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`) applies on top: a number
+	// must match both, else `403 destination_not_allowed`.
 	AllowedPrefixes *[]CommonE164Prefix `json:"allowed_prefixes,omitempty"`
 	Auth            TrunkAuthInput      `json:"auth"`
 

@@ -126,8 +126,10 @@ type ClientInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
@@ -142,8 +144,10 @@ type ClientInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
@@ -318,7 +322,10 @@ type ClientInterface interface {
 	// (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-	// use the new settings. Changing `register` restarts registration.
+	// use the new settings. Changing `register` restarts registration. A PUT whose body
+	// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+	// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+	// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 	//
 	// Per-consumer caps, set by the operator: creating one trunk more than
 	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -341,7 +348,10 @@ type ClientInterface interface {
 	// (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-	// use the new settings. Changing `register` restarts registration.
+	// use the new settings. Changing `register` restarts registration. A PUT whose body
+	// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+	// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+	// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 	//
 	// Per-consumer caps, set by the operator: creating one trunk more than
 	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -425,8 +435,10 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 // (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
@@ -451,8 +463,10 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 // (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
@@ -787,7 +801,10 @@ func (c *Client) GetTrunk(ctx context.Context, trunkId TrunkId, reqEditors ...Re
 // (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-// use the new settings. Changing `register` restarts registration.
+// use the new settings. Changing `register` restarts registration. A PUT whose body
+// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 //
 // Per-consumer caps, set by the operator: creating one trunk more than
 // `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -820,7 +837,10 @@ func (c *Client) PutTrunkWithBody(ctx context.Context, trunkId TrunkId, contentT
 // (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-// use the new settings. Changing `register` restarts registration.
+// use the new settings. Changing `register` restarts registration. A PUT whose body
+// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 //
 // Per-consumer caps, set by the operator: creating one trunk more than
 // `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -1660,8 +1680,10 @@ type ClientWithResponsesInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
@@ -1676,8 +1698,10 @@ type ClientWithResponsesInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-	// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 	// (channels, CPS).
 	// CPS checks wait up to 1 s for a token before failing.
 	//
@@ -1874,7 +1898,10 @@ type ClientWithResponsesInterface interface {
 	// (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-	// use the new settings. Changing `register` restarts registration.
+	// use the new settings. Changing `register` restarts registration. A PUT whose body
+	// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+	// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+	// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 	//
 	// Per-consumer caps, set by the operator: creating one trunk more than
 	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -1897,7 +1924,10 @@ type ClientWithResponsesInterface interface {
 	// (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 	// documentation ranges and the edge's own addresses are refused with
 	// `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-	// use the new settings. Changing `register` restarts registration.
+	// use the new settings. Changing `register` restarts registration. A PUT whose body
+	// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+	// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+	// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 	//
 	// Per-consumer caps, set by the operator: creating one trunk more than
 	// `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -3332,8 +3362,10 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 // (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
@@ -3354,8 +3386,10 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed →
-// draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
 // (channels, CPS).
 // CPS checks wait up to 1 s for a token before failing.
 //
@@ -3648,7 +3682,10 @@ func (c *ClientWithResponses) GetTrunkWithResponse(ctx context.Context, trunkId 
 // (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-// use the new settings. Changing `register` restarts registration.
+// use the new settings. Changing `register` restarts registration. A PUT whose body
+// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 //
 // Per-consumer caps, set by the operator: creating one trunk more than
 // `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
@@ -3677,7 +3714,10 @@ func (c *ClientWithResponses) PutTrunkWithBodyWithResponse(ctx context.Context, 
 // (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
 // documentation ranges and the edge's own addresses are refused with
 // `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
-// use the new settings. Changing `register` restarts registration.
+// use the new settings. Changing `register` restarts registration. A PUT whose body
+// and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+// as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+// unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
 //
 // Per-consumer caps, set by the operator: creating one trunk more than
 // `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
