@@ -198,6 +198,13 @@
       "note": "upload retried for GOSSIP_RECORDING_MAX_SPOOL_AGE (168 h), then given up"
     },
     {
+      "fixture": "callback-recording-truncated.json",
+      "kind": "callback",
+      "schema": "schemas/callback-recording.json",
+      "direction": "edge_to_consumer",
+      "note": "spool write failed (disk full) 48.26 s in: only the audio written until then was uploaded"
+    },
+    {
       "fixture": "callback-recording.json",
       "kind": "callback",
       "schema": "schemas/callback-recording.json",

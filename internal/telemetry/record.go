@@ -137,6 +137,12 @@ func (m *Metrics) RecordingGiveUp(consumer string) {
 	m.add(mRecordingGiveUps, 1, consumer)
 }
 
+// RecordingTruncated counts an uploaded recording whose audio was cut short by a
+// spool write error (recording.truncated: true).
+func (m *Metrics) RecordingTruncated(consumer string) {
+	m.add(mRecordingTruncated, 1, consumer)
+}
+
 // RecordingSpool sets the spool gauges. Use ConsumerNone for a process-wide
 // total.
 func (m *Metrics) RecordingSpool(consumer string, files, bytes int64) {

@@ -160,6 +160,9 @@ type RecordingInfo struct {
 	SHA256        string                 `json:"sha256"`
 	StartedAt     Timestamp              `json:"started_at"`
 	EndedAt       Timestamp              `json:"ended_at"`
+	// Truncated is true when the edge stopped writing the audio early because of a spool
+	// write error: the object holds only the audio up to that point (status uploaded only).
+	Truncated bool `json:"truncated"`
 }
 
 // MarshalJSON leaves out the fields of an uploaded object from a failed recording.

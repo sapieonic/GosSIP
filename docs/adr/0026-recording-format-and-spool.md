@@ -40,6 +40,17 @@ must never lose or double-report a recording.
   like an uploaded item's, then joins it. `sip_recording_give_ups_total{consumer}` and an error
   log record it, and the call's recording view shows `failed`. The first version of this ADR
   sent no callback, which left consumers waiting forever for a recording announced as pending.
+- **Truncated recordings:** *(Amended for go-live, after chaos testing.)* When a spool write
+  fails mid-call (disk full, I/O error, the 4 GiB WAV limit) the recorder stops writing, and the
+  file is still completed and uploaded with the audio that reached the disk. That recording used
+  to be reported exactly like a complete one, only with a shorter `duration_ms`, so the consumer
+  could not tell. The metadata now carries `truncated: true` (persisted, so it survives a
+  restart before upload; also kept when the finalisation itself failed and the uploader repairs
+  the file), and the `recording` callback with `status: "uploaded"` carries `truncated`
+  (`true`, or `false` for a complete recording; additive and optional in the schema, absent
+  meaning `false`). `sip_recording_truncated_total{consumer}` and a warning log record it.
+  Frames dropped because the tap queue overflowed (a slow disk, not a failed one) are filled
+  with silence and do not make a recording truncated.
 
 ## Consequences
 

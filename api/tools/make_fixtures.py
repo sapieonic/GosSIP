@@ -114,8 +114,19 @@ recording = env("recording", 4, CALL_OUT, "agency", "outbound", 140010, "lead-48
     "format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 8000, "channels": 2, "channel_map": ["trunk", "consumer"]},
     "duration_ms": 122465, "size_bytes": 3918924,
     "sha256": "4f6c1d0b9a2e8f7c3b5a6d4e2f1c0b9a8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b",
-    "started_at": ts(T0, 9880), "ended_at": ts(T0, 132345)}}
+    "started_at": ts(T0, 9880), "ended_at": ts(T0, 132345), "truncated": False}}
 write("callback-recording.json", recording, "schemas/callback-recording.json", kind="callback", direction="edge_to_consumer")
+# The same call, but the spool disk filled up 48.26 s into the recording: the object holds only
+# the audio written until then (duration_ms, size_bytes), ended_at is still the end of the call.
+recording_truncated = env("recording", 4, CALL_OUT, "agency", "outbound", 140010, "lead-48213", 26) | {"recording": {
+    "status": "uploaded", "bucket": "agency-call-recordings", "key": f"gossip/2026/12/08/{CALL_OUT}.wav",
+    "region": "ap-south-1", "content_type": "audio/wav",
+    "format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 8000, "channels": 2, "channel_map": ["trunk", "consumer"]},
+    "duration_ms": 48260, "size_bytes": 44 + 48260 * 32,
+    "sha256": "9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a0c2e4b6d8f0a2c4e6b8d",
+    "started_at": ts(T0, 9880), "ended_at": ts(T0, 132345), "truncated": True}}
+write("callback-recording-truncated.json", recording_truncated, "schemas/callback-recording.json", kind="callback",
+      direction="edge_to_consumer", note="spool write failed (disk full) 48.26 s in: only the audio written until then was uploaded")
 # The same recording given up: the bucket refused every upload for the maximum spool age (168 h).
 recording_failed = env("recording", 4, CALL_OUT, "agency", "outbound", 132345 + 168 * 3600000 + 2150, "lead-48213", 30) | {"recording": {
     "status": "failed", "failure_reason": "upload_gave_up",

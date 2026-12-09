@@ -87,7 +87,11 @@ type SpoolItem struct {
 	// UploadedAt is when the object was stored (state uploaded).
 	UploadedAt time.Time `json:"uploaded_at,omitzero"`
 	// Repaired is true when the header was fixed by the start-up scan.
-	Repaired       bool      `json:"repaired,omitempty"`
+	Repaired bool `json:"repaired,omitempty"`
+	// Truncated is true when the recorder stopped writing audio before the call ended
+	// because a write failed (disk full, I/O error, maximum WAV size): the file holds only
+	// the audio that reached the disk. It is reported as recording.truncated.
+	Truncated      bool      `json:"truncated,omitempty"`
 	Attempts       int       `json:"attempts"`
 	FirstFailureAt time.Time `json:"first_failure_at,omitzero"`
 	LastError      string    `json:"last_error,omitempty"`
@@ -206,6 +210,7 @@ func (it SpoolItem) callback(occurredAt time.Time) *callbacks.Recording {
 			SHA256:      it.SHA256,
 			StartedAt:   callbacks.At(it.StartedAt),
 			EndedAt:     callbacks.At(it.EndedAt),
+			Truncated:   it.Truncated,
 		},
 	}
 }

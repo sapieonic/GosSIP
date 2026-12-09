@@ -92,6 +92,7 @@ const (
 	mRecordingUploads
 	mRecordingUploadFailures
 	mRecordingGiveUps
+	mRecordingTruncated
 	mRecordingSpoolFiles
 	mRecordingSpoolBytes
 	mUnknownSourceDrops
@@ -178,6 +179,9 @@ var table = [numMetrics]Def{
 	mRecordingGiveUps: {"sip_recording_give_ups_total", Counter, "{recording}",
 		[]string{LabelConsumer},
 		"Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent.", nil},
+	mRecordingTruncated: {"sip_recording_truncated_total", Counter, "{recording}",
+		[]string{LabelConsumer},
+		"Recordings uploaded truncated: a spool write failed (disk full, I/O error) and only the audio written until then was uploaded; the recording callback has truncated: true.", nil},
 	mRecordingSpoolFiles: {"sip_recording_spool_files", Gauge, "{file}",
 		[]string{LabelConsumer},
 		"Recordings waiting in the local spool (consumer is always none: one total for the process).", nil},

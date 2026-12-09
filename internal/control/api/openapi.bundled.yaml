@@ -773,7 +773,10 @@ webhooks:
       description: |
         Exactly one per recording announced by `recording_pending: true` on the `hangup` or
         `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
-        or `status: failed` (with `failure_reason`) when the edge gave up on it. A failed
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. An uploaded
+        recording has `truncated: true` when a spool write error (disk full) stopped the
+        recording early: the object then holds only the audio written until then, and
+        `duration_ms` is shorter than the call. A failed
         recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
         while the call is retained.
       requestBody:
@@ -784,6 +787,8 @@ webhooks:
             examples:
               uploaded:
                 externalValue: fixtures/callback-recording.json
+              truncated:
+                externalValue: fixtures/callback-recording-truncated.json
               failed:
                 externalValue: fixtures/callback-recording-failed.json
   inbound-status:
@@ -2008,7 +2013,7 @@ components:
     callback-recording:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: recording"
-      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket, or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
+      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
       allOf:
         - {"$ref": "#/components/schemas/callback-envelope"}
       type: "object"
@@ -2070,6 +2075,9 @@ components:
               pattern: "^[0-9a-f]{64}$"
             "started_at": {"$ref": "#/components/schemas/common__Timestamp"}
             "ended_at": {"$ref": "#/components/schemas/common__Timestamp"}
+            "truncated":
+              description: "Only with status uploaded. true: the edge stopped writing the audio before the call ended because a spool write failed (disk full, I/O error); the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than ended_at - started_at. false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false."
+              type: "boolean"
           allOf:
             - if:
                 properties:
@@ -2101,6 +2109,8 @@ components:
                         - "sha256"
                     - required:
                         - "ended_at"
+                    - required:
+                        - "truncated"
     callback-inbound-status:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: inbound-status"

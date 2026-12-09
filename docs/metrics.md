@@ -27,6 +27,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_recording_uploads_total` | counter | `{upload}` | `consumer` | Recordings uploaded to object storage. |
 | `sip_recording_upload_failures_total` | counter | `{failure}` | `consumer` | Failed recording upload attempts (the file stays in the spool). |
 | `sip_recording_give_ups_total` | counter | `{recording}` | `consumer` | Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent. |
+| `sip_recording_truncated_total` | counter | `{recording}` | `consumer` | Recordings uploaded truncated: a spool write failed (disk full, I/O error) and only the audio written until then was uploaded; the recording callback has truncated: true. |
 | `sip_recording_spool_files` | gauge | `{file}` | `consumer` | Recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_recording_spool_bytes` | gauge | `By` | `consumer` | Bytes of recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_unknown_source_drops_total` | counter | `{packet}` | `consumer`, `transport`, `reason` | SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections). |
