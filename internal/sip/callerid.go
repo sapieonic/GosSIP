@@ -2,6 +2,7 @@ package sip
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	siplib "github.com/emiago/sipgo/sip"
@@ -100,15 +101,21 @@ func CallerID(req *siplib.Request) (Identity, bool) {
 }
 
 // URIUser returns the number of u: the user part of a sip: or sips: URI,
-// the subscriber number of a tel: URI (RFC 3966, without its parameters).
-// Carriers put tel: URIs in the Request-URI, To and From as well as in
-// P-Asserted-Identity.
+// the subscriber number of a tel: URI (RFC 3966, without its parameters),
+// with percent-escapes decoded ("%2B91..." is "+91...", RFC 3261 §19.1.4;
+// sipgo keeps them). Carriers put tel: URIs in the Request-URI, To and From
+// as well as in P-Asserted-Identity.
 func URIUser(u siplib.Uri) string {
+	user := u.User
 	if strings.EqualFold(u.Scheme, "tel") {
-		user, _, _ := strings.Cut(u.Raw(), ";")
-		return user
+		user, _, _ = strings.Cut(u.Raw(), ";")
 	}
-	return u.User
+	if strings.Contains(user, "%") {
+		if dec, err := url.PathUnescape(user); err == nil {
+			user = dec
+		}
+	}
+	return user
 }
 
 func parseIdentity(v string) (Identity, bool) {

@@ -26,6 +26,10 @@ func TestURIUser(t *testing.T) {
 		{"tel:+919800000001", "+919800000001"},
 		{"tel:+919800000001;cpc=ordinary;npdi", "+919800000001"},
 		{"TEL:08000000001;phone-context=+91", "08000000001"},
+		{"sip:%2B919800000002@carrier.example", "+919800000002"},
+		{"sip:%2b91%2D98%2000000003@carrier.example", "+91-98 00000003"},
+		{"tel:%2B919800000004", "+919800000004"},
+		{"sip:bad%zz@carrier.example", "bad%zz"},
 	}
 	for _, tt := range tests {
 		var u siplib.Uri
@@ -34,6 +38,11 @@ func TestURIUser(t *testing.T) {
 		}
 		if got := URIUser(u); got != tt.want {
 			t.Errorf("URIUser(%s) = %q, want %q", tt.uri, got, tt.want)
+		}
+		if strings.HasPrefix(tt.want, "+91") {
+			if n, ok := ParseNumber(URIUser(u), FormatE164Plus, "91"); !ok || !strings.HasPrefix(n, "+9198") {
+				t.Errorf("ParseNumber(URIUser(%s)) = %q, %v", tt.uri, n, ok)
+			}
 		}
 	}
 }
