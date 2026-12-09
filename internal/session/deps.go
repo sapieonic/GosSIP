@@ -162,6 +162,9 @@ type MediaSocket interface {
 	media.ConsumerMedia
 	// Stop sends stop with reason and closes the socket (bounded wait).
 	Stop(reason ws.StopReason)
+	// Alive is closed once the consumer has shown it reads the socket (a pong or any
+	// frame); a reconnect completes only then (ADR 0027).
+	Alive() <-chan struct{}
 }
 
 // SocketDialer opens media sockets. WSDialer uses ws.Dial.

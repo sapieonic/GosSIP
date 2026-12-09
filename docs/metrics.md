@@ -23,7 +23,7 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 | `sip_rtp_underruns_total` | counter | `{frame}` | `consumer` | Silence frames played for lack of audio (jitter buffer underruns). |
 | `sip_media_ws_dropped_frames_total` | counter | `{frame}` | `consumer`, `direction` | Media frames dropped (to_consumer: full WebSocket send queue, or no socket while reconnecting; to_trunk: full play-out queue). |
 | `sip_media_ws_invalid_frames_total` | counter | `{frame}` | `consumer`, `reason` | Frames from the consumer's media WebSocket dropped as invalid. |
-| `sip_media_ws_reconnects_total` | counter | `{reconnect}` | `consumer`, `result` | Media WebSocket reconnects after a mid-call drop (result: ok, or failed when the reconnect window passed). |
+| `sip_media_ws_reconnects_total` | counter | `{reconnect}` | `consumer`, `result` | Media WebSocket reconnects after a mid-call drop (result: ok when a resumed socket is alive, or failed when the reconnect window passed without one). |
 | `sip_recording_uploads_total` | counter | `{upload}` | `consumer` | Recordings uploaded to object storage. |
 | `sip_recording_upload_failures_total` | counter | `{failure}` | `consumer` | Failed recording upload attempts (the file stays in the spool). |
 | `sip_recording_give_ups_total` | counter | `{recording}` | `consumer` | Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent. |

@@ -169,7 +169,7 @@ var table = [numMetrics]Def{
 		"Frames from the consumer's media WebSocket dropped as invalid.", nil},
 	mMediaWSReconnects: {"sip_media_ws_reconnects_total", Counter, "{reconnect}",
 		[]string{LabelConsumer, LabelResult},
-		"Media WebSocket reconnects after a mid-call drop (result: ok, or failed when the reconnect window passed).", nil},
+		"Media WebSocket reconnects after a mid-call drop (result: ok when a resumed socket is alive, or failed when the reconnect window passed without one).", nil},
 	mRecordingUploads: {"sip_recording_uploads_total", Counter, "{upload}",
 		[]string{LabelConsumer},
 		"Recordings uploaded to object storage.", nil},

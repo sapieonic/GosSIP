@@ -118,6 +118,7 @@ type call struct {
 
 	// Reconnect (ADR 0027).
 	reconnecting   bool   // the socket dropped; redialling within the window
+	probation      bool   // resumed on a socket that has not answered yet; the window runs on
 	reconnects     int    // reconnects started in this call
 	redials        int    // failed dials in the current reconnect
 	lostStreamID   string // stream_id of the socket that dropped
@@ -227,6 +228,8 @@ func (c *call) run() {
 			c.onMedia(err)
 		case err := <-c.lostSockets():
 			c.onStreamLost(err)
+		case <-c.probationAlive():
+			c.onSocketAlive()
 		case r := <-c.offerResults():
 			c.in2.offerPending = false
 			c.onOffer(r)

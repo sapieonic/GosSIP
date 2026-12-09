@@ -24,6 +24,22 @@ owner decided that the edge must ride through such drops.
   300 s). `0` disables reconnect and restores 0025's behaviour. If the window passes, the
   edge sends BYE and the call ends `completed`/`stream_lost`/`ended_by: system` as before;
   `stream_lost` now means "the socket dropped and reconnecting failed within the window".
+- **Alive, not just accepted.** *(Amended for go-live, after chaos testing.)* A reconnect is
+  complete only when the new socket is **alive**: the consumer answered a ping or sent any
+  frame. The edge pings as soon as a socket opens (then every 5 s), so a healthy consumer is
+  alive within a round trip. Until then the window that started at the drop keeps running: a
+  resumed socket that dies before it is alive (its ping times out, it is closed, …) is
+  redialled within the same window, which is not renewed, and when the window passes without
+  an alive socket the call ends `stream_lost` (`sip_media_ws_reconnects_total{result="failed"}`;
+  `result="ok"` now counts alive sockets). Before this, an accepted upgrade counted as a
+  reconnect and renewed the window, so a consumer whose reader had stalled (it accepts
+  upgrades but never reads, so never answers pings) held the call for one ping timeout per
+  reconnect: 6 × 15 s, about 90 s of dead air with the channel held. Now the dead time after a
+  drop is at most the window; detecting the first drop of a silently dead socket still takes up
+  to the pong timeout (10 s after the last ping), so the worst case is about 10 s + the window.
+  Counting failures without media delivery was considered and rejected: media flows from the
+  edge whether or not the consumer reads, and a consumer may legitimately send nothing, so the
+  only proof that it reads is a pong or a frame.
 - **Cap.** A call reconnects at most 5 times; the next drop ends it at once (`stream_lost`).
   This bounds a flapping consumer.
 - **During the gap.** RTP keeps flowing: the trunk hears comfort silence; trunk audio and

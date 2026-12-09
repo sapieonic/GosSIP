@@ -277,16 +277,30 @@ func (a *fakeAlloc) last() *fakeStream {
 // ---- media socket and bridge ----
 
 type fakeSocket struct {
-	recv chan ws.InFrame
-	done chan struct{}
+	recv  chan ws.InFrame
+	done  chan struct{}
+	alive chan struct{} // closed: the consumer reads the socket
+
+	aliveOnce sync.Once
 
 	mu    sync.Mutex
 	stops []ws.StopReason
 }
 
 func newFakeSocket() *fakeSocket {
-	return &fakeSocket{recv: make(chan ws.InFrame), done: make(chan struct{})}
+	s := newStalledSocket()
+	s.markAlive()
+	return s
 }
+
+// newStalledSocket is a socket whose consumer accepted the upgrade but does not read it
+// (no pong, no frame) until markAlive.
+func newStalledSocket() *fakeSocket {
+	return &fakeSocket{recv: make(chan ws.InFrame), done: make(chan struct{}), alive: make(chan struct{})}
+}
+
+func (s *fakeSocket) markAlive()             { s.aliveOnce.Do(func() { close(s.alive) }) }
+func (s *fakeSocket) Alive() <-chan struct{} { return s.alive }
 
 func (s *fakeSocket) Send(ws.OutFrame) error         { return nil }
 func (s *fakeSocket) Recv() <-chan ws.InFrame        { return s.recv }
@@ -312,6 +326,8 @@ type fakeSockets struct {
 	err  error
 	gate chan struct{} // when set, Dial waits for it (or ctx)
 	errs []error       // when set, the next dials' outcomes in order (nil: success); then err
+	// stalled makes the sockets dialled from now on stalled (newStalledSocket).
+	stalled bool
 
 	mu      sync.Mutex
 	opts    []ws.Options
@@ -338,8 +354,11 @@ func (f *fakeSockets) Dial(ctx context.Context, url string, opts ws.Options) (Me
 	if err != nil {
 		return nil, err
 	}
-	s := newFakeSocket()
 	f.mu.Lock()
+	s := newFakeSocket()
+	if f.stalled {
+		s = newStalledSocket()
+	}
 	f.sockets = append(f.sockets, s)
 	f.mu.Unlock()
 	return s, nil
@@ -847,4 +866,10 @@ func (r *rig) oneHangup(id string) *callbacks.Hangup {
 		r.t.Fatalf("hangup callbacks: %d, want exactly 1 (events %v)", len(hs), r.cbs.names(id))
 	}
 	return hs[0]
+}
+
+func (f *fakeSockets) setStalled(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stalled = v
 }
