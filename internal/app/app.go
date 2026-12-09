@@ -215,6 +215,11 @@ func (a *App) buildMetrics() error {
 		a.metrics, a.ownMetric = m, true
 		a.onUndo(func() { _ = m.Shutdown(context.Background()) })
 	}
+	version := a.opts.Version
+	if version == "" {
+		version = control.Version
+	}
+	a.metrics.BuildInfo(version)
 	return nil
 }
 
@@ -354,6 +359,7 @@ func (a *App) buildTrunks() error {
 	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
 		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
+	adapters.Inventory(a.metrics, cfg.ConsumerIDs(), a.trunks, a.dids)
 
 	regMgr, err = register.New(register.Config{
 		Registry:    a.trunks,

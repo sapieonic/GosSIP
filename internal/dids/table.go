@@ -258,6 +258,17 @@ func (t *Table) DIDCount(c core.ConsumerID, trunkID string) int {
 	return n
 }
 
+// CountByConsumer returns how many DIDs each consumer owns (sip_dids).
+func (t *Table) CountByConsumer() map[core.ConsumerID]int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := map[core.ConsumerID]int{}
+	for _, d := range t.dids {
+		out[d.Consumer]++
+	}
+	return out
+}
+
 // Len returns the number of DIDs of every consumer (for a gauge).
 func (t *Table) Len() int {
 	t.mu.RLock()

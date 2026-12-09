@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,6 +34,9 @@ type Metrics struct {
 	histograms [numMetrics]metric.Float64Histogram
 	gauges     [numMetrics]*gaugeState
 	reg        metric.Registration
+
+	hooksMu sync.Mutex
+	hooks   []func()
 }
 
 // Options configure New.
@@ -102,6 +106,7 @@ func (m *Metrics) build(meter metric.Meter) error {
 		}
 	}
 	reg, err := meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
+		m.runHooks()
 		for i, g := range gaugeInsts {
 			m.gauges[i].observe(func(v float64, set attribute.Set) {
 				o.ObserveFloat64(g, v, metric.WithAttributeSet(set))
@@ -114,6 +119,27 @@ func (m *Metrics) build(meter metric.Meter) error {
 	}
 	m.reg = reg
 	return nil
+}
+
+// OnCollect adds f to the functions run at every collection (scrape) before the
+// gauges are read, for gauges that mirror state owned elsewhere (SetInventory).
+// f must be fast and must not record into a Counter, UpDown or Histogram.
+func (m *Metrics) OnCollect(f func()) {
+	if m == nil || f == nil {
+		return
+	}
+	m.hooksMu.Lock()
+	m.hooks = append(m.hooks, f)
+	m.hooksMu.Unlock()
+}
+
+func (m *Metrics) runHooks() {
+	m.hooksMu.Lock()
+	hooks := slices.Clone(m.hooks)
+	m.hooksMu.Unlock()
+	for _, f := range hooks {
+		f()
+	}
 }
 
 // Handler serves GET /metrics (Prometheus text format) and GET /healthz
@@ -215,6 +241,17 @@ func newGaugeState() *gaugeState {
 func (g *gaugeState) set(s attribute.Set, v float64) {
 	g.mu.Lock()
 	g.series[s.Equivalent()] = gaugeSeries{set: s, v: v}
+	g.mu.Unlock()
+}
+
+// replace swaps every series for the given ones.
+func (g *gaugeState) replace(series []gaugeSeries) {
+	next := make(map[attribute.Distinct]gaugeSeries, len(series))
+	for _, s := range series {
+		next[s.set.Equivalent()] = s
+	}
+	g.mu.Lock()
+	g.series = next
 	g.mu.Unlock()
 }
 

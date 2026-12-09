@@ -531,6 +531,7 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 	}
 	switch err := m.d.Trunks.Dialable(key); {
 	case errors.Is(err, trunks.ErrTrunkDown):
+		m.d.Metrics.LimitRefusal(string(c), telemetry.LimitTrunkDown)
 		return CallView{}, &Error{Code: core.ErrTrunkDown, Message: "trunk is down after failed OPTIONS probes",
 			RetryAfterS: m.trunkDownRetry(key), Details: map[string]any{"trunk_id": req.TrunkID}}
 	case errors.Is(err, trunks.ErrNotFound):

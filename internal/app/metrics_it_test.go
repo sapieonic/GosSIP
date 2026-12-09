@@ -257,6 +257,24 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// A token that matches no consumer cannot be attributed.
 	want["sip_control_auth_failures_total"] = `consumer="unknown"`
 
+	// The build info has no consumer label.
+	want["gossip_build_info"] = `version="`
+	// Labels the alerts in deploy/prometheus/gossip-alerts.yml depend on, per path (S5).
+	extra := map[string][]string{
+		"sip_invites_total":              {`direction="outbound",result="answered",trunk="sim"`},
+		"sip_final_responses_total":      {`code="200",consumer="agency",direction="outbound",trunk="sim"`, `code="486",consumer="agency",direction="outbound",trunk="sim"`, `code="480",consumer="agency",direction="inbound",trunk="sim"`},
+		"sip_rtp_packets_received_total": {`consumer="agency",trunk="sim"`},
+		"sip_rtp_packets_lost_total":     {`consumer="agency",trunk="sim"`},
+		"sip_rtp_jitter_seconds":         {`consumer="agency",trunk="sim"`},
+		"sip_calls_ended_total":          {`direction="outbound",reason="none",status="completed"`, `direction="outbound",reason="none",status="busy"`, `direction="inbound",reason="offer_timeout"`},
+		"sip_registration_state":         {`consumer="agency",trunk="reg"`},
+		"sip_trunks":                     {`consumer="agency",state="up"`, `consumer="voice-core",state="unknown"`},
+		"sip_dids":                       {`consumer="agency"`, `consumer="voice-core"`},
+		"process_start_time_seconds":     {""},
+		"process_open_fds":               {""},
+		"process_max_fds":                {""},
+	}
+
 	var missing []string
 	lastLog := time.Now()
 	itEventually(t, 15*time.Second, "every metric family", func() bool {
@@ -267,6 +285,14 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 				missing = append(missing, name)
 			}
 		}
+		for name, frags := range extra {
+			for _, f := range frags {
+				unlabelled := f == "" && strings.Contains(m, "\n"+name+" ")
+				if len(series(m, name, f)) == 0 && !unlabelled {
+					missing = append(missing, name+"{"+f+"}")
+				}
+			}
+		}
 		if len(missing) > 0 && time.Now().After(lastLog) {
 			t.Logf("missing %v", missing)
 			lastLog = time.Now().Add(3 * time.Second)
@@ -274,6 +300,15 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 		return len(missing) == 0
 	})
 	m := e.scrape()
+	if v := value(m, "sip_dids", `consumer="agency"`); v != 1 {
+		t.Errorf("sip_dids{agency} = %v, want 1", v)
+	}
+	if v := value(m, "sip_trunks", `consumer="voice-core",state="unknown"`); v != 0 {
+		t.Errorf("sip_trunks{voice-core} = %v, want 0", v)
+	}
+	if v := value(m, "sip_calls_ended_total", `consumer="voice-core"`); v > 0 {
+		t.Errorf("voice-core ended calls: %v", v)
+	}
 	// Nothing of agency's leaked into voice-core's series.
 	for name := range want {
 		if l := series(m, name, `consumer="voice-core"`); len(l) > 0 && !strings.HasPrefix(name, "sip_trunk") {

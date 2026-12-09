@@ -309,31 +309,74 @@ SIGKILLs an edge process mid-call and checks each point):
 
 ## 6. Alerts
 
-Metric names follow the brief and every metric has a `consumer` label. The authoritative list,
-with types and labels, is generated into [`metrics.md`](metrics.md); adjust the queries below if
-a name or label differs there. Thresholds are starting points: tune them after a few weeks.
+The alerts are shipped as a Prometheus rules file,
+[`deploy/prometheus/gossip-alerts.yml`](../deploy/prometheus/gossip-alerts.yml): load it with
+`rule_files`, name the scrape job of the ops address `gossip`, and run node_exporter on the host
+for the host rows. The table below repeats each rule. Every metric and label they use is in
+[`metrics.md`](metrics.md) (generated from the code), and `TestAlertRulesUseRealMetrics`
+(`go test ./internal/telemetry -run TestAlertRules`, part of the default suite) fails when a rule
+reads a metric or label the code does not expose, when a rule is missing from this table, or when
+this table's PromQL differs from the file's. Thresholds are starting points: tune them after a few
+weeks, and induce each alert once in staging before go-live.
 
-| Alert | PromQL (starting point) | For | Severity | What to do |
+How the rules are written so they can fire:
+
+* Rare events that matter one at a time (a dropped callback, a failed media reconnect, a
+  REGISTER failure, a given-up recording) use `increase(...[window]) > 0` with `for: 0m`, so one
+  event fires once; `rate(...) > 0` with a `for` would need the event to repeat for the whole
+  `for` period.
+* Absent series do not fire: `sip_trunk_up` exists only once a trunk's OPTIONS state changed,
+  so the trunk rows also use `sip_trunks{consumer,state}`, which has series for every configured
+  consumer from start-up.
+* Ratios are normalised by the right denominator: RTP loss by packets expected
+  (lost + received), carrier failures by outbound INVITEs on the same trunk.
+* Labels: `trunk` (on INVITE, final-response, RTP and trunk metrics) tells which trunk fails;
+  `direction` on `sip_final_responses_total` separates what trunks answer us (`outbound`) from
+  what we answer them (`inbound`).
+
+| Alert | PromQL | For | Severity | What to do |
 |---|---|---|---|---|
-| GosSIP down | `up{job="gossip"} == 0` | 1m | page | Check the container and host. Consumers cannot dial. |
-| Trunk down | `sip_trunk_up == 0` | 2m | page if the consumer has no other trunk | Three OPTIONS probes failed; dials to it get `503 trunk_down`. Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. |
-| Register failures | `increase(sip_register_failures_total[15m]) > 3` | 0m | warn | Wrong credentials or realm (auth failures retry only every 10 min), or the registrar is down. Inbound calls on that trunk may stop. |
-| Unknown-source drop spike | `sum(rate(sip_unknown_source_drops_total[5m])) > 20 and sum(rate(sip_unknown_source_drops_total[5m])) > 5 * sum(rate(sip_unknown_source_drops_total[1d]))` | 10m | warn | A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in `sngrep`/`tcpdump` with the trunk's real IPs. |
-| RTP loss | `sum by (consumer) (rate(sip_rtp_packets_lost_total[5m])) / (50 * sum by (consumer) (sip_calls_active)) > 0.02` | 10m | warn | More than about 2 % of expected packets lost (50 packets/s per active call). Check host UDP drops (`RcvbufErrors`), network, the trunk. |
-| RTP jitter | `histogram_quantile(0.95, sum by (le, consumer) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06` | 10m | warn | Jitter above the 60 ms buffer: audio will break up. Usually the trunk's network. |
-| Media WebSocket drops | `sum by (consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
-| Media WebSocket reconnects failing | `sum by (consumer) (rate(sip_media_ws_reconnects_total{result="failed"}[10m])) > 0` | 10m | warn | Sockets drop mid-call and the consumer does not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: calls end `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
-| Recording upload failures | `increase(sip_recording_upload_failures_total[30m]) > 0` | 0m | warn; page after 2h | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. |
-| Spool backlog | `sum(sip_recording_spool_bytes) > 5e9` (set to about a quarter of the spool volume) | 30m | warn; page if it keeps growing for 2h | Recordings are waiting for upload (per consumer: `sum by (consumer) (sip_recording_spool_bytes)`, files in `sip_recording_spool_files`). Usually the upload failures above; otherwise S3 is slow or the uplink is saturated. Items that stay past `GOSSIP_RECORDING_MAX_SPOOL_AGE` are given up (next row). |
-| Recordings given up | `increase(sip_recording_give_ups_total[1h]) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook below. |
-| Spool disk filling | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` (node_exporter) | 15m | page below 10 % | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. |
-| Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. |
-| Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. Write the ceilings as recording rules so the query needs no constants. |
-| Calls refused for capacity | `sum by (consumer, result) (rate(sip_invites_total{result=~"quota_exceeded\|capacity_exceeded\|trunk_down"}[5m])) > 0` (if `result` carries local refusals) | 5m | warn | Consumers are hitting limits. |
-| Carrier failures | `sum by (consumer) (rate(sip_final_responses_total{code=~"5.."}[10m])) / sum by (consumer) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.2` | 10m | warn | The trunk is congested or refusing calls (`carrier_congestion`). |
-| Callback failures | `sum by (consumer, reason) (rate(sip_callbacks_dropped_total[5m])) > 0` | 10m | warn | `http_4xx` usually means a signing secret mismatch (consumer answers 401). Otherwise the consumer is down. |
-| Codec rejections | `increase(sip_codec_rejections_total[1h]) > 0` | 0m | info | A trunk offered or accepted no G.711. |
-| Foreign RTP | `sum(rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
+| `GossipDown` | `up{job="gossip"} == 0` | 1m | page | Check the container and host. Consumers cannot dial. |
+| `GossipUnplannedRestart` | `(changes(process_start_time_seconds{job="gossip"}[30m]) > 0) unless on (instance, job) (count by (instance, job) (count_over_time(gossip_build_info{job="gossip"}[30m])) > 1)` | 0m | warn | The process restarted without a new `gossip_build_info` version: crash, OOM kill, or host reboot (a planned restart with the same version also matches; ignore it inside a deploy window). Live calls were lost and their trunk legs may stay up until the trunk's session timer ends them; consumers got no `hangup`. Check `docker inspect` (exit code, `OOMKilled`), the last log lines before the restart, and `dmesg`. Consumers must re-push trunks and DIDs (new boot id). |
+| `GossipDrainingTooLong` | `max by (instance) (sip_drain_state{job="gossip"}) == 1` | 20m | warn | A drain normally ends when the last call does (or at the drain deadline). Check `GET /v1/health` and whether a deploy got stuck; new calls get `503 draining` meanwhile. |
+| `GossipFileDescriptorsNearLimit` | `process_open_fds{job="gossip"} / process_max_fds{job="gossip"} > 0.8` | 5m | page | Each call uses RTP sockets and a media WebSocket. Look for a leak (fds growing with no calls), or raise `ulimit -n` in the compose file. Needs the process collector (on in the service). |
+| `GossipTrunkDown` | `sip_trunk_up == 0` | 2m | page | Three OPTIONS probes failed; dials to it get `503 trunk_down` (counted in `sip_limit_refusals_total{limit="trunk_down"}`). Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. Page only if the consumer has no other trunk. |
+| `GossipConsumerHasNoTrunks` | `sum by (instance, consumer) (sip_trunks) == 0` | 5m | page | `sip_trunks` has series for every configured consumer from start-up, so this catches the case `sip_trunk_up` cannot: trunks never (re-)pushed after a restart have no `sip_trunk_up` series at all. Ask the consumer to re-push (it should on a new boot id). |
+| `GossipTrunkCountDropped` | `sum by (instance, consumer) (sip_trunks) < sum by (instance, consumer) (sip_trunks offset 1h)` | 10m | warn | Fewer trunks than an hour ago: a consumer deleted trunks, or re-pushed only some after a restart. Silence it if the deletion was intended. |
+| `GossipTrunkHealthUnknown` | `sum by (instance, consumer) (sip_trunks{state="unknown"}) > 0` | 15m | info | Trunks with OPTIONS disabled (or not answered yet) have no `sip_trunk_up` series, so `GossipTrunkDown` cannot fire for them. Enable OPTIONS on every production trunk. |
+| `GossipRegisterFailures` | `sum by (instance, consumer, trunk, reason) (increase(sip_register_failures_total[30m])) > 0` | 0m | warn | Wrong credentials or realm (`reason="auth"`, retried only every 10 min), or the registrar is down or refusing (`timeout`, `rejected`, `error`). One failure in 30 min is enough: retries are too sparse for a higher threshold. |
+| `GossipNotRegistered` | `sip_registration_state < 2` | 10m | page | `sip_registration_state` is 0 (failed) or stuck at 1 (registering): the trunk will not route inbound calls to us once its binding expires. See `GossipRegisterFailures` for the reason and `GET /v1/trunks/{id}` for `last_sip_status` and `last_error`. |
+| `GossipCallsRefusedByLimits` | `sum by (instance, consumer, limit) (rate(sip_limit_refusals_total[5m])) > 0` | 5m | warn | Calls keep being refused by `limit`: `consumer_channels`/`consumer_cps` (the consumer's quota), `trunk_channels`/`trunk_cps` (the trunk's), `global_channels` (the host's ceiling) or `trunk_down`. Raise the limit, or the consumer must slow down. |
+| `GossipDialsRefused` | `sum by (instance, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429\|503"}[5m])) > 0` | 5m | warn | What consumers see: `POST /v1/calls` answered 429 (quota, CPS) or 503 (capacity, draining, trunk down). Read with `GossipCallsRefusedByLimits` for the reason. |
+| `GossipCarrierFailures` | `( sum by (instance, consumer, trunk) (rate(sip_final_responses_total{direction="outbound",code=~"5.."}[10m])) / sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) ) > 0.2 and sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.05` | 10m | warn | Over 20 % of our INVITEs on a trunk get a 5xx from it (congestion, `carrier_congestion`; or the trunk refusing calls), with at least one call every 20 s so a few failures do not page. `direction="outbound"` counts only responses the trunk sent; responses we send to inbound calls are `direction="inbound"`. |
+| `GossipInboundOfferTimeouts` | `sum by (instance, consumer) (increase(sip_inbound_offer_timeouts_total[15m])) > 0` | 0m | warn | The consumer's inbound offer endpoint did not answer within `GOSSIP_OFFER_BUDGET`: callers got the DID's fallback clip or 480. Check the consumer's offer service and its latency. |
+| `GossipCodecRejections` | `sum by (instance, consumer, direction) (increase(sip_codec_rejections_total[1h])) > 0` | 0m | info | A trunk offered or accepted no G.711. |
+| `GossipControlAuthFailures` | `sum by (instance, consumer, reason) (rate(sip_control_auth_failures_total[5m])) > 0.1` | 10m | warn | A consumer is using a stale token or callback secret after a rotation, or someone is probing the control API (`consumer="none"`/`unknown`). |
+| `GossipUnknownSourceDropSpike` | `sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 20 and sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 5 * sum by (instance) (rate(sip_unknown_source_drops_total[1d]))` | 10m | warn | A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in `sngrep`/`tcpdump` with the trunk's real IPs. |
+| `GossipRTPLoss` | `sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m])) / ( sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m])) + sum by (instance, consumer, trunk) (rate(sip_rtp_packets_received_total[5m])) ) > 0.02` | 10m | warn | Over 2 % of the packets a trunk should have sent were lost (lost / (lost + received)). Check host UDP drops (`GossipUDPReceiveBufferErrors`), the network path, then the trunk. RTP counters are reported when a call ends, so long calls show up late. |
+| `GossipRTPJitter` | `histogram_quantile(0.95, sum by (instance, consumer, trunk, le) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06` | 10m | warn | Jitter above the 60 ms jitter buffer: audio breaks up. Usually the trunk's network. One sample per call, taken at the call's end. |
+| `GossipMediaWebSocketDrops` | `sum by (instance, consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5` | 5m | warn | `to_consumer`: the consumer reads its socket too slowly, or sockets drop and calls bridge on without one while reconnecting. `to_trunk`: the consumer sends more than 2 s ahead of real time. |
+| `GossipMediaWebSocketReconnectsFailing` | `sum by (instance, consumer) (increase(sip_media_ws_reconnects_total{result="failed"}[15m])) > 0` | 0m | warn | A media socket dropped mid-call and the consumer did not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: the call ended `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
+| `GossipForeignRTP` | `sum by (instance) (rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
+| `GossipCallbacksRetrying` | `sum by (instance, consumer) (rate(sip_callbacks_retried_total[5m])) > 0.2` | 5m | warn | Callbacks to the consumer fail and are being retried: its endpoint is down or answers 5xx. Catches the outage before callbacks are dropped (after 10 minutes of retries). |
+| `GossipCallbacksDropped` | `sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total[15m])) > 0` | 0m | warn | A single drop fires (a lost `hangup` matters). `http_4xx` usually means a signing secret mismatch (the consumer answers 401); `retries_exhausted`/`expired` that the consumer was down for over 10 minutes. |
+| `GossipRecordingUploadFailures` | `sum by (instance, consumer) (increase(sip_recording_upload_failures_total[30m])) > 0` | 0m | warn | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. Page if it lasts 2 h. |
+| `GossipRecordingsGivenUp` | `sum by (instance, consumer) (increase(sip_recording_give_ups_total[1h])) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook in §9. |
+| `GossipSpoolBacklog` | `sum by (instance) (sip_recording_spool_bytes) > 5e9` | 30m | warn | Recordings are waiting for upload (files in `sip_recording_spool_files`). Usually the upload failures above; otherwise S3 is slow or the uplink is saturated. Set the threshold to about a quarter of the spool volume. |
+| `GossipUDPReceiveBufferErrors` | `rate(node_netstat_Udp_RcvbufErrors[5m]) > 0` | 5m | warn | The kernel dropped UDP datagrams (SIP or RTP) because a socket buffer was full: one-way or choppy audio. Check the sysctls in §4 and CPU. node_exporter (netstat collector). |
+| `GossipClockOffset` | `abs(node_timex_offset_seconds) > 1` | 5m | warn | The host clock drifts: callbacks and offer answers are signed with a ±300 s window. Check chrony and the Amazon Time Sync source. node_exporter (timex collector). |
+| `GossipSpoolDiskFilling` | `node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2` | 15m | page | Uploads are failing (see above) or the disk is too small. Never delete `.wav` files by hand without their `.json`. Page below 10 %. node_exporter. |
+
+Not in the rules file, because they need per-deployment constants or logs:
+
+| Alert | Query | For | Severity | What to do |
+|---|---|---|---|---|
+| Global channels near ceiling | `sum(sip_calls_active) > 0.85 * <GOSSIP_GLOBAL_CHANNELS>` | 5m | warn | New calls will get `503 capacity_exceeded`. Raise the ceiling (and the RTP range) or add capacity. Write the ceiling as a recording rule so the query needs no constant. |
+| Consumer near its maximum | `sum by (consumer) (sip_calls_active) > 0.9 * <consumer MAX_CHANNELS>` | 5m | info | The consumer will get `429 quota_exceeded`. |
+| Unclean shutdown (exit code 3) | logs: `msg` is `unclean shutdown` or `callbacks dropped at shutdown; they are not persisted and will not be retried` (level `error`); in Loki for example `sum(count_over_time({container="gossip"} \| json \| msg=~"unclean shutdown\|callbacks dropped at shutdown.*" [15m])) > 0` | 0m | warn | The process stopped with calls still live or callbacks unsent (exit code 3 is only visible in logs and `docker inspect`). The callbacks named in the log line were lost: tell the consumer which calls to reconcile with `GET /v1/calls/{id}`. |
+
+Two rules are written but commented out in the rules file until the metrics they read are merged:
+recovered panics (`sip_panics_total`) and truncated recordings (`sip_recording_truncated_total`).
 
 ## 7. Logs
 
@@ -342,7 +385,7 @@ GosSIP writes JSON lines (`log/slog`) to standard output; Docker keeps them with
 usual agent. `GOSSIP_LOG_LEVEL` sets the minimum level (`info` in production; `debug` is very
 verbose and may include SIP traces).
 
-Every line has `time`, `level` and `msg`. Fields to search on (the call-session code is still being finished, so check a live log before you build dashboards on them):
+Every line has `time`, `level` and `msg`. Fields to search on:
 
 | Field | Where |
 |---|---|
@@ -350,10 +393,21 @@ Every line has `time`, `level` and `msg`. Fields to search on (the call-session 
 | `consumer` | every line about a call, trunk or DID |
 | `trunk` | the trunk id on trunk registry, OPTIONS prober and REGISTER lines |
 | `trunk_id` | the trunk id on call lines (session, inbound), matching the API field name |
-| `sip_call_id` | SIP-level lines; matches the `Call-ID` header in `sngrep` |
+| `sip_call_id` | every call line once the Call-ID is known (outbound: from the first line; inbound: from `inbound call routed`), and SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
 | `external_ip`, `sip_udp_port`, `sip_tcp_port`, `control_addr`, `consumers` | the `starting` line |
 | `error` | the failure, on every warning or error line that has one |
+
+Call lines worth a dashboard (all at `info`):
+
+| `msg` | When | Fields besides `call_id`, `consumer`, `trunk_id`, `sip_call_id` |
+|---|---|---|
+| `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms` |
+| `call failed before any provisional response` | once per outbound call that ended before any 1xx (the dial got `auth_rejected`, `refused`, `rate_limited` or `not_sent`) | `code` (the API error code), `sip_status` (0 when nothing was received), `q850`, `status`, `reason`, `transport` (`response`, `transport_error`, `no_response`, ...) |
+| `inbound call routed` | once per inbound INVITE matched to a DID | `did` (this line has no `call_id` yet: match it on `sip_call_id`) |
+| `ending call` | when the edge or the consumer ends a call | `ending` |
+
+The same outcomes are counted in `sip_calls_ended_total{consumer,direction,status,reason}`.
 
 Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
 logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal

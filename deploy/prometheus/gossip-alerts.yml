@@ -1,0 +1,254 @@
+# Prometheus alerting rules for GosSIP (docs/operations.md §6 explains each one).
+#
+# Load with `rule_files: [gossip-alerts.yml]`. The scrape job of the edge's ops address
+# (GET /metrics) must be named "gossip"; host alerts need node_exporter on the same host.
+# Every metric and label used here is checked against internal/telemetry's table by
+# TestAlertRulesUseRealMetrics (go test ./internal/telemetry -run TestAlertRules), so this
+# file cannot drift from the code. Thresholds are starting points: tune after a few weeks.
+#
+# Not here (need per-deployment constants or logs): "global channels near ceiling",
+# "consumer near its maximum" and the exit-code-3 log alert; see docs/operations.md §6.
+groups:
+  - name: gossip.availability
+    rules:
+      - alert: GossipDown
+        expr: up{job="gossip"} == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: GosSIP is not answering scrapes; consumers cannot dial.
+      - alert: GossipUnplannedRestart
+        # The process restarted (start time changed) without a new version (a deploy adds a
+        # gossip_build_info series with another version within the window).
+        expr: |
+          (changes(process_start_time_seconds{job="gossip"}[30m]) > 0)
+          unless on (instance, job)
+          (count by (instance, job) (count_over_time(gossip_build_info{job="gossip"}[30m])) > 1)
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: GosSIP restarted without a deploy (crash, OOM, host restart); live calls were lost.
+      - alert: GossipDrainingTooLong
+        expr: max by (instance) (sip_drain_state{job="gossip"}) == 1
+        for: 20m
+        labels: {severity: warn}
+        annotations:
+          summary: GosSIP has been draining for 20 minutes; new calls are refused.
+      - alert: GossipFileDescriptorsNearLimit
+        expr: process_open_fds{job="gossip"} / process_max_fds{job="gossip"} > 0.8
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: GosSIP uses over 80 % of its file descriptor limit; new sockets will fail.
+      # After merging the branch that adds sip_panics_total (P1), enable:
+      # - alert: GossipPanics
+      #   expr: sum by (instance) (increase(sip_panics_total[15m])) > 0
+      #   for: 0m
+      #   labels: {severity: page}
+      #   annotations:
+      #     summary: GosSIP recovered from a panic; see the logs for the stack.
+
+  - name: gossip.trunks
+    rules:
+      - alert: GossipTrunkDown
+        expr: sip_trunk_up == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: 'Trunk {{ $labels.trunk }} of {{ $labels.consumer }} failed its OPTIONS probes; dials get 503 trunk_down.'
+      - alert: GossipConsumerHasNoTrunks
+        # sip_trunks has a series per configured consumer from start-up, so this also fires
+        # when trunks were not re-pushed after a restart (sip_trunk_up would have no series).
+        expr: sum by (instance, consumer) (sip_trunks) == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: '{{ $labels.consumer }} has no trunks on {{ $labels.instance }} (not re-pushed after a restart?).'
+      - alert: GossipTrunkCountDropped
+        expr: sum by (instance, consumer) (sip_trunks) < sum by (instance, consumer) (sip_trunks offset 1h)
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: '{{ $labels.consumer }} has fewer trunks than an hour ago; silence if the deletion was intended.'
+      - alert: GossipTrunkHealthUnknown
+        # Trunks with OPTIONS disabled (or never probed) have no sip_trunk_up series: their
+        # failure cannot alert. Enable OPTIONS on every production trunk.
+        expr: sum by (instance, consumer) (sip_trunks{state="unknown"}) > 0
+        for: 15m
+        labels: {severity: info}
+        annotations:
+          summary: '{{ $labels.consumer }} has trunks whose health is unknown (OPTIONS disabled or not answered yet).'
+      - alert: GossipRegisterFailures
+        # Auth failures retry every 10 min and other failures back off to 5 min: any failure
+        # in 30 minutes counts.
+        expr: sum by (instance, consumer, trunk, reason) (increase(sip_register_failures_total[30m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: 'REGISTER for trunk {{ $labels.trunk }} of {{ $labels.consumer }} failed ({{ $labels.reason }}).'
+      - alert: GossipNotRegistered
+        expr: sip_registration_state < 2
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: 'Trunk {{ $labels.trunk }} of {{ $labels.consumer }} is not registered (0 failed, 1 registering): inbound calls on it stop.'
+
+  - name: gossip.calls
+    rules:
+      - alert: GossipCallsRefusedByLimits
+        expr: sum by (instance, consumer, limit) (rate(sip_limit_refusals_total[5m])) > 0
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Calls of {{ $labels.consumer }} refused by {{ $labels.limit }}.'
+      - alert: GossipDialsRefused
+        expr: sum by (instance, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429|503"}[5m])) > 0
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: 'POST /v1/calls of {{ $labels.consumer }} answered {{ $labels.code }} (quota, capacity, draining or trunk down).'
+      - alert: GossipCarrierFailures
+        expr: |
+          (
+            sum by (instance, consumer, trunk) (rate(sip_final_responses_total{direction="outbound",code=~"5.."}[10m]))
+            /
+            sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m]))
+          ) > 0.2
+          and
+          sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Over 20 % of INVITEs on trunk {{ $labels.trunk }} of {{ $labels.consumer }} get a 5xx.'
+      - alert: GossipInboundOfferTimeouts
+        expr: sum by (instance, consumer) (increase(sip_inbound_offer_timeouts_total[15m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: '{{ $labels.consumer }} did not answer inbound offers in time: callers got the fallback clip or 480.'
+      - alert: GossipCodecRejections
+        expr: sum by (instance, consumer, direction) (increase(sip_codec_rejections_total[1h])) > 0
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: A trunk offered or accepted no G.711.
+      - alert: GossipControlAuthFailures
+        expr: sum by (instance, consumer, reason) (rate(sip_control_auth_failures_total[5m])) > 0.1
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Control API requests refused ({{ $labels.reason }}): a consumer with a stale token or secret, or probing.'
+      - alert: GossipUnknownSourceDropSpike
+        expr: |
+          sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 20
+          and
+          sum by (instance) (rate(sip_unknown_source_drops_total[5m])) > 5 * sum by (instance) (rate(sip_unknown_source_drops_total[1d]))
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: SIP from unknown sources is far above normal (scan, flood, or a trunk on an unpushed address).
+
+  - name: gossip.media
+    rules:
+      - alert: GossipRTPLoss
+        # Loss over expected packets (lost + received); counters are reported at call end.
+        expr: |
+          sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m]))
+          /
+          (
+            sum by (instance, consumer, trunk) (rate(sip_rtp_packets_lost_total[5m]))
+            + sum by (instance, consumer, trunk) (rate(sip_rtp_packets_received_total[5m]))
+          ) > 0.02
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Over 2 % RTP loss from trunk {{ $labels.trunk }} of {{ $labels.consumer }}.'
+      - alert: GossipRTPJitter
+        expr: histogram_quantile(0.95, sum by (instance, consumer, trunk, le) (rate(sip_rtp_jitter_seconds_bucket[5m]))) > 0.06
+        for: 10m
+        labels: {severity: warn}
+        annotations:
+          summary: 'p95 jitter from trunk {{ $labels.trunk }} of {{ $labels.consumer }} is above 60 ms.'
+      - alert: GossipMediaWebSocketDrops
+        expr: sum by (instance, consumer, direction) (rate(sip_media_ws_dropped_frames_total[5m])) > 5
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Media frames dropped {{ $labels.direction }} for {{ $labels.consumer }}.'
+      - alert: GossipMediaWebSocketReconnectsFailing
+        expr: sum by (instance, consumer) (increase(sip_media_ws_reconnects_total{result="failed"}[15m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: '{{ $labels.consumer }} did not accept a media socket within the reconnect window: calls ended stream_lost.'
+      - alert: GossipForeignRTP
+        expr: sum by (instance) (rate(sip_rtp_foreign_drops_total[5m])) > 10
+        for: 10m
+        labels: {severity: info}
+        annotations:
+          summary: RTP from unlatched sources (a trunk moving media without a re-INVITE, or RTP bleed).
+
+  - name: gossip.callbacks
+    rules:
+      - alert: GossipCallbacksRetrying
+        expr: sum by (instance, consumer) (rate(sip_callbacks_retried_total[5m])) > 0.2
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Callbacks to {{ $labels.consumer }} keep failing and are retried; they are dropped after 10 minutes.'
+      - alert: GossipCallbacksDropped
+        expr: sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total[15m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: 'Callbacks to {{ $labels.consumer }} were dropped ({{ $labels.reason }}).'
+
+  - name: gossip.recording
+    rules:
+      - alert: GossipRecordingUploadFailures
+        expr: sum by (instance, consumer) (increase(sip_recording_upload_failures_total[30m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: Recording uploads are failing; they retry from the spool.
+      - alert: GossipRecordingsGivenUp
+        expr: sum by (instance, consumer) (increase(sip_recording_give_ups_total[1h])) > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: 'A recording of {{ $labels.consumer }} was given up; the consumer got status failed.'
+      - alert: GossipSpoolBacklog
+        expr: sum by (instance) (sip_recording_spool_bytes) > 5e9
+        for: 30m
+        labels: {severity: warn}
+        annotations:
+          summary: Over 5 GB of recordings wait for upload (set to about a quarter of the spool volume).
+      # After merging the branch that adds sip_recording_truncated_total (R2), enable:
+      # - alert: GossipRecordingsTruncated
+      #   expr: sum by (instance, consumer) (increase(sip_recording_truncated_total[1h])) > 0
+      #   for: 0m
+      #   labels: {severity: warn}
+      #   annotations:
+      #     summary: 'Recordings of {{ $labels.consumer }} were truncated.'
+
+  - name: gossip.host
+    rules:
+      - alert: GossipUDPReceiveBufferErrors
+        expr: rate(node_netstat_Udp_RcvbufErrors[5m]) > 0
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: The host drops UDP (SIP/RTP) for lack of socket buffer; raise net.core.rmem_* (§4).
+      - alert: GossipClockOffset
+        # Signatures are refused beyond ±300 s; keep well below.
+        expr: abs(node_timex_offset_seconds) > 1
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: The host clock is off by over 1 s; check chrony.
+      - alert: GossipSpoolDiskFilling
+        expr: node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.2
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: The spool volume has less than 20 % free.
