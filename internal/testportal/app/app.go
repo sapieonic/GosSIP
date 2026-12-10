@@ -34,10 +34,9 @@ const (
 
 // App is the wired portal.
 type App struct {
-	cfg      config.Config
-	log      *slog.Logger
-	handler  http.Handler
-	fakeAuth bool
+	cfg     config.Config
+	log     *slog.Logger
+	handler http.Handler
 }
 
 // New wires every component from cfg.
@@ -45,12 +44,16 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if log == nil {
 		return nil, errors.New("app: nil logger")
 	}
-	e := &edge.Fake{}                                           // fake: WP2 edge.New
-	authm := auth.Manager(auth.FakeManager{User: cfg.Username}) // fake: WP1 auth.NewManager
+	e := &edge.Fake{} // fake: WP2 edge.New
+	sm, err := auth.NewManager(cfg, auth.Options{Log: log})
+	if err != nil {
+		return nil, err
+	}
+	authm := auth.Manager(sm)
 	d := web.Deps{
 		Cfg:     cfg,
 		Auth:    authm,
-		Audit:   &auth.FakeAuditor{}, // fake: WP1 auditor
+		Audit:   auth.NewAuditor(log, authm, nil),
 		Edge:    e,
 		Store:   model.NewFakeStore(),                      // fake: WP4 store.NewMemory
 		Repush:  repush.NewFake(e),                         // fake: WP2 repush.New
@@ -61,24 +64,19 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 		Log:     log,
 		Version: version,
 	}
-	_, fakeAuth := authm.(auth.FakeManager)
 	s, err := web.NewServer(d)
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, log: log, handler: s, fakeAuth: fakeAuth}, nil
+	return &App{cfg: cfg, log: log, handler: s}, nil
 }
 
 // Handler returns the portal's HTTP handler (for tests).
 func (a *App) Handler() http.Handler { return a.handler }
 
 // Run listens on cfg.ListenAddr and serves until ctx is cancelled, then shuts down within
-// ShutdownTimeout. It refuses to serve while the login is still the fake (every request
-// logged in), unless the portal is in dev mode on loopback.
+// ShutdownTimeout.
 func (a *App) Run(ctx context.Context) error {
-	if a.fakeAuth && !a.cfg.InsecureDev {
-		return errors.New("app: refusing to serve: login not implemented yet (fake auth) and INSECURE_DEV is off")
-	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("app: listen: %w", err)

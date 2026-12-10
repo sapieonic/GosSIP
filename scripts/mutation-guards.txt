@@ -34,3 +34,13 @@ M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Cons
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/netguard | ^TestResolvePublic$
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/trunks | ^TestPutRefusesNonPublicHosts$
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./test/e2e | ^TestSSRFRefusal$
+
+# Test portal (ADR 0031, docs/test-portal-design.md §7.4).
+M10     | internal/testportal/config/config.go | // guard:M10 | s/if v != "true" \{/if false {/ | ./internal/testportal/config | ^TestRefusesWithoutEnabled$
+M10     | internal/testportal/config/config.go | // guard:M10 | s/if v != "true" \{/if false {/ | ./cmd/gossip-testportal | ^TestExit2WithoutEnabled$
+M11     | internal/testportal/config/config.go | // guard:M11 | s/if len\(pw\) < MinPasswordLen \{/if false {/ | ./internal/testportal/config | ^TestRefusesShortPassword$
+M11-cmp | internal/testportal/auth/password.go | // guard:M11-cmp | s/userOK & passOK/userOK|1|passOK/ | ./internal/testportal/auth | ^(TestLoginWrongPassword|TestLoginWrongUser)$
+M12     | internal/testportal/auth/session.go | // guard:M12 | s/if !now\.Before\(s\.LastSeen\.Add\(m\.idle\)\) \|\| !now\.Before\(s\.Created\.Add\(m\.max\)\) \{/if false {/ | ./internal/testportal/auth | ^(TestSessionIdleExpiry|TestSessionAbsoluteExpiry)$
+M13     | internal/testportal/auth/csrf.go | // guard:M13 | s/if subtle\.ConstantTimeCompare\(got, want\) != 1 \{/if false {/ | ./internal/testportal/auth | ^TestCSRFRequired$
+M13     | internal/testportal/auth/csrf.go | // guard:M13 | s/if subtle\.ConstantTimeCompare\(got, want\) != 1 \{/if false {/ | ./internal/testportal/web | ^TestEveryUnsafeRouteNeedsCSRF$
+M14     | internal/testportal/auth/session.go | // guard:M14 | s/if m\.limit\.lockedLocked\(ip, now\) \{/if false {/ | ./internal/testportal/auth | ^TestLoginLockout$
