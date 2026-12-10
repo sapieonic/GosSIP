@@ -340,7 +340,10 @@ func (s *Server) postDevHook(ctx context.Context, body map[string]any) (string, 
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	cl := &http.Client{
+		Transport:     &http.Transport{}, // no proxy: the hook is on loopback
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := cl.Do(req)
 	if err != nil {
 		return "", errors.New("simulated trunk hook: " + strings.TrimPrefix(err.Error(), "Post "))
