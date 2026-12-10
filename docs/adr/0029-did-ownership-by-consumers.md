@@ -36,6 +36,17 @@ billed by the consuming products themselves. This decision was first recorded as
 - Inbound INVITEs for a number are still accepted only from the trunks of the consumer whose
   DID names that trunk (`internal/inbound`: a DID on another trunk gets 403 `wrong_trunk`), so a
   wrong claim cannot pull another consumer's calls from that consumer's trunk.
+- Several consumers' trunks may accept INVITEs from the same source (`inbound_source_cidrs` is
+  not limited to the trunk's own host addresses, because carriers send from secondary and DR
+  SBCs too, and two consumers may well use the same carrier). The router then reads the called
+  number with each of those trunks' `number_format`, and one wire number can read as two
+  different E.164 numbers (`9812345678`: national with country code 91 is `+919812345678`,
+  `e164_digits` is `+9812345678`). A consumer could claim the other reading on its own trunk.
+  Candidate order must not decide such a call: when the To or Request-URI user matches DIDs
+  of more than one consumer, the INVITE is refused with 403 (`sip_invites_total` result
+  `ambiguous_number`, logged with both consumers). A wrong claim can therefore block the real
+  owner's calls on a shared source, as it can block a claim with 409, but cannot take them;
+  it is settled the same way. Matches within one consumer still route to the first match.
 
 ## References
 

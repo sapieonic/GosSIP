@@ -199,6 +199,14 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
    number; settle it with that consumer (it must delete its DID before you can claim it). You
    can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
+   Claim numbers in E.164 as your carrier means them. When your trunk and another consumer's
+   trunk accept INVITEs from the same carrier address, the called number is read with each
+   trunk's `number_format`; if those readings hit DIDs of both consumers (for example
+   `9812345678` read as national `+919812345678` by one trunk and as `e164_digits`
+   `+9812345678` by the other), the edge gives the call to neither: the carrier gets
+   `403` and the operator sees `sip_invites_total{result="ambiguous_number"}` and a log naming
+   both consumers. Settle it like a 409: the consumer that does not own the number deletes
+   its DID.
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
    `from`, `to`, `trunk_id` and `offer_deadline_at`.
