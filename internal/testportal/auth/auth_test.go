@@ -535,6 +535,22 @@ func TestLoginUnlockAfterLock(t *testing.T) {
 	}
 }
 
+// TestLoginGlobalCeilingWindow: failures spread over more than GlobalWindow do not reach
+// the global ceiling.
+func TestLoginGlobalCeilingWindow(t *testing.T) {
+	m, clk, _ := newManager(t, config.ForTest())
+	step := 2 * GlobalWindow / GlobalFails // GlobalFails failures over two windows
+	for i := range 2 * GlobalFails {
+		if _, locked, _ := login(m, fmt.Sprintf("198.51.%d.%d:1", 100+i/200, i%200+1), goodUser, "wrong"); locked {
+			t.Fatalf("locked at failure %d, spread over %s", i+1, time.Duration(i)*step)
+		}
+		clk.Add(step)
+	}
+	if ok, locked, _ := login(m, "203.0.113.1:1", goodUser, goodPass); !ok || locked {
+		t.Fatalf("after spread failures = %v %v", ok, locked)
+	}
+}
+
 func TestLoginGlobalCeiling(t *testing.T) {
 	m, clk, _ := newManager(t, config.ForTest())
 	for i := range GlobalFails {
