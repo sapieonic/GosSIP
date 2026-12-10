@@ -49,6 +49,12 @@ must never lose or double-report a recording.
   the file), and the `recording` callback with `status: "uploaded"` carries `truncated`
   (`true`, or `false` for a complete recording; additive and optional in the schema, absent
   meaning `false`). `sip_recording_truncated_total{consumer}` and a warning log record it.
+  The flag is saved to the metadata as soon as the write fails, not only at finalisation:
+  disk full is when the process is most likely to die before finalising. A file the start-up
+  scan (or the uploader) repairs from `<id>.wav.tmp` is also `truncated: true`: the recording
+  never finalised, so the process died while recording (the call outlived the recorder, and
+  the audio still in the write buffer was lost) or finalising failed, and the file is not
+  known to cover the whole call.
   Frames dropped because the tap queue overflowed (a slow disk, not a failed one) are filled
   with silence and do not make a recording truncated.
 

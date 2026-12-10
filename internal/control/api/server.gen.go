@@ -1421,7 +1421,7 @@ type CallbackInboundStatus struct {
 	TrunkId CommonTrunkId `json:"trunk_id"`
 }
 
-// CallbackRecording Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.
+// CallbackRecording Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error, or the edge stopping mid-call, cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.
 type CallbackRecording struct {
 	// CallId Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.
 	//
@@ -1479,7 +1479,7 @@ type CallbackRecording struct {
 		// Status uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why.
 		Status any `json:"status"`
 
-		// Truncated Only with status uploaded. true: the edge stopped writing the audio before the call ended because a spool write failed (disk full, I/O error); the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than ended_at - started_at. false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false.
+		// Truncated Only with status uploaded. true: the edge stopped writing the audio before the call ended, because a spool write failed (disk full, I/O error) or because the edge process stopped mid-call and the file was repaired at the next start; the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than the call (after a repair, ended_at is when the audio stops). false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false.
 		Truncated *bool `json:"truncated,omitempty"`
 	} `json:"recording"`
 

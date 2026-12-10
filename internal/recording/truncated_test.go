@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -165,5 +166,67 @@ func waitPlacedOrFailed(t *testing.T, r *Recorder, n int64) {
 			t.Fatalf("writer stuck; stats %+v", r.Stats())
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// crashAfterWriteError records until an audio write fails, then "crashes": the
+// recorder is abandoned without Close, as a process killed between the write error
+// and finalise's metadata save would leave it. With renamed set the crash comes after
+// finalise has completed and renamed the file but before it saved the metadata.
+func crashAfterWriteError(t *testing.T, s *Spool, clk *fakeClock, renamed bool) {
+	t.Helper()
+	r, err := s.Start(testMeta(testCallA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	injectWriteFailure(r, writeBufferSize)
+	start := clk.Now()
+	for i := 0; ; i++ {
+		clk.Set(start.Add(time.Duration(i) * rtp.FrameDuration))
+		r.Trunk(patternFrame(i))
+		r.Consumer(patternFrame(i))
+		waitPlacedOrFailed(t, r, int64(2*(i+1)))
+		r.mu.Lock()
+		failed := r.err != nil
+		r.mu.Unlock()
+		if failed {
+			break
+		}
+		if i > 1000 {
+			t.Fatal("no write error")
+		}
+	}
+	// Kill: the writer goroutine stops touching the spool, nothing else is saved.
+	r.mu.Lock()
+	_ = r.f.Close()
+	r.mu.Unlock()
+	if renamed {
+		if _, err := finalizeWAV(s.tmpWavPath(testCallA), -1); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(s.tmpWavPath(testCallA), s.wavPath(testCallA)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestTruncatedSurvivesCrashBeforeSave: the process dies after a spool write error but
+// before finalise saves the metadata (disk full is when it is most likely to die). The
+// next start repairs the file and must still report it truncated, whether the crash
+// left <id>.wav.tmp (mid-call) or <id>.wav (between finalise's rename and its save).
+func TestTruncatedSurvivesCrashBeforeSave(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "tmp", true: "renamed"}[renamed], func(t *testing.T) {
+			dir := t.TempDir()
+			clk := newFakeClock()
+			crashAfterWriteError(t, newTestSpool(t, dir, clk), clk, renamed)
+
+			e := newUploaderEnv(t, dir, newFakeClock(), nil)
+			e.run(t)
+			ev := e.sink.wait(t)
+			if rec := ev.Event.Recording; rec.Status != callbacks.RecordingUploaded || !rec.Truncated {
+				t.Fatalf("callback after crash %+v, want uploaded and truncated", rec)
+			}
+		})
 	}
 }

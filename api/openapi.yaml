@@ -733,8 +733,9 @@ webhooks:
         Exactly one per recording announced by `recording_pending: true` on the `hangup` or
         `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
         or `status: failed` (with `failure_reason`) when the edge gave up on it. An uploaded
-        recording has `truncated: true` when a spool write error (disk full) stopped the
-        recording early: the object then holds only the audio written until then, and
+        recording has `truncated: true` when a spool write error (disk full) or the edge
+        process stopping mid-call (the file repaired at the next start) ended the recording
+        early: the object then holds only the audio written until then, and
         `duration_ms` is shorter than the call. A failed
         recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
         while the call is retained.

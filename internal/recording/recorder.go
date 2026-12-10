@@ -231,9 +231,7 @@ func (r *Recorder) writeContained() (finished bool) {
 			r.spool.onPanic(r.meta.Consumer)
 		}
 		r.mu.Lock()
-		if r.err == nil {
-			r.err = pe
-		}
+		r.fail(pe)
 		r.mu.Unlock()
 		if r.finishing && !r.finished {
 			// Finalising itself panicked: publish what we have so Wait and the uploader
@@ -314,7 +312,7 @@ func (r *Recorder) flush() {
 			return
 		}
 		if (r.flushed+1)*slotBytes > maxDataSize {
-			r.err = errors.New("recording: maximum WAV size reached")
+			r.fail(errors.New("recording: maximum WAV size reached"))
 			return
 		}
 		t, c := &r.pending[0][0], &r.pending[1][0]
@@ -324,7 +322,7 @@ func (r *Recorder) flush() {
 		}
 		r.pending[0], r.pending[1] = r.pending[0][1:], r.pending[1][1:]
 		if _, err := r.bw.Write(r.block[:]); err != nil {
-			r.err = err
+			r.fail(err)
 			return
 		}
 		r.flushed++
@@ -333,6 +331,22 @@ func (r *Recorder) flush() {
 		if len(r.pending[side]) == 0 {
 			r.pending[side] = r.pending[side][:0:0] // release the consumed backing array
 		}
+	}
+}
+
+// fail records the first write error (r.mu held) and persists Truncated in the metadata
+// at once: the process is most likely to die right after a write error (disk full), and
+// the start-up scan must not upload the partial file as complete. If the save fails too
+// the scan still treats a file it repairs as truncated.
+func (r *Recorder) fail(err error) {
+	if r.err != nil {
+		return
+	}
+	r.err = err
+	it := r.meta
+	it.Truncated = true
+	if serr := r.spool.save(it); serr != nil {
+		r.spool.log.Warn("recording: could not persist the truncated flag", "call_id", it.CallID, "error", serr)
 	}
 }
 
@@ -396,10 +410,12 @@ func (r *Recorder) finalise() (SpoolItem, error) {
 		r.padTo(sideConsumer, end)
 		r.flush()
 	}
-	writeErr := r.err
-	if writeErr == nil {
-		writeErr = r.bw.Flush()
+	if r.err == nil {
+		if err := r.bw.Flush(); err != nil {
+			r.fail(err)
+		}
 	}
+	writeErr := r.err
 	dataLen := r.flushed * slotBytes
 	// base is returned when the file cannot be completed; the uploader repairs it from
 	// disk and keeps its Truncated flag.

@@ -288,7 +288,7 @@ func exists(path string) bool {
 //   - deletes half-written metadata temp files (<id>.json.tmp);
 //   - completes items whose call never closed: the header of <id>.wav.tmp is fixed from
 //     its data length (cut to whole sample frames), the SHA-256 computed, the file
-//     renamed to <id>.wav and the metadata marked closed (Repaired);
+//     renamed to <id>.wav and the metadata marked closed (Repaired) and Truncated;
 //   - completes metadata still marked recording when <id>.wav exists (crash between
 //     the rename and the metadata update at Close);
 //   - returns uploaded items (object stored, callback not yet settled) as they are,
@@ -425,7 +425,10 @@ func (s *Spool) recover(it SpoolItem, hasWAV, hasTmp bool) (SpoolItem, bool, err
 		if err := syncDir(s.dir); err != nil {
 			return it, false, err
 		}
-		it.Repaired = true
+		// The recording never finalised: the process died while recording (the call
+		// outlived the recorder, and the audio still in the write buffer is lost) or
+		// finalising failed. Either way the file is not known to cover the whole call.
+		it.Repaired, it.Truncated = true, true
 		s.log.Warn("recording spool: repaired recording whose call never closed",
 			"call_id", id, "duration_ms", it.DurationMS)
 		return it, true, s.save(it)

@@ -102,8 +102,9 @@ bucket (minutes later, or after a GosSIP restart), or `recording.status: failed`
 `failure_reason` when GosSIP gave up on it (`upload_gave_up`: your bucket refused the upload for
 the operator's maximum spool age, 7 days by default; `audio_lost`; `spool_error`). A failed
 recording is gone: there is nothing to fetch. An uploaded recording with `recording.truncated:
-true` is incomplete: GosSIP's spool disk filled up (or a write failed) during the call, so the
-file holds only the audio up to that point and `duration_ms` is shorter than the call; treat it
+true` is incomplete: GosSIP's spool disk filled up (or a write failed) during the call, or
+GosSIP stopped mid-call and repaired the file when it started again, so the file holds only the
+audio up to that point and `duration_ms` is shorter than the call; treat it
 as partial (for example, do not bill or transcribe it as the whole call). `truncated: false` (or
 the field missing, from older GosSIP versions) means the recording covers the whole call, or
 the rest of it for a recording started mid-call. `recording_pending: false` means no `recording`
