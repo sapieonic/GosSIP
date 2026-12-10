@@ -1,0 +1,6 @@
+{{define "title"}}Recording of {{.Data.CallID}} · GosSIP test portal{{end}}
+{{define "content"}}<h1>Recording of {{.Data.CallID}}</h1>
+<p class="error" data-testid="recording-error">{{.Data.Message}}</p>
+{{template "edgeanswer" .Data.Answer}}
+<p><a href="/recordings">Back to recordings</a></p>
+{{end}}
