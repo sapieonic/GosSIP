@@ -309,3 +309,41 @@ func TestScriptedProvisionals(t *testing.T) {
 	expectNoEvent(t, u.od, 30*time.Millisecond)
 	u.noTx(10 * time.Millisecond)
 }
+
+// TestScriptedRSeqGap: a reliable provisional whose RSeq is not exactly one
+// more than the last one PRACKed is neither PRACKed nor processed (RFC 3262
+// §4); the missing one, when it comes, is, and then the next.
+func TestScriptedRSeqGap(t *testing.T) {
+	t.Parallel()
+	u := newUAC(t, harnessOpts{})
+	rel := func(rseq string) []siplib.Header {
+		return []siplib.Header{siplib.NewHeader("Require", "100rel"), siplib.NewHeader("RSeq", rseq)}
+	}
+	rack := func(tx *fakeClientTx) string { return header(tx.req, "RAck") }
+	inv := " " + itoa(u.inv.req.CSeq().SeqNo) + " INVITE"
+	u.inv.res <- u.resp(183, "t1", nil, rel("1")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "1"+inv {
+		t.Errorf("RAck = %q", rack(pr))
+	}
+	expect[Provisional](t, u.od)
+	u.inv.res <- u.resp(180, "t1", nil, rel("3")...) // RSeq 2 was lost
+	u.noTx(30 * time.Millisecond)
+	expectNoEvent(t, u.od, 10*time.Millisecond)
+	u.inv.res <- u.resp(183, "t1", nil, rel("2")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "2"+inv {
+		t.Errorf("RAck = %q, want RSeq 2", rack(pr))
+	}
+	if p := expect[Provisional](t, u.od); p.Code != 183 {
+		t.Errorf("Provisional = %+v", p)
+	}
+	u.inv.res <- u.resp(180, "t1", nil, rel("3")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "3"+inv {
+		t.Errorf("RAck = %q, want RSeq 3", rack(pr))
+	}
+	if p := expect[Provisional](t, u.od); p.Code != 180 {
+		t.Errorf("Provisional = %+v", p)
+	}
+	if u.counts.get(CountReliable1xx) != 3 {
+		t.Errorf("reliable_1xx counted %d", u.counts.get(CountReliable1xx))
+	}
+}

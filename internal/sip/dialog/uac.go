@@ -164,8 +164,11 @@ func (d *dialog) onProvisional(res *siplib.Response) {
 			if err != nil {
 				return
 			}
-			if lg.lastRSeq != 0 && rseq <= lg.lastRSeq {
-				return // retransmission or out of order (RFC 3262 §4)
+			if lg.lastRSeq != 0 && rseq != lg.lastRSeq+1 {
+				// A retransmission (its PRACK transaction handles it), an
+				// older one, or a gap: not PRACKed and not processed, so
+				// the missing one can still be (RFC 3262 §4).
+				return
 			}
 			lg.lastRSeq = rseq
 			reliable = true
