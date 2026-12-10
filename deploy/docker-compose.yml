@@ -79,6 +79,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    # No capability is needed: every default port is >= 1024. cap_add: [NET_BIND_SERVICE]
+    # would not let the nonroot user bind a lower port (Docker sets no ambient capabilities);
+    # see docs/operations.md section 4, "Listening ports and capabilities".
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

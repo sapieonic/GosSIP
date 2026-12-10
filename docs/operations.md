@@ -140,6 +140,29 @@ Other host settings:
   directory on a volume with free-space alarms.
 * Use a current kernel and an instance type with enhanced networking (ENA).
 
+### Listening ports and capabilities
+
+The container runs as the distroless `nonroot` user (uid 65532) with `cap_drop: [ALL]` and
+host networking. Every default port (SIP 5060, RTP 10000–19999, control 8080, ops 9090) is
+at or above 1024, so no capability is needed and none is granted.
+
+If you move a listener below 1024 (for example `GOSSIP_SIP_UDP_PORT=506` or a control port
+of 443), the bind fails with `permission denied` and the edge exits at start, and
+`cap_add: [NET_BIND_SERVICE]` does **not** fix it: Docker puts added capabilities in the
+bounding, permitted and effective sets but not the ambient set, so a non-root process loses
+them when the entrypoint is executed. Use one of these instead:
+
+* Lower the host's limit (host networking shares the host's network namespace, so the
+  compose `sysctls:` key cannot set it). In `/etc/sysctl.d/90-gossip.conf`, at or below
+  the lowest port GosSIP binds:
+
+  ```
+  net.ipv4.ip_unprivileged_port_start = 506
+  ```
+
+  This lets every unprivileged process on the host bind ports from that value up.
+* Or keep the defaults and let the carrier send to 5060, which is what trunks expect anyway.
+
 ## 5. Drain and restart
 
 GosSIP keeps trunks, DIDs, calls and idempotency keys in memory only. A restart loses them, and
