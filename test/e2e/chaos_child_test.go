@@ -40,12 +40,19 @@ import (
 func init() { childMain = runChildEdge }
 
 // childSpec configures an edge run in a child process (the test binary re-executed with
-// GOSSIP_E2E_CHILD set to the JSON of this struct), so that the test can SIGKILL it.
+// GOSSIP_E2E_CHILD set to the JSON of this struct), so that the test can SIGKILL it. By
+// default the child runs with cmd/gossip's defaults where they matter across a crash: the
+// dialog journal on (config.Load's GOSSIP_DIALOG_JOURNAL default) and no durable callback
+// outbox (callbacks.NopStore ships).
 type childSpec struct {
-	SIPPort            int
-	RTPMin, RTPMax     int
-	SpoolDir           string
-	OutboxDir          string // file-backed callbacks.Store, shared by the runs
+	SIPPort        int
+	RTPMin, RTPMax int
+	SpoolDir       string
+	// DurableOutbox injects a file-backed callbacks.Store in OutboxDir, shared by the
+	// runs, which cmd/gossip does not have: only for a test about that store (ADR 0028).
+	DurableOutbox      bool
+	OutboxDir          string
+	NoDialogJournal    bool   // GOSSIP_DIALOG_JOURNAL=false
 	StoreDir           string // file-backed recording.ObjectStore; a file FAIL in it fails every Put
 	ConsumerID, Token  string
 	Secret             string
@@ -113,6 +120,7 @@ func runChildEdge() int {
 		NoRTPTimeout:          30 * time.Second,
 		StreamReconnectWindow: 1500 * time.Millisecond,
 		SpoolDir:              spec.SpoolDir,
+		DialogJournal:         !spec.NoDialogJournal,
 		RecordingPresignTTL:   5 * time.Minute,
 		RecordingMaxSpoolAge:  time.Hour,
 		AllowInsecureURLs:     true,
@@ -126,11 +134,15 @@ func runChildEdge() int {
 			},
 		},
 	}
+	var outbox callbacks.Store // nil: NopStore, as in cmd/gossip
+	if spec.DurableOutbox {
+		outbox = &dirOutbox{dir: spec.OutboxDir}
+	}
 	a, err := app.New(cfg, app.Options{
 		Logger:               childLogger(),
 		Version:              "chaos-child",
 		ObjectStore:          &dirStore{dir: spec.StoreDir},
-		CallbackStore:        &dirOutbox{dir: spec.OutboxDir},
+		CallbackStore:        outbox,
 		CallbackRetry:        callbacks.RetryPolicy{Initial: 100 * time.Millisecond, Max: 500 * time.Millisecond, MaxElapsed: 5 * time.Minute},
 		UploadInitialBackoff: 100 * time.Millisecond,
 		UploadMaxBackoff:     300 * time.Millisecond,
