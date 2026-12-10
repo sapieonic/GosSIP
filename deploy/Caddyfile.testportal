@@ -1,0 +1,47 @@
+# Caddy in front of the GosSIP test portal (ADR 0031, docs/test-portal.md). Test-only:
+# compose profile "testing". Every {$...} comes from testportal.env.
+#
+# Caddy gets and renews a Let's Encrypt certificate for GOSSIP_TESTPORTAL_DOMAIN by itself
+# (HTTP-01 on port 80), serves everything on one HTTPS origin and proxies to the portal on
+# 127.0.0.1:8088:
+#   - /gossip/* (callbacks, offers, media WebSocket) only from the edge's source addresses;
+#   - everything else (the UI) only from the testers' addresses;
+#   - anything else gets 403.
+# CIDR lists are separated by spaces, for example "203.0.113.10/32 10.0.1.20/32".
+{
+	email {$GOSSIP_TESTPORTAL_ACME_EMAIL}
+	# Let's Encrypt staging while trying the set-up (rate limits); production for the real
+	# test (browsers and the edge do not trust the staging certificate).
+	acme_ca {$GOSSIP_TESTPORTAL_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	admin off
+}
+
+{$GOSSIP_TESTPORTAL_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	header -Server
+
+	@edge {
+		path /gossip/*
+		remote_ip {$GOSSIP_TESTPORTAL_EDGE_SOURCE_CIDRS}
+	}
+	handle @edge {
+		reverse_proxy 127.0.0.1:8088
+	}
+
+	@tester {
+		not path /gossip/*
+		remote_ip {$GOSSIP_TESTPORTAL_TESTER_CIDRS}
+	}
+	handle @tester {
+		reverse_proxy 127.0.0.1:8088
+	}
+
+	handle {
+		respond "forbidden" 403
+	}
+}
