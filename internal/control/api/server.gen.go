@@ -971,7 +971,9 @@ type TrunkAuthInput struct {
 	Password *string `json:"password,omitempty"`
 
 	// Realm If set, only challenges for this realm are answered.
-	Realm    *string `json:"realm,omitempty"`
+	Realm *string `json:"realm,omitempty"`
+
+	// Username Digest username. Also the user part of From, To and Contact on requests to the trunk, so limited to characters that need no escaping there.
 	Username *string `json:"username,omitempty"`
 }
 
@@ -1083,7 +1085,9 @@ type TrunkPutRequest struct {
 
 	// InboundSourceCidrs Source addresses whose INVITEs may arrive on this trunk. Defaults to the pinned
 	// addresses of host (/32). Must be public, like host. Several trunks (of any consumers)
-	// may share a source; the DID then decides the owner.
+	// may share a source; the DID then decides the owner. If the called number, read with
+	// each such trunk's number_format, matches DIDs of more than one consumer, the INVITE is
+	// refused with 403 (ADR 0029).
 	InboundSourceCidrs *[]string `json:"inbound_source_cidrs,omitempty"`
 
 	// MaxChannels Ceiling of simultaneous calls on this trunk (both directions).

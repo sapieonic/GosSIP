@@ -9,7 +9,10 @@
 //  3. reads the called number from the To user, then the Request-URI user, with each
 //     candidate trunk's number format (sip.ParseNumber) and looks it up in the DID table;
 //  4. a DID whose trunk is one of the candidates is a match; a DID on another trunk gives
-//     403; no DID gives 404.
+//     403; no DID gives 404;
+//  5. matches for more than one consumer (a source shared by several consumers' trunks,
+//     the number read differently by their formats) give 403 ambiguous_number: candidate
+//     order must not decide which consumer gets a call (ADR 0029).
 //
 // Refusals send no callback and create no call; they are counted in
 // sip_invites_total{direction="inbound",result}. A match is handed to the call manager
@@ -42,6 +45,9 @@ const (
 	ResultNoTrunk    = "no_trunk"       // 403: the source matched no trunk
 	ResultUnknownDID = "unknown_number" // 404: no DID for the called number
 	ResultWrongTrunk = "wrong_trunk"    // 403: the DID is on a trunk the source does not match
+	// ResultAmbiguousDID (403): the called number matches DIDs of two consumers whose
+	// trunks share the source (each read with its own trunk's number format).
+	ResultAmbiguousDID = "ambiguous_number"
 )
 
 // TrunkIndex is what the router needs of the trunk registry (*trunks.Registry).
@@ -110,8 +116,14 @@ func (r *Router) Route(d session.InboundDialog) {
 		r.refuse(d, telemetry.ConsumerNone, ResultNoTrunk, 403)
 		return
 	}
-	route, owner, found := r.match(info, cands)
+	route, owner, rival, found := r.match(info, cands)
 	switch {
+	case found && rival != "":
+		log.Warn("inbound INVITE matches DIDs of two consumers on a shared source; refused",
+			"to", info.ToUser, "request_user", info.RequestUser,
+			"consumer", string(owner), "did", route.DID.Number, "other_consumer", string(rival))
+		r.refuse(d, telemetry.ConsumerNone, ResultAmbiguousDID, 403)
+		return
 	case found:
 	case owner != "":
 		log.Info("inbound INVITE for a DID on another trunk", "consumer", string(owner))
@@ -133,9 +145,12 @@ func (r *Router) Route(d session.InboundDialog) {
 }
 
 // match finds the DID of the called number among the candidate trunks. owner is set when
-// a DID exists but on a trunk the source does not match.
-func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (session.InboundRoute, core.ConsumerID, bool) {
-	var owner core.ConsumerID
+// a DID exists but on a trunk the source does not match. rival is set when the To and
+// Request-URI users, read with every candidate trunk's number format, match DIDs of more
+// than one consumer: the call is then refused rather than given to the first by candidate
+// order (ADR 0029). Otherwise the first match wins (To before Request-URI, candidates in
+// BySource order).
+func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (route session.InboundRoute, owner, rival core.ConsumerID, found bool) {
 	users := []string{info.ToUser}
 	if info.RequestUser != info.ToUser {
 		users = append(users, info.RequestUser)
@@ -165,10 +180,18 @@ func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (session
 			if !ok {
 				continue
 			}
-			return session.InboundRoute{DID: did, Trunk: trunk}, did.Consumer, true
+			switch {
+			case !found:
+				route, found = session.InboundRoute{DID: did, Trunk: trunk}, true
+			case did.Consumer != route.DID.Consumer:
+				return route, route.DID.Consumer, did.Consumer, true
+			}
 		}
 	}
-	return session.InboundRoute{}, owner, false
+	if found {
+		owner = route.DID.Consumer
+	}
+	return route, owner, "", found
 }
 
 func (r *Router) refuse(d session.InboundDialog, consumer, result string, code int, extra ...siplib.Header) {

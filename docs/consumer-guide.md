@@ -170,6 +170,10 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 * `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise). It is
   resolved once at PUT; PUT again to re-resolve.
 * `auth.mode`: `ip` (the trunk trusts the edge's address) or `digest`.
+* `auth.username` and `register.contact_user` may use only `A-Z a-z 0-9 _ . + -` (`400
+  invalid_request`, problem `pattern`, otherwise): both are written into SIP URIs (From, To,
+  Contact) and the username into the digest header, unescaped. An account name with `@` or
+  spaces cannot be used.
 * `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
@@ -195,6 +199,14 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
    number; settle it with that consumer (it must delete its DID before you can claim it). You
    can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
+   Claim numbers in E.164 as your carrier means them. When your trunk and another consumer's
+   trunk accept INVITEs from the same carrier address, the called number is read with each
+   trunk's `number_format`; if those readings hit DIDs of both consumers (for example
+   `9812345678` read as national `+919812345678` by one trunk and as `e164_digits`
+   `+9812345678` by the other), the edge gives the call to neither: the carrier gets
+   `403` and the operator sees `sip_invites_total{result="ambiguous_number"}` and a log naming
+   both consumers. Settle it like a 409: the consumer that does not own the number deletes
+   its DID.
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
    `from`, `to`, `trunk_id` and `offer_deadline_at`.

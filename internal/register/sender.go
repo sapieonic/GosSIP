@@ -47,7 +47,8 @@ func NewBinding(t trunks.Target) *Binding {
 type Result struct {
 	// Status is the final status, 0 when none arrived.
 	Status int
-	// Granted is the expiry the registrar granted to our Contact (2xx).
+	// Granted is the expiry the registrar granted to our Contact (2xx); 0
+	// when it granted expires=0, which removes the binding.
 	Granted time.Duration
 	// MinExpires is the Min-Expires of a 423.
 	MinExpires time.Duration

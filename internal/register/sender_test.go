@@ -48,6 +48,10 @@ func TestParseResponse(t *testing.T) {
 		{"expires header", "200 OK", []string{"Contact: <sip:other@203.0.113.9>;expires=999", "Expires: 60"},
 			Result{Status: 200, Granted: 60 * time.Second}},
 		{"nothing granted: what we asked", "200 OK", nil, Result{Status: 200, Granted: asked}},
+		{"contact expires=0: removed", "200 OK", []string{
+			"Contact: <sip:918047112233@198.51.100.7:5062>;expires=0", "Expires: 60",
+		}, Result{Status: 200}},
+		{"expires header 0: removed", "200 OK", []string{"Expires: 0"}, Result{Status: 200}},
 		{"bad expires ignored", "200 OK", []string{"Expires: soon"}, Result{Status: 200, Granted: asked}},
 		{"423", "423 Interval Too Brief", []string{"Min-Expires: 600"}, Result{Status: 423, MinExpires: 600 * time.Second}},
 		{"423 without Min-Expires", "423 Interval Too Brief", nil, Result{Status: 423}},

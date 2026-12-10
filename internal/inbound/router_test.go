@@ -181,3 +181,67 @@ func TestRefusalsCounted(t *testing.T) {
 		}
 	}
 }
+
+// A source shared by trunks of two consumers (ADR 0029): a consumer that claims the
+// carrier's address on its own trunk and an alternate reading of another consumer's number
+// must not get that consumer's calls. When the called number matches DIDs of more than one
+// consumer the INVITE is refused; a match within one consumer still routes.
+func TestSharedSourceAmbiguousNumber(t *testing.T) {
+	src := netip.MustParseAddr("203.0.113.50")
+	kEvil := core.TrunkKey{Consumer: "agency", ID: "evil"} // sorts before voice-core
+	kEvil2 := core.TrunkKey{Consumer: "agency", ID: "evil2"}
+	kVC := core.TrunkKey{Consumer: "voice-core", ID: "carrier"}
+	owner := dids.DID{Number: "+919812345678", Consumer: "voice-core", TrunkID: "carrier"}
+	alt := dids.DID{Number: "+9812345678", Consumer: "agency", TrunkID: "evil"}
+	alt2 := dids.DID{Number: "+9812345678", Consumer: "agency", TrunkID: "evil2"}
+	tests := []struct {
+		name    string
+		cands   []core.TrunkKey
+		dids    []dids.DID
+		to, req string
+		did     string // routed DID, "" for a refusal
+		reject  int
+	}{
+		{name: "owner alone", cands: []core.TrunkKey{kVC}, dids: []dids.DID{owner}, to: "9812345678", did: owner.Number},
+		{name: "other consumer's trunk on the source, no claim", cands: []core.TrunkKey{kEvil, kVC}, dids: []dids.DID{owner}, to: "9812345678", did: owner.Number},
+		{name: "alternate reading claimed by another consumer", cands: []core.TrunkKey{kEvil, kVC}, dids: []dids.DID{owner, alt}, to: "9812345678", reject: 403},
+		{name: "To and Request-URI owned by different consumers", cands: []core.TrunkKey{kEvil, kVC}, dids: []dids.DID{owner, alt}, to: "+9812345678", req: "9812345678", reject: 403},
+		{name: "one consumer's own trunks", cands: []core.TrunkKey{kEvil, kEvil2}, dids: []dids.DID{alt2}, to: "9812345678", did: alt2.Number},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := fakeDIDs{}
+			for _, d := range tt.dids {
+				table[d.Number] = d
+			}
+			calls := &fakeCalls{}
+			r, err := New(Config{
+				Trunks: fakeTrunks{
+					bySource: map[netip.Addr][]core.TrunkKey{src: tt.cands},
+					targets: map[core.TrunkKey]trunks.Target{
+						kEvil:  {Key: kEvil, NumberFormat: sip.FormatE164Digits},
+						kEvil2: {Key: kEvil2, NumberFormat: sip.FormatE164Digits},
+						kVC:    {Key: kVC, NumberFormat: sip.FormatNational, CountryCode: "91"},
+					},
+				},
+				DIDs:  table,
+				Calls: calls,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(src, 5060), ToUser: tt.to, RequestUser: tt.req}}
+			r.Route(d)
+			if tt.reject != 0 {
+				if len(d.rejects) != 1 || d.rejects[0] != tt.reject || len(calls.routes) != 0 {
+					t.Fatalf("rejects %v routes %+v", d.rejects, calls.routes)
+				}
+				return
+			}
+			if len(d.rejects) != 0 || len(calls.routes) != 1 || calls.routes[0].DID.Number != tt.did ||
+				calls.routes[0].Trunk.Key != calls.routes[0].DID.Trunk() {
+				t.Fatalf("rejects %v routes %+v", d.rejects, calls.routes)
+			}
+		})
+	}
+}

@@ -488,3 +488,27 @@ func TestOnPutHook(t *testing.T) {
 		t.Fatalf("OnPut calls %+v, want %+v", calls, want)
 	}
 }
+
+// The schema refuses the usernames Validate refuses: a username is written
+// into SIP URIs and the digest header, so CR/LF or '@' must not get through
+// either check.
+func TestUsernameSchemaPattern(t *testing.T) {
+	body, err := os.ReadFile("../../api/fixtures/trunk-put-request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contract.ValidateComponent("TrunkPutRequest", body); err != nil {
+		t.Fatalf("fixture refused: %v", err)
+	}
+	for _, bad := range []string{"acct\r\nX-Injected: 1", "acct@sip.carrier.test", "acct 1", `acct"`} {
+		var doc map[string]any
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["auth"].(map[string]any)["username"] = bad
+		b, _ := json.Marshal(doc)
+		if err := contract.ValidateComponent("TrunkPutRequest", b); err == nil {
+			t.Errorf("schema accepted username %q", bad)
+		}
+	}
+}

@@ -82,6 +82,10 @@ func TestValidateErrors(t *testing.T) {
 		{"digest without password", func(s *Spec) { s.Auth.Password = "" }, "auth.password", ProblemRequired},
 		{"empty username", func(s *Spec) { s.Auth.Username = ptr("") }, "auth.username", ProblemMinLength},
 		{"long username", func(s *Spec) { s.Auth.Username = ptr(strings.Repeat("u", 129)) }, "auth.username", ProblemMaxLength},
+		{"username CRLF", func(s *Spec) { s.Auth.Username = ptr("acct\r\nX-Injected: 1") }, "auth.username", ProblemPattern},
+		{"username space", func(s *Spec) { s.Auth.Username = ptr("acct 1") }, "auth.username", ProblemPattern},
+		{"username at", func(s *Spec) { s.Auth.Username = ptr("acct@sip.carrier.test") }, "auth.username", ProblemPattern},
+		{"username quote", func(s *Spec) { s.Auth.Username = ptr(`acct"`) }, "auth.username", ProblemPattern},
 		{"long password", func(s *Spec) { s.Auth.Password = core.Secret(strings.Repeat("p", 257)) }, "auth.password", ProblemMaxLength},
 		{"long realm", func(s *Spec) { s.Auth.Realm = ptr(strings.Repeat("r", 257)) }, "auth.realm", ProblemMaxLength},
 		{"register with ip auth", func(s *Spec) {

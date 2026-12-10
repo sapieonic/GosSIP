@@ -1307,8 +1307,10 @@ components:
           description: 'ip: the trunk trusts our source address. digest: answer 401/407 challenges (MD5 and SHA-256, RFC 8760).'
         username:
           type: string
-          maxLength: 128
           minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.+-]*$'
+          description: Digest username. Also the user part of From, To and Contact on requests to the trunk, so limited to characters that need no escaping there.
         password:
           type: string
           minLength: 1
@@ -1434,7 +1436,9 @@ components:
           description: |
             Source addresses whose INVITEs may arrive on this trunk. Defaults to the pinned
             addresses of host (/32). Must be public, like host. Several trunks (of any consumers)
-            may share a source; the DID then decides the owner.
+            may share a source; the DID then decides the owner. If the called number, read with
+            each such trunk's number_format, matches DIDs of more than one consumer, the INVITE is
+            refused with 403 (ADR 0029).
           type: array
           maxItems: 32
           items:

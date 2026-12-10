@@ -77,6 +77,9 @@ var (
 	prefixPattern      = regexp.MustCompile(`^\+[0-9]{1,15}$`)
 	cidrPattern        = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$`)
 	contactUserPattern = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	// usernamePattern keeps auth.username safe where it is written unescaped:
+	// the user part of From, To and Contact, and the digest username="...".
+	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_.+-]*$`)
 )
 
 // ValidID reports whether id matches common.json#/$defs/TrunkId.
@@ -239,6 +242,9 @@ func validateAuth(v *validator, a AuthSpec) Auth {
 	}
 	if a.Username != nil {
 		v.length("auth.username", *a.Username, 1, 128)
+		if !usernamePattern.MatchString(*a.Username) {
+			v.add("auth.username", ProblemPattern, "must be 1 to 128 of A-Z a-z 0-9 _ . + -")
+		}
 		out.Username = *a.Username
 	} else if a.Mode == AuthDigest {
 		v.add("auth.username", ProblemRequired, "is required when auth.mode is digest")
