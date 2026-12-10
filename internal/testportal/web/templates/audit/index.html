@@ -1,0 +1,18 @@
+{{define "title"}}Audit · GosSIP test portal{{end}}
+{{define "content"}}<h1>Audit</h1>
+<p class="muted">The last {{.Data.Ring}} actions, newest first. The same lines go to the portal's log as
+<span class="mono">msg=audit</span>. Bodies, passwords, tokens and URLs are never recorded.</p>
+{{if .Data.Entries}}<div class="table-wrap">
+<table class="table" data-testid="audit">
+<thead><tr><th>Time (UTC)</th><th>User</th><th>Address</th><th>Action</th><th>Details</th></tr></thead>
+<tbody>
+{{range .Data.Entries}}<tr>
+<td class="mono nowrap">{{if .At.IsZero}}?{{else}}{{utc .At}}{{end}}</td>
+<td>{{or .User "-"}}</td>
+<td class="mono">{{or .IP "-"}}</td>
+<td><span class="badge{{if eq .Action "login.fail" "login.locked" "csrf.reject"}} badge-warn{{end}}">{{.Action}}</span></td>
+<td class="mono">{{range .Attrs}}{{.Key}}={{.Value}} {{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>{{else}}<p class="card muted" data-testid="audit-empty">Nothing recorded yet.</p>{{end}}{{end}}
