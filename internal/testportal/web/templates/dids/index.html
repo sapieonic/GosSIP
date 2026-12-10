@@ -1,0 +1,49 @@
+{{define "title"}}DIDs · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}{{$csrf := .Layout.CSRF}}<h1>DIDs</h1>
+{{with $d.Message}}<p class="ok" data-testid="message">{{.}}</p>{{end}}
+{{with $d.ErrorList}}<section class="error" data-testid="field-errors"><p>Not sent: fix these first (or tick "skip local validation").</p>{{template "fielderrors" .}}</section>{{end}}
+{{with $d.Answer}}<h2>Edge answer</h2>{{template "edgeanswer" .}}{{end}}
+{{with $d.ListError}}<p class="error">The edge's DID list could not be read.</p>{{template "edgeanswer" .}}{{end}}
+{{with $d.PolicyErrors}}<section class="error" data-testid="policy-errors"><p>Offer policy of {{$d.PolicyNumber}} not saved:</p>{{template "fielderrors" .}}</section>{{end}}
+
+{{if $d.Rows}}<table data-testid="dids"><thead><tr><th>number</th><th>on edge</th><th>trunk</th><th>offer URL</th><th>fallback clip</th><th>portal</th><th>offer policy</th><th></th></tr></thead><tbody>
+{{range $d.Rows}}{{$p := .Policy}}<tr data-testid="did-{{.Number}}"><td>{{.Number}}</td>
+{{with .Edge}}<td>yes</td><td>{{.TrunkId}}</td><td>{{with .OfferUrl}}{{.}}{{else}}(consumer default){{end}}</td><td>{{with .FallbackClipId}}{{.}}{{else}}-{{end}}</td>{{else}}<td>no</td><td colspan="3">not on the edge</td>{{end}}
+<td>{{if .Desired}}desired{{else}}-{{end}}</td>
+<td data-testid="policy-{{.Number}}">{{if .HasPolicy}}{{.Policy.Action}}{{if eq .Policy.Action "stream"}} {{.Policy.Mode}}{{with .Policy.ClipID}} {{.}}{{end}}{{if .Policy.Record}}, record{{end}}{{with .Policy.MaxDurationS}}, max {{.}} s{{end}}{{end}}{{if eq .Policy.Action "reject"}} {{.Policy.RejectStatus}}{{end}}{{else}}none (offers get reject 480){{end}}
+<form method="post" action="/dids/{{pathEscape .Number}}/policy" class="policy">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<select name="action" aria-label="action">{{range $d.Actions}}<option{{if eq . $p.Action}} selected{{end}}>{{.}}</option>{{end}}</select>
+<select name="mode" aria-label="mode">{{range $d.Modes}}<option{{if eq . $p.Mode}} selected{{end}}>{{.}}</option>{{end}}</select>
+<input name="clip_id" value="{{$p.ClipID}}" placeholder="clip id" aria-label="clip id">
+<label><input type="checkbox" name="record"{{if $p.Record}} checked{{end}}> record</label>
+<input name="max_duration_s" value="{{with $p.MaxDurationS}}{{.}}{{end}}" placeholder="max s" inputmode="numeric" aria-label="max duration in seconds">
+<select name="reject_status" aria-label="reject status">{{range $d.RejectStatuses}}<option{{if eq . (or $p.RejectStatus 486)}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button type="submit">set policy</button></form></td>
+<td><form method="post" action="/dids/{{pathEscape .Number}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">delete</button></form></td></tr>
+{{end}}</tbody></table>{{else}}<p>No DIDs yet.</p>{{end}}
+
+<h2>Add or change a DID</h2>
+<p>The offer URL is always <code data-testid="offer-url">{{$d.OfferURL}}</code>.</p>
+<form method="post" action="/dids" data-testid="did-form">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<label>number <input name="number" value="{{$d.Form.Number}}" placeholder="+918000000001"></label>{{template "fielderrors" index $d.Errors "number"}}
+<label>trunk_id <input name="trunk_id" value="{{$d.Form.TrunkID}}"></label>{{template "fielderrors" index $d.Errors "trunk_id"}}
+<label>fallback_clip_id <input name="fallback_clip_id" value="{{$d.Form.FallbackClipID}}"></label>{{template "fielderrors" index $d.Errors "fallback_clip_id"}}
+<small>An edge-side clip (the operator's GOSSIP_CLIPS_DIR), not a portal clip.</small>
+<label><input type="checkbox" name="skip_validation"{{if $d.Form.SkipValidation}} checked{{end}}> skip local validation</label>
+<button type="submit">Save and push</button>
+</form>
+
+{{if $d.DevInbound}}<h2>Place a simulated inbound call (dev only)</h2>
+{{with $d.DevError}}<p class="error" data-testid="dev-error">{{.}}</p>{{end}}
+{{with $d.DevResult}}<p class="ok">Simulated trunk answered: <code data-testid="dev-result">{{.}}</code></p>{{end}}
+<form method="post" action="/dev/inbound" data-testid="dev-inbound">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<label>to (DID) <input name="to" value="{{$d.Dev.To}}" placeholder="+918000000001"></label>
+<label>from <input name="from" value="{{$d.Dev.From}}"></label>
+<label>bye_after_s <input name="bye_after_s" value="{{$d.Dev.ByeAfterS}}" inputmode="numeric"></label>
+<label>dtmf <input name="dtmf" value="{{$d.Dev.DTMF}}"></label>
+<button type="submit">Call the DID</button>
+</form>{{end}}
+{{end}}

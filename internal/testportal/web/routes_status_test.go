@@ -21,7 +21,9 @@ func TestStatusPage(t *testing.T) {
 		h.Trunks = &[]api.TrunkHealth{{Id: "sim", Consumer: "testportal", State: "up", RegistrationState: "registered", ActiveChannels: 1}}
 		return h, edge.Exchange{Status: 200}, nil
 	}
-	w.edge.ReadyzFn = func(context.Context) (int, []byte, error) { return 503, []byte(`{"status":"not_ready","checks":{"sip":"<fail>"}}`), nil }
+	w.edge.ReadyzFn = func(context.Context) (int, []byte, error) {
+		return 503, []byte(`{"status":"not_ready","checks":{"sip":"<fail>"}}`), nil
+	}
 	w.edge.MetricsFn = func(context.Context) (*edge.MetricsSnapshot, error) { return readMetricsText(t), nil }
 	w.push.SetStatus(repush.Status{BootID: "boot_B", Version: "0.1.0", LastSynced: "boot_A", LastPushError: "DID +918000000001: url_not_allowed",
 		History: []repush.BootSeen{{BootID: "boot_B", FirstSeen: testNow, PushError: "DID +918000000001: url_not_allowed"}, {BootID: "boot_A", PushOK: true}}})

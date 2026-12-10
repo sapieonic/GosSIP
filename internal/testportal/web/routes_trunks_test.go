@@ -239,7 +239,9 @@ func TestTrunkDeleteAndCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	conflict := []byte(`{"error":{"code":"conflict","message":"trunk has DIDs","sip_status":null,"retry_after_s":null,"details":{"did_count":2}}}`)
-	w.edge.DeleteTrunkFn = func(_ context.Context, id string) (edge.Exchange, error) { return failed("DELETE", "/v1/trunks/"+id, 409, conflict) }
+	w.edge.DeleteTrunkFn = func(_ context.Context, id string) (edge.Exchange, error) {
+		return failed("DELETE", "/v1/trunks/"+id, 409, conflict)
+	}
 	res := w.post(t, "/trunks/t1/delete", nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("delete = %d", res.Code)
@@ -286,7 +288,9 @@ func TestTrunkEdgeErrorsVerbatim(t *testing.T) {
 			x, err := failed("PUT", "/v1/trunks/"+id, 422, body)
 			return nil, x, err
 		}
-		w.edge.DeleteTrunkFn = func(_ context.Context, id string) (edge.Exchange, error) { return failed("DELETE", "/v1/trunks/"+id, 409, body) }
+		w.edge.DeleteTrunkFn = func(_ context.Context, id string) (edge.Exchange, error) {
+			return failed("DELETE", "/v1/trunks/"+id, 409, body)
+		}
 		w.edge.CheckTrunkFn = func(_ context.Context, id string) (*api.TrunkCheckResult, edge.Exchange, error) {
 			x, err := failed("POST", "/v1/trunks/"+id+"/check", 404, body)
 			return nil, x, err

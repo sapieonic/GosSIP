@@ -146,7 +146,6 @@ type historyEdge struct {
 
 func (h *historyEdge) MetricsHistory() []edge.MetricsSnapshot { return h.hist }
 
-
 // esc escapes s as html/template does in element text.
 func esc(s string) string {
 	var b strings.Builder
@@ -156,6 +155,8 @@ func esc(s string) string {
 	return b.String()
 }
 
-func readFixtureRaw(name string) ([]byte, error) { return fs.ReadFile(apifiles.Files, "fixtures/"+name) }
+func readFixtureRaw(name string) ([]byte, error) {
+	return fs.ReadFile(apifiles.Files, "fixtures/"+name)
+}
 
 func readFixtureRawTrunk(name string) ([]byte, error) { return fs.ReadFile(trunks.Files, name+".json") }
