@@ -1,7 +1,7 @@
 // Package journal is the crash-recovery journal of live calls (ADR 0030).
 //
-// When a call's dialog is confirmed (outbound: our ACK of the 2xx; inbound: the caller's
-// ACK) the call actor hands an Entry to the Journal: what is needed to send an in-dialog
+// When a call's dialog exists at the trunk (outbound: our ACK of the 2xx; inbound: our 200,
+// before the caller's ACK) the call actor hands an Entry to the Journal: what is needed to send an in-dialog
 // BYE from another process (dialog.Record) and to emit the consumer's final callback
 // (consumer, direction, numbers, trunk, client_ref, timings, callback URLs and the next
 // callback sequence). The Journal writes it as <spool>/journal/<call_id>.json, mode 0600,

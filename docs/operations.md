@@ -352,7 +352,7 @@ A crash (SIGKILL, OOM kill, panic, host failure) cannot end live calls itself: n
 and the carrier would keep an answered leg up (and billing) until its own timers end it, which
 without session timers can take hours. GosSIP therefore keeps a **crash-recovery journal** of
 answered calls (ADR 0030, `GOSSIP_DIALOG_JOURNAL`, on by default): when a call is answered
-(outbound: our ACK of the 200; inbound: the caller's ACK) it writes
+(outbound: our ACK of the 200; inbound: our 200, before the caller's ACK) it writes
 `<spool>/journal/<call_id>.json` (mode `0600`, written atomically with fsync, off the call's hot
 path) with what is needed to send a BYE later and to tell the consumer, and deletes it when the
 call ends normally. At the next start, **before** the control API serves and before the

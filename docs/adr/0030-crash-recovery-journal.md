@@ -23,8 +23,10 @@ state can tell the edge where those calls went.
 
 ## Decision
 
-1. **Journal answered calls.** When a call's dialog is confirmed (outbound: our ACK of the 2xx;
-   inbound: the caller's ACK) the call actor hands an entry to the journal
+1. **Journal answered calls.** When a call's dialog exists at the trunk (outbound: our ACK of
+   the 2xx; inbound: as soon as our 200 is out, without waiting for the caller's ACK, which
+   may take up to 64·T1 = 32 s while the caller's leg is already up and billable) the call
+   actor hands an entry to the journal
    (`internal/journal`): everything needed to send an in-dialog BYE from another process
    (`dialog.Record`: Call-ID, local and remote tags, local and remote URIs, remote target,
    route set, transport, pinned destination, and for inbound TCP the redial address), plus
@@ -32,7 +34,10 @@ state can tell the edge where those calls went.
    SIP Call-ID, client_ref, timings, callback URLs, offer summary and the next callback
    sequence). It is written as `<spool>/journal/<call_id>.json`, mode 0600, atomically (temp
    file, fsync, rename, directory fsync). The entry is saved after the answer callback took its
-   sequence, so it records the sequence the final callback will use.
+   sequence, so it records the sequence the final callback will use (inbound calls have no
+   answer callback). An inbound call whose ACK never comes ends like any other (BYE,
+   `transport_error`) and its entry is deleted then; a crash before that ACK recovers it as
+   answered, with `answered_at` the time of our 200.
 2. **Off the hot path.** Save and Delete queue; a few writer goroutines (a call always
    on the same one, so its operations stay ordered) do the disk work. A Delete that overtakes a
    queued Save cancels it. The actor never fsyncs, the media path never touches the journal.

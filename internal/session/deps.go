@@ -76,6 +76,8 @@ type InboundDialog interface {
 	Events() <-chan dialog.Event
 	Ringing() error
 	Accept(media *sdp.Session, codecs []sdp.Codec) (sdp.Negotiated, error)
+	// Record is the dialog our 200 created (valid after a successful Accept).
+	Record() dialog.Record
 	Reject(code int, reason sip.Reason, extra ...siplib.Header) error
 	Bye(reason sip.Reason) error
 }

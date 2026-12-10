@@ -68,6 +68,15 @@ func (d *fakeInDialog) Accept(*sdp.Session, []sdp.Codec) (sdp.Negotiated, error)
 	return answered(sdp.PCMA, false).Negotiated, nil
 }
 
+func (d *fakeInDialog) Record() dialog.Record {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.accepts == 0 {
+		return dialog.Record{}
+	}
+	return testRecord()
+}
+
 // Reject behaves like the layer: the stream ends with Rejected.
 func (d *fakeInDialog) Reject(code int, _ sip.Reason, extra ...siplib.Header) error {
 	d.mu.Lock()

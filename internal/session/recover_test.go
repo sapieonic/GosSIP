@@ -335,6 +335,48 @@ func TestJournalInbound(t *testing.T) {
 	}
 }
 
+// TestJournalInboundAtOur200: the caller's dialog is up from our 200, so the entry is
+// saved then, not at the ACK (up to 64*T1 later): a crash in between still finds it. The
+// ACK does not save it again; a call whose ACK never comes ends (TransportError) and its
+// entry goes before its inbound-status.
+func TestJournalInboundAtOur200(t *testing.T) {
+	t.Run("ack", func(t *testing.T) {
+		j := &fakeJournal{}
+		r := newInRig(t, withJournal(j))
+		d, oc := r.arrive(testDID(""))
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		// The crash window: our 200 is out, no ACK yet.
+		e := j.waitSaved(t, oc.ev.CallID)
+		if e.Dialog.CallID != testRecord().CallID || !e.Dialog.Valid() || e.AnsweredAt.IsZero() || e.NextSequence != 2 || e.Offer == nil {
+			t.Fatalf("entry at our 200 %+v", e)
+		}
+		d.push(answered(sdp.PCMA, false))
+		r.waitBridge()
+		d.push(dialog.RemoteBye{})
+		r.waitEnded(oc.ev.CallID)
+		if ops := j.opsFor(oc.ev.CallID); len(ops) != 2 || ops[0].del || !ops[1].del {
+			t.Fatalf("ops %+v (want one save at the 200, one delete)", ops)
+		}
+	})
+	t.Run("no_ack", func(t *testing.T) {
+		cbs := newFakeCallbacks()
+		j := &fakeJournal{cbs: cbs}
+		r := newInRig(t, withJournal(j), func(_ *Config, d *Deps) { d.Callbacks = cbs })
+		r.cbs = cbs
+		d, oc := r.arrive(testDID(""))
+		oc.reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(t, "200 OK", func() bool { return d.acceptCount() == 1 })
+		j.waitSaved(t, oc.ev.CallID)
+		d.push(dialog.TransportError{Err: dialog.ErrTimeout, Answered: true}) // no ACK in 64*T1
+		r.waitEnded(oc.ev.CallID)
+		ops := j.opsFor(oc.ev.CallID)
+		if len(ops) != 2 || !ops[1].del || ops[1].finals != 0 {
+			t.Fatalf("ops %+v (want the entry dropped before the inbound-status)", ops)
+		}
+	})
+}
+
 // ---- recovery ----
 
 // TestRecoverDialogs: BYE with cause 41 from the record, one hangup with edge_restart,

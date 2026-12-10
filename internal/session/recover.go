@@ -13,19 +13,25 @@ import (
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 )
 
-// journalDialog saves the answered call in the crash-recovery journal (ADR 0030), with
-// the sequence its final callback will carry. The write happens on the journal's own
-// goroutine.
+// journalDialog saves the call in the crash-recovery journal (ADR 0030) once its dialog
+// exists at the trunk: outbound at the answer (our ACK), inbound when our 200 is out (the
+// caller's dialog is up, and billable, before its ACK; a call whose ACK never comes ends,
+// and its entry goes, like any other). It records the sequence the final callback will
+// carry. The write happens on the journal's own goroutine.
 func (c *call) journalDialog(r dialog.Record) {
 	j := c.m.d.Journal
-	if j == nil || c.decided || !c.answered || !r.Valid() {
+	if j == nil || c.decided || c.journaled || !r.Valid() {
 		return
+	}
+	answeredAt := c.answeredAt
+	if answeredAt.IsZero() {
+		answeredAt = c.now() // inbound: our 200; the ACK follows within a round trip
 	}
 	e := journal.Entry{
 		CallID: c.e.id, Consumer: c.cons.ID, Direction: c.dir, TrunkID: c.req.TrunkID, DID: c.did,
 		To: c.req.To, From: c.req.From, SIPCallID: c.sipCallID, Codec: c.codec, ClientRef: c.req.ClientRef,
 		CallbackURLs: c.req.CallbackURLs, NextSequence: c.emitted + 1,
-		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: c.answeredAt, SavedAt: c.now(),
+		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: answeredAt, SavedAt: c.now(),
 		Dialog: r,
 	}
 	if c.in2 != nil {
