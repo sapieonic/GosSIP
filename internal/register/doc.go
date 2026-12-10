@@ -16,6 +16,10 @@
 //     foreign realm or a 403 is an auth failure;
 //   - refreshes at half the granted expiry, at most granted − 30 s and never
 //     sooner than 5 s (RefreshDelay);
+//   - treats a 2xx that grants expires=0 (Contact parameter or Expires
+//     header) as a refusal: the registrar removed the binding (RFC 3261
+//     §10.2.4), so the trunk is failed and the REGISTER retried with
+//     back-off;
 //   - on 423 retries at once with the registrar's Min-Expires;
 //   - on other failures retries after Retry-After when given, after
 //     AuthRetry (10 min) for auth failures (credentials only change when the

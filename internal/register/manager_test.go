@@ -128,6 +128,29 @@ func TestGrantedShorterThanAsked(t *testing.T) {
 	r.waitWaiter(t, 20*time.Second) // granted − 30 s
 }
 
+// A 200 that grants expires=0 (RFC 3261 §10.2.4: the binding was removed)
+// is not a registration: the trunk is not registered and the REGISTER is
+// retried with back-off.
+func TestZeroGrantIsNotRegistered(t *testing.T) {
+	r := newRig(t, nil)
+	r.sender.push(Result{Status: 200})
+	r.reg.put(target(1, 300*time.Second))
+	r.mgr.Kick()
+	st := r.waitState(t, trunks.RegistrationFailed)
+	if st.LastSIPStatus != 200 || st.Failures != 1 || !st.ExpiresAt.IsZero() || st.LastError == "" {
+		t.Fatalf("after expires=0: %+v", st)
+	}
+	if n := r.fails.get(FailureRejected); n != 1 {
+		t.Fatalf("failures{rejected} = %d, want 1", n)
+	}
+	r.waitWaiter(t, DefaultBackoffBase)
+	r.clock.Advance(DefaultBackoffBase)
+	r.waitSends(t, 2)
+	if st := r.waitState(t, trunks.RegistrationRegistered); st.Failures != 0 {
+		t.Fatalf("after retry: %+v", st)
+	}
+}
+
 func TestIntervalTooBrief(t *testing.T) {
 	r := newRig(t, nil)
 	r.sender.push(Result{Status: 423, MinExpires: 600 * time.Second})

@@ -2,11 +2,15 @@ package register
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/trunks"
 )
+
+// errBindingRemoved is the error of a 2xx that granted expires=0.
+var errBindingRemoved = errors.New("registrar granted expires 0: binding removed")
 
 // max423 is how many 423 answers in a row are followed at once with the
 // registrar's Min-Expires before they count as failures.
@@ -63,22 +67,23 @@ func (l *loop) run(ctx context.Context, prev <-chan struct{}, startDelay time.Du
 		}
 		now := l.m.cfg.Clock.Now()
 		l.st.LastSIPStatus = res.Status
+		if res.OK() && res.Granted <= 0 {
+			// expires=0 removes the binding (RFC 3261 §10.2.4): nothing is
+			// registered, so retry as after any other refusal.
+			res.Err = errBindingRemoved
+		}
 		switch {
-		case res.OK():
+		case res.OK() && res.Err == nil:
 			if l.st.State != trunks.RegistrationRegistered {
 				log.Info("registered", "granted", res.Granted, "status", res.Status)
 			}
-			granted := res.Granted
-			if granted <= 0 {
-				granted = l.expires
-			}
 			l.st = trunks.Registration{
 				State:         trunks.RegistrationRegistered,
-				ExpiresAt:     now.Add(granted),
+				ExpiresAt:     now.Add(res.Granted),
 				LastSIPStatus: res.Status,
 			}
 			n423 = 0
-			next = RefreshDelay(granted)
+			next = RefreshDelay(res.Granted)
 		case res.Status == 423 && res.MinExpires > l.expires && n423 < max423:
 			n423++
 			log.Info("registrar wants a longer expiry", "min_expires", res.MinExpires)
