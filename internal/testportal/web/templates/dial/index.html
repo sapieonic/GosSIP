@@ -1,0 +1,34 @@
+{{define "title"}}Dial · GosSIP test portal{{end}}
+{{define "content"}}{{with .Data}}<h1>Dial</h1>
+<p>Destinations must start with {{range $i, $p := .Prefixes}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}} (portal setting).</p>
+{{if .Errors}}<section class="error" data-testid="dial-errors">
+<h2>Not sent</h2>
+<ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+{{with .Edge}}{{template "edgeerror" .}}{{end}}
+<form method="post" action="/dial" class="card" data-testid="dial-form">
+<input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
+<label>To <input name="to" value="{{.To}}" required inputmode="tel" autocomplete="off" placeholder="+919812345678" data-testid="dial-to"></label>
+<label>From <input name="from" value="{{.From}}" required inputmode="tel" autocomplete="off" placeholder="+918045671234" data-testid="dial-from"></label>
+<label>Trunk <select name="trunk_id" data-testid="dial-trunk">
+{{range .Trunks}}<option value="{{.}}"{{if eq . $.Data.TrunkID}} selected{{end}}>{{.}}</option>
+{{else}}<option value="">(no trunk pushed yet)</option>
+{{end}}</select></label>
+<label><input type="checkbox" name="record"{{if .Record}} checked{{end}}> Record</label>
+<label>Ring timeout (s) <input name="ring_timeout_s" value="{{.RingTimeoutS}}" inputmode="numeric" placeholder="edge default"></label>
+<label>Max duration (s) <input name="max_duration_s" value="{{.MaxDurationS}}" inputmode="numeric" placeholder="edge default"></label>
+<label>Media mode <select name="mode" data-testid="dial-mode">
+{{range .Modes}}<option value="{{.}}"{{if eq . $.Data.Mode}} selected{{end}}>{{.}}</option>
+{{end}}</select></label>
+<label>Clip (clip mode) <select name="clip_id">
+<option value="">(none)</option>
+{{range .Clips}}<option value="{{.ID}}"{{if eq .ID $.Data.ClipID}} selected{{end}}>{{.ID}} ({{.Duration}})</option>
+{{end}}</select></label>
+<label>client_ref <input name="client_ref" value="{{.ClientRef}}" autocomplete="off"></label>
+<details>
+<summary>Advanced</summary>
+<label>Idempotency key <input name="idempotency_key" value="{{.IdemKey}}" autocomplete="off" data-testid="dial-idempotency-key"></label>
+<label><input type="checkbox" name="skip_validation"{{if .Skip}} checked{{end}}> Skip local validation (to see the edge's own 400)</label>
+</details>
+<button type="submit" class="btn" data-testid="dial-submit">Dial</button>
+</form>{{end}}{{end}}
