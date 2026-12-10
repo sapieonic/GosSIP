@@ -502,8 +502,8 @@ catalogue's row list or header differs from it (drift guard).
 once at start-up from the embedded FS with a shared `layout.html` (banner, nav, CSRF meta).
 Static files under `web/static/` are embedded and served with a content-hash suffix and
 `Cache-Control: public, max-age=31536000, immutable`. htmx is vendored as
-`web/static/vendor/htmx-2.0.4.min.js`, its SHA-384 pinned in a test and in a comment naming the
-source URL. CSS is one file, mobile first, no framework.
+`web/static/vendor/htmx-2.0.4.min.js` (licence beside it as `htmx-2.0.4.LICENSE`), its SHA-256
+pinned in a test (`web/static_test.go`) whose comment names the source URL. CSS is one file, mobile first, no framework.
 
 Request limits: `ReadHeaderTimeout` 10 s, `MaxHeaderBytes` 16 KiB, `IdleTimeout` 120 s, no
 `WriteTimeout` (WebSockets); per-route body limits: login 4 KiB, forms 64 KiB, clip upload
@@ -516,7 +516,9 @@ exit 0 within 10 s.
 ## 5. Seams (Go types for parallel work)
 
 WP0 commits these files first; every work package builds against them. Changing a seam after
-that needs the lead's review.
+that needs the lead's review. The `api.*` names below are checked against the generated code in
+`internal/control/api` and all match. The code is the reference: it adds small helpers and
+constants (listed in "WP0 notes", §10) that are not repeated here.
 
 ```go
 // internal/testportal/model/model.go
@@ -569,6 +571,8 @@ type WSSummary struct {
 	Invalid, Violations, Drops int
 	CloseCode                  int
 	CloseReason                string
+	PreviousStreamID           string // from a resumed start (ADR 0027)
+	StopReason                 string // stop.reason
 }
 
 type RecordingInfo struct {
@@ -637,7 +641,10 @@ type DesiredDID struct {
 	Body   api.DidPutRequest
 }
 
-// Redact returns a copy of raw JSON with trunk passwords and stream URLs redacted.
+// Redact returns a copy of raw JSON with trunk passwords and stream URLs redacted: an
+// "auth" object's "password" (any depth, unless null) → "[redacted]"; every string under a
+// "stream_url" key → urlpolicy.Redact (or "[redacted]" if unparsable). Key order is kept;
+// non-JSON input is returned unchanged.
 func Redact(raw []byte) []byte
 ```
 
@@ -674,6 +681,29 @@ type Client interface {
 	Drain(ctx context.Context, req api.DrainRequest) (*api.DrainStatus, Exchange, error)
 	OnBootID(func(bootID string)) // called when a response carries a boot id not seen before
 }
+
+var ErrNoAdmin = errors.New("edge: no admin token configured")
+
+type Sample struct {
+	Labels map[string]string // includes "consumer" where the metric has one
+	Value  float64
+}
+
+// Every series of each metric; filter with Select(samples, map[string]string{"consumer": id}).
+type MetricsSnapshot struct {
+	At                   time.Time
+	CallsActive          []Sample // sip_calls_active
+	TrunkUp              []Sample // sip_trunk_up
+	RegistrationState    []Sample // sip_registration_state
+	FinalResponses       []Sample // sip_final_responses_total
+	CallsEnded           []Sample // sip_calls_ended_total
+	CallbacksDropped     []Sample // sip_callbacks_dropped_total
+	MediaWSDroppedFrames []Sample // sip_media_ws_dropped_frames_total
+	LimitRefusals        []Sample // sip_limit_refusals_total
+	Trunks, DIDs         []Sample // sip_trunks, sip_dids (admin page)
+	DrainState           float64  // sip_drain_state
+	BuildInfo            map[string]string // labels of gossip_build_info
+}
 ```
 
 ```go
@@ -692,7 +722,14 @@ type Status struct {
 	LastCheck       time.Time
 	LastPushOK      bool
 	LastPushError   string
-	History         []BootSeen
+	History         []BootSeen // newest first, at most 20
+}
+
+type BootSeen struct {
+	BootID, Version string
+	FirstSeen       time.Time
+	PushOK          bool
+	PushError       string
 }
 ```
 
@@ -720,11 +757,18 @@ type Clips interface {
 	Frames(id string) ([][160]byte, bool)
 }
 
-// codec.go
-func ALawToPCM16(dst []byte, alaw []byte) int
-func PCM16ToALaw(dst []byte, pcm []byte) int
-func ToneFrame() [160]byte
-func DecodeWAV(raw []byte) ([][160]byte, error)
+type ClipInfo struct {
+	ID       string
+	Frames   int           // 20 ms A-law frames
+	Duration time.Duration
+	Source   string        // how it was decoded
+	Bytes    int           // size of the upload
+	AddedAt  time.Time
+}
+
+// codec.go and wav.go are WP3's own (not declared by WP0, so no stub can panic). Intended:
+// ALawToPCM16(dst, alaw []byte) int, PCM16ToALaw(dst, pcm []byte) int, ToneFrame() [160]byte,
+// DecodeWAV(raw []byte) ([][160]byte, error).
 ```
 
 ```go
@@ -742,6 +786,27 @@ type Check struct {
 	MappingRows                          []string // failure-mapping.json ids
 }
 
+type Expectation struct {
+	Text     string
+	Outcomes []Outcome // any one matches
+}
+
+type Outcome struct {
+	Status         string
+	Reasons        []string // ReasonNull ("null") for a null reason
+	EndedBy        string
+	Answered       *bool
+	SIPStatuses    []int
+	Q850           []int
+	RefusedHTTP    int               // the dial itself failed (e.g. 502 refused)
+	RefusedDetails map[string]string // e.g. call_status: busy
+}
+
+type AutoResult struct {
+	State            AutoState // pending, match, differs
+	Field, Want, Got string    // first difference
+}
+
 type Run struct {
 	ID, CheckID, Number, CallID, Verdict, Notes, Tester string
 	StartedAt, VerdictAt                                time.Time
@@ -751,6 +816,15 @@ type Run struct {
 
 type Meta struct{ Trunk, Provider, Date, Tester, Version, BootID, SettingsJSON string }
 
+// book.go (WP0): Book holds the runs (≤ MaxRuns = 500) and the Meta; zero value ready.
+func (b *Book) Add(r Run) error // caller sets a unique ID
+func (b *Book) Update(id string, f func(*Run)) error
+func (b *Book) Run(id string) (Run, bool)
+func (b *Book) Runs() []Run
+func (b *Book) Meta() Meta
+func (b *Book) SetMeta(m Meta)
+
+// WP4 adds:
 func Catalogue() []Check
 func Evaluate(c Check, v model.CallView, events []model.Event) AutoResult
 func ExportMarkdown(m Meta, runs []Run) []byte
@@ -791,13 +865,17 @@ type Deps struct {
 	Media    media.Sessions
 	Clips    media.Clips
 	Checks   *checks.Book
-	Clock    func() time.Time
-	Log      *slog.Logger
+	Clock    func() time.Time // default time.Now
+	Log      *slog.Logger     // default discard
+	Version  string           // the portal's own version
 }
 
-func New(d Deps) http.Handler
-// routes_status.go, routes_trunks.go, routes_dids.go, routes_calls.go, routes_checks.go,
-// routes_admin.go, routes_hooks.go: func (s *Server) routesX(mux *http.ServeMux)
+func NewServer(d Deps) (*Server, error) // checks Deps, parses templates, registers routes
+func New(d Deps) http.Handler           // NewServer, panicking on error
+func (s *Server) Routes() []Route
+func (s *Server) UnsafeRoutes() []Route  // method not GET/HEAD
+// routes_<area>.go, one per area: func (s *Server) routesX() registering with the helpers
+// s.public, s.hook, s.page, s.action (see WP0 notes, §10).
 ```
 
 ## 6. Concurrency model
@@ -1157,13 +1235,14 @@ fake implementation in `internal/testportal/<pkg>/fake.go` so each WP can test i
 `deploy/trunks/embed.go`.
 
 Acceptance: `go build ./...` and `go vet ./...` pass; the binary starts with a fake config and
-serves an empty page; the seams in §5 compile unchanged; the import-rule test exists.
+serves an empty page; the seams in §5 compile unchanged; the import-rule test exists. (As landed: `app.App.Serve` serves the
+placeholder page in a test; the binary itself exits 2 until WP1's `config.Load`.)
 
 ### WP1: configuration, auth and the web shell (depends on WP0)
 
 Owns: `internal/testportal/config/`, `internal/testportal/auth/`,
-`internal/testportal/web/{middleware.go,layout.go,routes_login.go,routes_audit.go}`,
-`web/templates/layout.html`, `web/templates/login/`, `web/templates/audit/`,
+`internal/testportal/web/{middleware.go,layout.go,routes_login.go,routes_audit.go,routes_static.go}`,
+`web/templates/layout.html`, `web/templates/{common,login,audit}/`,
 `web/static/css/`, `web/static/vendor/` (htmx), `cmd/gossip-testportal/` (after WP0).
 
 Delivers: §4.1, §4.2, §4.12 (server limits, static hashing, templates loader, banner),
@@ -1238,6 +1317,76 @@ binary; `docker compose config` passes with and without the profile.
    skeleton with the browser job allowed to skip), then the e2e and browser specs after
    WP1–WP4.
 4. A seam change goes through the lead as a WP0 follow-up commit that every WP rebases on.
+
+### WP0 notes (how to use the skeleton)
+
+**Routes.** Each area registers its routes in `web/routes_<area>.go`, in `func (s *Server)
+routesX()`, with one of four helpers. Patterns must be Go 1.22 method patterns (`"POST
+/trunks/{id}"`; read `r.PathValue("id")`); a `GET` pattern also answers `HEAD`.
+
+| Helper | Use for | Gets |
+|---|---|---|
+| `s.public(pattern, h, opts...)` | `/healthz`, `/static/`, `/login` | nothing; an unsafe public route must protect itself (login's pre-session token) |
+| `s.hook(pattern, h, opts...)` | `/gossip/*` (edge → portal) | nothing; the handler verifies the v1 signature first |
+| `s.page(pattern, h)` | every `GET` page, partial, JSON view, audio WebSocket | `requireSession` |
+| `s.action(pattern, h, opts...)` | every unsafe-method UI route | `requireSession`, then `requireCSRF` |
+
+`page` with an unsafe method, `action` with `GET`/`HEAD`, a pattern without a method and a
+duplicate pattern make `NewServer` fail (tests catch it). Every route gets
+`http.MaxBytesReader` before any middleware, `web.DefaultBodyLimit` (64 KiB) unless
+`web.BodyLimit(n)` is passed (login 4 KiB, clips 8 MiB, offers 16 KiB). `s.Routes()` lists
+every route with its `Class` (`ClassPublic`, `ClassHook`, `ClassPage`, `ClassAction`);
+`s.UnsafeRoutes()` lists those not `GET`/`HEAD`, for `TestEveryUnsafeRouteNeedsCSRF` (every
+unsafe route must be `ClassAction`, `ClassHook`, or the reviewed `POST /login`).
+
+**Middleware** (`web/middleware.go`, WP1): `s.secure` wraps the whole mux (security headers,
+pass-through for now); `requireSession` and `requireCSRF` delegate to `Deps.Auth`.
+
+**Templates and rendering** (`web/render.go`). `templates/layout.html` defines `layout` (banner,
+nav, `<body hx-headers>` with the CSRF token, htmx `<script>`). A page is
+`templates/<area>/<name>.html` and defines `content` (and optionally `title`); partials are
+`templates/<area>/<name>.partial.html`, each `{{define "<name>"}}`, usable by every page of the
+area and renderable on their own (do not start file names with `_` or `.`: `go:embed` skips
+them). Templates are executed with `web.View{Layout, Data}`: page data is `.Data`; `.Layout`
+has `Banner` (with "(dev mode)"), `User`, `CSRF` (put it in forms as `<input type="hidden"
+name="csrf" value="{{.Layout.CSRF}}">`), `EdgeBootID`, `EdgeVersion` (from
+`Repush.Status()`), `PortalVersion`, `ConsumerID`, `Area`, `Path`, `Now`. Template functions:
+`static "css/portal.css"` (URL of a static file; WP1 makes it hashed), `pathEscape`, `utc`.
+Helpers: `s.render(w, r, area, name, data)`, `s.renderStatus(w, r, status, …)`,
+`s.renderPartial(w, r, area, partialName, data)`, `s.renderPartialStatus(…)`, and
+`s.renderError(w, r, status, msg)` (the `common/error` page, or the `errorbox` fragment for an
+`HX-Request`; htmx 2 does not swap 4xx/5xx by default). All render into a buffer first, so a
+template error is a clean 500.
+
+**Fakes** (for unit tests of any area; `web/deps_test.go` has `fakeDeps()` with all of them
+and a fixed clock, and `newTestServer(t, d)`):
+
+| Package | Fake | Behaviour |
+|---|---|---|
+| `model` | `NewFakeStore()` | unbounded, copies in and out, assigns `Seq`; no redaction or eviction |
+| `edge` | `&edge.Fake{…Fn: …}` | script any method with its `…Fn` field; defaults: `Health` ok with `FakeBootID`, empty lists, deletes/hangup succeed, admin calls `ErrNoAdmin`, others `ErrNotScripted`; `Calls()` records "Method arg"; `EmitBootID` fires `OnBootID` |
+| `repush` | `repush.NewFake(edgeClient)` | pushes through `Edge.PutTrunk`/`PutDID`; `Pushed()`, `Triggers()`, `SetStatus()` |
+| `media` | `media.NewFakeSessions(cfg.MediaURLPrefix)`, `&media.FakeClips{}` | stream URLs `…/fake-<n>`; `Serve` closes at once; records modes, clears, marks (`tp-<n>`), browsers; clips are not decoded (bytes cut into frames) |
+| `auth` | `auth.FakeManager{}`, `&auth.FakeAuditor{}` | always logged in as `tester` with CSRF token `auth.FakeCSRF`; `RequireCSRF` still checks it (header `auth.CSRFHeader` or form field `auth.CSRFField`); the auditor records `Actions()` |
+| `config` | `config.ForTest()` | valid config, `https://portal.test`, derived URLs set (`SetDerived`, `EdgeEnv`, `DevMode`) |
+| `checks` | `&checks.Book{}` | the real `Book` (zero value ready) |
+
+**Model helpers** beyond §5: `model.Modes`, `MediaMode.Valid`, the `Event*`, `Sig*`, `Policy*`
+and `Direction*` constants, `CallView.Live`, `CallView.Clone` and `Event.Clone` (deep copies
+for stores), `model.Redacted`. Media constants: `media.FrameBytes` (160),
+`media.PCMFrameBytes` (320), `media.ErrUnknownCall`, `media.ErrUnknownClip`.
+
+**Wiring** (`internal/testportal/app/app.go`): every component is a fake marked `// fake: WPn
+<constructor>`; each WP replaces its own line when its package lands (a one-line change in a
+lead-owned file: send it with your merge). `App.Run` refuses to serve while auth is the fake,
+unless `INSECURE_DEV`. `config.Load` is a stub that always fails, so the binary exits 2 with
+one line until WP1 lands it (WP1 then replaces `TestLoadNotImplemented` and
+`cmd/gossip-testportal`'s `TestRunConfigErrorExit2`). `app/imports_test.go` enforces §3.
+
+**Ownership changes**: WP0 vendored htmx (`web/static/vendor/`, pinned by
+`web/static_test.go`) and wrote placeholder `layout.html`, `static/css/portal.css`,
+`templates/common/` and `routes_static.go`; these are WP1's from now on.
+`templates/status/` and `routes_status.go` hold placeholders that WP2 replaces.
 
 ## 11. Risks and open points
 
