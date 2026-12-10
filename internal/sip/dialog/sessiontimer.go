@@ -52,11 +52,15 @@ func (d *dialog) restartSessionTimer() {
 		return
 	}
 	iv := d.sess.interval
-	// RFC 4028 §10: BYE at expiry − min(32 s, SE/3) without a refresh.
-	d.arm(tSessionExpiry, iv-min(32*time.Second, iv/3))
 	if d.sess.weRefresh {
+		// RFC 4028 §10: the refresher's deadline is the full interval; its
+		// refresh, sent at SE/2, ends the call itself if it fails.
+		d.arm(tSessionExpiry, iv)
 		d.arm(tRefresh, iv/2)
 	} else {
+		// The refreshed side sends BYE at expiry − min(32 s, SE/3), so it
+		// does not race a refresh in flight (§10).
+		d.arm(tSessionExpiry, iv-min(32*time.Second, iv/3))
 		d.disarm(tRefresh)
 		d.disarm(tRefreshRetry)
 	}
@@ -121,6 +125,15 @@ func peerSupportsTimer(req *siplib.Request) bool {
 func (d *dialog) onSessionExpiry() {
 	if d.terminal || !d.confirmed {
 		return
+	}
+	if p := d.pendingOut; p != nil {
+		// Our refresh is still outstanding (a challenge restarted its
+		// guard): drop it, so a late 2xx is not ACKed after our BYE.
+		d.pendingOut = nil
+		d.disarm(tRefreshGuard)
+		if p.tx != nil {
+			go p.tx.Terminate()
+		}
 	}
 	d.count(CountSessionExpired)
 	d.log.Info("session timer expired", "interval", d.sess.interval)

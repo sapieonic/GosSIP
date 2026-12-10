@@ -345,6 +345,70 @@ func TestScriptedRefreshFailures(t *testing.T) {
 	})
 }
 
+// TestScriptedRefresherExpiry: as the refresher we end the call at the
+// full session interval, not at SE − min(32 s, SE/3), which is the
+// refreshed side's margin (RFC 4028 §10); a refresh still in progress then
+// is dropped, and its late 2xx is not ACKed. T1 is the default 500 ms, so
+// the refresh guard (64·T1) outlasts SE − SE/3 − SE/2 for SE = 90 s.
+func TestScriptedRefresherExpiry(t *testing.T) {
+	t.Parallel()
+	const iv = 90 * time.Second
+	t1 := func(c *Config) { c.T1 = 500 * time.Millisecond }
+
+	t.Run("refresh answered after the refreshed side's deadline", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, harnessOpts{cfg: t1})
+		h.startTimer(iv, true, true)
+		h.advance(iv / 2)
+		upd := h.nextTx(siplib.UPDATE)
+		h.advance(25 * time.Second) // 70 s: past SE − SE/3, guard still running
+		h.noTx(30 * time.Millisecond)
+		upd.reply(200, "OK", siplib.NewHeader("Session-Expires", "90;refresher=uac"))
+		h.noTx(30 * time.Millisecond)
+		h.sync()
+		h.advance(iv / 2) // the next refresh, from the 2xx
+		h.nextTx(siplib.UPDATE)
+		if h.counts.get(CountSessionExpired) != 0 {
+			t.Errorf("session_expired counted %d", h.counts.get(CountSessionExpired))
+		}
+	})
+
+	t.Run("expiry with a refresh outstanding", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, harnessOpts{cfg: t1, target: withAuth})
+		h.startTimer(iv, true, false)
+		h.advance(iv / 2)
+		inv := h.nextTx(siplib.INVITE)
+		h.advance(31 * time.Second) // 76 s
+		h.noTx(30 * time.Millisecond)
+		// The challenge restarts the guard: it now outlasts the interval.
+		inv.reply(407, "Proxy Authentication Required", siplib.NewHeader("Proxy-Authenticate", scriptChallenge))
+		again := h.nextTx(siplib.INVITE)
+		h.sync()
+		h.advance(14*time.Second - time.Millisecond)
+		h.noTx(30 * time.Millisecond)
+		h.advance(time.Millisecond) // 90 s: the full interval
+		bye := h.nextTx(siplib.BYE)
+		if got := header(bye.req, "Reason"); got != `Q.850;cause=16;text="session_expired"` {
+			t.Errorf("BYE Reason = %q", got)
+		}
+		expectEnd[SessionExpired](t, h)
+		waitUntil(t, again.terminated.Load, "outstanding refresh terminated")
+		ans, _, err := sdpAnswer(again.req.Body())
+		if err != nil {
+			t.Fatal(err)
+		}
+		late := siplib.NewResponseFromRequest(again.req, 200, "OK", ans)
+		late.AppendHeader(siplib.NewHeader("Content-Type", "application/sdp"))
+		h.l.onUnhandledResponse(late)
+		select {
+		case req := <-h.net.writes:
+			t.Errorf("late 2xx to the dropped refresh answered with %s", req.Method)
+		case <-time.After(30 * time.Millisecond):
+		}
+	})
+}
+
 func waitUntil(t *testing.T, cond func() bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(waitTimeout)
