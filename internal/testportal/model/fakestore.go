@@ -20,6 +20,13 @@ type FakeStore struct {
 	trunks     map[string]DesiredTrunk
 	dids       map[string]DesiredDID
 	policies   map[string]DIDPolicy
+	records    []FakeRecord
+}
+
+// FakeRecord is one record given to FakeStore.Record.
+type FakeRecord struct {
+	Kind string
+	Data any
 }
 
 var _ Store = (*FakeStore)(nil)
@@ -193,4 +200,18 @@ func (s *FakeStore) SetDIDPolicy(number string, p DIDPolicy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.policies[number] = p
+}
+
+// Record keeps the record in memory (Records returns them).
+func (s *FakeStore) Record(kind string, data any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records = append(s.records, FakeRecord{Kind: kind, Data: data})
+}
+
+// Records returns the records written so far, oldest first.
+func (s *FakeStore) Records() []FakeRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.records)
 }

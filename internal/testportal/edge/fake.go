@@ -40,6 +40,7 @@ type Fake struct {
 	MetricsFn        func(ctx context.Context) (*MetricsSnapshot, error)      // default: empty snapshot
 	AdminHealthFn    func(ctx context.Context) (*api.Health, Exchange, error) // default: ErrNoAdmin
 	DrainFn          func(ctx context.Context, req api.DrainRequest) (*api.DrainStatus, Exchange, error)
+	HistoryFn        func() []MetricsSnapshot // default: no history
 
 	mu     sync.Mutex
 	calls  []string
@@ -235,4 +236,12 @@ func (f *Fake) Drain(ctx context.Context, req api.DrainRequest) (*api.DrainStatu
 		return f.DrainFn(ctx, req)
 	}
 	return nil, Exchange{Method: http.MethodPost, Path: "/v1/admin/drain"}, ErrNoAdmin
+}
+
+// MetricsHistory returns HistoryFn's snapshots, or none.
+func (f *Fake) MetricsHistory() []MetricsSnapshot {
+	if f.HistoryFn != nil {
+		return f.HistoryFn()
+	}
+	return nil
 }

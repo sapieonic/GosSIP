@@ -15,10 +15,7 @@ type AuditData struct {
 // routesAudit registers the Audit page (§4.2).
 func (s *Server) routesAudit() {
 	s.page("GET /audit", func(w http.ResponseWriter, r *http.Request) {
-		d := AuditData{Ring: auth.AuditRing}
-		if l, ok := s.d.Audit.(auth.AuditLog); ok {
-			d.Entries = l.Entries()
-		}
+		d := AuditData{Ring: auth.AuditRing, Entries: s.d.Audit.Entries()}
 		s.render(w, r, "audit", "index", d)
 	})
 }

@@ -107,11 +107,7 @@ func (s *Server) statusData(ctx context.Context) statusData {
 		d.MetricsError = err.Error()
 		return d
 	}
-	var hist []edge.MetricsSnapshot
-	if mh, ok := s.d.Edge.(edge.MetricsHistory); ok {
-		hist = mh.MetricsHistory()
-	}
-	d.Metrics = s.metricsOf(snap, hist)
+	d.Metrics = s.metricsOf(snap, s.d.Edge.MetricsHistory())
 	return d
 }
 

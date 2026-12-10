@@ -114,8 +114,6 @@ func (a *FakeAuditor) Actions() []string {
 // FakeLoginToken is the login form token of FakeManager.
 const FakeLoginToken = "fake-login-token"
 
-var _ LoginTokens = FakeManager{}
-
 // LoginToken returns FakeLoginToken and sets no cookie.
 func (m FakeManager) LoginToken(http.ResponseWriter, *http.Request) (string, error) {
 	return FakeLoginToken, nil
@@ -125,8 +123,6 @@ func (m FakeManager) LoginToken(http.ResponseWriter, *http.Request) (string, err
 func (m FakeManager) CheckLoginToken(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.PostFormValue(CSRFField)), []byte(FakeLoginToken)) == 1
 }
-
-var _ AuditLog = (*FakeAuditor)(nil)
 
 // Entries returns the recorded lines as audit entries, newest first.
 func (a *FakeAuditor) Entries() []AuditEntry {

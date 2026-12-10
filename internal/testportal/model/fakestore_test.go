@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+func TestFakeStoreRecord(t *testing.T) {
+	s := NewFakeStore()
+	s.Record("audit", "a")
+	s.Record("check_run", 1)
+	if r := s.Records(); len(r) != 2 || r[0] != (FakeRecord{"audit", "a"}) || r[1] != (FakeRecord{"check_run", 1}) {
+		t.Fatalf("records = %+v", r)
+	}
+}
+
 func TestFakeStore(t *testing.T) {
 	s := NewFakeStore()
 	t0 := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)

@@ -3,8 +3,6 @@ package web
 import (
 	"log/slog"
 	"net/http"
-
-	"github.com/sapieonic/gossip/internal/testportal/auth"
 )
 
 // LoginBodyLimit is the body limit of POST /login (§4.12).
@@ -28,13 +26,6 @@ func (s *Server) routesLogin() {
 	s.action("POST /logout", s.logout)
 }
 
-// loginTokens returns the login form protection of Deps.Auth, or nil when it has none (the
-// login then always fails closed).
-func (s *Server) loginTokens() auth.LoginTokens {
-	lt, _ := s.d.Auth.(auth.LoginTokens)
-	return lt
-}
-
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.d.Auth.Session(r); ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -45,12 +36,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 // renderLogin renders the login page with a fresh pre-session token.
 func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, status int, d LoginData) {
-	lt := s.loginTokens()
-	if lt == nil {
-		s.renderError(w, r, http.StatusInternalServerError, "Sign-in is not available.")
-		return
-	}
-	tok, err := lt.LoginToken(w, r)
+	tok, err := s.d.Auth.LoginToken(w, r)
 	if err != nil {
 		s.d.Log.Error("login token failed", "err", err)
 		s.renderError(w, r, http.StatusInternalServerError, "Sign-in is not available right now.")
@@ -63,8 +49,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, status int,
 // loginPost checks the pre-session token (the route has no session, so no RequireCSRF),
 // then the credentials. A good login redirects to the Status page.
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
-	lt := s.loginTokens()
-	if lt == nil || !lt.CheckLoginToken(r) {
+	if !s.d.Auth.CheckLoginToken(r) {
 		s.d.Audit.Audit(r, "csrf.reject", slog.String("route", "POST /login"), slog.Int("result", http.StatusForbidden))
 		s.renderLogin(w, r, http.StatusForbidden, LoginData{Message: "The sign-in form expired or came from another site. Please try again."})
 		return

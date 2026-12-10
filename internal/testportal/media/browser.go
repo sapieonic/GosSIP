@@ -93,11 +93,6 @@ type BrowserStats struct {
 	TalkDropped      int   // browser audio not relayed (talk off, wrong mode, queue full)
 }
 
-// pcmRelay is implemented by Manager; the fake Sessions does not relay browser audio.
-type pcmRelay interface {
-	BrowserPCM(callID string, pcm []byte) bool
-}
-
 // ServeBrowser attaches conn as the browser of callID and relays until the socket ends.
 // With talk, 320-byte PCM16 frames from the browser go to the edge in browser mode.
 func ServeBrowser(ctx context.Context, conn *websocket.Conn, s Sessions, callID string, talk bool) BrowserStats {
@@ -113,7 +108,6 @@ func ServeBrowser(ctx context.Context, conn *websocket.Conn, s Sessions, callID 
 		return st
 	}
 	defer detach()
-	relay, _ := s.(pcmRelay)
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
@@ -124,7 +118,7 @@ func ServeBrowser(ctx context.Context, conn *websocket.Conn, s Sessions, callID 
 			// Text from the browser after hello carries nothing; ignore it.
 		case len(data) != PCMFrameBytes:
 			st.BadFrames++
-		case !talk || relay == nil || !relay.BrowserPCM(callID, data):
+		case !talk || !s.BrowserPCM(callID, data):
 			st.TalkDropped++
 		}
 	}

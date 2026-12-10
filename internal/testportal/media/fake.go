@@ -26,6 +26,7 @@ type FakeSessions struct {
 	clears   map[string]int
 	marks    map[string]int
 	browsers map[string]BrowserPeer
+	pcm      map[string]int
 }
 
 var _ Sessions = (*FakeSessions)(nil)
@@ -39,6 +40,7 @@ func NewFakeSessions(base string) *FakeSessions {
 		clears:   map[string]int{},
 		marks:    map[string]int{},
 		browsers: map[string]BrowserPeer{},
+		pcm:      map[string]int{},
 	}
 }
 
@@ -117,6 +119,25 @@ func (f *FakeSessions) Clears(callID string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.clears[callID]
+}
+
+// Known is always false: the fake cannot serve a media socket, so every media upgrade is
+// refused with 404 (failing closed).
+func (f *FakeSessions) Known(string) bool { return false }
+
+// BrowserPCM counts the frame and drops it (the fake has no edge to relay to).
+func (f *FakeSessions) BrowserPCM(callID string, _ []byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pcm[callID]++
+	return false
+}
+
+// PCMFrames returns how many browser frames BrowserPCM was given for callID.
+func (f *FakeSessions) PCMFrames(callID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pcm[callID]
 }
 
 // Browser returns the attached browser of callID, if any.

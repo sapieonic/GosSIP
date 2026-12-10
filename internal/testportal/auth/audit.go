@@ -21,8 +21,7 @@ type AuditEntry struct {
 	DroppedKey int         // attributes dropped because their key may hold a secret
 }
 
-// AuditLog is implemented by auditors that keep recent lines (the /audit page reads it
-// through a type assertion on Deps.Audit).
+// AuditLog is the part of Auditor the /audit page reads.
 type AuditLog interface {
 	Entries() []AuditEntry // newest first
 }
@@ -52,10 +51,7 @@ type RingAuditor struct {
 	next int
 }
 
-var (
-	_ Auditor  = (*RingAuditor)(nil)
-	_ AuditLog = (*RingAuditor)(nil)
-)
+var _ Auditor = (*RingAuditor)(nil)
 
 // NewAuditor returns an auditor writing to log. who gives the user (the request's session)
 // and the client address; clock may be nil (time.Now).

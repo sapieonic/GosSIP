@@ -36,22 +36,13 @@ func (s *Server) routesChecks() {
 	s.action("POST /checks/{id}/result", s.checkResult)
 }
 
-// recorder is the JSONL sink of store.Memory (check runs survive a restart, §4.10). The
-// model.Store seam has no such method, so it is optional.
-type recorder interface {
-	Record(kind string, data any)
-}
-
+// recordRun writes a check run to the JSONL sink (check runs survive a restart, §4.10).
 func (s *Server) recordRun(r checks.Run) {
-	if rec, ok := s.d.Store.(recorder); ok {
-		rec.Record(store.KindCheckRun, store.CheckRunRecord{Run: &r})
-	}
+	s.d.Store.Record(store.KindCheckRun, store.CheckRunRecord{Run: &r})
 }
 
 func (s *Server) recordMeta(m checks.Meta) {
-	if rec, ok := s.d.Store.(recorder); ok {
-		rec.Record(store.KindCheckRun, store.CheckRunRecord{Meta: &m})
-	}
+	s.d.Store.Record(store.KindCheckRun, store.CheckRunRecord{Meta: &m})
 }
 
 // RunRow is one run of a check, for display.

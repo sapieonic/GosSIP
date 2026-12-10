@@ -202,6 +202,9 @@ type Store interface {
 	DeleteDesiredDID(number string)
 	DIDPolicy(number string) (DIDPolicy, bool)
 	SetDIDPolicy(number string, p DIDPolicy)
+	// Record writes one record of kind ("audit", "check_run") to the JSONL sink, if any
+	// (§4.10). data must already be redacted.
+	Record(kind string, data any)
 }
 
 // DesiredTrunk is a trunk the portal pushes to the edge (and re-pushes on a new boot id).

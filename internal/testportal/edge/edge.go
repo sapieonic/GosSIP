@@ -47,6 +47,7 @@ type Client interface {
 	AdminHealth(ctx context.Context) (*api.Health, Exchange, error) // ErrNoAdmin when no token
 	Drain(ctx context.Context, req api.DrainRequest) (*api.DrainStatus, Exchange, error)
 	OnBootID(func(bootID string)) // called when a response carries a boot id not seen before
+	MetricsHistory                // the kept scrapes (metrics.go)
 }
 
 // Sample is one metric series: its labels (including "consumer" where the metric has one)

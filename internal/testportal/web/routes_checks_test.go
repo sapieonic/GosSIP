@@ -70,6 +70,11 @@ func TestCheckRunDialsAndLinks(t *testing.T) {
 	if acts := d.Audit.(*auth.FakeAuditor).Actions(); !slices.Equal(acts, []string{"call.dial", "check.run"}) {
 		t.Fatalf("audit = %v", acts)
 	}
+	// The run reaches the store's JSONL sink through the seam (no type assertion).
+	recs := d.Store.(*model.FakeStore).Records()
+	if len(recs) == 0 || recs[len(recs)-1].Kind != store.KindCheckRun {
+		t.Fatalf("records = %+v", recs)
+	}
 }
 
 func TestCheckRunGuards(t *testing.T) {

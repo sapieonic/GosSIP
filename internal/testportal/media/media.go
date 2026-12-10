@@ -34,6 +34,12 @@ type Sessions interface {
 	SendClear(callID string) error
 	SendMark(callID string) (name string, err error)
 	AttachBrowser(callID string, b BrowserPeer) (detach func(), err error)
+	// Known reports whether sid is a pending or live stream id (the media upgrade is 404
+	// otherwise).
+	Known(sid string) bool
+	// BrowserPCM sends one 320-byte PCM16 frame from the browser to the edge in browser
+	// mode; false when it was dropped.
+	BrowserPCM(callID string, pcm []byte) bool
 }
 
 // BrowserPeer is the tester's browser on GET /calls/{id}/audio.

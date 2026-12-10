@@ -12,8 +12,7 @@ import (
 const PreSessionLifetime = 10 * time.Minute
 
 // LoginTokens protects the login form, which has no session yet, against CSRF (§4.2): a
-// pre-session cookie whose HMAC is the form's token. The web package uses it through a
-// type assertion on Deps.Auth; SessionManager and FakeManager implement it.
+// pre-session cookie whose HMAC is the form's token. It is part of Manager.
 type LoginTokens interface {
 	// LoginToken sets a fresh pre-session cookie and returns the token for the form.
 	LoginToken(w http.ResponseWriter, r *http.Request) (string, error)
@@ -21,8 +20,6 @@ type LoginTokens interface {
 	// cookie (not expired) and its Origin and Sec-Fetch-Site headers are same-origin.
 	CheckLoginToken(r *http.Request) bool
 }
-
-var _ LoginTokens = (*SessionManager)(nil)
 
 // requestToken returns the CSRF token of a request: the X-CSRF-Token header, else the
 // csrf form field.
