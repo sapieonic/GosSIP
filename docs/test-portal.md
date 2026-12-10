@@ -33,7 +33,7 @@ the consumer id `testportal`. From a browser, a tester can:
 How the pieces fit on one host (all with host networking):
 
 ```
- tester's browser ──443──► Caddy ──► portal 127.0.0.1:8088 ──► edge control API (private IP:8080)
+ tester's browser ──443──► Caddy ──► portal (unix socket) ──► edge control API (private IP:8080)
                             ▲                                   edge ops (private IP:9090)
  edge ──443 (callbacks, offers, media WebSocket) to the EIP ────┘
  trunk ◄──SIP 5060 / RTP──► edge (unchanged)
@@ -80,7 +80,14 @@ Add only these inbound rules for the portal, and note them so you can remove the
 | TCP 443 | the EIP, `203.0.113.10/32` | the edge reaches the portal through its own EIP (callbacks, offers, media WebSocket) |
 | TCP 80 | `0.0.0.0/0` | Let's Encrypt HTTP-01 challenge only (Caddy answers nothing else there but a redirect) |
 
-Nothing else is opened. The portal itself listens on `127.0.0.1:8088` only; never open 8088.
+Nothing else is opened. The portal has no TCP port at all: it listens on the unix socket
+`/run/gossip-testportal/portal.sock` in the `testportal-run` volume, which only the portal and
+Caddy containers mount (`GOSSIP_TESTPORTAL_LISTEN_ADDR=unix:/run/gossip-testportal/portal.sock`).
+With host networking, a loopback port would let any process on the host reach the portal
+around Caddy's address lists and forge `X-Forwarded-For`; the socket does not. The socket is
+mode 0666 in a 0755 directory owned by the portal's user (65532): Caddy runs as root but
+without `CAP_DAC_OVERRIDE`, so it needs the "other" bits. On the host the volume lies under
+`/var/lib/docker`, which only root can enter.
 
 ## 4. DNS
 
@@ -405,7 +412,7 @@ Do all of it on the day of the test.
    cd deploy
    docker compose -f docker-compose.yml --profile testing stop testportal caddy
    docker compose -f docker-compose.yml --profile testing rm -f testportal caddy
-   docker volume rm gossip_testportal-data gossip_caddy-data gossip_caddy-config
+   docker volume rm gossip_testportal-data gossip_testportal-run gossip_caddy-data gossip_caddy-config
    ```
 
    Do not use `docker compose down -v` without naming services: it would also remove the

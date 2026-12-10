@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ type Config struct {
 	Password string // PASSWORD (_FILE), secret
 
 	PublicURL  string // PUBLIC_URL: https://host[:port], no trailing slash
-	ListenAddr string // LISTEN_ADDR
+	ListenAddr string // LISTEN_ADDR: ip:port, or unix:/abs/path.sock (Listen splits it)
 	ConsumerID string // CONSUMER_ID
 
 	EdgeControlURL string // EDGE_CONTROL_URL
@@ -415,14 +416,40 @@ func (l *loader) publicURL(c *Config) {
 	}
 }
 
+// UnixPrefix starts a LISTEN_ADDR that is a unix socket path (unix:/run/x/portal.sock).
+const UnixPrefix = "unix:"
+
+// MaxUnixPathLen is the longest unix socket path accepted (sun_path holds 108 bytes on
+// Linux, 104 on macOS, both with the terminating NUL).
+const MaxUnixPathLen = 100
+
+// Listen returns the network and address to listen on: ("unix", path) for a unix:
+// LISTEN_ADDR, else ("tcp", ip:port).
+func (c Config) Listen() (network, address string) {
+	if p, ok := strings.CutPrefix(c.ListenAddr, UnixPrefix); ok {
+		return "unix", p
+	}
+	return "tcp", c.ListenAddr
+}
+
 func (l *loader) listenAddr(c *Config) {
 	v, set := l.value("LISTEN_ADDR")
 	if !set {
 		v = "127.0.0.1:8088"
 	}
+	if p, ok := strings.CutPrefix(v, UnixPrefix); ok {
+		// A unix socket shared with Caddy only (production): no other host process can reach
+		// it, unlike a loopback port, and every connection on it is from the trusted proxy.
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || len(p) > MaxUnixPathLen || strings.ContainsAny(p, "\x00") {
+			l.addf("LISTEN_ADDR", "want unix:/absolute/clean/path.sock of at most %d bytes, got %q", MaxUnixPathLen, v)
+			return
+		}
+		c.ListenAddr = UnixPrefix + p
+		return
+	}
 	ap, err := netip.ParseAddrPort(v)
 	if err != nil {
-		l.addf("LISTEN_ADDR", "want an IP literal and port, such as 127.0.0.1:8088, got %q", v)
+		l.addf("LISTEN_ADDR", "want an IP literal and port, such as 127.0.0.1:8088, or unix:/path.sock, got %q", v)
 		return
 	}
 	a := ap.Addr().Unmap()

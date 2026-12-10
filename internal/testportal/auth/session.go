@@ -289,12 +289,23 @@ func (m *SessionManager) RequireSession(next http.Handler) http.Handler {
 }
 
 // ClientIP returns the client's address: RemoteAddr, or the last X-Forwarded-For entry
-// when RemoteAddr is a trusted proxy (Caddy appends the address it saw last).
+// when RemoteAddr is a trusted proxy (Caddy appends the address it saw last). A request
+// over the unix socket (RemoteAddr "" or "@") comes from the proxy: only Caddy can reach
+// the socket.
 func (m *SessionManager) ClientIP(r *http.Request) string {
 	return clientIP(r, m.proxy)
 }
 
+// unixPeer reports whether RemoteAddr is that of a unix socket peer.
+func unixPeer(remote string) bool { return remote == "" || remote == "@" }
+
 func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	if unixPeer(r.RemoteAddr) {
+		if last, ok := lastForwarded(r); ok {
+			return last
+		}
+		return "unix"
+	}
 	host := r.RemoteAddr
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		host = ap.Addr().Unmap().String()
@@ -313,16 +324,25 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	if !isTrusted {
 		return a.String()
 	}
+	if last, ok := lastForwarded(r); ok {
+		return last
+	}
+	return a.String()
+}
+
+// lastForwarded returns the last X-Forwarded-For entry, when it is an IP address.
+func lastForwarded(r *http.Request) (string, bool) {
 	xff := r.Header.Values("X-Forwarded-For")
 	if len(xff) == 0 {
-		return a.String()
+		return "", false
 	}
 	parts := strings.Split(xff[len(xff)-1], ",")
 	last := strings.TrimSpace(parts[len(parts)-1])
-	if fa, err := netip.ParseAddr(last); err == nil {
-		return fa.Unmap().String()
+	fa, err := netip.ParseAddr(last)
+	if err != nil {
+		return "", false
 	}
-	return a.String()
+	return fa.Unmap().String(), true
 }
 
 // preToken returns the form token of a pre-session cookie value: HMAC-SHA256 under the

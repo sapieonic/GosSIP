@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
@@ -109,14 +110,47 @@ func systemAudit(a auth.Auditor) repush.AuditFunc {
 // Handler returns the portal's HTTP handler (for tests).
 func (a *App) Handler() http.Handler { return a.handler }
 
+// SocketMode is the mode of the unix socket (LISTEN_ADDR=unix:…). Caddy runs as root but
+// without CAP_DAC_OVERRIDE, and the portal as 65532, so the socket must be writable by
+// others; it lives in a directory only the portal and Caddy containers mount (a named
+// volume, under the root-only /var/lib/docker on the host), so nobody else can reach it.
+const SocketMode = 0o666
+
 // Run listens on cfg.ListenAddr and serves until ctx is cancelled, then shuts down within
 // ShutdownTimeout.
 func (a *App) Run(ctx context.Context) error {
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.ListenAddr)
+	ln, err := Listen(ctx, a.cfg)
 	if err != nil {
-		return fmt.Errorf("app: listen: %w", err)
+		return err
 	}
 	return a.Serve(ctx, ln)
+}
+
+// Listen opens the listener of cfg.ListenAddr: TCP, or a unix socket with SocketMode
+// (a stale socket left by a crash is removed first; anything else at that path is refused).
+func Listen(ctx context.Context, cfg config.Config) (net.Listener, error) {
+	network, addr := cfg.Listen()
+	if network == "unix" {
+		if fi, err := os.Lstat(addr); err == nil {
+			if fi.Mode().Type() != os.ModeSocket {
+				return nil, fmt.Errorf("app: listen: %s exists and is not a socket", addr)
+			}
+			if err := os.Remove(addr); err != nil {
+				return nil, fmt.Errorf("app: listen: removing the stale socket: %w", err)
+			}
+		}
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, network, addr)
+	if err != nil {
+		return nil, fmt.Errorf("app: listen: %w", err)
+	}
+	if network == "unix" {
+		if err := os.Chmod(addr, SocketMode); err != nil {
+			_ = ln.Close()
+			return nil, fmt.Errorf("app: listen: %w", err)
+		}
+	}
+	return ln, nil
 }
 
 // Serve serves on ln until ctx is cancelled.

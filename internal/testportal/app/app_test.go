@@ -84,6 +84,69 @@ func TestRepushAuditReachesAuditPageAndSink(t *testing.T) {
 	}
 }
 
+// TestServeOnUnixSocket: with LISTEN_ADDR=unix:…, a stale socket is replaced, the socket
+// gets SocketMode, requests over it are served, and their client address is the last
+// X-Forwarded-For entry (the peer is Caddy). A path that is not a socket is refused.
+func TestServeOnUnixSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "tp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "portal.sock")
+	stale, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = stale.Close()
+
+	cfg := config.ForTest()
+	cfg.ListenAddr = config.UnixPrefix + sock
+	a, err := New(cfg, "test", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := Listen(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(sock); err != nil || fi.Mode().Perm() != SocketMode {
+		t.Fatalf("socket mode: %v %v", fi.Mode(), err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- a.Serve(ctx, ln) }()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://portal.test/login", strings.NewReader("username=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if es := a.audit.Entries(); resp.StatusCode != http.StatusForbidden || len(es) == 0 || es[0].IP != "203.0.113.9" {
+		t.Fatalf("POST /login = %d, audit %+v", resp.StatusCode, es)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	plain := filepath.Join(dir, "file")
+	if err := os.WriteFile(plain, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ListenAddr = config.UnixPrefix + plain
+	if _, err := Listen(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("listening over a file: %v", err)
+	}
+}
+
 func TestServeAndShutdown(t *testing.T) {
 	a, err := New(config.ForTest(), "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {

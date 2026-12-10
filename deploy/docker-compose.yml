@@ -116,8 +116,10 @@ services:
     # fails on it until GOSSIP_TESTPORTAL_IMAGE is set. Built with
     #   docker build -f deploy/Dockerfile --target testportal ...
     image: ${GOSSIP_TESTPORTAL_IMAGE:-gossip-testportal:unset}
-    # Listens on 127.0.0.1:8088 only (GOSSIP_TESTPORTAL_LISTEN_ADDR); Caddy, also on the
-    # host network, is the only way in.
+    # Listens on the unix socket /run/gossip-testportal/portal.sock only
+    # (GOSSIP_TESTPORTAL_LISTEN_ADDR), in the testportal-run volume that only this service
+    # and Caddy mount: no TCP port, so no other process on the host can reach the portal
+    # around Caddy's address lists. Host networking is for the outbound calls to the edge.
     network_mode: host
     env_file:
       - testportal.env
@@ -130,6 +132,9 @@ services:
     volumes:
       # GOSSIP_TESTPORTAL_DATA_DIR: JSONL evidence and guided-check results.
       - testportal-data:/var/lib/gossip-testportal
+      # The portal's unix socket (mode 0666 in a 0755 directory owned by 65532, from the
+      # image); Caddy mounts the same volume.
+      - testportal-run:/run/gossip-testportal
     # Deliberately not restarted: a forgotten portal should not come back after a reboot.
     restart: "no"
     stop_signal: SIGTERM
@@ -160,6 +165,9 @@ services:
       - testportal.env
     volumes:
       - ./Caddyfile.testportal:/etc/caddy/Caddyfile:ro
+      # The portal's unix socket. Caddy runs as root without CAP_DAC_OVERRIDE, so it
+      # connects through the socket's "other" write bit; read-only is enough to connect.
+      - testportal-run:/run/gossip-testportal:ro
       - caddy-data:/data
       - caddy-config:/config
     restart: "no"
@@ -206,5 +214,6 @@ volumes:
   spool:
   # Test portal (profile "testing"); delete after the test: `docker volume rm` (runbook).
   testportal-data:
+  testportal-run:
   caddy-data:
   caddy-config:

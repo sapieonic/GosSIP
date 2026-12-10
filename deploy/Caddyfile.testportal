@@ -2,8 +2,12 @@
 # compose profile "testing". Every {$...} comes from testportal.env.
 #
 # Caddy gets and renews a Let's Encrypt certificate for GOSSIP_TESTPORTAL_DOMAIN by itself
-# (HTTP-01 on port 80), serves everything on one HTTPS origin and proxies to the portal on
-# 127.0.0.1:8088:
+# (HTTP-01 on port 80), serves everything on one HTTPS origin and proxies to the portal over
+# its unix socket /run/gossip-testportal/portal.sock (the testportal-run volume, shared by
+# the two containers only). A socket, not a loopback port: with host networking any process
+# on the host could reach a loopback port, skip the address lists below and forge
+# X-Forwarded-For. Caddy sets X-Forwarded-For to the client address it saw (it trusts no
+# proxy in front of it), and the portal takes that as the client address:
 #   - /gossip/* (callbacks, offers, media WebSocket) only from the edge's source addresses;
 #   - everything else (the UI) only from the testers' addresses;
 #   - anything else gets 403.
@@ -30,7 +34,7 @@
 		remote_ip {$GOSSIP_TESTPORTAL_EDGE_SOURCE_CIDRS}
 	}
 	handle @edge {
-		reverse_proxy 127.0.0.1:8088
+		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
 
 	@tester {
@@ -38,7 +42,7 @@
 		remote_ip {$GOSSIP_TESTPORTAL_TESTER_CIDRS}
 	}
 	handle @tester {
-		reverse_proxy 127.0.0.1:8088
+		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
 
 	handle {

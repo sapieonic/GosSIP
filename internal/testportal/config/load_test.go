@@ -133,6 +133,22 @@ func TestPublicURLNormalised(t *testing.T) {
 	}
 }
 
+// TestListenUnixSocket: LISTEN_ADDR may be a unix socket (production, shared with Caddy).
+func TestListenUnixSocket(t *testing.T) {
+	m := validEnv()
+	m["LISTEN_ADDR"] = "unix:/run/gossip-testportal/portal.sock"
+	c, probs := load(t, m)
+	if probs != nil {
+		t.Fatalf("problems: %q", probs)
+	}
+	if n, a := c.Listen(); n != "unix" || a != "/run/gossip-testportal/portal.sock" {
+		t.Fatalf("Listen = %s %s", n, a)
+	}
+	if n, a := ForTest().Listen(); n != "tcp" || a != "127.0.0.1:8088" {
+		t.Fatalf("tcp Listen = %s %s", n, a)
+	}
+}
+
 func TestLoadOptional(t *testing.T) {
 	m := validEnv()
 	m["PUBLIC_URL"] = "https://portal.example.com:8443/"
@@ -218,6 +234,9 @@ func TestLoadProblems(t *testing.T) {
 		{"public listen address", map[string]string{"LISTEN_ADDR": "8.8.8.8:8088"}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: 8.8.8.8 is not a loopback or private address"},
 		{"wildcard listen address", map[string]string{"LISTEN_ADDR": "0.0.0.0:8088"}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: 0.0.0.0 is not"},
 		{"host name listen address", map[string]string{"LISTEN_ADDR": "localhost:8088"}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: want an IP literal"},
+		{"relative unix socket", map[string]string{"LISTEN_ADDR": "unix:portal.sock"}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: want unix:/absolute/clean/path.sock"},
+		{"unclean unix socket", map[string]string{"LISTEN_ADDR": "unix:/run/../tmp/portal.sock"}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: want unix:/absolute/clean/path.sock"},
+		{"long unix socket", map[string]string{"LISTEN_ADDR": "unix:/" + strings.Repeat("d", MaxUnixPathLen)}, nil, "GOSSIP_TESTPORTAL_LISTEN_ADDR: want unix:/absolute/clean/path.sock"},
 		{"http public URL", map[string]string{"PUBLIC_URL": "http://portal.example.com"}, nil, "GOSSIP_TESTPORTAL_PUBLIC_URL: http:// is allowed only with"},
 		{"public URL with path", map[string]string{"PUBLIC_URL": "https://portal.example.com/x"}, nil, "GOSSIP_TESTPORTAL_PUBLIC_URL: must not have a path"},
 		{"public URL with query", map[string]string{"PUBLIC_URL": "https://portal.example.com?a=b"}, nil, "GOSSIP_TESTPORTAL_PUBLIC_URL: must not have a query"},

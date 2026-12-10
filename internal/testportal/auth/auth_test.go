@@ -587,6 +587,10 @@ func TestClientIP(t *testing.T) {
 		{"127.0.0.1:5000", nil, "127.0.0.1"},
 		{"[::1]:5000", []string{"2001:db8::1"}, "2001:db8::1"},
 		{"[::ffff:127.0.0.1]:5000", []string{"203.0.113.9"}, "203.0.113.9"},
+		// Over the unix socket (only Caddy can reach it) the peer is the proxy.
+		{"", []string{"203.0.113.9"}, "203.0.113.9"},
+		{"@", []string{"1.1.1.1, 203.0.113.9"}, "203.0.113.9"},
+		{"", nil, "unix"},
 	} {
 		r := request(http.MethodGet, "/", tc.remote)
 		for _, v := range tc.xff {

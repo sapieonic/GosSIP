@@ -69,8 +69,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip-testportal ./cmd/gossip-testportal
 
 # Empty data directory (GOSSIP_TESTPORTAL_DATA_DIR) owned by the nonroot user, so a named
-# volume mounted here starts with this ownership.
-RUN install -d -m 0700 -o 65532 -g 65532 /out/data
+# volume mounted here starts with this ownership. Likewise the socket directory
+# (GOSSIP_TESTPORTAL_LISTEN_ADDR=unix:/run/gossip-testportal/portal.sock): 0755 so Caddy,
+# root without CAP_DAC_OVERRIDE, can reach the socket in it.
+RUN install -d -m 0700 -o 65532 -g 65532 /out/data && \
+    install -d -m 0755 -o 65532 -g 65532 /out/run
 
 # ---- test portal (runtime) -----------------------------------------------
 # Not for production: refuses to start without GOSSIP_TESTPORTAL_ENABLED=true. Runs behind
@@ -85,8 +88,10 @@ LABEL org.opencontainers.image.title="gossip-testportal" \
 
 COPY --from=build-testportal /out/gossip-testportal /usr/local/bin/gossip-testportal
 COPY --from=build-testportal --chown=65532:65532 /out/data /var/lib/gossip-testportal
+COPY --from=build-testportal --chown=65532:65532 /out/run /run/gossip-testportal
 
-# Informational only: the container runs with host networking on loopback behind Caddy.
+# Informational only: in compose the portal listens on a unix socket behind Caddy; 8088 is
+# the TCP default for development.
 EXPOSE 8088/tcp
 
 USER nonroot:nonroot

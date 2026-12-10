@@ -148,7 +148,7 @@ appear in errors or logs.
 | `USERNAME` (`_FILE`) | — | 1–64 printable ASCII |
 | `PASSWORD` (`_FILE`) | — | ≥ 16 characters, ≤ 256 |
 | `PUBLIC_URL` | — | `https://host[:port]`, no path, query, userinfo or fragment; `http://` only with `INSECURE_DEV` |
-| `LISTEN_ADDR` | `127.0.0.1:8088` | loopback or private IP literal (never public, never a host name) |
+| `LISTEN_ADDR` | `127.0.0.1:8088` | loopback or private IP literal (never public, never a host name), or `unix:/abs/path.sock` (compose: `unix:/run/gossip-testportal/portal.sock`, shared with Caddy only; a unix socket peer counts as the trusted proxy) |
 | `CONSUMER_ID` | `testportal` | `^[a-z][a-z0-9-]{1,31}$` (the edge's pattern) |
 | `EDGE_CONTROL_URL` | — | `http://` or `https://`, e.g. `http://10.0.1.20:8080` |
 | `EDGE_OPS_URL` | — | e.g. `http://10.0.1.20:9090`; empty hides `/readyz` and metrics |
@@ -1047,12 +1047,14 @@ plain `docker compose up`):
   the file still interpolates when the profile is unused), `network_mode: host`, `env_file:
   testportal.env`, secrets `testportal_password`, `testportal_edge_token`,
   `testportal_callback_secrets`, optional `testportal_admin_token`, `read_only`, `cap_drop:
-  [ALL]`, `no-new-privileges`, volume `testportal-data` for `DATA_DIR`, healthcheck none
+  [ALL]`, `no-new-privileges`, volume `testportal-data` for `DATA_DIR`, volume
+  `testportal-run` at `/run/gossip-testportal` for the unix socket (`LISTEN_ADDR`), healthcheck none
   (distroless has no shell; Caddy's upstream health is enough).
 - `caddy`: `caddy:2.10.x-alpine` pinned by digest (resolved with `crane digest` when written),
   `network_mode: host` (binds 80 and 443; the edge reaches it on the EIP), `cap_drop: [ALL]`,
   `cap_add: [NET_BIND_SERVICE]`, volumes `caddy-data`, `caddy-config`,
-  `./Caddyfile.testportal:/etc/caddy/Caddyfile:ro`, env from `testportal.env`.
+  `./Caddyfile.testportal:/etc/caddy/Caddyfile:ro`, `testportal-run:/run/gossip-testportal:ro`
+  (the portal's socket), env from `testportal.env`.
 
 `deploy/Caddyfile.testportal`:
 
@@ -1076,12 +1078,12 @@ plain `docker compose up`):
 		remote_ip {$GOSSIP_TESTPORTAL_EDGE_SOURCE_CIDRS}
 	}
 	handle @edge {
-		reverse_proxy 127.0.0.1:8088
+		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
 
 	@tester remote_ip {$GOSSIP_TESTPORTAL_TESTER_CIDRS}
 	handle @tester {
-		reverse_proxy 127.0.0.1:8088
+		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
 
 	handle {
