@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -521,5 +522,142 @@ func TestFinalResponseDeltasShortHistory(t *testing.T) {
 	one := []MetricsSnapshot{{FinalResponses: []Sample{{Labels: map[string]string{"code": "200"}, Value: 1}}}}
 	if d := FinalResponseDeltas(one, time.Minute); d != nil {
 		t.Fatalf("one snapshot: %v", d)
+	}
+}
+
+// TestListTrunksFollowsCursor: ListTrunks asks for full pages and follows next_cursor.
+func TestListTrunksFollowsCursor(t *testing.T) {
+	e := newFakeEdge(t)
+	page := func(id string, next string) []byte {
+		var l api.TrunkList
+		if err := json.Unmarshal(fixture(t, "trunk-list-response.json"), &l); err != nil {
+			t.Fatal(err)
+		}
+		l.Items[0].Id = id
+		if next != "" {
+			l.NextCursor = &next
+		}
+		b, _ := json.Marshal(l)
+		return b
+	}
+	var cursors []string
+	e.handle("GET /v1/trunks", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "500" {
+			t.Errorf("limit = %q", r.URL.Query().Get("limit"))
+		}
+		c := r.URL.Query().Get("cursor")
+		cursors = append(cursors, c)
+		switch c {
+		case "":
+			jsonAnswer(w, 200, "boot_A", page("t1", "c2"))
+		case "c2":
+			jsonAnswer(w, 200, "boot_A", page("t2", "c3"))
+		default:
+			jsonAnswer(w, 200, "boot_A", page("t3", ""))
+		}
+	})
+	l, x, err := newClient(t, e, "").ListTrunks(context.Background())
+	if err != nil || len(l.Items) != 3 || l.Items[0].Id != "t1" || l.Items[2].Id != "t3" || l.NextCursor != nil || x.Status != 200 {
+		t.Fatalf("ListTrunks = %+v %+v %v", l, x, err)
+	}
+	if !slices.Equal(cursors, []string{"", "c2", "c3"}) {
+		t.Fatalf("cursors = %q", cursors)
+	}
+}
+
+// TestEdgeCalls covers the remaining control calls against the httptest edge: the method,
+// path and decoded answer of each, and the typed 409 errors.
+func TestEdgeCalls(t *testing.T) {
+	const id = "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"
+	e := newFakeEdge(t)
+	e.handle("POST /v1/trunks/vobiz-mumbai-1/check", func(w http.ResponseWriter, _ *http.Request) {
+		jsonAnswer(w, 200, "boot_A", fixture(t, "trunk-check-response.json"))
+	})
+	var didBody []byte
+	e.handle("PUT /v1/dids/+918047112233", func(w http.ResponseWriter, r *http.Request) {
+		didBody, _ = io.ReadAll(r.Body)
+		jsonAnswer(w, 201, "boot_A", fixture(t, "did-put-response.json"))
+	})
+	e.handle("DELETE /v1/dids/+918047112233", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	e.handle("DELETE /v1/trunks/airtel-pri-1", func(w http.ResponseWriter, _ *http.Request) {
+		jsonAnswer(w, 409, "boot_A", []byte(`{"error":{"code":"conflict","message":"trunk is used by DIDs","sip_status":null,"retry_after_s":null,"details":{"did_count":2}}}`))
+	})
+	e.handle("DELETE /v1/calls/"+id, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	})
+	e.handle("POST /v1/calls/"+id+"/recording", func(w http.ResponseWriter, _ *http.Request) {
+		jsonAnswer(w, 202, "boot_A", fixture(t, "call-recording-start-response.json"))
+	})
+	const busy = "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y8"
+	e.handle("POST /v1/calls/"+busy+"/recording", func(w http.ResponseWriter, _ *http.Request) {
+		jsonAnswer(w, 409, "boot_A", fixture(t, "error-conflict.json"))
+	})
+	c := newClient(t, e, "")
+	ctx := context.Background()
+
+	cr, x, err := c.CheckTrunk(ctx, "vobiz-mumbai-1")
+	if err != nil || cr.Result != "ok" || cr.TrunkId != "vobiz-mumbai-1" || x.Method != "POST" || x.Path != "/v1/trunks/vobiz-mumbai-1/check" {
+		t.Fatalf("CheckTrunk = %+v %+v %v", cr, x, err)
+	}
+	d, x, err := c.PutDID(ctx, "+918047112233", api.DidPutRequest{TrunkId: "airtel-pri-1"})
+	if err != nil || d.Number != "+918047112233" || x.Status != 201 || !bytes.Contains(didBody, []byte(`"trunk_id":"airtel-pri-1"`)) ||
+		!bytes.Equal(x.ReqBody, didBody) {
+		t.Fatalf("PutDID = %+v %+v %v (sent %s)", d, x, err, didBody)
+	}
+	if x, err := c.DeleteDID(ctx, "+918047112233"); err != nil || x.Status != 204 || x.Method != "DELETE" {
+		t.Fatalf("DeleteDID = %+v %v", x, err)
+	}
+	// 409 conflict with details.did_count (DELETE /v1/trunks/{id} while DIDs use it).
+	x, err = c.DeleteTrunk(ctx, "airtel-pri-1")
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != 409 || x.Err == nil || x.Err.Error.Code != "conflict" ||
+		x.Err.Error.Details["did_count"] != float64(2) {
+		t.Fatalf("DeleteTrunk 409 = %+v %v", x, err)
+	}
+	if x, err := c.Hangup(ctx, id); err != nil || x.Status != 202 || x.Path != "/v1/calls/"+id {
+		t.Fatalf("Hangup = %+v %v", x, err)
+	}
+	rec, x, err := c.StartRecording(ctx, id)
+	if err != nil || rec == nil || rec.Status != "recording" || x.Status != 202 {
+		t.Fatalf("StartRecording = %+v %+v %v", rec, x, err)
+	}
+	// 409 with retry_after_s.
+	rec, x, err = c.StartRecording(ctx, busy)
+	if rec != nil || !errors.As(err, &se) || se.Status != 409 || x.Err == nil || x.Err.Error.RetryAfterS == nil ||
+		*x.Err.Error.RetryAfterS != 10 {
+		t.Fatalf("StartRecording 409 = %+v %+v %v", rec, x, err)
+	}
+}
+
+// TestRunScraperTicks: with an injected interval, RunScraper scrapes repeatedly into the
+// history and returns when its context ends.
+func TestRunScraperTicks(t *testing.T) {
+	e := newFakeEdge(t)
+	var scrapes atomic.Int32
+	metrics, err := os.ReadFile("testdata/metrics.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.handle("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		scrapes.Add(1)
+		_, _ = w.Write(metrics)
+	})
+	c, err := New(Options{ControlURL: e.srv.URL, OpsURL: e.srv.URL, Token: testToken, ScrapeInterval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.RunScraper(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(c.MetricsHistory()) < 3 && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	cancel()
+	<-done
+	if n := len(c.MetricsHistory()); n < 3 || scrapes.Load() < 3 {
+		t.Fatalf("history %d, scrapes %d", n, scrapes.Load())
 	}
 }

@@ -225,13 +225,13 @@ func (c *RealClient) ScrapeOnce(ctx context.Context) (*MetricsSnapshot, error) {
 // MetricsHistory returns the kept snapshots, oldest first.
 func (c *RealClient) MetricsHistory() []MetricsSnapshot { return c.ring.All() }
 
-// RunScraper scrapes every MetricsInterval until ctx ends. It returns at once without an
+// RunScraper scrapes every Options.ScrapeInterval (MetricsInterval) until ctx ends. It returns at once without an
 // ops URL. Errors are skipped (the Status page shows its own).
 func (c *RealClient) RunScraper(ctx context.Context) {
 	if c.ops == "" {
 		return
 	}
-	t := time.NewTicker(MetricsInterval)
+	t := time.NewTicker(c.opts.ScrapeInterval)
 	defer t.Stop()
 	for {
 		_, _ = c.ScrapeOnce(ctx)

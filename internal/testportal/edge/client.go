@@ -58,8 +58,9 @@ type Options struct {
 	Transport http.RoundTripper
 	Clock     func() time.Time // default time.Now
 
-	Timeout     time.Duration // default DefaultTimeout
-	DialTimeout time.Duration // default DefaultDialTimeout
+	Timeout        time.Duration // default DefaultTimeout
+	DialTimeout    time.Duration // default DefaultDialTimeout
+	ScrapeInterval time.Duration // RunScraper's period; default MetricsInterval
 }
 
 // RealClient is the Client of a real edge: the generated control API client (twice: consumer
@@ -102,6 +103,9 @@ func New(o Options) (*RealClient, error) {
 	}
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = DefaultDialTimeout
+	}
+	if o.ScrapeInterval <= 0 {
+		o.ScrapeInterval = MetricsInterval
 	}
 	tr := o.Transport
 	if tr == nil {
