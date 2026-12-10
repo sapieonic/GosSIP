@@ -44,7 +44,7 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		return exitConfig
 	}
 	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
-	log.Info("starting", "version", version, "public_url", cfg.PublicURL, "consumer", cfg.ConsumerID)
+	logStartup(log, cfg)
 	a, err := app.New(cfg, version, log)
 	if err != nil {
 		log.Error("start failed", "err", err)
@@ -56,6 +56,23 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	}
 	log.Info("stopped")
 	return exitOK
+}
+
+// logStartup logs the version, the public URL, the consumer id, the settings the edge needs
+// for this consumer, and each dev switch at warn (§7.3). It never logs a secret.
+func logStartup(log *slog.Logger, cfg config.Config) {
+	log.Info("starting", "version", version, "public_url", cfg.PublicURL, "consumer", cfg.ConsumerID,
+		"listen", cfg.ListenAddr, "edge_control_url", cfg.EdgeControlURL, "edge_ops_url", cfg.EdgeOpsURL,
+		"admin_view", cfg.AdminToken != "", "allow_drain", cfg.AllowDrain,
+		"allowed_destination_prefixes", strings.Join(cfg.AllowedDestinationPrefixes, ","))
+	log.Info("edge settings for this consumer", "env", cfg.EdgeEnv())
+	if cfg.InsecureDev {
+		log.Warn("dev switch on: http:// public URL and ws:// stream URLs, cookies without Secure",
+			"switch", config.Prefix+"INSECURE_DEV")
+	}
+	if cfg.DevSimtrunkHook != "" {
+		log.Warn("dev switch on: simulated trunk hook", "switch", config.Prefix+"DEV_SIMTRUNK_HOOK", "hook", cfg.DevSimtrunkHook)
+	}
 }
 
 // firstProblem returns the first problem of a configuration error on one line.
