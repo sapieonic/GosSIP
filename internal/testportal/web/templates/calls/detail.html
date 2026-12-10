@@ -18,5 +18,5 @@
 <button id="audio-talk" class="btn">Talk</button>
 <span id="audio-status"></span>
 </div>
-<script src="{{static "js/audio.js"}}" defer></script>
+<script src="{{static "js/audio.js"}}" data-worklet="{{static "js/worklet.js"}}" defer></script>
 {{template "calldetail" .}}{{end}}

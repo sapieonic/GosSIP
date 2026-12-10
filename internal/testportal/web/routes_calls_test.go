@@ -68,7 +68,7 @@ func TestCallDetailRendersRecordedEvents(t *testing.T) {
 		Banner,
 		`<div id="audio" class="card" data-call-id="` + callID + `" data-ws-url="/calls/` + callID + `/audio">`,
 		`<button id="audio-listen" class="btn">Listen</button>`, `<button id="audio-talk" class="btn">Talk</button>`,
-		`<span id="audio-status"></span>`, `<script src="/static/js/audio.js" defer></script>`,
+		`<span id="audio-status"></span>`, `<script src="/static/js/audio.`, `data-worklet="/static/js/worklet.`,
 		`class="unverified"`, `invalid (signature_mismatch)`, `data-testid="not-applied">not applied<`, "forged hangup",
 		`<th>in:media</th><td>250</td>`, `<th>sequence gaps (edge drops)</th><td>2</td>`, `<th>stop.reason</th><td>hangup</td>`,
 		`hx-get="/partials/calls/` + callID + `" hx-trigger="every 2s"`,

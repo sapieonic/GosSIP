@@ -50,3 +50,5 @@ M20     | internal/testportal/edge/client.go | // guard:M20 | s/return http\.Err
 M21     | internal/testportal/web/routes_recordings.go | // guard:M21 | s/return u\.Scheme == "https" && u\.Host != "" && u\.User == nil/return u != nil/ | ./internal/testportal/web | ^TestRecordingRedirectHTTPSOnly$
 M22     | internal/testportal/web/routes_admin.go | // guard:M22 | s/return s\.d\.Cfg\.AllowDrain && s\.d\.Cfg\.AdminToken != ""/return true/ | ./internal/testportal/web | ^TestDrainNeedsFlagAndToken$
 M23     | internal/testportal/web/routes_dids.go | // guard:M23 | s/return ip != nil && ip\.IsLoopback\(\)/return ip != nil \|\| true/ | ./internal/testportal/web | ^TestDevInboundLoopbackOnly$
+M15     | internal/testportal/hooks/callbacks.go | // guard:M15 | s/if err != nil \{/if false {/ | ./internal/testportal/hooks | ^TestBadSignatureNotApplied$
+M16     | internal/testportal/hooks/media.go | // guard:M16 | s/if err != nil \{/if false {/ | ./internal/testportal/hooks | ^TestMediaUpgradeNeedsSignature$

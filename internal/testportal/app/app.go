@@ -1,8 +1,5 @@
 // Package app builds the test portal from its configuration and runs it
 // (docs/test-portal-design.md §3, §4.12).
-//
-// WP0: every component is a fake until its package lands; each "fake:" line below is
-// replaced by the real constructor by the work package named on it.
 package app
 
 import (
@@ -40,6 +37,7 @@ type App struct {
 	store   *store.Memory
 	edge    *edge.RealClient
 	repush  *repush.Loop
+	media   *media.Manager
 }
 
 // New wires every component from cfg.
@@ -71,6 +69,8 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if _, err := store.RestoreInto(cfg.DataDir, time.Now(), book); err != nil {
 		log.Warn("check runs not fully restored", "err", err)
 	}
+	clips := media.NewClips(time.Now)
+	sessions := media.NewSessions(media.Options{MediaURLPrefix: cfg.MediaURLPrefix, Store: st, Clips: clips, Log: log})
 	d := web.Deps{
 		Cfg:     cfg,
 		Auth:    authm,
@@ -78,8 +78,8 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 		Edge:    ec,
 		Store:   st,
 		Repush:  rp,
-		Media:   media.NewFakeSessions(cfg.MediaURLPrefix), // fake: WP3 media.NewSessions
-		Clips:   &media.FakeClips{},                        // fake: WP3 media.NewClips
+		Media:   sessions,
+		Clips:   clips,
 		Checks:  book,
 		Clock:   time.Now,
 		Log:     log,
@@ -89,7 +89,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, log: log, handler: s, store: st, edge: ec, repush: rp}, nil
+	return &App{cfg: cfg, log: log, handler: s, store: st, media: sessions, edge: ec, repush: rp}, nil
 }
 
 // Handler returns the portal's HTTP handler (for tests).
@@ -133,6 +133,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 			a.log.Warn("closing the store", "err", err)
 		}
 	}()
+	a.media.Close() // edge sockets get 1001; the edge redials, then ends the call as stream_lost
 	if err := srv.Shutdown(sctx); err != nil {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}

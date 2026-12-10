@@ -249,7 +249,7 @@ func TestClipsPages(t *testing.T) {
 		t.Fatalf("delete = %d, %d clips", dw.Code, len(d.Clips.List()))
 	}
 	got := strings.Join(d.Audit.(*auth.FakeAuditor).Actions(), ",")
-	if got != "clip.upload,clip.upload,clip.upload,clip.upload,clip.delete" {
+	if got != "csrf.reject,clip.upload,clip.upload,clip.upload,clip.upload,clip.delete" {
 		t.Fatalf("audit %s", got)
 	}
 }
