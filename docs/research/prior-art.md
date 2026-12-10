@@ -432,7 +432,7 @@ Default is `yes`. **FreeSWITCH** has `enable-100rel` (`sofia.c`, around line 570
 Decision: decline 100rel unless required.
 
 - Outbound INVITE: do **not** list `100rel` in `Supported` and never send `Require: 100rel`. A trunk should then send only unreliable provisionals.
-- If a trunk still sends a 18x with `Require: 100rel` and an `RSeq`, send the PRACK. Ignoring it would make the trunk retransmit and then fail the call. A body-less PRACK is cheap; any SDP in that 18x is handled as in PA-13.
+- If a trunk still sends a 18x with `Require: 100rel` and an `RSeq`, send the PRACK. Ignoring it would make the trunk retransmit and then fail the call. A body-less PRACK is cheap. SDP in a reliable 18x is the answer (RFC 3262 §5), not handled as in PA-13: SDP in the 200 of that dialog is then ignored (RFC 3261 §13.2.1).
 - Inbound INVITE with `Require: 100rel`: we may skip provisionals that need reliability. Send 100 Trying (never reliable), then go straight to 200 OK when the consumer says `stream`, without sending 180. If we must signal ringing for a long wait, send one reliable 180 and handle the PRACK. `Supported: 100rel` alone in an inbound INVITE is ignored.
 - Check that sipgo (or diago) can send PRACK, as part of the phase-0 spike.
 

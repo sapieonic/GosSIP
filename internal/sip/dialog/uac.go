@@ -35,6 +35,8 @@ type uacState struct {
 	early       map[string]*leg // early legs by remote tag
 	earlySDP    []byte          // last 18x SDP
 	earlyAnswer bool            // a reliable 18x carried the answer (applied)
+	answerTag   string          // the early dialog whose reliable 18x it was
+	answerSDP   []byte          // that answer
 	earlyBye    map[string]int  // BYE received on an early leg, by tag: Q.850 cause
 }
 
@@ -149,7 +151,8 @@ func (d *dialog) onProvisional(res *siplib.Response) {
 	}
 	u.gotProvisional = true
 	reliable := false
-	if tag := toTag(res); tag != "" && res.StatusCode > 100 {
+	tag := toTag(res)
+	if tag != "" && res.StatusCode > 100 {
 		lg := u.early[tag]
 		if lg == nil {
 			lg = d.legFromResponse(res)
@@ -183,7 +186,7 @@ func (d *dialog) onProvisional(res *siplib.Response) {
 		if reliable && !u.earlyAnswer && !d.abandoned {
 			// With 100rel the SDP of a reliable 18x is the answer (RFC 3262 §5).
 			if _, err := d.media.ApplyAnswer(body); err == nil {
-				u.earlyAnswer = true
+				u.earlyAnswer, u.answerTag, u.answerSDP = true, tag, body
 			}
 		}
 	}
@@ -240,6 +243,10 @@ func (d *dialog) on2xx(res *siplib.Response) {
 	var negErr error
 	neg, ok := d.media.Negotiated()
 	switch {
+	case u.earlyAnswer && tag == u.answerTag && ok:
+		// The reliable 18x of this dialog carried the answer: SDP in the
+		// 2xx is ignored (RFC 3261 §13.2.1).
+		body = u.answerSDP
 	case hasSDP(res):
 		neg, negErr = d.media.ApplyAnswer(body)
 	case u.earlyAnswer && ok:
