@@ -151,11 +151,155 @@ func TestCheckRunInboundArmsPolicyAndLinks(t *testing.T) {
 	if c, _, _ := d.Store.Call("call_old"); c.CheckRunID != "" {
 		t.Fatal("older call linked")
 	}
-	// The chosen status is what is expected: 486 would differ.
+	if run.RejectStatus != 603 || !strings.Contains(body, `data-testid="run-expects">reject 603<`) {
+		t.Fatalf("run does not keep its reject status: %+v", run)
+	}
+	// The run keeps the status it was armed with: changing the DID's policy afterwards
+	// (another run, the DIDs page) does not change what this run expects.
 	d.Store.SetDIDPolicy("+918000000002", model.DIDPolicy{Action: model.PolicyReject, RejectStatus: 486})
 	do(t, s, http.MethodGet, "/checks", nil)
-	if got := d.Checks.Runs()[0].Auto; got.State != checks.AutoDiffers || got.Field != "sip_status" {
+	if got := d.Checks.Runs()[0].Auto; got.State != checks.AutoMatch {
+		t.Fatalf("auto after a policy change = %+v", got)
+	}
+	// A run armed with 486 expects 486, so the 603 call would differ.
+	v, evs := mustCall(t, d, "call_in")
+	if got := checks.Evaluate(checks.WithRejectStatus(mustCheck(t, checks.IDInboundRejected), 486), v, evs); got.State != checks.AutoDiffers || got.Field != "sip_status" {
+		t.Fatalf("486 against a 603 call = %+v", got)
+	}
+}
+
+func mustCheck(t *testing.T, id string) checks.Check {
+	t.Helper()
+	c, _, ok := checks.Lookup(id)
+	if !ok {
+		t.Fatalf("no check %s", id)
+	}
+	return c
+}
+
+// mustCall returns a call and its events (for checks.Evaluate).
+func mustCall(t *testing.T, d Deps, id string) (model.CallView, []model.Event) {
+	t.Helper()
+	v, evs, ok := d.Store.Call(id)
+	if !ok {
+		t.Fatalf("no call %s", id)
+	}
+	return v, evs
+}
+
+// TestCheckDTMFDigits: the digits entered on /checks are kept on the run and compared with
+// the dtmf frames received; bad digits are refused before dialling.
+func TestCheckDTMFDigits(t *testing.T) {
+	d := fakeDeps()
+	var rec dialRecorder
+	d.Edge.(*edge.Fake).DialFn = rec.ok("call_01DTMF")
+	s := newTestServer(t, d)
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); !strings.Contains(body, `name="digits"`) {
+		t.Fatal("no digits field on /checks")
+	}
+	if w := postForm(t, s, "/checks/dtmf/run", url.Values{"number": {"+919990000010"}, "digits": {"12x"}, "from": {"+919990009999"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusUnprocessableEntity || len(rec.reqs) != 0 {
+		t.Fatalf("bad digits = %d, %d dials", w.Code, len(rec.reqs))
+	}
+	if w := postForm(t, s, "/checks/dtmf/run", url.Values{"number": {"+919990000010"}, "digits": {"1 2 3 #"}, "from": {"+919990009999"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run = %d\n%s", w.Code, w.Body)
+	}
+	if run := d.Checks.Runs()[0]; run.DTMFDigits != "123#" {
+		t.Fatalf("run = %+v", run)
+	}
+	d.Store.UpdateCall("call_01DTMF", func(c *model.CallView) {
+		c.WS.Counts = map[string]int{"in:dtmf": 3}
+		c.Final = &model.Final{Status: "completed", EndedBy: "remote", Answered: true}
+	})
+	for _, digit := range []string{"1", "2", "4"} {
+		d.Store.AppendEvent(model.Event{CallID: "call_01DTMF", Kind: model.EventWS, Name: "dtmf", Trusted: true,
+			Raw: []byte(`{"event":"dtmf","digit":"` + digit + `"}`)})
+	}
+	do(t, s, http.MethodGet, "/checks", nil)
+	if got := d.Checks.Runs()[0].Auto; got.State != checks.AutoDiffers || got.Field != "dtmf digits" || got.Want != "123#" || got.Got != "124" {
 		t.Fatalf("auto = %+v", got)
+	}
+	for _, digit := range []string{"#"} {
+		d.Store.AppendEvent(model.Event{CallID: "call_01DTMF", Kind: model.EventWS, Name: "dtmf", Trusted: true,
+			Raw: []byte(`{"event":"dtmf","digit":"` + digit + `"}`)})
+	}
+	// Still differs: 124# is not 123#. Without digits entered, any dtmf frame would do.
+	do(t, s, http.MethodGet, "/checks", nil)
+	if got := d.Checks.Runs()[0].Auto; got.State != checks.AutoDiffers {
+		t.Fatalf("auto = %+v", got)
+	}
+}
+
+// TestCheckHangUpShortcut: a live cancel run has a Hang up button on /checks that hangs up
+// through the edge and comes back to the check.
+func TestCheckHangUpShortcut(t *testing.T) {
+	d := fakeDeps()
+	var rec dialRecorder
+	d.Edge.(*edge.Fake).DialFn = rec.ok("call_01CANCEL")
+	s := newTestServer(t, d)
+	if w := postForm(t, s, "/checks/cancel/run", url.Values{"number": {"+919990000006"}, "from": {"+919990009999"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run = %d", w.Code)
+	}
+	d.Store.UpdateCall("call_01CANCEL", func(c *model.CallView) { c.EdgeState = "ringing" })
+	body := do(t, s, http.MethodGet, "/checks", nil).Body.String()
+	if !strings.Contains(body, `action="/calls/call_01CANCEL/hangup"`) || !strings.Contains(body, `name="back" value="cancel"`) {
+		t.Fatalf("no hang-up shortcut:\n%s", body)
+	}
+	w := postForm(t, s, "/calls/call_01CANCEL/hangup", url.Values{"back": {"cancel"}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/checks#check-cancel" ||
+		!slices.Contains(d.Edge.(*edge.Fake).Calls(), "Hangup call_01CANCEL") {
+		t.Fatalf("hang up = %d %q %v", w.Code, w.Header().Get("Location"), d.Edge.(*edge.Fake).Calls())
+	}
+	// Anything but a check id goes back to the call page (no open redirect).
+	w = postForm(t, s, "/calls/call_01CANCEL/hangup", url.Values{"back": {"https://evil.example/"}})
+	if w.Header().Get("Location") != "/calls/call_01CANCEL" {
+		t.Fatalf("back to %q", w.Header().Get("Location"))
+	}
+	// Once the call has ended, the button goes.
+	d.Store.UpdateCall("call_01CANCEL", func(c *model.CallView) { c.Final = &model.Final{Status: "canceled"} })
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); strings.Contains(body, `data-testid="run-hangup"`) {
+		t.Fatal("hang-up shortcut on an ended call")
+	}
+}
+
+// TestLongCallTimer: a live long-call run shows when it was answered and the talk time so
+// far, computed on the server; the timer partial polls under /partials/ while the call is
+// live and stops once it has ended.
+func TestLongCallTimer(t *testing.T) {
+	d := fakeDeps()
+	clk := &stepClock{now: testNow}
+	d.Clock = clk.Now
+	var rec dialRecorder
+	d.Edge.(*edge.Fake).DialFn = rec.ok("call_01LONG")
+	s := newTestServer(t, d)
+	if w := postForm(t, s, "/checks/long_call/run", url.Values{"number": {"+919990000008"}, "from": {"+919990009999"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run = %d", w.Code)
+	}
+	run := d.Checks.Runs()[0]
+	timer := "/partials/checks/" + run.ID + "/timer"
+	if w := do(t, s, http.MethodGet, timer, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Not answered yet") ||
+		!strings.Contains(w.Body.String(), `hx-get="`+timer+`"`) {
+		t.Fatalf("timer before answer = %d\n%s", w.Code, w.Body)
+	}
+	d.Store.AppendEvent(model.Event{At: clk.Now(), CallID: "call_01LONG", Kind: model.EventCallback, Name: "answer", Trusted: true})
+	clk.Add(2*time.Minute + 5*time.Second)
+	w := do(t, s, http.MethodGet, timer, nil)
+	if body := w.Body.String(); !strings.Contains(body, "Answered 12:00:00 UTC · talk 2:05") || !strings.Contains(body, `data-enough="false"`) {
+		t.Fatalf("timer = %s", body)
+	}
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); !strings.Contains(body, `data-testid="run-timer"`) ||
+		!strings.Contains(body, `data-testid="run-hangup"`) {
+		t.Fatalf("/checks lacks the timer or hang-up:\n%s", body)
+	}
+	clk.Add(10 * time.Minute)
+	d.Store.UpdateCall("call_01LONG", func(c *model.CallView) {
+		c.Final = &model.Final{Status: "completed", EndedBy: "local", Answered: true, TalkMS: 725_000}
+	})
+	w = do(t, s, http.MethodGet, timer, nil)
+	if body := w.Body.String(); !strings.Contains(body, "talk 12:05") || strings.Contains(body, "hx-get") || !strings.Contains(body, `data-enough="true"`) {
+		t.Fatalf("timer after the end = %s", body)
+	}
+	if w := do(t, s, http.MethodGet, "/partials/checks/run_nope/timer", nil); w.Code != 404 {
+		t.Fatalf("unknown run = %d", w.Code)
 	}
 }
 

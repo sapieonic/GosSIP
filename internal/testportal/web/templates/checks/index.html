@@ -33,13 +33,19 @@
 {{else}}<label>From <input name="from" value="{{$.Data.From}}" inputmode="tel" autocomplete="off"></label>
 <label>Trunk <select name="trunk_id">{{range $.Data.Trunks}}<option value="{{.}}"{{if eq . $.Data.TrunkID}} selected{{end}}>{{.}}</option>{{else}}<option value="">(no trunk pushed yet)</option>{{end}}</select></label>
 {{if $row.Plan.RingTimeoutS}}<label>Ring timeout (s) <input name="ring_timeout_s" value="{{$row.Plan.RingTimeoutS}}" inputmode="numeric"></label>{{end}}
+{{if eq $row.Check.ID "dtmf"}}<label>Digits you will press <input name="digits" maxlength="32" autocomplete="off" placeholder="0123456789*#" data-testid="check-digits"></label>{{end}}
 <button type="submit" class="btn" data-testid="check-run">Run (dial)</button>{{end}}
 </form>
 {{if $row.Runs}}<table class="runs">
 <thead><tr><th>Run</th><th>Call</th><th>Expected vs actual</th><th>Observed</th><th>Verdict and notes</th></tr></thead>
 <tbody>{{range $row.Runs}}<tr data-testid="run" data-run-id="{{.ID}}" data-auto="{{.AutoState}}">
-<td>{{.Started}}<br>{{.Number}}</td>
-<td>{{with .CallID}}<a href="/calls/{{pathEscape .}}">{{.}}</a>{{else}}(no call yet){{end}}</td>
+<td>{{.Started}}<br>{{.Number}}{{with .Expects}}<br><span data-testid="run-expects">{{.}}</span>{{end}}</td>
+<td>{{with .CallID}}<a href="/calls/{{pathEscape .}}">{{.}}</a>{{else}}(no call yet){{end}}{{with .Timer}}<br>{{template "runtimer" .}}{{end}}
+{{if .HangUp}}<form method="post" action="/calls/{{pathEscape .CallID}}/hangup" data-testid="run-hangup-form">
+<input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
+<input type="hidden" name="back" value="{{$row.Check.ID}}">
+<button type="submit" class="btn btn-danger" data-testid="run-hangup">Hang up</button>
+</form>{{end}}</td>
 <td class="auto-{{.AutoState}}" data-testid="run-auto">{{.Auto}}</td>
 <td data-testid="run-observed">{{.Observed}}</td>
 <td><form method="post" action="/checks/{{$row.Check.ID}}/result" data-testid="run-result-form">

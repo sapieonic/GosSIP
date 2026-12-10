@@ -161,6 +161,9 @@ type ExportRun struct {
 	VerdictAt *time.Time `json:"verdict_at"`
 	Auto      ExportAuto `json:"auto"`
 	Observed  string     `json:"observed"`
+	// RejectStatus (inbound_rejected) and DTMFDigits (dtmf) are what the run expected.
+	RejectStatus int    `json:"reject_status,omitempty"`
+	DTMFDigits   string `json:"dtmf_digits,omitempty"`
 }
 
 type ExportAuto struct {
@@ -182,7 +185,8 @@ func ExportJSON(m Meta, runs []Run) ([]byte, error) {
 	for _, r := range runs {
 		er := ExportRun{ID: r.ID, CheckID: r.CheckID, Number: r.Number, CallID: r.CallID, Verdict: r.Verdict,
 			Notes: r.Notes, Tester: r.Tester, StartedAt: r.StartedAt, Observed: r.Observed,
-			Auto: ExportAuto{State: string(r.Auto.State), Field: r.Auto.Field, Want: r.Auto.Want, Got: r.Auto.Got}}
+			Auto:         ExportAuto{State: string(r.Auto.State), Field: r.Auto.Field, Want: r.Auto.Want, Got: r.Auto.Got},
+			RejectStatus: r.RejectStatus, DTMFDigits: r.DTMFDigits}
 		if c, _, ok := Lookup(r.CheckID); ok {
 			er.Row, er.RowCheck = c.Row, c.RowCheck
 		}
@@ -205,7 +209,8 @@ func ParseJSON(b []byte) (Meta, []Run, error) {
 	for _, er := range doc.Runs {
 		r := Run{ID: er.ID, CheckID: er.CheckID, Number: er.Number, CallID: er.CallID, Verdict: er.Verdict,
 			Notes: er.Notes, Tester: er.Tester, StartedAt: er.StartedAt, Observed: er.Observed,
-			Auto: AutoResult{State: AutoState(er.Auto.State), Field: er.Auto.Field, Want: er.Auto.Want, Got: er.Auto.Got}}
+			Auto:         AutoResult{State: AutoState(er.Auto.State), Field: er.Auto.Field, Want: er.Auto.Want, Got: er.Auto.Got},
+			RejectStatus: er.RejectStatus, DTMFDigits: er.DTMFDigits}
 		if er.VerdictAt != nil {
 			r.VerdictAt = *er.VerdictAt
 		}

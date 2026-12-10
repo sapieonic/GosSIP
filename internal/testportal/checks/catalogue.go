@@ -173,7 +173,7 @@ var catalogue = []entry{
 			Outcomes: []Outcome{{Status: "canceled", Reasons: []string{ReasonNull}, EndedBy: "local", Answered: no}},
 		},
 		[]string{"consumer_cancel", "consumer_cancel_q850", "consumer_cancel_crossed_200"},
-		Plan{How: "Dial the number that rings out; once it rings, press Hang up.", Dial: true, Mode: model.ModeEcho}),
+		Plan{How: "Dial the number that rings out; once it rings, press Hang up (here or on the call page).", Dial: true, Mode: model.ModeEcho}),
 	mk(IDFarEndBye, "Far-end BYE", out, "2.14", "Far-end BYE: Reason",
 		Expectation{
 			Text:     "completed / null / remote, answered: true, q850 as sent",
@@ -201,7 +201,7 @@ var catalogue = []entry{
 			Outcomes: []Outcome{{Status: "completed", Reasons: []string{ReasonNull}, Answered: yes}},
 		},
 		[]string{"consumer_bye", "remote_bye"},
-		Plan{How: "Dial, answer, press 0–9 * # on the phone and write the digits in the notes; then hang up.", Dial: true, Mode: model.ModeEcho}),
+		Plan{How: "Enter the digits you will press, dial, answer, press them on the phone, then hang up.", Dial: true, Mode: model.ModeEcho}),
 	mk(IDInboundRouted, "Inbound routed", in, "2.16", "Inbound source IPs, DID format, caller headers, patience after 100",
 		Expectation{
 			Text:     "offer received (valid signature), answer stream, start with did, inbound-status completed / null / remote",
@@ -276,6 +276,13 @@ func WithRejectStatus(c Check, status int) Check {
 			c.Expect.Outcomes[i].SIPStatuses = []int{status}
 		}
 	}
+	return c
+}
+
+// WithDTMFDigits returns c expecting exactly digits, in order, from the dtmf frames.
+func WithDTMFDigits(c Check, digits string) Check {
+	c = cloneCheck(c)
+	c.DTMFDigits = digits
 	return c
 }
 

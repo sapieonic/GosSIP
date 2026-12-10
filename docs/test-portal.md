@@ -359,9 +359,9 @@ the export uses the latest run with a verdict.
 | `no_answer` | 2.14 No answer | Dial the ring-out mobile; let it ring, do not answer. | `no_answer` (trunk 480/408, Q.850 18/19/20), or `no_answer` / `ring_timeout` after the ring timeout (default 60 s) |
 | `switched_off` | 2.14 Switched off | Dial the switched-off mobile (flight mode or off). | `no_answer` or `failed`; write down the code and Q.850 verbatim |
 | `invalid_number` | 2.14 Invalid number | Dial the unallocated number. | `failed` / `invalid_number`, or `502 refused` with `call_reason: invalid_number` |
-| `cancel` | 2.7 CANCEL → 487 | Dial the ring-out mobile; once it rings, hang up from the portal. Do not answer. | `canceled` / `local`, not answered; no media WebSocket |
+| `cancel` | 2.7 CANCEL → 487 | Dial the ring-out mobile; once it rings, press Hang up on the run (on the checks page or the call page). Do not answer. | `canceled` / `local`, not answered; no media WebSocket |
 | `far_end_bye` | 2.14 Far-end BYE | Dial, answer on the phone, then hang up **on the phone**. | `completed` / `remote`, with the Q.850 cause the network sent |
-| `long_call` | 2.9 Session timers | Dial (mode tone), answer, keep the call up for 11 minutes (the page shows a timer), then hang up from the portal. | still up after the 600 s session timer; `completed` / `local`; never `session_expired` |
+| `long_call` | 2.9 Session timers | Dial (mode tone), answer, keep the call up for 11 minutes (the run shows when it was answered and the talk time so far), then press Hang up on the run. | still up after the 600 s session timer; `completed` / `local`; never `session_expired` |
 | `muted` | 2.10 Hold | Dial (mode echo), answer, mute or hold for 45 s, then speak again. | the call survives (no `media_timeout`); echo comes back after un-muting |
 | `dtmf` | 2.13 DTMF | Dial, answer, press `0`–`9`, `*`, `#`; type the same digits in the field on the page. | one `dtmf` frame per digit, matching what you typed |
 | `inbound_routed` | 2.16 Inbound | The run arms the DID with `stream` (echo). Call the DID from a phone, speak, hang up the phone. | a signed offer, answer `stream`, `start` with the DID, `inbound-status` `completed` / `remote` |

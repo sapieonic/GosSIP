@@ -191,7 +191,7 @@ shows up as `422 url_not_allowed` on the first dial or DID push, shown verbatim 
   compare too, a second marker in the same file: `guard:M11-cmp`).
 - **Sessions**: id = 32 bytes from `crypto/rand`, base64url. The map is keyed by
   `sha256(id)`. A session holds user, CSRF token (32 random bytes), created, last seen, client
-  IP (informational). Valid while `now < lastSeen+idle && now < created+max` (`guard:M12`). `lastSeen` is not refreshed by the timer polls under `/partials/` (status, call list, call detail), so an unattended open tab still reaches the idle timeout.
+  IP (informational). Valid while `now < lastSeen+idle && now < created+max` (`guard:M12`). `lastSeen` is not refreshed by the timer polls under `/partials/` (status, call list, call detail, the long-call timer of a check run), so an unattended open tab still reaches the idle timeout.
   At most 32 sessions; the oldest is evicted. Login always creates a new id (no fixation);
   logout deletes it.
 - **Cookie**: `__Host-tp_session`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Strict`, no
@@ -473,7 +473,7 @@ embedded `api.Files` at start-up and checked to exist).
 | `muted` | 2.10 Hold | dial, mode echo, callee mutes or holds 45 s, then speaks | call survives 45 s (no `media_timeout`); WS media resumes |
 | `dtmf` | 2.13 DTMF | dial, tester presses `0`–`9 * #` | one `dtmf` frame per digit, digits match the tester's entry field |
 | `inbound_routed` | 2.16 Inbound | arm the DID with `stream` echo; tester calls the DID; hangs up the phone | offer received (valid signature), answer `stream`, `start` with `did`, `inbound-status` `completed` / `null` / `remote` |
-| `inbound_rejected` | 2.16 Inbound | arm `reject` with the chosen status (default 486) | `inbound-status` `canceled` / `declined` / `local`, `sip_status` = chosen |
+| `inbound_rejected` | 2.16 Inbound | arm `reject` with the chosen status (default 486; kept on the run) | `inbound-status` `canceled` / `declined` / `local`, `sip_status` = chosen |
 | `inbound_timeout` | 2.16 Inbound | arm `no_answer` | `no_answer` / `offer_timeout` / `system`, `sip_status` 480; or with a fallback clip `completed` / `fallback_played` / `system` |
 
 `Evaluate(check, call) AutoResult` compares the call's edge-reported fields with the expected

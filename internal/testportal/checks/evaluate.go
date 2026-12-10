@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/model"
 )
@@ -143,7 +144,7 @@ func compareRefusal(o Outcome, r refusal) []diff {
 }
 
 // extra checks what a check needs beyond the final fields (media, sockets, frames, timers).
-func extra(id string, v model.CallView, events []model.Event) []diff {
+func extra(c Check, v model.CallView, events []model.Event) []diff {
 	count := func(k string) int { return v.WS.Counts[k] }
 	atLeast := func(field string, got, want int) []diff {
 		if got >= want {
@@ -155,7 +156,7 @@ func extra(id string, v model.CallView, events []model.Event) []diff {
 	if v.Final != nil {
 		talk = v.Final.TalkMS
 	}
-	switch id {
+	switch c.ID {
 	case IDAnswer:
 		var d []diff
 		for _, name := range []string{"ringing", "answer"} {
@@ -175,7 +176,12 @@ func extra(id string, v model.CallView, events []model.Event) []diff {
 	case IDMuted:
 		return append(atLeast("talk_ms", talk, MutedTalkMS), atLeast("ws in:media", count("in:media"), 1)...)
 	case IDDTMF:
-		return atLeast("ws in:dtmf", count("in:dtmf"), 1)
+		if d := atLeast("ws in:dtmf", count("in:dtmf"), 1); d != nil {
+			return d
+		}
+		if got := dtmfDigits(events); c.DTMFDigits != "" && got != c.DTMFDigits {
+			return []diff{{"dtmf digits", c.DTMFDigits, orDash(got)}}
+		}
 	case IDInboundRouted:
 		var d []diff
 		if !hasValidOffer(events) {
@@ -216,7 +222,7 @@ func Evaluate(c Check, v model.CallView, events []model.Event) AutoResult {
 		case refused:
 			d = compareRefusal(o, ref)
 		default:
-			d = append(compare(o, v.Final), extra(c.ID, v, events)...)
+			d = append(compare(o, v.Final), extra(c, v, events)...)
 		}
 		if len(d) == 0 {
 			return AutoResult{State: AutoMatch}
@@ -292,4 +298,14 @@ func dtmfDigits(events []model.Event) string {
 		}
 	}
 	return b.String()
+}
+
+// AnsweredAt returns when the call was answered: the time of its trusted answer callback.
+func AnsweredAt(events []model.Event) (time.Time, bool) {
+	for _, e := range events {
+		if e.Kind == model.EventCallback && e.Name == "answer" && e.Trusted {
+			return e.At, true
+		}
+	}
+	return time.Time{}, false
 }

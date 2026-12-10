@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/testportal/checks"
 	"github.com/sapieonic/gossip/internal/testportal/media"
 	"github.com/sapieonic/gossip/internal/testportal/model"
 )
@@ -381,7 +382,20 @@ func (s *Server) callHangup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	audit(s, r, "call.hangup", id, strconv.Itoa(ex.Status))
+	if c, ok := checkAnchor(r.PostFormValue("back")); ok { // the shortcut on /checks
+		http.Redirect(w, r, "/checks#check-"+c, http.StatusSeeOther) //nolint:gosec // a catalogue id
+		return
+	}
 	s.backToCall(w, r, id)
+}
+
+// checkAnchor accepts a "back" value naming a check of the catalogue (never a URL).
+func checkAnchor(v string) (string, bool) {
+	if v == "" {
+		return "", false
+	}
+	c, _, ok := checks.Lookup(v)
+	return c.ID, ok
 }
 
 func statusText(ex edgeExchange, err error) string {

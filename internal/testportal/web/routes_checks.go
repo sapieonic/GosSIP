@@ -34,6 +34,7 @@ func (s *Server) routesChecks() {
 	s.action("POST /checks/meta", s.checksMeta)
 	s.action("POST /checks/{id}/run", s.checkRun)
 	s.action("POST /checks/{id}/result", s.checkResult)
+	s.page("GET /partials/checks/{run}/timer", s.checkTimerPartial)
 }
 
 // recordRun writes a check run to the JSONL sink (check runs survive a restart, §4.10).
@@ -49,6 +50,16 @@ func (s *Server) recordMeta(m checks.Meta) {
 type RunRow struct {
 	ID, CallID, Number, Started, Observed, Verdict, Notes, VerdictAt string
 	AutoState, Auto                                                  string
+	Expects                                                          string    // what this run expects beyond the check (DTMF digits, reject status)
+	HangUp                                                           bool      // a live call the check ends from the portal (cancel, long call)
+	Timer                                                            *RunTimer // long call: answered at and talk time so far
+}
+
+// RunTimer is the talk-time timer of a long-call run, computed on the server and refreshed
+// by an htmx poll while the call is live.
+type RunTimer struct {
+	RunID, AnsweredAt, Talk, Need string
+	Live, Answered, Enough        bool
 }
 
 // CheckRow is one check on the guided checks page.
@@ -106,10 +117,16 @@ func (s *Server) refreshRuns() {
 		if !ok {
 			continue
 		}
-		if c.ID == checks.IDInboundRejected {
+		switch {
+		case c.ID == checks.IDInboundRejected && run.RejectStatus != 0:
+			// The status the DID was armed with for this run, whatever its policy is now.
+			c = checks.WithRejectStatus(c, run.RejectStatus)
+		case c.ID == checks.IDInboundRejected: // a run restored from before RejectStatus was kept
 			if p, ok := s.d.Store.DIDPolicy(run.Number); ok && p.RejectStatus != 0 {
 				c = checks.WithRejectStatus(c, p.RejectStatus)
 			}
+		case c.ID == checks.IDDTMF && run.DTMFDigits != "":
+			c = checks.WithDTMFDigits(c, run.DTMFDigits)
 		}
 		auto, obs := checks.Evaluate(c, v, evs), checks.Observe(v, evs)
 		old, _ := s.d.Checks.Run(run.ID)
@@ -170,11 +187,74 @@ func (s *Server) checksData() ChecksPage {
 			if rr.AutoState == "" {
 				rr.AutoState = string(checks.AutoPending)
 			}
+			switch {
+			case r.DTMFDigits != "":
+				rr.Expects = "digits " + r.DTMFDigits
+			case r.RejectStatus != 0:
+				rr.Expects = "reject " + strconv.Itoa(r.RejectStatus)
+			}
+			if r.CallID != "" && (c.ID == checks.IDCancel || c.ID == checks.IDLongCall) {
+				if v, _, ok := s.d.Store.Call(r.CallID); ok && v.Live() {
+					rr.HangUp = true
+				}
+			}
+			if c.ID == checks.IDLongCall {
+				rr.Timer = s.runTimer(r)
+			}
 			row.Runs = append(row.Runs, rr)
 		}
 		p.Rows = append(p.Rows, row)
 	}
 	return p
+}
+
+// runTimer computes the talk-time timer of a long-call run; nil without a call.
+func (s *Server) runTimer(r checks.Run) *RunTimer {
+	if r.CallID == "" {
+		return nil
+	}
+	v, evs, ok := s.d.Store.Call(r.CallID)
+	if !ok {
+		return nil
+	}
+	need := time.Duration(checks.LongCallTalkMS) * time.Millisecond
+	t := &RunTimer{RunID: r.ID, Live: v.Live(), Need: fmtClock(need + time.Minute)}
+	at, answered := checks.AnsweredAt(evs)
+	if !answered {
+		return t
+	}
+	end := s.d.Clock()
+	if v.Final != nil {
+		end = at.Add(time.Duration(v.Final.TalkMS) * time.Millisecond)
+	}
+	talk := max(end.Sub(at), 0)
+	t.Answered, t.AnsweredAt, t.Talk, t.Enough = true, at.UTC().Format("15:04:05"), fmtClock(talk), talk > need
+	return t
+}
+
+// fmtClock writes d as m:ss (or h:mm:ss).
+func fmtClock(d time.Duration) string {
+	d = d.Truncate(time.Second)
+	h, m, sec := int(d/time.Hour), int(d/time.Minute)%60, int(d/time.Second)%60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, sec)
+	}
+	return fmt.Sprintf("%d:%02d", m, sec)
+}
+
+// checkTimerPartial serves the talk-time timer of one long-call run (polled every second
+// while the call is live; a poll, so it does not keep the session alive).
+func (s *Server) checkTimerPartial(w http.ResponseWriter, r *http.Request) {
+	run, ok := s.d.Checks.Run(r.PathValue("run"))
+	var t *RunTimer
+	if ok && run.CheckID == checks.IDLongCall {
+		t = s.runTimer(run)
+	}
+	if t == nil {
+		s.renderError(w, r, http.StatusNotFound, "No timer for this run.")
+		return
+	}
+	s.renderPartial(w, r, "checks", "runtimerpartial", t)
 }
 
 func (s *Server) checksPage(w http.ResponseWriter, r *http.Request) {
@@ -249,6 +329,7 @@ func (s *Server) checkRun(w http.ResponseWriter, r *http.Request) {
 				p.RejectStatus = n
 			}
 		}
+		run.RejectStatus = p.RejectStatus
 		if err := s.d.Checks.Add(run); err != nil {
 			s.checkFailed(w, r, http.StatusConflict, id, []string{err.Error()}, nil)
 			return
@@ -261,6 +342,14 @@ func (s *Server) checkRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var errs []string
+	if id == checks.IDDTMF {
+		if d := strings.ToUpper(strings.ReplaceAll(formValue(r, "digits"), " ", "")); d != "" {
+			if !checks.ValidDTMF(d) {
+				errs = append(errs, fmt.Sprintf("digits: 1 to %d of 0-9, *, #, A-D", checks.MaxDTMFDigits))
+			}
+			run.DTMFDigits = d
+		}
+	}
 	ring := optInt("ring_timeout_s", formValue(r, "ring_timeout_s"), &errs)
 	if ring == nil && plan.RingTimeoutS > 0 {
 		ring = &plan.RingTimeoutS
