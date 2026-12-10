@@ -1,0 +1,115 @@
+// Package app builds the test portal from its configuration and runs it
+// (docs/test-portal-design.md §3, §4.12).
+//
+// WP0: every component is a fake until its package lands; each "fake:" line below is
+// replaced by the real constructor by the work package named on it.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/testportal/auth"
+	"github.com/sapieonic/gossip/internal/testportal/checks"
+	"github.com/sapieonic/gossip/internal/testportal/config"
+	"github.com/sapieonic/gossip/internal/testportal/edge"
+	"github.com/sapieonic/gossip/internal/testportal/media"
+	"github.com/sapieonic/gossip/internal/testportal/model"
+	"github.com/sapieonic/gossip/internal/testportal/repush"
+	"github.com/sapieonic/gossip/internal/testportal/web"
+)
+
+// Server limits (§4.12). No WriteTimeout: WebSockets.
+const (
+	ReadHeaderTimeout = 10 * time.Second
+	IdleTimeout       = 120 * time.Second
+	MaxHeaderBytes    = 16 << 10
+	ShutdownTimeout   = 10 * time.Second
+)
+
+// App is the wired portal.
+type App struct {
+	cfg      config.Config
+	log      *slog.Logger
+	handler  http.Handler
+	fakeAuth bool
+}
+
+// New wires every component from cfg.
+func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
+	if log == nil {
+		return nil, errors.New("app: nil logger")
+	}
+	e := &edge.Fake{}                                           // fake: WP2 edge.New
+	authm := auth.Manager(auth.FakeManager{User: cfg.Username}) // fake: WP1 auth.NewManager
+	d := web.Deps{
+		Cfg:     cfg,
+		Auth:    authm,
+		Audit:   &auth.FakeAuditor{}, // fake: WP1 auditor
+		Edge:    e,
+		Store:   model.NewFakeStore(),                      // fake: WP4 store.NewMemory
+		Repush:  repush.NewFake(e),                         // fake: WP2 repush.New
+		Media:   media.NewFakeSessions(cfg.MediaURLPrefix), // fake: WP3 media.NewSessions
+		Clips:   &media.FakeClips{},                        // fake: WP3 media.NewClips
+		Checks:  &checks.Book{},
+		Clock:   time.Now,
+		Log:     log,
+		Version: version,
+	}
+	_, fakeAuth := authm.(auth.FakeManager)
+	s, err := web.NewServer(d)
+	if err != nil {
+		return nil, err
+	}
+	return &App{cfg: cfg, log: log, handler: s, fakeAuth: fakeAuth}, nil
+}
+
+// Handler returns the portal's HTTP handler (for tests).
+func (a *App) Handler() http.Handler { return a.handler }
+
+// Run listens on cfg.ListenAddr and serves until ctx is cancelled, then shuts down within
+// ShutdownTimeout. It refuses to serve while the login is still the fake (every request
+// logged in), unless the portal is in dev mode on loopback.
+func (a *App) Run(ctx context.Context) error {
+	if a.fakeAuth && !a.cfg.InsecureDev {
+		return errors.New("app: refusing to serve: login not implemented yet (fake auth) and INSECURE_DEV is off")
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("app: listen: %w", err)
+	}
+	return a.Serve(ctx, ln)
+}
+
+// Serve serves on ln until ctx is cancelled.
+func (a *App) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           a.handler,
+		ReadHeaderTimeout: ReadHeaderTimeout,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	a.log.Info("listening", "addr", ln.Addr().String(), "public_url", a.cfg.PublicURL, "consumer", a.cfg.ConsumerID)
+	select {
+	case err := <-errc:
+		return fmt.Errorf("app: serve: %w", err)
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		return fmt.Errorf("app: shutdown: %w", err)
+	}
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("app: serve: %w", err)
+	}
+	return nil
+}
