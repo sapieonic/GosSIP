@@ -15,7 +15,9 @@
 {
 	email {$GOSSIP_TESTPORTAL_ACME_EMAIL}
 	# Let's Encrypt staging while trying the set-up (rate limits); production for the real
-	# test (browsers and the edge do not trust the staging certificate).
+	# test (browsers and the edge do not trust the staging certificate). This global also
+	# applies to the explicit "issuer acme" block below (checked with `caddy adapt`, v2.10.2:
+	# the issuer gets this "ca").
 	acme_ca {$GOSSIP_TESTPORTAL_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 	admin off
 }
