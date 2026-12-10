@@ -3,6 +3,7 @@ package session
 import (
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
+	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -19,6 +20,8 @@ import (
 //   - The RTP stream and the media socket recover in their own goroutines and close
 //     themselves with a *core.PanicError (rtp.Stream.Err, ws.Conn.Err); the bridge then
 //     stops, and the call ends with internal_error when the error reaches the actor.
+//   - The SIP dialog recovers on its own goroutines, sends its BYE or CANCEL and reports
+//     the panic in its terminal TransportError (onDialogPanic).
 //   - The callback worker and the recording writer contain their panics themselves (the
 //     event, or the recording, is lost; the call carries on).
 
@@ -143,6 +146,24 @@ func (c *call) endOnPanic(err error) bool {
 		return true
 	}
 	c.applyLocal(c.internalEnding())
+	return true
+}
+
+// onDialogPanic ends the call with internal_error when its SIP dialog reports that one of
+// its goroutines panicked (a TransportError carrying a *core.PanicError; the dialog has
+// sent its BYE or CANCEL, or leaves an inbound INVITE to our 500), and reports whether
+// it did.
+func (c *call) onDialogPanic(ev dialog.Event) bool {
+	te, ok := ev.(dialog.TransportError)
+	if !ok {
+		return false
+	}
+	pe, ok := core.AsPanic(te.Err)
+	if !ok {
+		return false
+	}
+	c.reportPanic(pe, "panic in the call's SIP dialog; ending it with internal_error")
+	c.endInternalError()
 	return true
 }
 

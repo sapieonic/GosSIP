@@ -252,7 +252,7 @@ var table = [numMetrics]Def{
 		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
 	mPanics: {"sip_panics_total", Counter, "{panic}",
 		[]string{LabelConsumer, LabelComponent},
-		"Panics recovered in a per-call goroutine (component session, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
+		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
 }
 
 // Definitions returns a copy of the metric table, in table order.

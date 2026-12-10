@@ -18,6 +18,7 @@ const (
 	ComponentCallbacks = "callbacks" // a call's callback delivery worker
 	ComponentRecorder  = "recorder"  // a recording's writer
 	ComponentInbound   = "inbound"   // an inbound offer request
+	ComponentDialog    = "dialog"    // a SIP dialog's state machine, transaction readers or sender
 )
 
 // PanicError is a panic recovered at the entry of a per-call goroutine. The goroutine

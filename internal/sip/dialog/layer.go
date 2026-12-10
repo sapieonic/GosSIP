@@ -261,12 +261,12 @@ func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
 		inbox:      make(chan any, 256),
 		done:       make(chan struct{}),
 		events:     newEventQueue(),
-		send:       newSender(),
 		localCSeq:  randomCSeq(),
 		media:      p.Media,
 		codecs:     append([]sdp.Codec(nil), p.Codecs...),
 		acks:       make(map[ackKey]*siplib.Request),
 	}
+	d.send = newSender(d.panicked)
 	d.log = l.log.With("call_id", callID)
 	d.payload = invitePayload{offer: d.media.Offer(d.codecs)}
 	d.uac = &uacState{

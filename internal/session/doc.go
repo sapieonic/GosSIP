@@ -68,11 +68,12 @@
 //
 // # Crash-recovery journal (ADR 0030)
 //
-// With Deps.Journal set, an answered call (outbound at the ACK of the 2xx, inbound at the
-// caller's ACK) hands the journal an entry right after its answer callback: the dialog's
-// Record and what its final callback needs, with the next callback sequence. The journal
-// writes it on its own goroutines. The entry is deleted first thing when the call
-// finishes, before the hangup, so a crash can never end a call twice. RecoverDialogs, run
+// With Deps.Journal set, a call whose dialog exists at the trunk (outbound at the ACK of
+// the 2xx, right after its answer callback; inbound as soon as our 200 is out, before the
+// caller's ACK) hands the journal an entry: the dialog's Record and what its final
+// callback needs, with the next callback sequence. The journal writes it on its own
+// goroutines. The entry is deleted first thing when the call finishes, and durably, before
+// the hangup, so a crash can never end a call twice. RecoverDialogs, run
 // at the next start, ends what a crashed process left: BYE (Q.850 41 edge_restart) and
 // hangup or inbound-status with completed/edge_restart/system, ended_at the restart time,
 // and the spooled recording's callback sequence moved after it.

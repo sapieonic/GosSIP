@@ -332,6 +332,7 @@ func (c *call) acceptInbound() {
 	case err == nil:
 		c.in2.accepted = true
 		c.countFinal(200, nil)
+		c.journalDialog(c.in2.dlg.Record())
 		c.publish()
 	case errors.Is(err, sdp.ErrNoG711):
 		c.rejectWith(EndInboundCodecReject, 488) // counts the 488 (and the codec reject) once

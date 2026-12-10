@@ -1,7 +1,7 @@
 // Package journal is the crash-recovery journal of live calls (ADR 0030).
 //
-// When a call's dialog is confirmed (outbound: our ACK of the 2xx; inbound: the caller's
-// ACK) the call actor hands an Entry to the Journal: what is needed to send an in-dialog
+// When a call's dialog exists at the trunk (outbound: our ACK of the 2xx; inbound: our 200,
+// before the caller's ACK) the call actor hands an Entry to the Journal: what is needed to send an in-dialog
 // BYE from another process (dialog.Record) and to emit the consumer's final callback
 // (consumer, direction, numbers, trunk, client_ref, timings, callback URLs and the next
 // callback sequence). The Journal writes it as <spool>/journal/<call_id>.json, mode 0600,
@@ -9,11 +9,14 @@
 // actor deletes it. After a crash the next start Loads what is left, ends each leg with
 // BYE and emits the final callback (session.Manager.RecoverDialogs), then Removes it.
 //
-// Save and Delete never block on the disk: they queue the operation for one of a few
-// writer goroutines (a call always goes to the same one, so its operations stay in
-// order), which keeps fsync off the call actor and off the media path. A Delete that
-// overtakes a queued Save cancels it: a call shorter than the queue never touches the
-// disk. A crash between the 200 OK and the write leaves the leg unjournaled (orphaned
+// Save never blocks on the disk: it queues the write for one of a few writer goroutines
+// (a call always goes to the same one, so its operations stay in order), which keeps
+// fsync off the call actor and off the media path. Delete queues the removal the same way
+// but returns only once it is durable (unlink, directory fsync), bounded by
+// Options.DeleteWait: the actor deletes the entry before it emits the call's final
+// callback, so a crash after that callback cannot end the call a second time at the next
+// start. A Delete that overtakes a queued Save cancels it: a call shorter than the queue
+// never touches the disk. A crash between the 200 OK and the write leaves the leg unjournaled (orphaned
 // at the carrier); the window is the queue delay plus one fsync.
 package journal
 
@@ -45,6 +48,8 @@ const (
 	tmpSuffix      = ".tmp"
 	corruptSuffix  = ".corrupt"
 	defaultWorkers = 4
+	// DefaultDeleteWait bounds how long Delete waits for the removal to be durable.
+	DefaultDeleteWait = 2 * time.Second
 )
 
 // Entry is one live dialog in the journal.
@@ -108,6 +113,10 @@ type Options struct {
 	SpoolDir string
 	// Workers is the number of writer goroutines (default 4).
 	Workers int
+	// DeleteWait bounds how long Delete waits for its removal to reach the disk
+	// (default DefaultDeleteWait); after it Delete returns, logs, and the removal
+	// stays queued.
+	DeleteWait time.Duration
 	// Logger defaults to a discarding logger.
 	Logger *slog.Logger
 }
@@ -115,6 +124,9 @@ type Options struct {
 // Stats count the Journal's work since Open.
 type Stats struct {
 	Writes, Deletes, Errors uint64
+	// DeleteTimeouts counts Deletes that returned before their removal was durable
+	// (Options.DeleteWait).
+	DeleteTimeouts uint64
 	// Coalesced counts Saves cancelled by their call's Delete before they were written.
 	Coalesced uint64
 	// WriteTime is the total time spent writing entries (marshal, write, fsync, rename,
@@ -124,10 +136,11 @@ type Stats struct {
 
 // Journal is the dialog journal. It is safe for concurrent use.
 type Journal struct {
-	dir    string
-	log    *slog.Logger
-	shards []*shard
-	wg     sync.WaitGroup
+	dir        string
+	log        *slog.Logger
+	deleteWait time.Duration
+	shards     []*shard
+	wg         sync.WaitGroup
 
 	statsMu sync.Mutex
 	stats   Stats
@@ -135,6 +148,15 @@ type Journal struct {
 
 type op struct {
 	entry *Entry // nil: delete
+	// done are closed once the operation is applied (Delete waits on them); an op
+	// replaced in the queue hands its waiters to the one that replaces it.
+	done []chan struct{}
+}
+
+func (o op) finished() {
+	for _, c := range o.done {
+		close(c)
+	}
 }
 
 type shard struct {
@@ -160,7 +182,10 @@ func Open(o Options) (*Journal, error) {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	j := &Journal{dir: dir, log: o.Logger.With("component", "dialog_journal")}
+	if o.DeleteWait <= 0 {
+		o.DeleteWait = DefaultDeleteWait
+	}
+	j := &Journal{dir: dir, log: o.Logger.With("component", "dialog_journal"), deleteWait: o.DeleteWait}
 	for range o.Workers {
 		s := &shard{pending: map[string]op{}, wake: make(chan struct{}, 1)}
 		j.shards = append(j.shards, s)
@@ -192,14 +217,28 @@ func (j *Journal) Save(e Entry) {
 	j.enqueue(e.CallID, op{entry: &e})
 }
 
-// Delete queues the removal of callID's entry; a Save of it still queued is cancelled.
-// After Close it removes the file at once.
+// Delete removes callID's entry (a Save of it still queued is cancelled) and returns once
+// the removal is durable: the file unlinked and the directory fsynced, behind whatever
+// its writer was doing. It waits at most Options.DeleteWait; past that it logs, counts
+// Stats.DeleteTimeouts and returns with the removal still queued. After Close it removes
+// the file at once.
 func (j *Journal) Delete(callID string) {
 	if !callIDPattern.MatchString(callID) {
 		return
 	}
-	if !j.enqueue(callID, op{}) {
+	done := make(chan struct{})
+	if !j.enqueue(callID, op{done: []chan struct{}{done}}) {
 		j.apply(callID, op{})
+		return
+	}
+	t := time.NewTimer(j.deleteWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		j.count(func(st *Stats) { st.DeleteTimeouts++ })
+		j.log.Warn("journal entry removal not on disk yet; a crash now would recover the call again",
+			"call_id", callID, "waited", j.deleteWait)
 	}
 }
 
@@ -217,6 +256,7 @@ func (j *Journal) enqueue(callID string, o op) bool {
 	if !queued {
 		s.order = append(s.order, callID)
 	}
+	o.done = append(o.done, prev.done...)
 	s.pending[callID] = o
 	s.mu.Unlock()
 	if queued && prev.entry != nil && o.entry == nil {
@@ -264,12 +304,17 @@ func (j *Journal) run(s *shard) {
 		delete(s.pending, id)
 		s.mu.Unlock()
 		j.apply(id, o)
+		o.finished()
 	}
 }
 
 func (j *Journal) apply(callID string, o op) {
 	if o.entry == nil {
-		if err := os.Remove(j.path(callID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove(j.path(callID))
+		if err == nil {
+			err = syncDir(j.dir) // the unlink itself must survive a crash
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			j.fail("removing journal entry", callID, err)
 			return
 		}

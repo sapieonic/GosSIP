@@ -134,6 +134,11 @@ type SessionExpired struct {
 // closed; after answer the TCP connection closed, or our 2xx to a re-INVITE
 // was never ACKed. After answer the layer has sent BYE once with Reason
 // Q.850;cause=41;text="transport_error". Terminal.
+//
+// Err is a *core.PanicError when one of the dialog's own goroutines
+// panicked (panics.go): the layer then sends BYE after answer and CANCEL
+// before, with Reason Q.850;cause=41;text="internal_error", and an inbound
+// INVITE not yet answered is left to the reader's Reject.
 type TransportError struct {
 	Err      error
 	Answered bool

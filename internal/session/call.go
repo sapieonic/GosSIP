@@ -287,6 +287,9 @@ func (c *call) invite() bool {
 
 // onEvent handles one dialog event.
 func (c *call) onEvent(ev dialog.Event) {
+	if c.onDialogPanic(ev) {
+		return
+	}
 	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
 		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
 		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).

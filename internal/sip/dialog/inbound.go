@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	siplib "github.com/emiago/sipgo/sip"
 
@@ -68,6 +69,7 @@ type IncomingCall struct {
 type InboundDialog struct {
 	d    *dialog
 	info IncomingCall
+	rec  atomic.Pointer[Record] // set by a successful Accept
 }
 
 // Info returns the INVITE's routing data.
@@ -117,9 +119,24 @@ func (i *InboundDialog) Accept(media *sdp.Session, codecs []sdp.Codec) (sdp.Nego
 	err := i.d.call(func() error {
 		var err error
 		neg, err = i.d.doAccept(media, codecs)
+		if err == nil {
+			r := i.d.record()
+			i.rec.Store(&r)
+		}
 		return err
 	})
 	return neg, err
+}
+
+// Record describes the dialog our 200 created, for the crash-recovery journal
+// (ByeFromRecord, ADR 0030): the caller's dialog is up, and billable, from the
+// moment it has our 200, before its ACK (and Answered) arrive. It is the zero
+// Record before a successful Accept.
+func (i *InboundDialog) Record() Record {
+	if r := i.rec.Load(); r != nil {
+		return *r
+	}
+	return Record{}
 }
 
 // Reject answers the INVITE with a final non-2xx code (300–699), with
@@ -308,10 +325,10 @@ func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransactio
 		inbox:      make(chan any, 256),
 		done:       make(chan struct{}),
 		events:     newEventQueue(),
-		send:       newSender(),
 		localCSeq:  randomCSeq(),
 		acks:       make(map[ackKey]*siplib.Request),
 	}
+	d.send = newSender(d.panicked)
 	d.log = l.log.With("call_id", info.CallID, "direction", "inbound")
 	d.peerUpdate = allowsUpdate(req)
 	d.uas = &uasState{

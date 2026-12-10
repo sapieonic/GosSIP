@@ -388,3 +388,40 @@ func TestInboundOfferPanicRejectsThatCall(t *testing.T) {
 	}
 	r.checkReleased()
 }
+
+// A panic in the call's SIP dialog reaches the session as a terminal TransportError
+// carrying the panic: the call ends internal_error (not transport_error), counted under
+// component dialog, and another call carries on (readiness review S3).
+func TestDialogPanicEndsOnlyThatCall(t *testing.T) {
+	pe := func() error { return core.NewPanicError(core.ComponentDialog, "injected panic") }
+	t.Run("after_answer", func(t *testing.T) {
+		p := newPanicRig(t)
+		bid, bd, _ := p.bystander()
+		id, d := p.connect(victimReq())
+		p.answer(d)
+		d.push(dialog.TransportError{Err: pe(), Answered: true})
+		p.expectInternalError(id, d, true, core.ComponentDialog)
+		p.endBystander(bid, bd)
+		p.checkReleased()
+	})
+	t.Run("before_answer", func(t *testing.T) {
+		p := newPanicRig(t)
+		bid, bd, _ := p.bystander()
+		id, d := p.connect(victimReq())
+		d.push(dialog.TransportError{Err: pe()})
+		p.expectInternalError(id, d, false, core.ComponentDialog)
+		p.endBystander(bid, bd)
+		p.checkReleased()
+	})
+	t.Run("before_dial_returns", func(t *testing.T) {
+		p := newPanicRig(t)
+		d, out := p.startDial(victimReq())
+		d.push(dialog.TransportError{Err: pe()})
+		o := waitOutcome(t, out)
+		if o.err != nil {
+			t.Fatalf("Dial after a dialog panic before any 1xx: %v (want the call, ending)", o.err)
+		}
+		p.expectInternalError(o.view.ID, d, false, core.ComponentDialog)
+		p.checkReleased()
+	})
+}

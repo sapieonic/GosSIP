@@ -200,3 +200,50 @@ func TestByeFromRecordErrors(t *testing.T) {
 		}
 	})
 }
+
+// TestByeFromRecordBeforeAck: the caller's dialog is up from our 200, so the record is
+// there at Accept, before any ACK. The edge "crashes" between our 200 and the ACK (the
+// layer is closed, the ACK never comes) and a new layer ends the leg from that record,
+// as the journal's recovery would.
+func TestByeFromRecordBeforeAck(t *testing.T) {
+	t.Parallel()
+	e1, ch := inboundEnv(t, nil)
+	r := newRawPeer(t, e1)
+	inv, in := incoming(t, r, ch, callerOffer())
+	if in.Record().Valid() {
+		t.Fatal("Record before Accept")
+	}
+	if _, err := in.Accept(ourSession(), nil); err != nil {
+		t.Fatal(err)
+	}
+	r.expectStatus(200)
+	rec := roundTrip(t, in.Record())
+	if !rec.Valid() || rec.RemoteTag != "caller" || rec.LocalTag != in.LocalTag() || rec.Dest != r.addr() {
+		t.Fatalf("Record at the 200 = %+v", rec)
+	}
+	e1.layer.Close() // the crash: no ACK is processed
+
+	e2 := newEnv(t, nil)
+	errc := make(chan error, 1)
+	go func() { errc <- e2.layer.ByeFromRecord(byeCtx(t), rec, restartReason) }()
+	var bye *siplib.Request
+	for bye == nil { // skip a retransmission of our 200 that left before the crash
+		switch m := r.recv(waitTimeout).(type) {
+		case *siplib.Request:
+			if m.Method != siplib.BYE {
+				t.Fatalf("got %s, want BYE", short(m))
+			}
+			bye = m
+		case nil:
+			t.Fatal("no BYE")
+		}
+	}
+	if fromTag(bye) != in.LocalTag() || toTag(bye) != "caller" || bye.CallID().Value() != inv.CallID().Value() {
+		t.Errorf("BYE ids: %s", bye.String())
+	}
+	r.to = e2.stack.LocalAddr(sip.UDP)
+	r.send(siplib.NewResponseFromRequest(bye, 200, "OK", nil))
+	if err := <-errc; err != nil {
+		t.Fatalf("ByeFromRecord: %v", err)
+	}
+}

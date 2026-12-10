@@ -253,6 +253,70 @@ func TestConcurrentCalls(t *testing.T) {
 	}
 }
 
+// TestDeleteDurableBeforeReturn simulates a crash right after Delete returns (the call's
+// hangup is emitted next): the next start must not find the entry, or it would BYE the
+// call and send its final callback a second time. The writer is held back, as when it is
+// busy with other calls' fsyncs.
+func TestDeleteDurableBeforeReturn(t *testing.T) {
+	dir := t.TempDir()
+	j := &Journal{dir: filepath.Join(dir, SubDir), log: open(t, dir).log, deleteWait: time.Minute}
+	s := &shard{pending: map[string]op{}, wake: make(chan struct{}, 1)}
+	j.shards = []*shard{s}
+	id := newCallID()
+	e := testEntry(id, 0)
+	e.Version = entryVersion
+	j.apply(id, op{entry: &e}) // written, as the writer leaves it
+	crashNow := func() []Entry {
+		t.Helper()
+		next := open(t, dir) // a new process on the same spool; this one is gone
+		defer next.Close()
+		return load(t, next)
+	}
+	returned := make(chan struct{})
+	go func() { j.Delete(id); close(returned) }()
+	select {
+	case <-returned:
+		if got := crashNow(); len(got) != 0 {
+			t.Fatalf("Delete returned with the entry still on disk: a crash now recovers %s again", got[0].CallID)
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	j.wg.Add(1)
+	go j.run(s)
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Delete did not return once its writer ran")
+	}
+	if got := crashNow(); len(got) != 0 {
+		t.Fatalf("entry left after Delete returned: %+v", got)
+	}
+	j.Close()
+	if st := j.Stats(); st.Deletes != 1 || st.DeleteTimeouts != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+// TestDeleteWaitBounded: a writer that never gets to the removal (a stuck disk) holds
+// Delete for DeleteWait only.
+func TestDeleteWaitBounded(t *testing.T) {
+	dir := t.TempDir()
+	j := &Journal{dir: filepath.Join(dir, SubDir), log: open(t, dir).log, deleteWait: 50 * time.Millisecond}
+	s := &shard{pending: map[string]op{}, wake: make(chan struct{}, 1)}
+	j.shards = []*shard{s}
+	start := time.Now()
+	j.Delete(newCallID())
+	if d := time.Since(start); d < 50*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("Delete returned after %v", d)
+	}
+	if st := j.Stats(); st.DeleteTimeouts != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	j.wg.Add(1)
+	go j.run(s)
+	j.Close()
+}
+
 func TestInvalidAndClosed(t *testing.T) {
 	dir := t.TempDir()
 	j := open(t, dir)

@@ -13,19 +13,25 @@ import (
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 )
 
-// journalDialog saves the answered call in the crash-recovery journal (ADR 0030), with
-// the sequence its final callback will carry. The write happens on the journal's own
-// goroutine.
+// journalDialog saves the call in the crash-recovery journal (ADR 0030) once its dialog
+// exists at the trunk: outbound at the answer (our ACK), inbound when our 200 is out (the
+// caller's dialog is up, and billable, before its ACK; a call whose ACK never comes ends,
+// and its entry goes, like any other). It records the sequence the final callback will
+// carry. The write happens on the journal's own goroutine.
 func (c *call) journalDialog(r dialog.Record) {
 	j := c.m.d.Journal
-	if j == nil || c.decided || !c.answered || !r.Valid() {
+	if j == nil || c.decided || c.journaled || !r.Valid() {
 		return
+	}
+	answeredAt := c.answeredAt
+	if answeredAt.IsZero() {
+		answeredAt = c.now() // inbound: our 200; the ACK follows within a round trip
 	}
 	e := journal.Entry{
 		CallID: c.e.id, Consumer: c.cons.ID, Direction: c.dir, TrunkID: c.req.TrunkID, DID: c.did,
 		To: c.req.To, From: c.req.From, SIPCallID: c.sipCallID, Codec: c.codec, ClientRef: c.req.ClientRef,
 		CallbackURLs: c.req.CallbackURLs, NextSequence: c.emitted + 1,
-		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: c.answeredAt, SavedAt: c.now(),
+		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: answeredAt, SavedAt: c.now(),
 		Dialog: r,
 	}
 	if c.in2 != nil {
@@ -36,7 +42,9 @@ func (c *call) journalDialog(r dialog.Record) {
 	c.journaled = true
 }
 
-// unjournal removes the call from the journal when it ends.
+// unjournal removes the call from the journal when it ends. It returns once the removal is
+// on disk (Journal.Delete), so the final callback that follows can never be duplicated by
+// the recovery of a crash.
 func (c *call) unjournal() {
 	if c.journaled {
 		c.journaled = false
@@ -76,8 +84,11 @@ type RecoverOptions struct {
 type RecoverReport struct {
 	Calls int
 	// ByeOK: a 2xx; ByeRefused: another final response (481: the trunk had already ended
-	// the dialog); ByeFailed: no response, a transport error or an unusable record.
-	ByeOK, ByeRefused, ByeFailed int
+	// the dialog); ByeChallenged: 401/407, which a restart cannot answer (the trunk's
+	// credentials come back only when its consumer re-pushes it, after recovery, and the
+	// journal never stores them): the leg may stay up until the carrier's timers end it;
+	// ByeFailed: no response, a transport error or an unusable record.
+	ByeOK, ByeRefused, ByeChallenged, ByeFailed int
 	// RecordingsPending counts calls whose recording callback follows.
 	RecordingsPending int
 }
@@ -129,6 +140,8 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 				rep.ByeOK++
 			case byeRefused:
 				rep.ByeRefused++
+			case byeChallenged:
+				rep.ByeChallenged++
 			default:
 				rep.ByeFailed++
 			}
@@ -151,6 +164,7 @@ const (
 	byeFailed byeOutcome = iota
 	byeOK
 	byeRefused
+	byeChallenged
 )
 
 func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions) byeOutcome {
@@ -168,6 +182,10 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 		case err == nil:
 			log.Info("recovered call: trunk leg ended", "dest", r.Dest.String())
 			return byeOK
+		case errors.As(err, &be) && (be.Code == 401 || be.Code == 407):
+			log.Warn("recovered call: BYE challenged for digest credentials, which a restart does not have; "+
+				"the trunk leg may stay up until the carrier's timers end it", "status", be.Code, "dest", r.Dest.String())
+			return byeChallenged
 		case errors.As(err, &be):
 			log.Info("recovered call: BYE refused (the trunk had ended it)", "status", be.Code)
 			return byeRefused

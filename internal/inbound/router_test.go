@@ -28,7 +28,8 @@ func (d *fakeDialog) Ringing() error              { return nil }
 func (d *fakeDialog) Accept(*sdp.Session, []sdp.Codec) (sdp.Negotiated, error) {
 	return sdp.Negotiated{}, nil
 }
-func (d *fakeDialog) Bye(sip.Reason) error { return nil }
+func (d *fakeDialog) Bye(sip.Reason) error  { return nil }
+func (d *fakeDialog) Record() dialog.Record { return dialog.Record{} }
 func (d *fakeDialog) Reject(code int, _ sip.Reason, extra ...siplib.Header) error {
 	d.rejects = append(d.rejects, code)
 	d.extra = append(d.extra, extra...)

@@ -23,8 +23,10 @@ state can tell the edge where those calls went.
 
 ## Decision
 
-1. **Journal answered calls.** When a call's dialog is confirmed (outbound: our ACK of the 2xx;
-   inbound: the caller's ACK) the call actor hands an entry to the journal
+1. **Journal answered calls.** When a call's dialog exists at the trunk (outbound: our ACK of
+   the 2xx; inbound: as soon as our 200 is out, without waiting for the caller's ACK, which
+   may take up to 64·T1 = 32 s while the caller's leg is already up and billable) the call
+   actor hands an entry to the journal
    (`internal/journal`): everything needed to send an in-dialog BYE from another process
    (`dialog.Record`: Call-ID, local and remote tags, local and remote URIs, remote target,
    route set, transport, pinned destination, and for inbound TCP the redial address), plus
@@ -32,27 +34,38 @@ state can tell the edge where those calls went.
    SIP Call-ID, client_ref, timings, callback URLs, offer summary and the next callback
    sequence). It is written as `<spool>/journal/<call_id>.json`, mode 0600, atomically (temp
    file, fsync, rename, directory fsync). The entry is saved after the answer callback took its
-   sequence, so it records the sequence the final callback will use.
-2. **Off the hot path.** Save and Delete only queue; a few writer goroutines (a call always
+   sequence, so it records the sequence the final callback will use (inbound calls have no
+   answer callback). An inbound call whose ACK never comes ends like any other (BYE,
+   `transport_error`) and its entry is deleted then; a crash before that ACK recovers it as
+   answered, with `answered_at` the time of our 200.
+2. **Off the hot path.** Save and Delete queue; a few writer goroutines (a call always
    on the same one, so its operations stay ordered) do the disk work. A Delete that overtakes a
    queued Save cancels it. The actor never fsyncs, the media path never touches the journal.
    One write costs about 0.7 ms on the development disk (`BenchmarkSave`), once per answered
-   call.
+   call. Save returns at once; Delete waits for its removal to be durable (item 4).
 3. **CSeq: reserve, do not rewrite.** The record carries the dialog's local CSeq at
    confirmation plus `dialog.CSeqReserve` (2^20). Requests the dialog sends afterwards (session
    refreshes and their digest retries) stay inside the gap, so the recovered BYE is above every
    CSeq the trunk saw without rewriting the entry on each refresh. Each BYE retry uses the next
    CSeq.
-4. **Delete before the hangup.** When a call finishes, its entry is deleted first, before the
-   hangup is emitted: a crash after that point can never end the call twice. (A crash between
-   the delete and the hangup's delivery loses that hangup, exactly as before this ADR.)
+4. **Delete before the hangup, durably.** When a call finishes, its entry is deleted first,
+   before the hangup is emitted, and the actor waits until the removal is on disk (unlink and
+   directory fsync, done by the call's writer behind whatever it was writing; bounded by 2 s,
+   after which it logs a warning and carries on): a crash after the hangup is emitted can never
+   end the call twice (a second BYE and a second final callback with `edge_restart`). This
+   costs the ending call one queued unlink and fsync, about a millisecond, before its `hangup`;
+   nothing on the media path. A crash before the removal is durable recovers the call: its BYE
+   (usually answered 481) and its one final callback come from the recovery, as the call's own
+   hangup was never emitted. (A crash between the delete and the hangup's delivery loses that
+   hangup, exactly as before this ADR.)
 5. **Recover before serving.** At start-up, after the callback outbox is restored (ADR 0028)
    and before the recording uploader scans the spool and before the control API serves,
    `session.Manager.RecoverDialogs` takes every entry and, 32 at a time:
    - sends BYE with `Reason: Q.850;cause=41;text="edge_restart"` to the pinned destination over
      the recorded transport (`dialog.Layer.ByeFromRecord`: built from the record, never added
      to the routing table, no credentials), 3 attempts of 2 s; a final non-2xx (481: the carrier
-     had already ended it) is not retried. The destinations are let through the SIP source
+     had already ended it) is not retried. A 401/407 is not answered either (see Consequences)
+     and is reported apart, as `bye_challenged`. The destinations are let through the SIP source
      filter for the duration (no trunk is configured yet, and their 200s would be dropped);
    - emits the final callback: `hangup` (outbound) or `inbound-status` (inbound), `status:
      completed`, the **new reason `edge_restart`**, `ended_by: system`, `answered: true`,
@@ -87,13 +100,22 @@ they include the downtime and are an approximate upper bound.
   - the spool must persist across restarts; a host replaced with an empty disk recovers
     nothing;
   - a target refresh after the answer is not journaled (the BYE uses the Contact at answer
-    time; the destination is pinned anyway); a carrier that challenges BYE with digest gets an
-    unauthenticated one only (`bye_failed`);
+    time; the destination is pinned anyway);
+  - **a carrier that challenges BYE with digest (401/407) keeps the leg up** until its own
+    timers end it: the recovery BYE carries no credentials and is not retried. Recovery runs
+    before the control API serves, when the trunk registry is empty (consumers re-push trunks,
+    and their credentials, on the new boot id, ADR 0003), and the journal deliberately holds no
+    trunk passwords. The edge logs it at `warn` and reports it as `bye_challenged`; the consumer
+    still gets its final callback. Session timers (ADR 0024) are the backstop. Answering the
+    challenge would mean either writing trunk passwords to the spool or keeping entries until
+    the consumer re-pushes the trunk and BYEing then; both are left until a trunk is seen to
+    challenge BYE (spike check 2.18);
   - a restart long after the crash usually finds the leg already ended (481) and delivers the
     hangup late.
 - The journal holds callback URLs (which may carry consumer tokens), numbers and call ids: it
   is protected like the rest of the spool (0600 files, 0700 directory).
-- One more fsync per answered call on the spool disk.
+- Two more fsyncs per answered call on the spool disk (the entry's write and its removal),
+  and about a millisecond more between the end of an answered call and its `hangup`.
 
 ## Alternatives considered
 

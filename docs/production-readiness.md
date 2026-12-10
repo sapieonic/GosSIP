@@ -44,7 +44,7 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 
 | Finding | State |
 |---|---|
-| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **fixed**, ADR 0030 (crash recovery journal, final `hangup` callback with reason `edge_restart`) |
+| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **fixed**, ADR 0030 (crash recovery journal, final `hangup` callback with reason `edge_restart`), **except on a trunk that challenges BYE with digest** (401/407): the recovery BYE carries no credentials (the trunk's come back only when its consumer re-pushes it, after recovery), so that leg stays up until the carrier's own timers end it; the consumer still gets its final callback. Logged and counted as `bye_challenged`; record per trunk in spike check 2.18 whether it challenges BYE |
 | `GOSSIP_ALLOW_INSECURE_URLS` could be switched on in production with only a warning | **fixed**: refused (exit 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`, like the other development switches |
 | Consumer TLS trust path unspecified | **fixed**: `GOSSIP_CONSUMER_CA_FILE` adds a private CA to the system roots for consumer connections; `SSL_CERT_FILE`/`SSL_CERT_DIR` documented (and tested); see [`operations.md`](operations.md#consumer-tls) |
 | Toll fraud: empty `allowed_prefixes` allows any destination; no caller-id control | **fixed**: edge-wide `GOSSIP_ALLOWED_DESTINATION_PREFIXES` on every dial (warning when empty); per-trunk `allowed_caller_ids` (`400 invalid_request`, `caller_id_not_allowed`) |
@@ -62,7 +62,7 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 | A recording cut short by a spool write error (disk full) was reported `uploaded` like a complete one | **fixed**: `truncated: true` in the `recording` callback (persisted in the spool metadata), `sip_recording_truncated_total{consumer}`, alert `GossipRecordingsTruncated`; ADR 0026 amended |
 | A consumer whose reader stalls (accepts upgrades, never answers pings) held a call ~90 s (one ping timeout per reconnect) | **fixed**: a reconnect completes only when the new socket answers a ping or sends a frame (first ping at open); otherwise the window from the drop keeps running and the call ends `stream_lost` when it passes; ADR 0027 amended; e2e `TestReconnectToStalledConsumerBoundedByWindow` |
 | Callbacks not persisted across restarts (`NopStore` ships) | open: ADR 0028; a durable store is not implemented |
-| Panics in a call goroutine kill the process | **fixed**: each per-call goroutine recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
+| Panics in a call goroutine kill the process | **fixed**: each per-call goroutine (the SIP dialog's state machine, transaction readers and sender included) recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
 
 ## Go-live checklist
@@ -77,7 +77,9 @@ Before the first real call, in order.
 2. **Crash exposure.** *Fixed in code and docs:* `GOSSIP_SESSION_EXPIRES` (keep 300–600 s) and
    the "Edge crash" runbook. *Still to do:* run spike check 2.18 (`docker kill -s KILL` during an
    answered call on each trunk; record how long the trunk keeps the leg and what it bills).
-   *Fixed:* ADR 0030 (crash recovery journal): the next start BYEs orphaned dialogs.
+   *Fixed:* ADR 0030 (crash recovery journal): the next start BYEs orphaned dialogs, except
+   where the trunk challenges BYE with digest (the restart has no credentials; such legs show
+   as `bye_challenged` and rely on the carrier's timers and `GOSSIP_SESSION_EXPIRES`).
 3. **Consumer TLS.** *Fixed:* consumer URLs are `https`/`wss` (insecure URLs are refused in
    production); trust is the system roots or `GOSSIP_CONSUMER_CA_FILE`. *To decide:* public-CA
    certificate on an internal ALB, or a private CA mounted into the container.

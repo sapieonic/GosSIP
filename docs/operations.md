@@ -375,7 +375,7 @@ A crash (SIGKILL, OOM kill, panic, host failure) cannot end live calls itself: n
 and the carrier would keep an answered leg up (and billing) until its own timers end it, which
 without session timers can take hours. GosSIP therefore keeps a **crash-recovery journal** of
 answered calls (ADR 0030, `GOSSIP_DIALOG_JOURNAL`, on by default): when a call is answered
-(outbound: our ACK of the 200; inbound: the caller's ACK) it writes
+(outbound: our ACK of the 200; inbound: our 200, before the caller's ACK) it writes
 `<spool>/journal/<call_id>.json` (mode `0600`, written atomically with fsync, off the call's hot
 path) with what is needed to send a BYE later and to tell the consumer, and deletes it when the
 call ends normally. At the next start, **before** the control API serves and before the
@@ -392,9 +392,9 @@ recording uploader resumes, the edge:
    `recording_pending: true` when the spool holds the call's recording, whose `recording`
    callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
 4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
-   `bye_refused`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
-   entries not reached stay for the next start. A `bye_failed` call may still be up at the
-   carrier: check it with the carrier if it matters.
+   `bye_refused`, `bye_challenged`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   entries not reached stay for the next start. A `bye_failed` or `bye_challenged` call may
+   still be up at the carrier: check it with the carrier if it matters.
 
 Limits:
 
@@ -406,9 +406,16 @@ Limits:
   compose file's `spool` volume), not on the container's own filesystem or a `tmpfs`. A host
   replaced with an empty disk recovers nothing.
 * Refreshes that changed the carrier's Contact after the answer are not journaled: the BYE uses
-  the Contact as it was at answer time (it always goes to the same pinned address). A BYE is
-  never answered with digest credentials (the journal holds none); a carrier that challenges it
-  shows up as `bye_failed`.
+  the Contact as it was at answer time (it always goes to the same pinned address).
+* **Digest-challenged BYEs are outside the guarantee.** The recovery BYE is never answered with
+  digest credentials: it runs before the control API serves, when no trunk is configured (the
+  consumers re-push trunks, credentials included, only after the restart), and the journal
+  never stores trunk passwords. A carrier that answers it `401`/`407` (possible on a digest
+  trunk such as `deploy/trunks/vobiz-digest.json`) keeps the leg up until its own timers end
+  it; the edge logs `recovered call: BYE challenged for digest credentials` (level `warn`)
+  and counts it as `bye_challenged`. The consumer still gets its `hangup`/`inbound-status`
+  with `edge_restart`. Session timers (below) are the backstop; record in spike check 2.18
+  whether each digest trunk challenges BYE.
 * If the restart happens long after the crash, the carrier has usually ended the leg already
   (`bye_refused`), and the consumer gets the `hangup` late.
 * With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
@@ -437,8 +444,9 @@ deploy, a new boot id, or `docker inspect` showing `OOMKilled: true` / exit code
 1. Find the cause first: `docker logs --since 30m gossip-gossip-1` for a `panic:` stack or the
    last lines, `dmesg | grep -i oom` for an OOM kill, the host's system log for a dockerd restart
    or reboot. Keep the logs.
-2. Check the recovery line `recovered calls of the previous run`: `bye_failed` calls may still be
-   up at the carrier; ask the carrier (or check its portal/CDRs) to clear them.
+2. Check the recovery line `recovered calls of the previous run`: `bye_failed` and
+   `bye_challenged` calls may still be up at the carrier; ask the carrier (or check its
+   portal/CDRs) to clear them.
 3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push on the new boot
    id).
 4. Tell the consumers the crash time and both boot ids: answered calls got a `hangup` with
@@ -519,8 +527,8 @@ Not in the rules file, because they need per-deployment constants or logs:
 
 ### Recovered panics (decision record)
 
-**Context.** Every call runs in its own goroutines (the call actor, the RTP reader, RTCP reader
-and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
+**Context.** Every call runs in its own goroutines (the call actor, the SIP dialog's state
+machine, transaction readers and sender, the RTP reader, RTCP reader and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
 inbound offer, the callback delivery worker and the recording writer). An unrecovered panic in
 any of them used to kill the process and every live call with it (readiness review S3).
 
@@ -531,7 +539,7 @@ carries the call:
 
 | `component` | Effect on the call |
 |---|---|
-| `session`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
+| `session`, `dialog`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
 | `callbacks` | Only the event being delivered is lost (dropped with reason `internal_error`, counted in `sip_callbacks_dropped_total`). The call, and its later callbacks, carry on. |
 | `recorder` | The recording is handled as after a disk write error: it stops taking audio, is kept with what reached the disk, and is reported truncated or failed. The call carries on. |
 

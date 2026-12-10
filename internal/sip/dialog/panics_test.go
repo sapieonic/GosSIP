@@ -1,0 +1,113 @@
+package dialog
+
+import (
+	"testing"
+	"time"
+
+	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/sip"
+)
+
+// panicTx is a client transaction whose reader panics.
+type panicTx struct{ siplib.ClientTransaction }
+
+func (panicTx) Responses() <-chan *siplib.Response { panic("injected panic reading a transaction") }
+
+// expectPanicEnd checks the stream ends with a TransportError carrying the
+// dialog's panic.
+func expectPanicEnd(t *testing.T, od eventSource, answered bool) {
+	t.Helper()
+	te := expect[TransportError](t, od)
+	pe, ok := core.AsPanic(te.Err)
+	if !ok || pe.Component != core.ComponentDialog || te.Answered != answered {
+		t.Fatalf("TransportError %+v (panic %v), want a %q panic, answered %v", te, ok, core.ComponentDialog, answered)
+	}
+	expectClosed(t, od)
+}
+
+// A panic on any goroutine of one dialog (its state machine, a transaction
+// reader, its sender) ends only that call: the session gets a terminal
+// TransportError carrying the panic, the trunk a BYE with Q.850 41
+// internal_error, and another call on the layer carries on (readiness S3).
+func TestDialogPanicEndsOnlyThatCall(t *testing.T) {
+	cases := []struct {
+		name  string
+		panic func(d *dialog)
+	}{
+		{"state_machine", func(d *dialog) { d.post(callMsg{f: func() { panic("injected panic in the dialog") }}) }},
+		{"sender", func(d *dialog) { d.send.do(func() { panic("injected panic in the sender") }) }},
+		{"transaction_reader", func(d *dialog) { go d.readTx(kindBye, nil, panicTx{}) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, nil)
+			p := newPeer(t, e, sip.UDP)
+			od, _, _ := answered(t, e, p)
+			other, _, _ := answered(t, e, p)
+			tc.panic(od.d)
+			expectPanicEnd(t, od, true)
+			bye := p.nextReq(siplib.BYE)
+			if bye.CallID().Value() != od.CallID() {
+				t.Fatalf("BYE for %s, want %s", bye.CallID().Value(), od.CallID())
+			}
+			if got := header(bye, "Reason"); got != `Q.850;cause=41;text="internal_error"` {
+				t.Errorf("BYE Reason %q", got)
+			}
+			// The other call is untouched and ends normally.
+			if err := other.Bye(sip.Q850Reason(16, "consumer_hangup")); err != nil {
+				t.Fatal(err)
+			}
+			if c := expect[ByeCompleted](t, other); c.Code != 200 {
+				t.Fatalf("other call ByeCompleted %+v", c)
+			}
+		})
+	}
+}
+
+// Before answer the panicking dialog CANCELs its INVITE.
+func TestDialogPanicBeforeAnswerCancels(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	p := newPeer(t, e, sip.UDP)
+	od := e.invite(e.target(p.addr, sip.UDP))
+	ic := p.nextInvite()
+	cancels := make(chan *siplib.Request, 1)
+	ic.tx.OnCancel(func(r *siplib.Request) { cancels <- r })
+	ic.send(180, "Ringing", nil)
+	expect[Provisional](t, od)
+	od.d.post(callMsg{f: func() { panic("injected panic in the dialog") }})
+	expectPanicEnd(t, od, false)
+	select {
+	case c := <-cancels:
+		if got := header(c, "Reason"); got != `Q.850;cause=41;text="internal_error"` {
+			t.Errorf("CANCEL Reason %q", got)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("no CANCEL")
+	}
+}
+
+// A second panic, while the dialog ends after the first, drops it at once
+// instead of lingering.
+func TestDialogPanicTwiceDropsIt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *Config) { c.Linger = time.Minute })
+	p := newPeer(t, e, sip.UDP)
+	od, _, _ := answered(t, e, p)
+	boom := callMsg{f: func() { panic("injected panic in the dialog") }}
+	od.d.post(boom)
+	expectPanicEnd(t, od, true)
+	p.nextReq(siplib.BYE)
+	od.d.post(boom)
+	select {
+	case <-od.Done():
+	case <-time.After(waitTimeout):
+		t.Fatal("dialog still running after a second panic")
+	}
+	if e.layer.HasCallID(od.CallID()) {
+		t.Fatal("dropped dialog still in the routing table")
+	}
+}
