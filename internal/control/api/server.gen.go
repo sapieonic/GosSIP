@@ -971,7 +971,9 @@ type TrunkAuthInput struct {
 	Password *string `json:"password,omitempty"`
 
 	// Realm If set, only challenges for this realm are answered.
-	Realm    *string `json:"realm,omitempty"`
+	Realm *string `json:"realm,omitempty"`
+
+	// Username Digest username. Also the user part of From, To and Contact on requests to the trunk, so limited to characters that need no escaping there.
 	Username *string `json:"username,omitempty"`
 }
 

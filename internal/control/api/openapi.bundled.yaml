@@ -1307,8 +1307,10 @@ components:
           description: 'ip: the trunk trusts our source address. digest: answer 401/407 challenges (MD5 and SHA-256, RFC 8760).'
         username:
           type: string
-          maxLength: 128
           minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.+-]*$'
+          description: Digest username. Also the user part of From, To and Contact on requests to the trunk, so limited to characters that need no escaping there.
         password:
           type: string
           minLength: 1

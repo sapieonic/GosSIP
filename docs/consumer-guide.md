@@ -170,6 +170,10 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 * `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise). It is
   resolved once at PUT; PUT again to re-resolve.
 * `auth.mode`: `ip` (the trunk trusts the edge's address) or `digest`.
+* `auth.username` and `register.contact_user` may use only `A-Z a-z 0-9 _ . + -` (`400
+  invalid_request`, problem `pattern`, otherwise): both are written into SIP URIs (From, To,
+  Contact) and the username into the digest header, unescaped. An account name with `@` or
+  spaces cannot be used.
 * `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
