@@ -453,8 +453,10 @@ This builds `bin/gossip`, `bin/gossip-simtrunk` and `bin/gossip-testportal`, the
 * prints the URL, user and password. Ctrl-C stops all three. `TESTPORTAL_DEV_KEEP=1` keeps
   the temporary directory (logs and secrets) after exit.
 
-In the portal, push a trunk pointing at the simulated trunk: host `127.0.0.2`, port `5070`,
-`auth.mode` `ip`, `inbound_source_cidrs` `["127.0.0.2/32"]`, `allowed_prefixes` `["+91"]`.
+In the portal, push a trunk pointing at the simulated trunk: on Trunks, "from simtrunk-dev"
+(offered only in dev mode) fills in host `127.0.0.2`, port `5070`, `auth.mode` `ip`,
+`inbound_source_cidrs` `["127.0.0.2/32"]`, `number_format` `e164_plus`, `caller_id_header`
+`from` and `allowed_prefixes` `["+91"]`; give it an id and save.
 Then dial `+919990000001` in echo mode.
 
 The numbering plan ([`test/simtrunk/plan`](../test/simtrunk/plan/plan.go)):

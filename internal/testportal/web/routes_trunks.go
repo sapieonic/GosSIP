@@ -1,6 +1,7 @@
 package web
 
 import (
+	"embed"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -53,7 +54,7 @@ func (s *Server) trunksList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderTrunks(w http.ResponseWriter, r *http.Request, status int, res *trunkResult) {
-	d := trunksPage{Templates: trunkTemplates(), Result: res}
+	d := trunksPage{Templates: s.trunkTemplates(), Result: res}
 	byID := map[string]*trunkRow{}
 	l, x, err := s.d.Edge.ListTrunks(r.Context())
 	if err != nil {
@@ -79,14 +80,42 @@ func (s *Server) renderTrunks(w http.ResponseWriter, r *http.Request, status int
 	s.renderStatus(w, r, status, "trunks", "index", d)
 }
 
-// trunkTemplates lists the example bodies of deploy/trunks (names without .json).
-func trunkTemplates() []string {
+// devTrunks holds the development-only trunk templates: the simulated trunk of the dev
+// stack (scripts/testportal-dev.sh). Kept here, not in deploy/trunks (real providers).
+//
+//go:embed devtrunks/*.json
+var devTrunks embed.FS
+
+// SimTrunkTemplate is the template of the simulated trunk (127.0.0.2:5070, IP auth),
+// offered only with INSECURE_DEV.
+const SimTrunkTemplate = "simtrunk-dev"
+
+// exampleTrunkTemplates lists the example bodies of deploy/trunks (names without .json).
+func exampleTrunkTemplates() []string {
 	names, _ := fs.Glob(trunks.Files, "*.json")
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		out = append(out, strings.TrimSuffix(n, ".json"))
 	}
 	return out
+}
+
+// trunkTemplates lists the templates the form offers: the examples, and with INSECURE_DEV
+// the simulated trunk.
+func (s *Server) trunkTemplates() []string {
+	out := exampleTrunkTemplates()
+	if s.d.Cfg.InsecureDev {
+		out = append(out, SimTrunkTemplate)
+	}
+	return out
+}
+
+// trunkTemplate reads one of trunkTemplates.
+func (s *Server) trunkTemplate(name string) ([]byte, error) {
+	if name == SimTrunkTemplate {
+		return devTrunks.ReadFile("devtrunks/" + name + ".json")
+	}
+	return fs.ReadFile(trunks.Files, name+".json")
 }
 
 // trunkForm holds the form's values as typed. The password is never put back in a form.
@@ -130,7 +159,7 @@ type trunkFormPage struct {
 }
 
 func (s *Server) renderTrunkForm(w http.ResponseWriter, r *http.Request, status int, d trunkFormPage) {
-	d.Choices, d.Templates = choices, trunkTemplates()
+	d.Choices, d.Templates = choices, s.trunkTemplates()
 	if d.Errors == nil {
 		d.Errors = fieldErrors{}
 	}
@@ -142,11 +171,11 @@ func (s *Server) trunkNew(w http.ResponseWriter, r *http.Request) {
 	d := trunkFormPage{Form: trunkForm{New: true, Port: "5060", Transport: "udp", AuthMode: "ip", NumberFormat: "e164_plus",
 		CountryCode: "91", CallerIDHeader: "from", MaxChannels: "4", CPS: "1", Codecs: "pcma,pcmu"}}
 	if name := r.URL.Query().Get("template"); name != "" {
-		if !slices.Contains(trunkTemplates(), name) {
+		if !slices.Contains(s.trunkTemplates(), name) {
 			s.renderError(w, r, http.StatusNotFound, "no trunk template "+name)
 			return
 		}
-		raw, err := fs.ReadFile(trunks.Files, name+".json")
+		raw, err := s.trunkTemplate(name)
 		var body api.TrunkPutRequest
 		if err == nil {
 			err = json.Unmarshal(raw, &body)

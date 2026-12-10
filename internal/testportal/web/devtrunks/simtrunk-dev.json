@@ -1,0 +1,20 @@
+{
+  "host": "127.0.0.2",
+  "port": 5070,
+  "transport": "udp",
+  "auth": {
+    "mode": "ip"
+  },
+  "number_format": "e164_plus",
+  "country_code": "91",
+  "caller_id_header": "from",
+  "allowed_prefixes": ["+91"],
+  "inbound_source_cidrs": ["127.0.0.2/32"],
+  "max_channels": 4,
+  "cps": 1,
+  "codecs": ["pcma", "pcmu"],
+  "options": {
+    "enabled": true,
+    "interval_s": 30
+  }
+}

@@ -166,10 +166,13 @@ func TestTrunkPutSkipValidation(t *testing.T) {
 
 func TestTrunkNewFromTemplates(t *testing.T) {
 	w := newWP2(t, nil)
-	if len(trunkTemplates()) < 3 {
-		t.Fatalf("templates = %v", trunkTemplates())
+	if len(exampleTrunkTemplates()) < 3 || slices.Contains(w.s.trunkTemplates(), SimTrunkTemplate) {
+		t.Fatalf("templates = %v", w.s.trunkTemplates())
 	}
-	for _, name := range trunkTemplates() {
+	if res := w.get(t, "/trunks/new?template="+SimTrunkTemplate); res.Code != 404 {
+		t.Fatalf("simulated trunk template without INSECURE_DEV = %d", res.Code)
+	}
+	for _, name := range exampleTrunkTemplates() {
 		raw, err := readFixtureRawTrunk(name)
 		if err != nil {
 			t.Fatal(err)
@@ -189,6 +192,34 @@ func TestTrunkNewFromTemplates(t *testing.T) {
 	}
 	if res := w.get(t, "/trunks/new?template=../../etc/passwd"); res.Code != 404 {
 		t.Fatalf("unknown template = %d", res.Code)
+	}
+}
+
+// TestSimTrunkTemplateDevOnly: with INSECURE_DEV the trunk pages offer the simulated
+// trunk of the dev stack (127.0.0.2:5070, IP auth), and its body passes validation.
+func TestSimTrunkTemplateDevOnly(t *testing.T) {
+	w := newWP2(t, func(d *Deps) { d.Cfg.InsecureDev = true })
+	if res := w.get(t, "/trunks"); !strings.Contains(res.Body.String(), "/trunks/new?template="+SimTrunkTemplate) {
+		t.Fatalf("/trunks lacks the simulated trunk template:\n%s", res.Body)
+	}
+	res := w.get(t, "/trunks/new?template="+SimTrunkTemplate)
+	body := res.Body.String()
+	for _, want := range []string{`value="127.0.0.2"`, `value="5070"`, `127.0.0.2/32`, `<option selected>ip</option>`,
+		`<option selected>e164_plus</option>`, `<option selected>from</option>`, `&#43;91`} {
+		if res.Code != 200 || !strings.Contains(body, want) {
+			t.Fatalf("simulated trunk form = %d, lacks %s\n%s", res.Code, want, body)
+		}
+	}
+	raw, err := w.s.trunkTemplate(SimTrunkTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b api.TrunkPutRequest
+	if err := json.Unmarshal(raw, &b); err != nil {
+		t.Fatal(err)
+	}
+	if errs := edge.ValidateTrunk(b); len(errs) != 0 {
+		t.Fatalf("simulated trunk template is not valid: %+v", errs)
 	}
 }
 
