@@ -109,8 +109,5 @@ func httpsLocation(loc string) bool {
 	if err != nil {
 		return false
 	}
-	if u.Scheme != "https" || u.Host == "" || u.User != nil { // guard:M21 only an https Location goes to the browser
-		return false
-	}
-	return true
+	return u.Scheme == "https" && u.Host != "" && u.User == nil // guard:M21 only an https Location goes to the browser
 }
