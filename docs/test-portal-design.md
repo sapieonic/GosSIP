@@ -211,7 +211,7 @@ shows up as `422 url_not_allowed` on the first dial or DID push, shown verbatim 
 - **Headers on every response**: `Content-Security-Policy: default-src 'none'; script-src
   'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Permissions-Policy:
+  `Referrer-Policy: same-origin` (not `no-referrer`: Chromium then sends `Origin: null` on form posts, which the Origin check refuses), `X-Content-Type-Options: nosniff`, `Permissions-Policy:
   microphone=(self), camera=(), geolocation=()`, `Cache-Control: no-store` on everything
   except `/static/`. HSTS is set by Caddy. htmx is configured by a `<meta name="htmx-config">`
   with `allowEval:false`, `includeIndicatorStyles:false`, `allowScriptTags:false`.

@@ -17,7 +17,7 @@ const (
 var securityHeaders = map[string]string{
 	"Content-Security-Policy": ContentSecurityPolicy,
 	"X-Frame-Options":         "DENY",
-	"Referrer-Policy":         "no-referrer",
+	"Referrer-Policy":         "same-origin",
 	"X-Content-Type-Options":  "nosniff",
 	"Permissions-Policy":      PermissionsPolicy,
 }
