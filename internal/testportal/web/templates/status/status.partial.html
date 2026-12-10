@@ -1,0 +1,3 @@
+{{define "status"}}<section id="status" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML">
+<p>Edge boot id: {{or .Layout.EdgeBootID "?"}}</p>
+</section>{{end}}

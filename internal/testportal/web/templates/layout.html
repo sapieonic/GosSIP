@@ -1,0 +1,26 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"allowScriptTags":false}'>
+<title>{{block "title" .}}GosSIP test portal{{end}}</title>
+<link rel="stylesheet" href="{{static "css/portal.css"}}">
+<script src="{{static "vendor/htmx-2.0.4.min.js"}}" defer></script>
+</head>
+<body{{with .Layout.HXHeaders}} hx-headers='{{.}}'{{end}}>
+<header>
+<p class="banner" data-testid="banner">{{.Layout.Banner}}</p>
+<p class="meta">edge {{or .Layout.EdgeVersion "?"}} / <span data-testid="boot-id">{{or .Layout.EdgeBootID "?"}}</span>{{with .Layout.User}} · signed in as <span data-testid="user">{{.}}</span>{{end}}</p>
+{{if .Layout.User}}<nav>
+<a href="/">Status</a> <a href="/trunks">Trunks</a> <a href="/dids">DIDs</a> <a href="/dial">Dial</a>
+<a href="/calls">Calls</a> <a href="/checks">Checks</a> <a href="/clips">Clips</a> <a href="/recordings">Recordings</a>
+<a href="/admin">Admin</a> <a href="/audit">Audit</a>
+</nav>{{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{end}}
