@@ -104,6 +104,35 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+// TestPublicURLNormalised: PUBLIC_URL is kept as a browser writes its Origin (lower-case
+// scheme and host, no default port), so the Origin check does not fail closed on every
+// form, and the derived URLs follow.
+func TestPublicURLNormalised(t *testing.T) {
+	for in, want := range map[string]string{
+		"HTTPS://Portal.Example.COM:443/": "https://portal.example.com",
+		"https://portal.example.com:8443": "https://portal.example.com:8443",
+		"https://PORTAL.example.com":      "https://portal.example.com",
+		"https://[2001:DB8::1]:443":       "https://[2001:db8::1]",
+		"https://[2001:db8::1]:8443/":     "https://[2001:db8::1]:8443",
+	} {
+		m := validEnv()
+		m["PUBLIC_URL"] = in
+		c, probs := load(t, m)
+		if probs != nil {
+			t.Fatalf("%s: %q", in, probs)
+		}
+		ws := "wss" + strings.TrimPrefix(want, "https")
+		if c.PublicURL != want || c.MediaURLPrefix != ws+"/gossip/media/" || c.CallbackURL != want+"/gossip/callbacks" {
+			t.Errorf("%s → %q %q %q", in, c.PublicURL, c.MediaURLPrefix, c.CallbackURL)
+		}
+	}
+	m := validEnv()
+	m["INSECURE_DEV"], m["PUBLIC_URL"], m["LISTEN_ADDR"] = "true", "http://LOCALHOST:80", "127.0.0.1:8088"
+	if c, probs := load(t, m); probs != nil || c.PublicURL != "http://localhost" || c.MediaURLPrefix != "ws://localhost/gossip/media/" {
+		t.Fatalf("dev: %q %q %q", probs, c.PublicURL, c.MediaURLPrefix)
+	}
+}
+
 func TestLoadOptional(t *testing.T) {
 	m := validEnv()
 	m["PUBLIC_URL"] = "https://portal.example.com:8443/"

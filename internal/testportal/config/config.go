@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -81,20 +82,34 @@ type Error struct {
 // Error joins the problems one per line.
 func (e *Error) Error() string { return strings.Join(e.Problems, "\n") }
 
-// SetDerived computes the derived URLs from PublicURL. PublicURL must be an absolute
-// http(s) URL with a host and no path other than "/".
+// SetDerived normalises PublicURL and computes the derived URLs from it. PublicURL must be
+// an absolute http(s) URL with a host and no path other than "/". Normalised means as a
+// browser writes its Origin: lower-case scheme and host, no default port (:443 for https,
+// :80 for http), no trailing slash; otherwise the Origin check would refuse every form.
 func (c *Config) SetDerived() error {
 	u, err := url.Parse(c.PublicURL)
 	if err != nil {
 		return fmt.Errorf("public URL: %w", err)
 	}
-	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "https" && scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") {
 		return errors.New("public URL: want http(s)://host[:port] without a path")
 	}
-	public := u.Scheme + "://" + u.Host
-	ws := "wss://" + u.Host
-	if u.Scheme == "http" {
-		ws = "ws://" + u.Host
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	hostPort := host
+	switch {
+	case port != "":
+		hostPort = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		hostPort = "[" + host + "]"
+	}
+	public := scheme + "://" + hostPort
+	ws := "wss://" + hostPort
+	if scheme == "http" {
+		ws = "ws://" + hostPort
 	}
 	c.PublicURL = public
 	c.CallbackURL = public + CallbackPath
