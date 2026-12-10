@@ -149,6 +149,15 @@ type Server struct {
 	routes   []Route
 	pages    map[string]*template.Template // "area/name"
 	partials map[string]*template.Template // "area"
+	hooks    interface{ Shutdown() }       // the edge hooks (routes_hooks.go)
+}
+
+// Shutdown ends what would hold a request past the server's shutdown timeout: held
+// offers. The app calls it when it starts shutting down (http.Server.RegisterOnShutdown).
+func (s *Server) Shutdown() {
+	if s.hooks != nil {
+		s.hooks.Shutdown()
+	}
 }
 
 // NewServer builds the server: checks d, parses every template and registers every route.

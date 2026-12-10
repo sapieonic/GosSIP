@@ -126,6 +126,10 @@ func (h *Handler) hold(w http.ResponseWriter, r *http.Request, o api.CallbackInb
 	case <-r.Context().Done():
 		answer(0, "hold ended: the edge closed the request")
 		return
+	case <-h.stop:
+		answer(http.StatusServiceUnavailable, "hold ended: the portal is shutting down; answered 503")
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
 	case <-h.cfg.After(wait):
 	}
 	answer(http.StatusNoContent, "hold ended after the deadline; answered 204 without a body")

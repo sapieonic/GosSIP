@@ -62,6 +62,8 @@ type Handler struct {
 	v       *signing.Verifier
 	held    chan struct{}
 	sockets atomic.Int32
+	stop    chan struct{} // closed by Shutdown: held offers end at once
+	stopped sync.Once
 
 	mu        sync.Mutex
 	seen      map[string]uint64 // event_id → seq of its first delivery
@@ -89,8 +91,16 @@ func New(cfg Config) *Handler {
 			Now:      cfg.Clock,
 		},
 		held: make(chan struct{}, MaxHeldOffers),
+		stop: make(chan struct{}),
 		seen: map[string]uint64{},
 	}
+}
+
+// Shutdown ends every held offer at once (answered 503, still no answer for the edge), so
+// a held offer (up to MaxHold) does not outlast the server's shutdown timeout. Offers held
+// afterwards end at once too. Safe to call more than once.
+func (h *Handler) Shutdown() {
+	h.stopped.Do(func() { close(h.stop) })
 }
 
 // verifyURL rebuilds the URL the edge signed: the configured public URL plus the request

@@ -16,6 +16,7 @@ func (s *Server) routesHooks() {
 		Clock:     s.d.Clock,
 		Log:       s.d.Log,
 	})
+	s.hooks = h
 	s.hook("POST "+config.CallbackPath, h.Callbacks, BodyLimit(hooks.CallbackBodyLimit))
 	s.hook("POST "+config.OfferPath, h.Offers, BodyLimit(hooks.OfferBodyLimit))
 	s.hook("GET "+config.MediaPathPrefix+"{sid}", h.Media)

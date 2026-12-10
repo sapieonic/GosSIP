@@ -35,7 +35,7 @@ const (
 type App struct {
 	cfg     config.Config
 	log     *slog.Logger
-	handler http.Handler
+	handler *web.Server
 	store   *store.Memory
 	edge    *edge.RealClient
 	repush  *repush.Loop
@@ -162,6 +162,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
 	}
+	srv.RegisterOnShutdown(a.handler.Shutdown) // held offers end at once, within ShutdownTimeout
 	bg, stopBG := context.WithCancel(ctx)
 	defer stopBG()
 	go a.edge.RunScraper(bg)

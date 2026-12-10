@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -98,6 +99,32 @@ func TestOfferBodyLimit(t *testing.T) {
 	big := bytes.Repeat([]byte(" "), OfferBodyLimit+1)
 	if w := serve(f.h.Offers, f.signed(http.MethodPost, "/gossip/offers", big)); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatal(w.Code)
+	}
+}
+
+// TestOfferHoldEndsOnShutdown: a held offer (up to MaxHold, 30 s) ends at once when the
+// portal shuts down, well within its shutdown timeout.
+func TestOfferHoldEndsOnShutdown(t *testing.T) {
+	f := newFixture(t)
+	f.h.cfg.After = func(time.Duration) <-chan time.Time { return nil } // the deadline never comes
+	f.store.SetDIDPolicy(offerDID, model.DIDPolicy{Action: model.PolicyNoAnswer})
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- serve(f.h.Offers, f.offer(t)) }()
+	for len(f.h.held) == 0 {
+		runtime.Gosched()
+	}
+	f.h.Shutdown()
+	f.h.Shutdown() // twice is fine
+	select {
+	case w := <-done:
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", w.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("held offer not ended by Shutdown")
+	}
+	if ev := events(f.store, offerCall); !strings.Contains(ev[len(ev)-1].Summary, "shutting down") {
+		t.Fatalf("events %+v", ev)
 	}
 }
 

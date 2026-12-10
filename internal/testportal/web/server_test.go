@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/signing"
 	"github.com/sapieonic/gossip/internal/testportal/auth"
+	"github.com/sapieonic/gossip/internal/testportal/model"
 )
 
 func do(t *testing.T, h http.Handler, method, target string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -228,5 +230,28 @@ func TestUploadRouteHasSlowBody(t *testing.T) {
 		if r.SlowBody != (r.Pattern == "POST /clips") {
 			t.Errorf("%s: SlowBody = %v", r.Pattern, r.SlowBody)
 		}
+	}
+}
+
+// TestShutdownEndsHeldOffers: Server.Shutdown (called by the app when it starts shutting
+// down) ends held offers at once instead of letting them run to MaxHold.
+func TestShutdownEndsHeldOffers(t *testing.T) {
+	d := fakeDeps()
+	now := time.Date(2026, 12, 8, 10, 15, 2, 0, time.UTC) // 2 s before the fixture's offer deadline
+	d.Clock = func() time.Time { return now }
+	d.Store.SetDIDPolicy("+918047112233", model.DIDPolicy{Action: model.PolicyNoAnswer})
+	s := newTestServer(t, d)
+	body, err := readFixtureRaw("callback-inbound-offer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Shutdown()
+	r := httptest.NewRequest(http.MethodPost, "/gossip/offers", strings.NewReader(string(body)))
+	signing.SetHeaders(r.Header, d.Cfg.CallbackSecrets, http.MethodPost, d.Cfg.PublicURL+"/gossip/offers", d.Cfg.ConsumerID, now, body)
+	w := httptest.NewRecorder()
+	start := time.Now()
+	s.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || time.Since(start) > time.Second {
+		t.Fatalf("held offer after Shutdown = %d after %s", w.Code, time.Since(start))
 	}
 }
