@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"slices"
 	"testing"
 )
@@ -35,13 +34,5 @@ func TestSetDerivedDev(t *testing.T) {
 		if err := c.SetDerived(); err == nil {
 			t.Errorf("SetDerived(%q) accepted", bad)
 		}
-	}
-}
-
-func TestLoadNotImplemented(t *testing.T) {
-	_, err := Load(func(string) (string, bool) { return "", false })
-	var ce *Error
-	if !errors.As(err, &ce) || len(ce.Problems) == 0 {
-		t.Fatalf("Load error = %v", err)
 	}
 }

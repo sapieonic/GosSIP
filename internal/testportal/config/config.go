@@ -1,17 +1,24 @@
 // Package config reads the test portal's configuration (docs/test-portal-design.md §4.1).
 //
-// WP0 defines the Config struct, the derived URLs and ForTest; Load and its guards are
-// WP1's.
+// Load reads and checks the environment (with the start-up guards, §7.4 M10 and M11);
+// SetDerived computes the URLs the edge must be configured with; ForTest is for tests.
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // Prefix starts every variable name.
@@ -74,13 +81,6 @@ type Error struct {
 // Error joins the problems one per line.
 func (e *Error) Error() string { return strings.Join(e.Problems, "\n") }
 
-// Load reads the configuration from env. WP1 implements it; until then it always fails, so
-// the binary exits 2.
-func Load(env func(string) (string, bool)) (Config, error) {
-	_ = env
-	return Config{}, &Error{Problems: []string{"configuration loading not implemented"}}
-}
-
 // SetDerived computes the derived URLs from PublicURL. PublicURL must be an absolute
 // http(s) URL with a host and no path other than "/".
 func (c *Config) SetDerived() error {
@@ -142,4 +142,430 @@ func ForTest() Config {
 		panic(err) // a constant URL; cannot happen
 	}
 	return c
+}
+
+// Limits of §4.1.
+const (
+	MinPasswordLen    = 16
+	MaxPasswordLen    = 256
+	MaxUsernameLen    = 64
+	MinTokenLen       = 32 // EDGE_TOKEN, ADMIN_TOKEN, each callback secret
+	MaxCallbackSecret = 2
+	MaxCheckNumbers   = 64
+)
+
+// EnabledProblem is the one problem reported when ENABLED is not "true" (guard:M10).
+const EnabledProblem = `refusing to start: ` + Prefix + `ENABLED is not "true" (test-only tool, see docs/test-portal.md)`
+
+var (
+	consumerIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+	e164PrefixRe = regexp.MustCompile(`^\+[1-9][0-9]{0,14}$`)
+	e164Re       = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+	checkIDRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+)
+
+// loader accumulates problems while reading variables (the style of internal/config).
+type loader struct {
+	env      func(string) (string, bool)
+	problems []string
+}
+
+func (l *loader) addf(name, format string, args ...any) {
+	l.problems = append(l.problems, Prefix+name+": "+fmt.Sprintf(format, args...))
+}
+
+// value returns the trimmed value of name (without the prefix), and whether it was set to
+// a non-empty value.
+func (l *loader) value(name string) (string, bool) {
+	v, ok := l.env(Prefix + name)
+	v = strings.TrimSpace(v)
+	return v, ok && v != ""
+}
+
+// reported reports whether a problem about name (or name_FILE) was already recorded.
+func (l *loader) reported(name string) bool {
+	for _, p := range l.problems {
+		if strings.HasPrefix(p, Prefix+name+":") || strings.HasPrefix(p, Prefix+name+"_FILE:") {
+			return true
+		}
+	}
+	return false
+}
+
+// secret returns a secret from name or from the file named by name_FILE (content trimmed),
+// with the edge's rule: setting both is a problem. The value never appears in a problem.
+// When required and neither is set, it reports "required but not set".
+func (l *loader) secret(name string, required bool) (string, bool) {
+	direct, dset := l.value(name)
+	file, fset := l.value(name + "_FILE")
+	switch {
+	case dset && fset:
+		l.addf(name, "set either %s%s or %s%s_FILE, not both", Prefix, name, Prefix, name)
+		return "", false
+	case !fset:
+		if !dset && required {
+			l.addf(name, "required but not set")
+		}
+		return direct, dset
+	}
+	b, err := os.ReadFile(file) //nolint:gosec // the operator names the file
+	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		l.addf(name+"_FILE", "cannot read %s: %v", file, err)
+		return "", false
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		l.addf(name+"_FILE", "%s is empty", file)
+		return "", false
+	}
+	return v, true
+}
+
+func (l *loader) boolean(name string) bool {
+	v, set := l.value(name)
+	switch {
+	case !set || v == "false":
+		return false
+	case v == "true":
+		return true
+	}
+	l.addf(name, "want true or false, got %q", v)
+	return false
+}
+
+func (l *loader) duration(name string, def, lo, hi time.Duration) time.Duration {
+	v, set := l.value(name)
+	if !set {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < lo || d > hi {
+		l.addf(name, "want a duration from %s to %s, got %q", lo, hi, v)
+		return def
+	}
+	return d
+}
+
+// Load reads and checks the configuration through env (os.LookupEnv in production). The
+// ENABLED guard comes first: without it nothing else is read and the only problem is
+// EnabledProblem. Otherwise it returns an *Error listing every problem, one per entry, each
+// naming its variable. Secret values never appear in problems.
+func Load(env func(string) (string, bool)) (Config, error) {
+	v, _ := env(Prefix + "ENABLED")
+	if v != "true" { // guard:M10
+		return Config{}, &Error{Problems: []string{EnabledProblem}}
+	}
+	l := &loader{env: env}
+	c := Config{Enabled: v == "true", LogLevel: slog.LevelInfo}
+
+	c.InsecureDev = l.boolean("INSECURE_DEV")
+	l.username(&c)
+	l.password(&c)
+	l.publicURL(&c)
+	l.listenAddr(&c)
+	c.ConsumerID = "testportal"
+	if v, set := l.value("CONSUMER_ID"); set {
+		if !consumerIDRe.MatchString(v) {
+			l.addf("CONSUMER_ID", "%q is not a valid consumer id (^[a-z][a-z0-9-]{1,31}$)", v)
+		}
+		c.ConsumerID = v
+	}
+	c.EdgeControlURL = l.edgeURL("EDGE_CONTROL_URL", true)
+	c.EdgeOpsURL = l.edgeURL("EDGE_OPS_URL", false)
+	l.tokens(&c)
+	c.AllowDrain = l.boolean("ALLOW_DRAIN")
+	if c.AllowDrain && c.AdminToken == "" && !l.reported("ADMIN_TOKEN") {
+		l.addf("ALLOW_DRAIN", "needs %sADMIN_TOKEN", Prefix)
+	}
+	l.destinations(&c)
+	l.trustedProxies(&c)
+	c.SessionIdle = l.duration("SESSION_IDLE", 30*time.Minute, 5*time.Minute, 2*time.Hour)
+	c.SessionMax = l.duration("SESSION_MAX", 8*time.Hour, time.Hour, 24*time.Hour)
+	c.DataDir, _ = l.value("DATA_DIR")
+	c.SyncInterval = l.duration("SYNC_INTERVAL", 5*time.Second, time.Second, time.Minute)
+	if v, set := l.value("LOG_LEVEL"); set {
+		if err := c.LogLevel.UnmarshalText([]byte(v)); err != nil {
+			l.addf("LOG_LEVEL", "want debug, info, warn or error, got %q", v)
+		}
+	}
+	l.devHook(&c)
+	l.checkNumbers(&c)
+	l.selfCheck(&c)
+
+	if len(l.problems) > 0 {
+		return Config{}, &Error{Problems: l.problems}
+	}
+	return c, nil
+}
+
+func (l *loader) username(c *Config) {
+	u, set := l.secret("USERNAME", true)
+	if !set {
+		return
+	}
+	ok := len(u) <= MaxUsernameLen
+	for i := 0; i < len(u); i++ {
+		if u[i] < 0x20 || u[i] > 0x7e {
+			ok = false
+		}
+	}
+	if !ok {
+		l.addf("USERNAME", "want 1 to %d printable ASCII characters", MaxUsernameLen)
+		return
+	}
+	c.Username = u
+}
+
+func (l *loader) password(c *Config) {
+	pw, set := l.secret("PASSWORD", true)
+	if !set {
+		return
+	}
+	if len(pw) < MinPasswordLen { // guard:M11
+		l.addf("PASSWORD", "too short: want at least %d characters", MinPasswordLen)
+		return
+	}
+	if len(pw) > MaxPasswordLen {
+		l.addf("PASSWORD", "too long: want at most %d characters", MaxPasswordLen)
+		return
+	}
+	c.Password = pw
+}
+
+// plainURL parses an absolute URL without user information, query or fragment, and
+// without a path other than "/". It returns the URL with the path dropped.
+func plainURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return nil, errors.New("not a URL")
+	case u.Opaque != "" || u.Host == "" || u.Hostname() == "":
+		return nil, errors.New("want scheme://host[:port]")
+	case u.User != nil:
+		return nil, errors.New("must not hold a user name or password")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#"):
+		return nil, errors.New("must not have a query or fragment")
+	case u.Path != "" && u.Path != "/":
+		return nil, errors.New("must not have a path")
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return nil, errors.New("bad port")
+		}
+	}
+	u.Path, u.RawPath = "", ""
+	return u, nil
+}
+
+// loopbackHost reports whether host (no port) is "localhost" or a loopback IP literal.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.Unmap().IsLoopback()
+}
+
+func (l *loader) publicURL(c *Config) {
+	raw, set := l.value("PUBLIC_URL")
+	if !set {
+		l.addf("PUBLIC_URL", "required but not set")
+		return
+	}
+	u, err := plainURL(raw)
+	if err != nil {
+		l.addf("PUBLIC_URL", "%v", err)
+		return
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && c.InsecureDev:
+	case u.Scheme == "http":
+		l.addf("PUBLIC_URL", "http:// is allowed only with %sINSECURE_DEV=true; want https://", Prefix)
+		return
+	default:
+		l.addf("PUBLIC_URL", "want https://host[:port]")
+		return
+	}
+	if c.InsecureDev && !loopbackHost(u.Hostname()) {
+		l.addf("INSECURE_DEV", "needs a loopback %sPUBLIC_URL host, got %q", Prefix, u.Hostname())
+	}
+	c.PublicURL = u.String()
+	if err := c.SetDerived(); err != nil {
+		l.addf("PUBLIC_URL", "%v", err)
+	}
+}
+
+func (l *loader) listenAddr(c *Config) {
+	v, set := l.value("LISTEN_ADDR")
+	if !set {
+		v = "127.0.0.1:8088"
+	}
+	ap, err := netip.ParseAddrPort(v)
+	if err != nil {
+		l.addf("LISTEN_ADDR", "want an IP literal and port, such as 127.0.0.1:8088, got %q", v)
+		return
+	}
+	a := ap.Addr().Unmap()
+	if !a.IsLoopback() && !a.IsPrivate() {
+		l.addf("LISTEN_ADDR", "%s is not a loopback or private address (the portal sits behind Caddy)", a)
+		return
+	}
+	if c.InsecureDev && !a.IsLoopback() {
+		l.addf("INSECURE_DEV", "needs a loopback %sLISTEN_ADDR, got %s", Prefix, a)
+	}
+	c.ListenAddr = netip.AddrPortFrom(a, ap.Port()).String()
+}
+
+func (l *loader) edgeURL(name string, required bool) string {
+	raw, set := l.value(name)
+	if !set {
+		if required {
+			l.addf(name, "required but not set")
+		}
+		return ""
+	}
+	u, err := plainURL(raw)
+	if err == nil && u.Scheme != "http" && u.Scheme != "https" {
+		err = errors.New("want http:// or https://")
+	}
+	if err != nil {
+		l.addf(name, "%v", err)
+		return ""
+	}
+	return u.String()
+}
+
+func (l *loader) tokens(c *Config) {
+	if t, set := l.secret("EDGE_TOKEN", true); set {
+		if len(t) < MinTokenLen {
+			l.addf("EDGE_TOKEN", "too short: want at least %d characters", MinTokenLen)
+		}
+		c.EdgeToken = t
+	}
+	if raw, set := l.secret("CALLBACK_SECRETS", true); set {
+		var secrets []string
+		for _, s := range strings.Split(raw, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				secrets = append(secrets, s)
+			}
+		}
+		if len(secrets) == 0 || len(secrets) > MaxCallbackSecret {
+			l.addf("CALLBACK_SECRETS", "want 1 or 2 comma-separated secrets, got %d", len(secrets))
+		}
+		for i, s := range secrets {
+			if len(s) < MinTokenLen {
+				l.addf("CALLBACK_SECRETS", "secret %d is too short: want at least %d characters", i+1, MinTokenLen)
+			}
+		}
+		c.CallbackSecrets = secrets
+	}
+	if t, set := l.secret("ADMIN_TOKEN", false); set {
+		if len(t) < MinTokenLen {
+			l.addf("ADMIN_TOKEN", "too short: want at least %d characters", MinTokenLen)
+		}
+		c.AdminToken = t
+	}
+}
+
+func (l *loader) destinations(c *Config) {
+	raw, set := l.value("ALLOWED_DESTINATION_PREFIXES")
+	if !set {
+		l.addf("ALLOWED_DESTINATION_PREFIXES", "required but not set (the portal can place billed calls: list the E.164 prefixes it may dial, such as +91)")
+		return
+	}
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !e164PrefixRe.MatchString(p) {
+			l.addf("ALLOWED_DESTINATION_PREFIXES", "%q is not an E.164 prefix such as +91", p)
+			continue
+		}
+		c.AllowedDestinationPrefixes = append(c.AllowedDestinationPrefixes, p)
+	}
+	if len(c.AllowedDestinationPrefixes) == 0 && !l.reported("ALLOWED_DESTINATION_PREFIXES") {
+		l.addf("ALLOWED_DESTINATION_PREFIXES", "lists no prefix")
+	}
+}
+
+func (l *loader) trustedProxies(c *Config) {
+	raw, set := l.value("TRUSTED_PROXIES")
+	if !set {
+		raw = "127.0.0.1/32,::1/128"
+	}
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		pfx, err := netip.ParsePrefix(p)
+		if err != nil {
+			l.addf("TRUSTED_PROXIES", "%q is not a CIDR such as 127.0.0.1/32", p)
+			continue
+		}
+		c.TrustedProxies = append(c.TrustedProxies, pfx.Masked())
+	}
+}
+
+func (l *loader) devHook(c *Config) {
+	raw, set := l.value("DEV_SIMTRUNK_HOOK")
+	if !set {
+		return
+	}
+	u, err := plainURL(raw)
+	switch {
+	case !c.InsecureDev:
+		l.addf("DEV_SIMTRUNK_HOOK", "needs %sINSECURE_DEV=true", Prefix)
+	case err != nil:
+		l.addf("DEV_SIMTRUNK_HOOK", "%v", err)
+	case u.Scheme != "http" || !loopbackHost(u.Hostname()):
+		l.addf("DEV_SIMTRUNK_HOOK", "want http://<loopback address>:<port>")
+	default:
+		c.DevSimtrunkHook = u.String()
+	}
+}
+
+func (l *loader) checkNumbers(c *Config) {
+	raw, set := l.value("CHECK_NUMBERS")
+	if !set {
+		return
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		l.addf("CHECK_NUMBERS", "want a JSON object of check id to E.164 number")
+		return
+	}
+	if len(m) > MaxCheckNumbers {
+		l.addf("CHECK_NUMBERS", "too many entries: want at most %d", MaxCheckNumbers)
+		return
+	}
+	for k, v := range m {
+		if !checkIDRe.MatchString(k) || !e164Re.MatchString(v) {
+			l.addf("CHECK_NUMBERS", "entry %q: want a check id and an E.164 number", k)
+			return
+		}
+	}
+	c.CheckNumbers = m
+}
+
+// selfCheck builds a urlpolicy.Policy from exactly the derived prefixes and checks that
+// the portal's own callback, offer and a sample stream URL pass (§4.1). It catches a public
+// URL the edge's parser would read differently.
+func (l *loader) selfCheck(c *Config) {
+	if c.CallbackURL == "" || !consumerIDRe.MatchString(c.ConsumerID) {
+		return
+	}
+	id := core.ConsumerID(c.ConsumerID)
+	p := urlpolicy.New(map[core.ConsumerID][]string{id: c.AllowedURLPrefixes}, c.InsecureDev)
+	sample := c.MediaURLPrefix + "0123456789abcdef0123456789abcdef"
+	if !p.Allowed(id, c.CallbackURL, urlpolicy.HTTP) || !p.Allowed(id, c.OfferURL, urlpolicy.HTTP) ||
+		!p.Allowed(id, sample, urlpolicy.WebSocket) {
+		l.addf("PUBLIC_URL", "the derived callback, offer or stream URL does not pass the edge's URL policy; use a plain https://host[:port]")
+	}
 }
