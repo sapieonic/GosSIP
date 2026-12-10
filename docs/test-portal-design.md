@@ -511,7 +511,7 @@ pinned in a test (`web/static_test.go`) whose comment names the source URL. CSS 
 
 Request limits: `ReadHeaderTimeout` 10 s, `MaxHeaderBytes` 16 KiB, `IdleTimeout` 120 s, no
 `WriteTimeout` (WebSockets); per-route body limits: login 4 KiB, forms 64 KiB, clip upload
-8 MiB, callbacks 64 KiB, offers 16 KiB.
+8 MiB, callbacks 64 KiB, offers 16 KiB. No server `ReadTimeout` (it would cut WebSockets); instead every request with a body gets a read deadline of 30 s (clip upload 120 s) through `http.ResponseController`, lifted once the body is read, so a client that trickles a body cannot hold a connection. Requests without a body (pages, WebSocket upgrades) get none.
 
 Shutdown on SIGTERM: stop accepting, close browser sockets, close edge media sockets with 1001
 (the edge then redials and ends the call as `stream_lost` when nothing answers), flush JSONL,

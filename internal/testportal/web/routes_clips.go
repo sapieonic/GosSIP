@@ -26,7 +26,7 @@ const clipUploadLimit = media.MaxUploadBytes + 64<<10
 // routesClips registers the Clips pages (§4.7). Owned by WP3.
 func (s *Server) routesClips() {
 	s.page("GET /clips", s.clipsPage)
-	s.action("POST /clips", s.clipUpload, BodyLimit(clipUploadLimit))
+	s.action("POST /clips", s.clipUpload, BodyLimit(clipUploadLimit), SlowBody())
 	s.action("POST /clips/{id}/delete", s.clipDelete)
 }
 

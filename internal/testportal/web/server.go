@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
@@ -48,6 +49,9 @@ type Deps struct {
 	Clock   func() time.Time
 	Log     *slog.Logger
 	Version string // the portal's own version (main.version)
+	// BodyTimeout bounds how long reading a request body may take (DefaultBodyTimeout when
+	// 0; routes with the SlowBody option get UploadBodyTimeoutFactor times as long).
+	BodyTimeout time.Duration
 }
 
 func (d *Deps) check() error {
@@ -69,6 +73,9 @@ func (d *Deps) check() error {
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if d.BodyTimeout <= 0 {
+		d.BodyTimeout = DefaultBodyTimeout
 	}
 	return nil
 }
@@ -110,10 +117,22 @@ type Route struct {
 	Method, Path string
 	Class        Class
 	BodyLimit    int64
+	SlowBody     bool // the body may take UploadBodyTimeoutFactor × Deps.BodyTimeout to read
 }
 
 // DefaultBodyLimit applies to every route without a BodyLimit option (forms, §4.12).
 const DefaultBodyLimit = 64 << 10
+
+// Body read timeouts (§4.12). The server has no ReadTimeout (it would cut WebSockets and
+// held offers), so each request with a body gets a read deadline while its body is read:
+// a client that sends the headers and then trickles the body cannot hold a connection.
+const (
+	DefaultBodyTimeout      = 30 * time.Second
+	UploadBodyTimeoutFactor = 4 // clip uploads: 120 s
+)
+
+// SlowBody gives a route UploadBodyTimeoutFactor times the body read timeout (uploads).
+func SlowBody() Option { return func(r *Route) { r.SlowBody = true } }
 
 // Option changes how a route is registered.
 type Option func(*Route)
@@ -250,7 +269,11 @@ func (s *Server) register(pattern string, class Class, h http.HandlerFunc, opts 
 		next = s.requireSession(s.requireCSRF(next))
 	}
 	limit := rt.BodyLimit
-	inner := next
+	timeout := s.d.BodyTimeout
+	if rt.SlowBody {
+		timeout *= UploadBodyTimeoutFactor
+	}
+	inner := withBodyDeadline(next, timeout)
 	next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -259,6 +282,45 @@ func (s *Server) register(pattern string, class Class, h http.HandlerFunc, opts 
 	})
 	s.mux.Handle(pattern, next) // panics on a conflict
 	s.routes = append(s.routes, rt)
+}
+
+// withBodyDeadline sets a read deadline of d on the connection of a request that has a body,
+// and clears it once the body is read to the end (or the handler returns). A request without
+// a body (GET, WebSocket upgrades) is left alone: its connection may stay open for long.
+// Clearing matters: once the body is read the server watches the connection for a client
+// hang-up, and a deadline firing there would cancel a request that waits on purpose (a held
+// offer).
+func withBodyDeadline(next http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil || r.Body == http.NoBody || d <= 0 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(time.Now().Add(d)); err != nil {
+			next.ServeHTTP(w, r) // not supported (a test recorder)
+			return
+		}
+		var once sync.Once
+		clear := func() { once.Do(func() { _ = rc.SetReadDeadline(time.Time{}) }) }
+		defer clear()
+		r.Body = &eofHook{ReadCloser: r.Body, onEOF: clear}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// eofHook calls onEOF when the body has been read to the end.
+type eofHook struct {
+	io.ReadCloser
+	onEOF func()
+}
+
+func (e *eofHook) Read(p []byte) (int, error) {
+	n, err := e.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		e.onEOF()
+	}
+	return n, err
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {

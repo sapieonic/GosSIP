@@ -1,11 +1,14 @@
 package web
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
 )
@@ -154,5 +157,76 @@ func TestRenderPartial(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != 200 || strings.Contains(body, "<html") || !strings.Contains(body, `id="status"`) {
 		t.Fatalf("partial = %d\n%s", w.Code, body)
+	}
+}
+
+// TestSlowBodyCut: a client that sends the headers and then trickles the body is cut off
+// after the body timeout (the server has no ReadTimeout, for WebSockets), and answered.
+func TestSlowBodyCut(t *testing.T) {
+	d := fakeDeps()
+	d.BodyTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(newTestServer(t, d))
+	t.Cleanup(srv.Close)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = io.WriteString(conn, "POST /login HTTP/1.1\r\nHost: portal.test\r\n"+
+		"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\n\r\nusername=te")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer to a stalled body within 5 s: %v", err)
+	}
+	_ = resp.Body.Close()
+}
+
+// TestBodyDeadlineClearedAfterBody: once the body is read, the deadline is lifted, so a
+// handler that then waits on purpose (a held offer) is not cancelled; and a request without
+// a body (a WebSocket upgrade, a page) gets no deadline at all: on such a connection a
+// deadline would cancel the request when it fires.
+func TestBodyDeadlineClearedAfterBody(t *testing.T) {
+	const d = 100 * time.Millisecond
+	srv := httptest.NewServer(withBodyDeadline(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost { // a WebSocket upgrade never reads its (empty) body
+			if _, err := io.ReadAll(r.Body); err != nil {
+				t.Errorf("read: %v", err)
+			}
+		}
+		select {
+		case <-time.After(4 * d):
+		case <-r.Context().Done():
+			t.Error("request cancelled after its body was read")
+			return
+		}
+		_, _ = io.WriteString(w, "held")
+	}), d))
+	t.Cleanup(srv.Close)
+	resp, err := http.Post(srv.URL, "text/plain", strings.NewReader("offer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || string(b) != "held" {
+		t.Fatalf("held = %d %q", resp.StatusCode, b)
+	}
+	resp, err = http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(b) != "held" {
+		t.Fatalf("bodyless = %q", b)
+	}
+}
+
+func TestUploadRouteHasSlowBody(t *testing.T) {
+	for _, r := range newTestServer(t, fakeDeps()).Routes() {
+		if r.SlowBody != (r.Pattern == "POST /clips") {
+			t.Errorf("%s: SlowBody = %v", r.Pattern, r.SlowBody)
+		}
 	}
 }
