@@ -110,3 +110,31 @@ func (a *FakeAuditor) Actions() []string {
 	}
 	return out
 }
+
+// FakeLoginToken is the login form token of FakeManager.
+const FakeLoginToken = "fake-login-token"
+
+var _ LoginTokens = FakeManager{}
+
+// LoginToken returns FakeLoginToken and sets no cookie.
+func (m FakeManager) LoginToken(http.ResponseWriter, *http.Request) (string, error) {
+	return FakeLoginToken, nil
+}
+
+// CheckLoginToken accepts the form field csrf equal to FakeLoginToken.
+func (m FakeManager) CheckLoginToken(r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(r.PostFormValue(CSRFField)), []byte(FakeLoginToken)) == 1
+}
+
+var _ AuditLog = (*FakeAuditor)(nil)
+
+// Entries returns the recorded lines as audit entries, newest first.
+func (a *FakeAuditor) Entries() []AuditEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]AuditEntry, 0, len(a.lines))
+	for i := len(a.lines) - 1; i >= 0; i-- {
+		out = append(out, AuditEntry{Action: a.lines[i].Action, Attrs: append([]slog.Attr(nil), a.lines[i].Attrs...)})
+	}
+	return out
+}
