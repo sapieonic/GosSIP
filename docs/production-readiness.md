@@ -62,7 +62,7 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 | A recording cut short by a spool write error (disk full) was reported `uploaded` like a complete one | **fixed**: `truncated: true` in the `recording` callback (persisted in the spool metadata), `sip_recording_truncated_total{consumer}`, alert `GossipRecordingsTruncated`; ADR 0026 amended |
 | A consumer whose reader stalls (accepts upgrades, never answers pings) held a call ~90 s (one ping timeout per reconnect) | **fixed**: a reconnect completes only when the new socket answers a ping or sends a frame (first ping at open); otherwise the window from the drop keeps running and the call ends `stream_lost` when it passes; ADR 0027 amended; e2e `TestReconnectToStalledConsumerBoundedByWindow` |
 | Callbacks not persisted across restarts (`NopStore` ships) | open: ADR 0028; a durable store is not implemented |
-| Panics in a call goroutine kill the process | **fixed**: each per-call goroutine recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
+| Panics in a call goroutine kill the process | **fixed**: each per-call goroutine (the SIP dialog's state machine, transaction readers and sender included) recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
 
 ## Go-live checklist

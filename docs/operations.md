@@ -496,8 +496,8 @@ Not in the rules file, because they need per-deployment constants or logs:
 
 ### Recovered panics (decision record)
 
-**Context.** Every call runs in its own goroutines (the call actor, the RTP reader, RTCP reader
-and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
+**Context.** Every call runs in its own goroutines (the call actor, the SIP dialog's state
+machine, transaction readers and sender, the RTP reader, RTCP reader and pacer, the media socket's reader, writer and pinger, the media bridge, the socket dial, the
 inbound offer, the callback delivery worker and the recording writer). An unrecovered panic in
 any of them used to kill the process and every live call with it (readiness review S3).
 
@@ -508,7 +508,7 @@ carries the call:
 
 | `component` | Effect on the call |
 |---|---|
-| `session`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
+| `session`, `dialog`, `media`, `rtp`, `ws`, `inbound` | The call ends `internal_error`, ended by `system`, as on any other edge failure: CANCEL before answer, BYE after (Q.850 41), `500` to an inbound caller not yet answered; one `hangup` (or `inbound-status`) callback goes out and its resources are released. A media socket that failed after a panic is not reconnected. |
 | `callbacks` | Only the event being delivered is lost (dropped with reason `internal_error`, counted in `sip_callbacks_dropped_total`). The call, and its later callbacks, carry on. |
 | `recorder` | The recording is handled as after a disk write error: it stops taking audio, is kept with what reached the disk, and is reported truncated or failed. The call carries on. |
 

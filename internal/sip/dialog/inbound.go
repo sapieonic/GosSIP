@@ -308,10 +308,10 @@ func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransactio
 		inbox:      make(chan any, 256),
 		done:       make(chan struct{}),
 		events:     newEventQueue(),
-		send:       newSender(),
 		localCSeq:  randomCSeq(),
 		acks:       make(map[ackKey]*siplib.Request),
 	}
+	d.send = newSender(d.panicked)
 	d.log = l.log.With("call_id", info.CallID, "direction", "inbound")
 	d.peerUpdate = allowsUpdate(req)
 	d.uas = &uasState{

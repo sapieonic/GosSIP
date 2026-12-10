@@ -9,6 +9,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 )
@@ -68,6 +69,7 @@ type dialog struct {
 	terminal  bool // the terminal event was decided (or Abandon)
 	abandoned bool // Abandon: no more events
 	exit      bool
+	panics    int // panics recovered on this dialog's goroutines (panics.go)
 
 	timers   [numTimers]Timer
 	timerGen [numTimers]uint64
@@ -103,7 +105,7 @@ func (d *dialog) run() {
 	defer d.finish()
 	for !d.exit {
 		m := <-d.inbox
-		d.handle(m)
+		d.step(m)
 	}
 }
 
@@ -135,6 +137,8 @@ func (d *dialog) handle(m any) {
 		d.onCallerCancel(m)
 	case finalSent:
 		d.onFinalSent(m)
+	case panicMsg:
+		d.onPanic(m.pe)
 	}
 }
 
@@ -317,6 +321,7 @@ func (d *dialog) adoptTx(kind txKind, snap *siplib.Request, tx siplib.ClientTran
 // readTx forwards responses until the final one, or the transaction's end
 // when no final response came.
 func (d *dialog) readTx(kind txKind, snap *siplib.Request, tx siplib.ClientTransaction) {
+	defer d.recoverInto()
 	for {
 		select {
 		case r := <-tx.Responses():
@@ -504,14 +509,15 @@ func (d *dialog) onTransportLost(err error) {
 // sender runs network sends for one dialog in order, off the dialog
 // goroutine. Its queue is unbounded so do never blocks.
 type sender struct {
-	mu     sync.Mutex
-	jobs   []func()
-	closed bool
-	wake   chan struct{}
+	mu      sync.Mutex
+	jobs    []func()
+	closed  bool
+	wake    chan struct{}
+	onPanic func(*core.PanicError) // a job panicked (dialog.panicked)
 }
 
-func newSender() *sender {
-	s := &sender{wake: make(chan struct{}, 1)}
+func newSender(onPanic func(*core.PanicError)) *sender {
+	s := &sender{wake: make(chan struct{}, 1), onPanic: onPanic}
 	go s.run()
 	return s
 }
@@ -557,6 +563,17 @@ func (s *sender) run() {
 		s.jobs[0] = nil
 		s.jobs = s.jobs[1:]
 		s.mu.Unlock()
-		f()
+		s.runJob(f)
 	}
+}
+
+// runJob runs one job, recovering a panic in it: the dialog ends with
+// internal_error and the jobs queued behind it (its BYE among them) still run.
+func (s *sender) runJob(f func()) {
+	defer func() {
+		if v := recover(); v != nil && s.onPanic != nil {
+			s.onPanic(core.NewPanicError(core.ComponentDialog, v))
+		}
+	}()
+	f()
 }
