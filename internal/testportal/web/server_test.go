@@ -37,7 +37,7 @@ func TestSkeletonServes(t *testing.T) {
 	w := do(t, s, http.MethodGet, "/", nil)
 	body := w.Body.String()
 	if w.Code != 200 || !strings.Contains(body, Banner) || !strings.Contains(body, "fake-csrf-token") ||
-		!strings.Contains(body, `<script src="/static/vendor/htmx-2.0.4.min.js"`) {
+		!strings.Contains(body, `<script src="`+s.staticURL("vendor/htmx-2.0.4.min.js")+`"`) {
 		t.Fatalf("GET / = %d\n%s", w.Code, body)
 	}
 	if !strings.Contains(body, `hx-headers='{&#34;X-CSRF-Token&#34;:&#34;fake-csrf-token&#34;}'`) {

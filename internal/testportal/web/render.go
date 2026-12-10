@@ -56,8 +56,8 @@ type ErrorData struct {
 	Message    string
 }
 
-// funcs are the template functions. WP1 may add to them (static URL hashing replaces
-// staticURL).
+// funcs are the template functions. static (routes_static.go) gives the hashed URL of a
+// static file.
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"static":     s.staticURL,
@@ -65,9 +65,6 @@ func (s *Server) funcs() template.FuncMap {
 		"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05Z") },
 	}
 }
-
-// staticURL returns the URL of a file under static/. WP1 replaces it with the hashed name.
-func (s *Server) staticURL(name string) string { return "/static/" + strings.TrimPrefix(name, "/") }
 
 func (s *Server) loadTemplates() error {
 	s.pages = map[string]*template.Template{}

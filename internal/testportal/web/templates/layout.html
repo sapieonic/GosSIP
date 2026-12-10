@@ -1,26 +1,44 @@
 {{define "layout"}}<!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
 <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"allowScriptTags":false}'>
 <title>{{block "title" .}}GosSIP test portal{{end}}</title>
 <link rel="stylesheet" href="{{static "css/portal.css"}}">
 <script src="{{static "vendor/htmx-2.0.4.min.js"}}" defer></script>
 </head>
 <body{{with .Layout.HXHeaders}} hx-headers='{{.}}'{{end}}>
-<header>
-<p class="banner" data-testid="banner">{{.Layout.Banner}}</p>
-<p class="meta">edge {{or .Layout.EdgeVersion "?"}} / <span data-testid="boot-id">{{or .Layout.EdgeBootID "?"}}</span>{{with .Layout.User}} · signed in as <span data-testid="user">{{.}}</span>{{end}}</p>
-{{if .Layout.User}}<nav>
-<a href="/">Status</a> <a href="/trunks">Trunks</a> <a href="/dids">DIDs</a> <a href="/dial">Dial</a>
-<a href="/calls">Calls</a> <a href="/checks">Checks</a> <a href="/clips">Clips</a> <a href="/recordings">Recordings</a>
-<a href="/admin">Admin</a> <a href="/audit">Audit</a>
+<header class="top">
+<p class="banner{{if .Layout.DevMode}} banner-dev{{end}}" data-testid="banner" role="alert">{{.Layout.Banner}}</p>
+<div class="meta">
+<span>Edge <span class="mono">{{or .Layout.EdgeVersion "?"}}</span>, boot id <span class="mono" data-testid="boot-id">{{or .Layout.EdgeBootID "?"}}</span></span>
+<span>Consumer <span class="mono">{{.Layout.ConsumerID}}</span></span>
+{{with .Layout.PortalVersion}}<span>Portal <span class="mono">{{.}}</span></span>{{end}}
+{{with .Layout.User}}<span>Signed in as <strong data-testid="user">{{.}}</strong></span>{{end}}
+</div>
+{{if .Layout.User}}<nav class="nav" aria-label="Main">
+<a href="/"{{if eq .Layout.Area "status"}} aria-current="page"{{end}}>Status</a>
+<a href="/trunks"{{if eq .Layout.Area "trunks"}} aria-current="page"{{end}}>Trunks</a>
+<a href="/dids"{{if eq .Layout.Area "dids"}} aria-current="page"{{end}}>DIDs</a>
+<a href="/dial"{{if eq .Layout.Area "dial"}} aria-current="page"{{end}}>Dial</a>
+<a href="/calls"{{if eq .Layout.Area "calls"}} aria-current="page"{{end}}>Calls</a>
+<a href="/checks"{{if eq .Layout.Area "checks"}} aria-current="page"{{end}}>Checks</a>
+<a href="/clips"{{if eq .Layout.Area "clips"}} aria-current="page"{{end}}>Clips</a>
+<a href="/recordings"{{if eq .Layout.Area "recordings"}} aria-current="page"{{end}}>Recordings</a>
+<a href="/admin"{{if eq .Layout.Area "admin"}} aria-current="page"{{end}}>Admin</a>
+<a href="/audit"{{if eq .Layout.Area "audit"}} aria-current="page"{{end}}>Audit</a>
+<form class="nav-logout" method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<button type="submit" class="btn btn-small" data-testid="logout">Sign out</button>
+</form>
 </nav>{{end}}
 </header>
-<main>
+<main class="main">
 {{template "content" .}}
 </main>
+<footer class="foot muted">GosSIP test portal. Test use only: tear it down after testing.</footer>
 </body>
 </html>
 {{end}}
