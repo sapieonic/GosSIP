@@ -36,7 +36,9 @@ func (c *call) journalDialog(r dialog.Record) {
 	c.journaled = true
 }
 
-// unjournal removes the call from the journal when it ends.
+// unjournal removes the call from the journal when it ends. It returns once the removal is
+// on disk (Journal.Delete), so the final callback that follows can never be duplicated by
+// the recovery of a crash.
 func (c *call) unjournal() {
 	if c.journaled {
 		c.journaled = false

@@ -33,19 +33,26 @@ state can tell the edge where those calls went.
    sequence). It is written as `<spool>/journal/<call_id>.json`, mode 0600, atomically (temp
    file, fsync, rename, directory fsync). The entry is saved after the answer callback took its
    sequence, so it records the sequence the final callback will use.
-2. **Off the hot path.** Save and Delete only queue; a few writer goroutines (a call always
+2. **Off the hot path.** Save and Delete queue; a few writer goroutines (a call always
    on the same one, so its operations stay ordered) do the disk work. A Delete that overtakes a
    queued Save cancels it. The actor never fsyncs, the media path never touches the journal.
    One write costs about 0.7 ms on the development disk (`BenchmarkSave`), once per answered
-   call.
+   call. Save returns at once; Delete waits for its removal to be durable (item 4).
 3. **CSeq: reserve, do not rewrite.** The record carries the dialog's local CSeq at
    confirmation plus `dialog.CSeqReserve` (2^20). Requests the dialog sends afterwards (session
    refreshes and their digest retries) stay inside the gap, so the recovered BYE is above every
    CSeq the trunk saw without rewriting the entry on each refresh. Each BYE retry uses the next
    CSeq.
-4. **Delete before the hangup.** When a call finishes, its entry is deleted first, before the
-   hangup is emitted: a crash after that point can never end the call twice. (A crash between
-   the delete and the hangup's delivery loses that hangup, exactly as before this ADR.)
+4. **Delete before the hangup, durably.** When a call finishes, its entry is deleted first,
+   before the hangup is emitted, and the actor waits until the removal is on disk (unlink and
+   directory fsync, done by the call's writer behind whatever it was writing; bounded by 2 s,
+   after which it logs a warning and carries on): a crash after the hangup is emitted can never
+   end the call twice (a second BYE and a second final callback with `edge_restart`). This
+   costs the ending call one queued unlink and fsync, about a millisecond, before its `hangup`;
+   nothing on the media path. A crash before the removal is durable recovers the call: its BYE
+   (usually answered 481) and its one final callback come from the recovery, as the call's own
+   hangup was never emitted. (A crash between the delete and the hangup's delivery loses that
+   hangup, exactly as before this ADR.)
 5. **Recover before serving.** At start-up, after the callback outbox is restored (ADR 0028)
    and before the recording uploader scans the spool and before the control API serves,
    `session.Manager.RecoverDialogs` takes every entry and, 32 at a time:
@@ -93,7 +100,8 @@ they include the downtime and are an approximate upper bound.
     hangup late.
 - The journal holds callback URLs (which may carry consumer tokens), numbers and call ids: it
   is protected like the rest of the spool (0600 files, 0700 directory).
-- One more fsync per answered call on the spool disk.
+- Two more fsyncs per answered call on the spool disk (the entry's write and its removal),
+  and about a millisecond more between the end of an answered call and its `hangup`.
 
 ## Alternatives considered
 

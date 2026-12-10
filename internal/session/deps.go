@@ -240,8 +240,9 @@ func (s SpoolRecorders) Start(m recording.Meta) (Recorder, error) {
 }
 
 // DialogJournal is the crash-recovery journal (*journal.Journal, ADR 0030): the actor saves
-// an entry when the call's dialog is confirmed and deletes it when the call ends. Neither
-// may block on the disk.
+// an entry when the call's dialog is confirmed and deletes it when the call ends. Save must
+// not block on the disk. Delete returns once the removal is durable (bounded), because the
+// call's final callback is emitted right after it.
 type DialogJournal interface {
 	Save(e journal.Entry)
 	Delete(callID string)
