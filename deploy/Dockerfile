@@ -4,7 +4,12 @@
 #
 # Build from the repository root:
 #   docker build -f deploy/Dockerfile --build-arg VERSION=$(git describe --tags --always) -t gossip:dev .
-# or `make docker`.
+# or `make docker`. The default target is the last stage, `edge`.
+#
+# The test portal (ADR 0031, docs/test-portal.md) has its own target, never the default:
+#   docker build -f deploy/Dockerfile --target testportal --build-arg VERSION=... -t gossip-testportal:dev .
+# BuildKit builds only the stages a target needs, so the edge image neither contains nor
+# compiles the portal.
 #
 # The container must run with host networking (see deploy/docker-compose.yml and
 # docs/operations.md): SIP carries addresses inside its messages and the RTP range is
@@ -44,8 +49,52 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # volume mounted here starts with this ownership.
 RUN install -d -m 0750 -o 65532 -g 65532 /out/spool
 
-# ---- runtime -------------------------------------------------------------
-FROM ${RUNTIME_IMAGE}
+# ---- test portal (build) -------------------------------------------------
+# Test-only consumer; built only for --target testportal.
+FROM ${GO_IMAGE} AS build-testportal
+
+WORKDIR /src
+ENV CGO_ENABLED=0 \
+    GOTOOLCHAIN=local
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/gossip-testportal ./cmd/gossip-testportal
+
+# Empty data directory (GOSSIP_TESTPORTAL_DATA_DIR) owned by the nonroot user, so a named
+# volume mounted here starts with this ownership.
+RUN install -d -m 0700 -o 65532 -g 65532 /out/data
+
+# ---- test portal (runtime) -----------------------------------------------
+# Not for production: refuses to start without GOSSIP_TESTPORTAL_ENABLED=true. Runs behind
+# Caddy (deploy/Caddyfile.testportal), compose profile "testing".
+FROM ${RUNTIME_IMAGE} AS testportal
+
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="gossip-testportal" \
+      org.opencontainers.image.description="GosSIP test portal (test-only consumer, not for production)" \
+      org.opencontainers.image.source="https://github.com/sapieonic/gossip" \
+      org.opencontainers.image.version="${VERSION}"
+
+COPY --from=build-testportal /out/gossip-testportal /usr/local/bin/gossip-testportal
+COPY --from=build-testportal --chown=65532:65532 /out/data /var/lib/gossip-testportal
+
+# Informational only: the container runs with host networking on loopback behind Caddy.
+EXPOSE 8088/tcp
+
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/gossip-testportal"]
+
+# ---- runtime (edge, default target) --------------------------------------
+# Must stay the last stage: it is what `docker build` without --target produces.
+FROM ${RUNTIME_IMAGE} AS edge
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="gossip" \
