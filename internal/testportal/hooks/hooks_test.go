@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -242,20 +243,29 @@ func TestBadSignatureNotApplied(t *testing.T) {
 	f := newFixture(t)
 	body := readFixture(t, "callback-hangup-busy.json")
 	const callID = "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"
-	for name, r := range map[string]*http.Request{
-		"wrong secret": f.signed(http.MethodPost, "/gossip/callbacks", body, "another-secret-0123456789abcdef0123"),
-		"unsigned":     httptest.NewRequest(http.MethodPost, "/gossip/callbacks", bytes.NewReader(body)),
+	// A slice, not a map: the order of the deliveries is fixed, so the test is too.
+	for _, c := range []struct {
+		name string
+		r    *http.Request
+	}{
+		{"wrong secret", f.signed(http.MethodPost, "/gossip/callbacks", body, "another-secret-0123456789abcdef0123")},
+		{"unsigned", httptest.NewRequest(http.MethodPost, "/gossip/callbacks", bytes.NewReader(body))},
 	} {
-		if w := serve(f.h.Callbacks, r); w.Code != http.StatusUnauthorized {
-			t.Fatalf("%s: status %d", name, w.Code)
+		if w := serve(f.h.Callbacks, c.r); w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: status %d", c.name, w.Code)
 		}
 	}
 	if v, ev, ok := f.store.Call(callID); ok {
 		t.Fatalf("call changed by an unverified callback: %+v %+v", v, ev)
 	}
 	unv := f.store.Unverified(callID)
-	if len(unv) != 2 || unv[0].Trusted || unv[0].Sig != model.SigInvalid || unv[0].SigDetail != "signature_mismatch" ||
-		unv[0].Name != "hangup" || unv[0].HTTPStatus != http.StatusUnauthorized || !strings.Contains(unv[0].Summary, "not applied") {
+	if len(unv) != 2 {
+		t.Fatalf("unverified %+v", unv)
+	}
+	// Look the wrong-secret row up by its detail, whatever order the store keeps.
+	i := slices.IndexFunc(unv, func(e model.Event) bool { return e.SigDetail == "signature_mismatch" })
+	if i < 0 || unv[i].Trusted || unv[i].Sig != model.SigInvalid || unv[i].Name != "hangup" ||
+		unv[i].HTTPStatus != http.StatusUnauthorized || !strings.Contains(unv[i].Summary, "not applied") {
 		t.Fatalf("unverified %+v", unv)
 	}
 	// The real, signed hangup still applies.
