@@ -46,3 +46,7 @@ M13     | internal/testportal/auth/csrf.go | // guard:M13 | s/if subtle\.Constan
 M14     | internal/testportal/auth/session.go | // guard:M14 | s/if m\.limit\.lockedLocked\(ip, now\) \{/if false {/ | ./internal/testportal/auth | ^TestLoginLockout$
 M17     | internal/testportal/web/routes_dial.go | // guard:M17 | s/if !allowedDestination\(in\.To, s\.d\.Cfg\.AllowedDestinationPrefixes\) \{/if false {/ | ./internal/testportal/web | ^(TestDialRefusesDestinationOutsidePrefixes|TestCheckRunGuards)$
 M18     | internal/testportal/store/memory.go | // guard:M18 | s/e\.Raw = model\.Redact\(e\.Raw\)/_ = e.Raw/ | ./internal/testportal/store | ^TestRedactsPasswordAndStreamURL$
+M20     | internal/testportal/edge/client.go | // guard:M20 | s/return http\.ErrUseLastResponse/return nil/ | ./internal/testportal/edge | ^TestRedirectNotFollowed$
+M21     | internal/testportal/web/routes_recordings.go | // guard:M21 | s/return u\.Scheme == "https" && u\.Host != "" && u\.User == nil/return u != nil/ | ./internal/testportal/web | ^TestRecordingRedirectHTTPSOnly$
+M22     | internal/testportal/web/routes_admin.go | // guard:M22 | s/return s\.d\.Cfg\.AllowDrain && s\.d\.Cfg\.AdminToken != ""/return true/ | ./internal/testportal/web | ^TestDrainNeedsFlagAndToken$
+M23     | internal/testportal/web/routes_dids.go | // guard:M23 | s/return ip != nil && ip\.IsLoopback\(\)/return ip != nil \|\| true/ | ./internal/testportal/web | ^TestDevInboundLoopbackOnly$

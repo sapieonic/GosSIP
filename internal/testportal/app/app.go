@@ -38,6 +38,8 @@ type App struct {
 	log     *slog.Logger
 	handler http.Handler
 	store   *store.Memory
+	edge    *edge.RealClient
+	repush  *repush.Loop
 }
 
 // New wires every component from cfg.
@@ -45,7 +47,10 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if log == nil {
 		return nil, errors.New("app: nil logger")
 	}
-	e := &edge.Fake{} // fake: WP2 edge.New
+	ec, err := edge.New(edge.Options{ControlURL: cfg.EdgeControlURL, OpsURL: cfg.EdgeOpsURL, Token: cfg.EdgeToken, AdminToken: cfg.AdminToken})
+	if err != nil {
+		return nil, err
+	}
 	sm, err := auth.NewManager(cfg, auth.Options{Log: log})
 	if err != nil {
 		return nil, err
@@ -58,6 +63,10 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err := checks.Validate(); err != nil {
 		return nil, err
 	}
+	rp, err := repush.New(repush.Options{Edge: ec, Store: st, Interval: cfg.SyncInterval, Log: log})
+	if err != nil {
+		return nil, err
+	}
 	book := &checks.Book{}
 	if _, err := store.RestoreInto(cfg.DataDir, time.Now(), book); err != nil {
 		log.Warn("check runs not fully restored", "err", err)
@@ -66,9 +75,9 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 		Cfg:     cfg,
 		Auth:    authm,
 		Audit:   auth.NewAuditor(log, authm, nil),
-		Edge:    e,
+		Edge:    ec,
 		Store:   st,
-		Repush:  repush.NewFake(e),                         // fake: WP2 repush.New
+		Repush:  rp,
 		Media:   media.NewFakeSessions(cfg.MediaURLPrefix), // fake: WP3 media.NewSessions
 		Clips:   &media.FakeClips{},                        // fake: WP3 media.NewClips
 		Checks:  book,
@@ -80,7 +89,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, log: log, handler: s, store: st}, nil
+	return &App{cfg: cfg, log: log, handler: s, store: st, edge: ec, repush: rp}, nil
 }
 
 // Handler returns the portal's HTTP handler (for tests).
@@ -105,6 +114,10 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
 	}
+	bg, stopBG := context.WithCancel(ctx)
+	defer stopBG()
+	go a.edge.RunScraper(bg)
+	go a.repush.Run(bg)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	a.log.Info("listening", "addr", ln.Addr().String(), "public_url", a.cfg.PublicURL, "consumer", a.cfg.ConsumerID)

@@ -33,7 +33,6 @@ func (s *Server) routesDIDs() {
 
 // Values the DID policy form allows (§4.6).
 var (
-	rejectStatuses = []int{403, 404, 480, 486, 503, 603}
 	policyActions  = []string{model.PolicyStream, model.PolicyReject, model.PolicyNoAnswer, model.PolicyInvalid}
 	clipIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	dtmfPattern    = regexp.MustCompile(`^[0-9*#A-D]{0,32}$`)

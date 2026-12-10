@@ -283,7 +283,7 @@ func splitList(v string) *[]string {
 }
 
 // optInt parses an optional integer field: nil when empty, a problem when not a number.
-func optInt(errs fieldErrors, field, v string) *int {
+func trunkOptInt(errs fieldErrors, field, v string) *int {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return nil
@@ -311,7 +311,7 @@ func readTrunkForm(r *http.Request, errs fieldErrors) (trunkForm, api.TrunkPutRe
 		SkipValidation: r.PostFormValue("skip_validation") == "on",
 	}
 	b := api.TrunkPutRequest{
-		Host: f.Host, Port: optInt(errs, "port", f.Port), Transport: api.Transport(f.Transport),
+		Host: f.Host, Port: trunkOptInt(errs, "port", f.Port), Transport: api.Transport(f.Transport),
 		Auth:         api.TrunkAuthInput{Mode: api.TrunkAuthInputMode(f.AuthMode)},
 		NumberFormat: api.NumberFormat(f.NumberFormat), CountryCode: strPtr(f.CountryCode),
 		CallerIdHeader:  api.CallerIdHeader(f.CallerIDHeader),
@@ -322,10 +322,10 @@ func readTrunkForm(r *http.Request, errs fieldErrors) (trunkForm, api.TrunkPutRe
 		b.Auth.Username, b.Auth.Realm = strPtr(f.AuthUsername), strPtr(f.AuthRealm)
 	}
 	if f.RegisterEnabled || f.RegisterExpiresS != "" || f.RegisterContactUser != "" {
-		b.Register = &api.TrunkRegister{Enabled: f.RegisterEnabled, ExpiresS: optInt(errs, "register.expires_s", f.RegisterExpiresS),
+		b.Register = &api.TrunkRegister{Enabled: f.RegisterEnabled, ExpiresS: trunkOptInt(errs, "register.expires_s", f.RegisterExpiresS),
 			ContactUser: strPtr(f.RegisterContactUser)}
 	}
-	if n := optInt(errs, "max_channels", f.MaxChannels); n != nil {
+	if n := trunkOptInt(errs, "max_channels", f.MaxChannels); n != nil {
 		b.MaxChannels = *n
 	} else if f.MaxChannels == "" {
 		errs.add("max_channels", "required")
@@ -343,7 +343,7 @@ func readTrunkForm(r *http.Request, errs fieldErrors) (trunkForm, api.TrunkPutRe
 		b.Codecs = &codecs
 	}
 	if f.OptionsEnabled != "" || f.OptionsIntervalS != "" {
-		b.Options = &api.TrunkOptions{IntervalS: optInt(errs, "options.interval_s", f.OptionsIntervalS)}
+		b.Options = &api.TrunkOptions{IntervalS: trunkOptInt(errs, "options.interval_s", f.OptionsIntervalS)}
 		switch f.OptionsEnabled {
 		case "":
 		case "true", "false":
