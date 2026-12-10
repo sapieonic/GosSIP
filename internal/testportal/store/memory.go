@@ -145,7 +145,7 @@ func (m *Memory) Record(kind string, data any) {
 func prepare(e model.Event) model.Event {
 	e = e.Clone()
 	if len(e.Raw) > 0 {
-		e.Raw = model.Redact(e.Raw)
+		e.Raw = model.Redact(e.Raw) // guard:M42
 	}
 	if len(e.Raw) > MaxRawBytes {
 		e.Raw = truncateRaw(e.Raw)
