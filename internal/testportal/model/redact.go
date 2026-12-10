@@ -5,12 +5,75 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-
-	"github.com/sapieonic/gossip/internal/urlpolicy"
+	"net/url"
+	"path"
+	"strings"
+	"sync/atomic"
 )
 
 // Redacted replaces a secret value.
 const Redacted = "[redacted]"
+
+// mediaPrefix is the portal's MediaURLPrefix (SetMediaURLPrefix); "" until set.
+var mediaPrefix atomic.Pointer[string]
+
+// SetMediaURLPrefix tells Redact the portal's stream URL prefix
+// (wss://host/gossip/media/), so a stream URL found in any string, under any key, loses
+// its stream id (the secret part). Call it once at start-up; "" turns this off.
+func SetMediaURLPrefix(prefix string) {
+	mediaPrefix.Store(&prefix)
+}
+
+func mediaURLPrefix() string {
+	if p := mediaPrefix.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// redactStreamURL keeps the scheme, host and the directory of the path of a stream URL and
+// replaces the rest (the stream id, query, fragment and userinfo): wss://h/gossip/media/x?y
+// becomes wss://h/gossip/media/[redacted]. A value that is not an absolute URL becomes
+// "[redacted]".
+func redactStreamURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return Redacted
+	}
+	dir := path.Dir(u.Path)
+	if !strings.HasSuffix(dir, "/") {
+		dir += "/"
+	}
+	return u.Scheme + "://" + u.Host + dir + Redacted
+}
+
+// redactPrefixed replaces the stream id (and anything after it up to a space, quote or
+// bracket) of every occurrence of the media URL prefix in s.
+func redactPrefixed(s string) (string, bool) {
+	p := mediaURLPrefix()
+	if p == "" || !strings.Contains(s, p) {
+		return s, false
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, p)
+		if i < 0 {
+			b.WriteString(s)
+			break
+		}
+		b.WriteString(s[:i+len(p)])
+		s = s[i+len(p):]
+		end := strings.IndexAny(s, " \t\r\n\"'<>`,;()[]{}")
+		if end < 0 {
+			end = len(s)
+		}
+		if end > 0 {
+			b.WriteString(Redacted)
+		}
+		s = s[end:]
+	}
+	return b.String(), true
+}
 
 // maxRedactDepth bounds the recursion; deeper JSON is replaced as a whole.
 const maxRedactDepth = 64
@@ -19,16 +82,21 @@ const maxRedactDepth = 64
 //
 //   - in any object that has a key "auth" whose value is an object with a key "password",
 //     that password (unless null) becomes "[redacted]", at any depth;
-//   - every string value under a key "stream_url", at any depth, goes through
-//     urlpolicy.Redact (no query, fragment or userinfo), or becomes "[redacted]" when it
-//     cannot be parsed.
+//   - every string value under a key "stream_url", at any depth, keeps only its scheme,
+//     host and path directory (wss://h/gossip/media/[redacted]): the stream id is the
+//     secret, so it never survives, nor does a query, fragment or userinfo;
+//   - in every other string value, any stream URL that starts with the media URL prefix
+//     (SetMediaURLPrefix) loses its stream id, e.g. details.url of url_not_allowed.
 //
 // Key order and unchanged values are kept byte for byte; objects that contain a change are
-// written compactly. Input that is not valid JSON is returned as an unchanged copy (there
-// are no fields to find); input nested deeper than 64 levels becomes "[redacted]".
+// written compactly. Input that is not valid JSON is copied with only the prefix rule
+// applied; input nested deeper than 64 levels becomes "[redacted]".
 func Redact(raw []byte) []byte {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		if s, changed := redactPrefixed(string(raw)); changed {
+			return []byte(s)
+		}
 		return bytes.Clone(raw)
 	}
 	out, changed, err := redactValue(trimmed, "", 0)
@@ -55,16 +123,16 @@ func redactValue(v []byte, key string, depth int) ([]byte, bool, error) {
 	case '[':
 		return redactArray(v, depth)
 	case '"':
-		if key != "stream_url" {
-			return v, false, nil
-		}
 		var s string
 		if err := json.Unmarshal(v, &s); err != nil {
 			return nil, false, err
 		}
-		r := urlpolicy.Redact(s)
-		if r == "" && s != "" {
-			r = Redacted
+		r := s
+		switch {
+		case key == "stream_url":
+			r = redactStreamURL(s)
+		default:
+			r, _ = redactPrefixed(s)
 		}
 		if r == s {
 			return v, false, nil

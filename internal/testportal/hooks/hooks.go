@@ -177,7 +177,7 @@ func rawJSON(body []byte) json.RawMessage {
 	if json.Valid(body) {
 		return model.Redact(body)
 	}
-	b, _ := json.Marshal(string(body))
+	b, _ := json.Marshal(string(model.Redact(body)))
 	return b
 }
 
@@ -185,15 +185,16 @@ func rawJSON(body []byte) json.RawMessage {
 func (h *Handler) rejectUnverified(w http.ResponseWriter, r *http.Request, kind model.EventKind, callID, name string,
 	body []byte, sig model.SigResult, detail string,
 ) {
+	// The route pattern, never the path: a media path holds the stream id, a secret.
 	if name == "" {
-		name = r.Method + " " + r.URL.Path
+		name = r.Pattern
 	}
 	h.cfg.Store.AppendUnverified(model.Event{
 		At: h.cfg.Clock(), CallID: callID, Kind: kind, Name: name,
 		Summary: "rejected: signature " + string(sig) + " (" + detail + "); not applied",
 		Sig:     sig, SigDetail: detail, HTTPStatus: http.StatusUnauthorized, Raw: rawJSON(body),
 	})
-	h.cfg.Log.Warn("signed request rejected", "path", r.URL.Path, "sig", string(sig), "kind", detail)
+	h.cfg.Log.Warn("signed request rejected", "route", r.Pattern, "sig", string(sig), "kind", detail)
 	http.Error(w, "signature rejected: "+detail, http.StatusUnauthorized)
 }
 

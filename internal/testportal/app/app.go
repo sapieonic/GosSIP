@@ -16,6 +16,7 @@ import (
 	"github.com/sapieonic/gossip/internal/testportal/config"
 	"github.com/sapieonic/gossip/internal/testportal/edge"
 	"github.com/sapieonic/gossip/internal/testportal/media"
+	"github.com/sapieonic/gossip/internal/testportal/model"
 	"github.com/sapieonic/gossip/internal/testportal/repush"
 	"github.com/sapieonic/gossip/internal/testportal/store"
 	"github.com/sapieonic/gossip/internal/testportal/web"
@@ -46,6 +47,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if log == nil {
 		return nil, errors.New("app: nil logger")
 	}
+	model.SetMediaURLPrefix(cfg.MediaURLPrefix) // Redact hides the stream id wherever it appears
 	ec, err := edge.New(edge.Options{ControlURL: cfg.EdgeControlURL, OpsURL: cfg.EdgeOpsURL, Token: cfg.EdgeToken, AdminToken: cfg.AdminToken})
 	if err != nil {
 		return nil, err

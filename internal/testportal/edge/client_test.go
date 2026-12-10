@@ -20,6 +20,7 @@ import (
 
 	apifiles "github.com/sapieonic/gossip/api"
 	"github.com/sapieonic/gossip/internal/control/api"
+	"github.com/sapieonic/gossip/internal/testportal/model"
 )
 
 const (
@@ -250,6 +251,29 @@ func TestRequestBodyRedacted(t *testing.T) {
 	}
 	if bytes.Contains(x.ReqBody, []byte("s3cret")) || !bytes.Contains(x.ReqBody, []byte(`"[redacted]"`)) {
 		t.Fatalf("ReqBody not redacted: %s", x.ReqBody)
+	}
+}
+
+// TestDialExchangeHidesStreamID: the exchange of POST /v1/calls keeps no stream id, neither
+// in the request body (stream_url) nor in an error answer that echoes it (details.url).
+func TestDialExchangeHidesStreamID(t *testing.T) {
+	const prefix = "wss://portal.test/gossip/media/"
+	const sid = "0123456789abcdef0123456789abcdef"
+	model.SetMediaURLPrefix(prefix)
+	t.Cleanup(func() { model.SetMediaURLPrefix("") })
+	e := newFakeEdge(t)
+	var got []byte
+	e.handle("POST /v1/calls", func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		jsonAnswer(w, 400, "boot_A", []byte(`{"error":{"code":"url_not_allowed","message":"stream_url is not allowed","sip_status":null,"retry_after_s":null,"details":{"url":"`+prefix+sid+`"}}}`))
+	})
+	c := newClient(t, e, "")
+	_, x, err := c.Dial(context.Background(), api.CallCreateRequest{To: "+919990000001", TrunkId: "sim", StreamUrl: prefix + sid}, "")
+	if err == nil || !bytes.Contains(got, []byte(sid)) {
+		t.Fatalf("Dial: %v, sent %s", err, got)
+	}
+	if bytes.Contains(x.ReqBody, []byte(sid)) || bytes.Contains(x.RespBody, []byte(sid)) {
+		t.Fatalf("exchange holds the stream id:\n%s\n%s", x.ReqBody, x.RespBody)
 	}
 }
 

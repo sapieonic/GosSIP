@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -246,6 +249,46 @@ func TestMediaSocketLimit(t *testing.T) {
 	if _, status, err := dialMedia(t, srv, sid, signWith(secret)); err == nil || status != http.StatusServiceUnavailable {
 		t.Fatalf("status %d err %v", status, err)
 	}
+}
+
+// TestRejectedUpgradeHidesStreamID: a rejected media upgrade is logged and recorded with the
+// route pattern, never the path that holds the stream id.
+func TestRejectedUpgradeHidesStreamID(t *testing.T) {
+	var logBuf bytes.Buffer
+	var mu sync.Mutex
+	f := &fixture{store: model.NewFakeStore(), media: newStubMedia(), now: time.Now()}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	f.h = New(Config{PublicURL: srv.URL, Consumer: consumer, Secrets: []string{secret}, Store: f.store, Media: f.media,
+		Log: slog.New(slog.NewTextHandler(lockedWriter{&mu, &logBuf}, nil))})
+	mux.HandleFunc("GET /gossip/media/{sid}", f.h.Media)
+	_, sid := f.media.NewStream(model.ModeEcho, "")
+	if _, status, err := dialMedia(t, srv, sid, signWith("wrong-secret-0123456789abcdef0123456")); err == nil || status != 401 {
+		t.Fatalf("status %d err %v", status, err)
+	}
+	mu.Lock()
+	logged := logBuf.String()
+	mu.Unlock()
+	if strings.Contains(logged, sid) || !strings.Contains(logged, "route=\"GET /gossip/media/{sid}\"") {
+		t.Fatalf("log: %s", logged)
+	}
+	for _, e := range f.store.Unverified("") {
+		if strings.Contains(e.Name+e.Summary+string(e.Raw), sid) {
+			t.Fatalf("event holds the stream id: %+v", e)
+		}
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 func TestMediaWithoutKnownStreams(t *testing.T) {

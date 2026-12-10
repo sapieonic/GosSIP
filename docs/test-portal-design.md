@@ -439,7 +439,9 @@ In memory, one `sync.RWMutex`, every append O(1). Clock injected.
 | Clips | 10 × 60 s | refuse more |
 
 Redaction happens **before** an event enters the store (`model.Redact`): trunk `auth.password`
-→ `"[redacted]"`; any `stream_url` → `urlpolicy.Redact`; `Authorization` headers never stored;
+→ `"[redacted]"`; any `stream_url` → `scheme://host/<dir>/[redacted]` (the stream id is the
+secret); any other string that contains the media URL prefix loses the stream id after it
+(e.g. `details.url` of `url_not_allowed`); `Authorization` headers never stored;
 recording `Location` never stored.
 
 JSONL sink (optional `DATA_DIR`): a goroutine with a channel of 1024 records; when full, the
@@ -643,9 +645,11 @@ type DesiredDID struct {
 
 // Redact returns a copy of raw JSON with trunk passwords and stream URLs redacted: an
 // "auth" object's "password" (any depth, unless null) → "[redacted]"; every string under a
-// "stream_url" key → urlpolicy.Redact (or "[redacted]" if unparsable). Key order is kept;
-// non-JSON input is returned unchanged.
+// "stream_url" key → scheme://host/<dir>/[redacted] (or "[redacted]" if unparsable); in
+// any other string (and in non-JSON input) the stream id after the media URL prefix
+// (SetMediaURLPrefix, set at start-up) → "[redacted]". Key order is kept.
 func Redact(raw []byte) []byte
+func SetMediaURLPrefix(prefix string)
 ```
 
 ```go
@@ -915,7 +919,7 @@ admin token, and trunk passwords in memory. It is reachable on a public HTTPS na
 | Forged callbacks, offers or media upgrades | v1 signature with replay cache; unverified bodies never change state (`guard:M15`, `guard:M16`) |
 | Toll fraud with a stolen session | portal destination prefix list (required), trunk `allowed_prefixes`, the edge's `GOSSIP_ALLOWED_DESTINATION_PREFIXES`, small `testportal` quotas (≤ 4 channels, CPS 1), teardown after the test |
 | SSRF through the portal | the portal makes requests only to `EDGE_CONTROL_URL`, `EDGE_OPS_URL` and, in dev only, the loopback simtrunk hook; the recording URL is never fetched |
-| Secret leakage | `_FILE` secrets, never logged or rendered; trunk password write-only and never in JSONL; stream URLs redacted (`urlpolicy.Redact`); presigned URLs not stored |
+| Secret leakage | `_FILE` secrets, never logged or rendered; trunk password write-only and never in JSONL; stream ids redacted wherever they appear (`model.Redact`), rejected upgrades logged by route pattern; presigned URLs not stored |
 | Resource exhaustion | every structure bounded (§4.10), socket and offer caps (§6), body limits |
 | Forgotten deployment | banner, compose profile, start-up flag, runbook teardown step, the edge consumer to be removed afterwards |
 
