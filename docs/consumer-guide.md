@@ -102,8 +102,9 @@ bucket (minutes later, or after a GosSIP restart), or `recording.status: failed`
 `failure_reason` when GosSIP gave up on it (`upload_gave_up`: your bucket refused the upload for
 the operator's maximum spool age, 7 days by default; `audio_lost`; `spool_error`). A failed
 recording is gone: there is nothing to fetch. An uploaded recording with `recording.truncated:
-true` is incomplete: GosSIP's spool disk filled up (or a write failed) during the call, so the
-file holds only the audio up to that point and `duration_ms` is shorter than the call; treat it
+true` is incomplete: GosSIP's spool disk filled up (or a write failed) during the call, or
+GosSIP stopped mid-call and repaired the file when it started again, so the file holds only the
+audio up to that point and `duration_ms` is shorter than the call; treat it
 as partial (for example, do not bill or transcribe it as the whole call). `truncated: false` (or
 the field missing, from older GosSIP versions) means the recording covers the whole call, or
 the rest of it for a recording started mid-call. `recording_pending: false` means no `recording`
@@ -117,7 +118,7 @@ attempt id). Keys are per consumer, kept 24 h in memory.
 
 | Situation | Answer |
 |---|---|
-| Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. |
+| Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. "Same" is the same JSON value: key order, whitespace, string escapes and number spelling (`1`, `1.0`, `1e0`) do not matter; numbers compare by exact value. |
 | Same key, different body | `409 idempotency_conflict`, `details.reason: body_mismatch`. |
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
 | Local refusal (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
@@ -256,7 +257,7 @@ Every message is one JSON text frame. Audio is **G.711 A-law**, 8000 Hz, mono, b
 | `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` (`cleared: true`). |
 | `clear` | you → GosSIP | `{"event":"clear"}`: drop all queued audio now (barge-in). |
 | `dtmf` | GosSIP → you | One per digit (RFC 4733): `digit`, `duration_ms`. |
-| `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. |
+| `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. `remote_hangup`, `consumer_hangup`, `system_shutdown` (drain deadline only), or the call's own ending: `max_duration`, `media_timeout`, `ring_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `transport_error`, `media_not_acceptable`, `fallback_played`, `internal_error` (the same reason as the `hangup` or `inbound-status` callback). |
 
 Mapping onto the dialects you already have (field names differ by carrier; this is the shape):
 
@@ -272,7 +273,9 @@ Mapping onto the dialects you already have (field names differ by carrier; this 
 
 Rules:
 
-* Edge → you frames are **open**: ignore unknown fields and unknown `event` values.
+* Edge → you frames are **open**: ignore unknown fields and unknown `event` values. New `stop`
+  reasons may be added within v1: treat an unknown one like `system_shutdown` and take the
+  outcome from the `hangup` or `inbound-status` callback.
 * You → edge frames are **strict**: an unknown field makes the frame invalid; it is dropped and
   counted, and the socket stays open.
 * Back-pressure: GosSIP never blocks. If you read too slowly it drops the oldest media frames
@@ -440,7 +443,7 @@ always has the same HTTP status.
 | `unauthorized` | 401 | Wrong or missing token. Check configuration. |
 | `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |
-| `conflict` | 409 | Trunk still used by DIDs, or recording not ready (`retry_after_s`). |
+| `conflict` | 409 | One `details` key says why: `did_count` (trunk still used by DIDs), `recording_status` (GET recording: not uploaded yet, with `retry_after_s`, or failed), `state: ending` / `ended` or `reason: no_recording_bucket` (POST recording). |
 | `idempotency_conflict` | 409 | See section 4. |
 | `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
@@ -470,7 +473,7 @@ and run them through your adapter:
   what your offer handler must produce (validate yours against
   `schemas/inbound-offer-response.json`).
 * **Frames:** `ws-start.json`, `ws-start-inbound.json`, `ws-start-resumed.json`, `ws-media-from-edge.json`, `ws-dtmf.json`,
-  `ws-mark-from-edge.json`, `ws-mark-from-edge-cleared.json`, `ws-stop.json` (parse), and
+  `ws-mark-from-edge.json`, `ws-mark-from-edge-cleared.json`, `ws-stop.json`, `ws-stop-session-expired.json` (parse), and
   `ws-media-from-consumer.json`, `ws-mark-from-consumer.json`, `ws-clear.json` (what you send).
 * **Control API:** `call-create-request.json`, `call-create-response.json`, `trunk-put-request.json`,
   `did-put-request.json`, `health-response-*.json`, and every `error-*.json`.

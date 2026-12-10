@@ -5,6 +5,9 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,18 +65,74 @@ func newIdemStore(now func() time.Time, ttl time.Duration, maxKeys int) *idemSto
 		perConsumer: map[core.ConsumerID]*list.List{}}
 }
 
-// bodyHash is the SHA-256 of the canonical JSON of body (object keys sorted, insignificant
-// whitespace removed, numbers kept as written). Invalid JSON is hashed as is.
+// bodyHash is the SHA-256 of the canonical JSON of body: object keys sorted, insignificant
+// whitespace removed, strings as decoded, and every number by its exact decimal value (1,
+// 1.0, 1e0 and 10e-1 are the same; see canonicalNumber). Invalid JSON is hashed as is.
 func bodyHash(body []byte) [sha256.Size]byte {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err == nil {
-		if canon, err := json.Marshal(v); err == nil {
+		if canon, err := json.Marshal(canonicalNumbers(v)); err == nil {
 			return sha256.Sum256(canon)
 		}
 	}
 	return sha256.Sum256(body)
+}
+
+// canonicalNumbers replaces every number in a decoded JSON value with its canonical form.
+func canonicalNumbers(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, e := range v {
+			v[k] = canonicalNumbers(e)
+		}
+	case []any:
+		for i, e := range v {
+			v[i] = canonicalNumbers(e)
+		}
+	case json.Number:
+		return canonicalNumber(v)
+	}
+	return v
+}
+
+// canonicalNumber writes a JSON number exactly, without going through float64 (no loss
+// beyond 2^53, no huge allocation for a large exponent): its significant digits without
+// leading or trailing zeros, then e and the exponent ("-0.050" is "-5e-2", 120 is
+// "12e1", any zero is "0"). A number whose exponent does not fit in int64 is kept as
+// written.
+func canonicalNumber(n json.Number) json.Number {
+	s := string(n)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	mant, expStr, hasExp := strings.Cut(strings.ToLower(s), "e")
+	var exp int64
+	if hasExp {
+		var err error
+		if exp, err = strconv.ParseInt(expStr, 10, 64); err != nil {
+			return n
+		}
+	}
+	ip, fp, _ := strings.Cut(mant, ".")
+	digits := strings.TrimLeft(ip+fp, "0")
+	if digits == "" {
+		return "0"
+	}
+	if exp < math.MinInt64+int64(len(fp)) {
+		return n
+	}
+	exp -= int64(len(fp))
+	trimmed := strings.TrimRight(digits, "0")
+	if exp > math.MaxInt64-int64(len(digits)-len(trimmed)) {
+		return n
+	}
+	exp += int64(len(digits) - len(trimmed))
+	out := trimmed + "e" + strconv.FormatInt(exp, 10)
+	if neg {
+		out = "-" + out
+	}
+	return json.Number(out)
 }
 
 func (s *idemStore) sweepLocked(now time.Time) {

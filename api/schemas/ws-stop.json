@@ -24,14 +24,22 @@
       "minimum": 0
     },
     "reason": {
-      "description": "remote_hangup: far end sent BYE. consumer_hangup: DELETE /v1/calls/{id}. max_duration, media_timeout, system_shutdown: edge timers or drain deadline. handoff: reserved for the handoff feature (media moved to another consumer).",
+      "description": "Why the socket is stopping. remote_hangup: far end sent BYE. consumer_hangup: DELETE /v1/calls/{id}. max_duration, media_timeout, ring_timeout, session_expired: edge timers (max_duration, no RTP, no answer in time, the trunk stopped refreshing the session timer). system_shutdown: drain deadline only. stream_lost: the media socket was lost and no new one opened within the reconnect window. stream_unavailable: the media socket could not be opened. transport_error: the SIP transport to the trunk failed. media_not_acceptable: the trunk's SDP answer was unusable. fallback_played: an inbound call that fell back to the fallback clip ended. internal_error: an edge fault. Every value except handoff matches the reason of the hangup or inbound-status callback that follows, which carries the full outcome. handoff: reserved for the handoff feature (media moved to another consumer). More values may be added within v1: treat an unknown reason like system_shutdown and take the outcome from the callback.",
       "enum": [
         "remote_hangup",
         "consumer_hangup",
         "max_duration",
         "media_timeout",
         "system_shutdown",
-        "handoff"
+        "handoff",
+        "ring_timeout",
+        "session_expired",
+        "stream_lost",
+        "stream_unavailable",
+        "transport_error",
+        "media_not_acceptable",
+        "fallback_played",
+        "internal_error"
       ]
     }
   }

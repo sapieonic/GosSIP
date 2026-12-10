@@ -511,14 +511,21 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	isCN := !isAudio && !isDTMF && h.PayloadType == PayloadTypeCN && len(payload) >= 1
 	valid := (isAudio && len(payload) > 0 && len(payload) <= maxAudioBytes) || (isDTMF && len(payload) >= 4)
 	prev, _ := s.latch.Latched()
-	if !s.latch.Accept(src, h.SSRC, h.SequenceNumber, valid, now) {
+	var ok bool
+	if isCN {
+		ok = s.latch.AcceptExact(src, now)
+	} else {
+		ok = s.latch.Accept(src, h.SSRC, h.SequenceNumber, valid, now)
+	}
+	if !ok {
 		s.stats.ForeignDrops++
 		return nil
 	}
 	if cur, _ := s.latch.Latched(); cur != prev {
 		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
 	}
-	// Accept only lets an invalid packet through from the latched source:
+	// Accept only lets an invalid packet through from the latched source,
+	// and AcceptExact lets comfort noise latch only the exact SDP address:
 	// whatever it carries, the peer is alive, so it holds off the no-RTP
 	// timer (a trunk with silence suppression sends only comfort noise, or
 	// nothing, while the callee is quiet).

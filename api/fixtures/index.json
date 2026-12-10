@@ -484,6 +484,13 @@
       "direction": "edge_to_consumer"
     },
     {
+      "fixture": "ws-stop-session-expired.json",
+      "kind": "ws_frame",
+      "schema": "schemas/ws-stop.json",
+      "direction": "edge_to_consumer",
+      "note": "the call's own ending, as in the hangup callback; system_shutdown is only the drain deadline"
+    },
+    {
       "fixture": "ws-stop.json",
       "kind": "ws_frame",
       "schema": "schemas/ws-stop.json",

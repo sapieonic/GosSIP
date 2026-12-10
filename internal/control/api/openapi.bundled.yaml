@@ -46,7 +46,7 @@ info:
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
-    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
+    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). `details` holds one of `did_count`, `recording_status`, `state` or `reason` (see `error.json`). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
@@ -98,8 +98,12 @@ info:
     100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
     beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
     dials again.
-    * Same key, same body (compared as a SHA-256 of the canonical JSON) → the stored response is
-      replayed byte for byte with `Idempotent-Replayed: true`.
+    * Same key, same body → the stored response is replayed byte for byte with
+      `Idempotent-Replayed: true`. Bodies are compared as JSON values, not bytes: object key
+      order and whitespace do not matter, strings compare after unescaping, and numbers compare
+      by exact decimal value (`1`, `1.0`, `1e0` and `10e-1` are the same; no rounding through
+      floating point, so integers beyond 2^53 stay distinct; a number whose exponent does not
+      fit in 64 bits compares as written). Arrays keep their order.
     * Same key, different body → `409 idempotency_conflict`, `details.reason = body_mismatch`.
     * Same key while the first request is still waiting for its SIP outcome →
       `409 idempotency_conflict`, `details.reason = in_progress`, `retry_after_s = 1`.
@@ -257,7 +261,9 @@ paths:
         Recording cannot be stopped early in v1. `409 conflict` with
         `details.reason: no_recording_bucket` when the consumer has no recording bucket
         configured (the call exists, so this is a conflict rather than the `400` a dial with
-        `record: true` gets), and with `details.state: ending` once the call is ending.
+        `record: true` gets), and with `details.state: ending` once the call is ending
+        (`ended` once it has ended). The shared error schema (`error.json`) documents both
+        keys for this operation.
       responses:
         '202':
           description: Recording was off and is now requested or running.
@@ -785,8 +791,9 @@ webhooks:
         Exactly one per recording announced by `recording_pending: true` on the `hangup` or
         `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
         or `status: failed` (with `failure_reason`) when the edge gave up on it. An uploaded
-        recording has `truncated: true` when a spool write error (disk full) stopped the
-        recording early: the object then holds only the audio written until then, and
+        recording has `truncated: true` when a spool write error (disk full) or the edge
+        process stopping mid-call (the file repaired at the next start) ended the recording
+        early: the object then holds only the audio written until then, and
         `duration_ms` is shorter than the call. A failed
         recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
         while the call is retained.
@@ -2044,7 +2051,7 @@ components:
     callback-recording:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback: recording"
-      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
+      description: "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error, or the edge stopping mid-call, cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer."
       allOf:
         - {"$ref": "#/components/schemas/callback-envelope"}
       type: "object"
@@ -2107,7 +2114,7 @@ components:
             "started_at": {"$ref": "#/components/schemas/common__Timestamp"}
             "ended_at": {"$ref": "#/components/schemas/common__Timestamp"}
             "truncated":
-              description: "Only with status uploaded. true: the edge stopped writing the audio before the call ended because a spool write failed (disk full, I/O error); the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than ended_at - started_at. false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false."
+              description: "Only with status uploaded. true: the edge stopped writing the audio before the call ended, because a spool write failed (disk full, I/O error) or because the edge process stopped mid-call and the file was repaired at the next start; the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than the call (after a repair, ended_at is when the audio stops). false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false."
               type: "boolean"
           allOf:
             - if:
@@ -2286,8 +2293,33 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on a recording). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
+          allOf:
+            - description: "A conflict carries only its documented details keys."
+              if:
+                properties:
+                  "code":
+                    const: "conflict"
+                required:
+                  - "code"
+              then:
+                properties:
+                  "details":
+                    type: "object"
+                    properties:
+                      "recording_status": {"$ref": "#/components/schemas/common__RecordingStatus"}
+                      "state":
+                        enum:
+                          - "ending"
+                          - "ended"
+                      "reason":
+                        enum:
+                          - "no_recording_bucket"
+                      "did_count":
+                        type: "integer"
+                        minimum: 1
+                    additionalProperties: false
     common__StreamUrl:
       description: "WebSocket URL the edge connects to when the call is answered. wss:// is required unless the operator allows ws:// for local development. Must match one of the consumer's configured allowed URL prefixes. Treated as a secret: it is never echoed back in API responses."
       type: "string"

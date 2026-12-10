@@ -142,6 +142,18 @@ func (l *Latcher) sdpLocked() bool {
 // the packet looks like our media (known payload type, sane size); invalid
 // packets never latch a new source.
 func (l *Latcher) Accept(src netip.AddrPort, ssrc uint32, seq uint16, valid bool, now time.Time) bool {
+	return l.accept(src, ssrc, seq, valid, false, now)
+}
+
+// AcceptExact is Accept for a packet that may latch only from the exact SDP
+// address, never through probation: comfort noise (RFC 3389) from a peer that
+// silence-suppresses from its first packet. It counts for liveness like a
+// first audio packet would, and a CN-only source elsewhere stays unlatched.
+func (l *Latcher) AcceptExact(src netip.AddrPort, now time.Time) bool {
+	return l.accept(src, 0, 0, true, true, now)
+}
+
+func (l *Latcher) accept(src netip.AddrPort, ssrc uint32, seq uint16, valid, exactOnly bool, now time.Time) bool {
 	if !l.hasRemote {
 		return false
 	}
@@ -161,7 +173,7 @@ func (l *Latcher) Accept(src netip.AddrPort, ssrc uint32, seq uint16, valid bool
 		l.latch(src, now)
 		return true
 	}
-	if !l.trusted(src.Addr()) {
+	if exactOnly || !l.trusted(src.Addr()) {
 		return false
 	}
 	if l.candCount > 0 && src == l.cand && ssrc == l.candSSRC && seq == l.candSeq+1 && now.Sub(l.candLast) >= minProbationGap {

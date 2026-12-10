@@ -99,3 +99,45 @@ func TestBridgeComfortNoiseIsNotMediaTimeout(t *testing.T) {
 		t.Fatal("no media timeout once the trunk went silent")
 	}
 }
+
+// TestBridgeComfortNoiseFromAnswerIsNotMediaTimeout: a peer that silence-suppresses
+// from its first packet (muted caller, IVR waiting) sends only comfort noise from
+// the answer on, never a G.711 frame. Comfort noise from the SDP address latches
+// it, so the call is not ended media_timeout.
+func TestBridgeComfortNoiseFromAnswerIsNotMediaTimeout(t *testing.T) {
+	const noRTP = 600 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	trunk, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = trunk.Close() }()
+	ours := newLoopbackStream(t)
+	ours.SetRemote(rtp.Remote{Addr: trunk.LocalAddr().(*net.UDPAddr).AddrPort(), PT: 8, Encoding: rtp.ALaw, DTMFPT: 101})
+	to := net.UDPAddrFromAddrPort(ours.LocalAddr())
+
+	b := NewBridge(ours, newFakeConsumer(), &recTap{}, BridgeConfig{NoRTPTimeout: noRTP, CheckInterval: 50 * time.Millisecond})
+	runErr := make(chan error, 1)
+	go func() { runErr <- b.Run(ctx) }()
+	ours.Start()
+
+	var seq uint16
+	quiet := time.Now().Add(4 * noRTP)
+	for time.Now().Before(quiet) {
+		seq++
+		if _, err := trunk.WriteToUDP(rawRTPPacket(rtp.PayloadTypeCN, seq, uint32(seq)*rtp.FrameSamples, 0x5eed, []byte{0x2a}), to); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		select {
+		case err := <-runErr:
+			t.Fatalf("call of comfort noise only ended: %v", err)
+		default:
+		}
+	}
+	if last := ours.LastRTP(); last.IsZero() || time.Since(last) > noRTP {
+		t.Fatalf("LastRTP %v after comfort noise from the SDP address", last)
+	}
+}

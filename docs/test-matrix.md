@@ -122,7 +122,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | Upload to the consumer's bucket/prefix, then recording callback | `test/e2e/ops_test.go:TestRecording` (in-memory store; S3 client in `internal/recording/s3store_test.go`) | e2e, unit |
 | Crash-recovery journal (ADR 0030): atomic 0600 writes off the actor, corrupt entries skipped, concurrent calls, Delete cancels a queued Save, Delete returns only once the removal is on disk (crash right after it) and is bounded; entry saved after the answer callback (inbound: at our 200, before the ACK; dropped when the ACK never comes) and durably deleted before the hangup; BYE from a journal record (UDP/TCP, inbound/outbound, before the inbound ACK, 481, silence); a 401/407 to the recovery BYE reported as `bye_challenged`; recovery (attempts, parallel cap, sequences, recording moved after the hangup, GET); through two real edges with the source filter allowance | `internal/journal/journal_test.go`, `internal/sip/dialog/record_test.go:TestByeFromRecord*`, `internal/session/recover_test.go:TestJournal*`, `TestRecover*`, `internal/recording/sequence_test.go:TestRaiseNextSequence`, `internal/app/journal_it_test.go:TestDialogJournalRecovery`, `test/smoke/crash_test.go:TestSIGKILLAndRestart` | unit, int, smoke |
 | Upload failure, spool retry, start-up scan after a crash | `test/e2e/ops_test.go:TestSpoolRecoveryAfterRestart`, `internal/recording/spool_test.go:TestScanRepairsUnclosedRecording`, `internal/recording/callback_durability_test.go:TestUploaderCallbackSurvivesCrash` | e2e, unit |
-| Spool write error mid-call → recording uploaded with `truncated: true` (flag persisted across a restart, metric) | `internal/recording/truncated_test.go:TestTruncatedRecordingFlagged`, `TestTruncatedSurvivesRestart`, `TestCompleteRecordingNotTruncated`; `internal/recording/diskfail_test.go:TestRecordingDiskFullMidCall` (real EFBIG); schema in `internal/callbacks/codec_test.go:TestRecordingSchemaStatusFields`; metric in `internal/app/metrics_it_test.go:TestMetricsEveryFamilyExposed` | unit, int |
+| Spool write error mid-call → recording uploaded with `truncated: true` (flag persisted across a restart, metric) | `internal/recording/truncated_test.go:TestTruncatedRecordingFlagged`, `TestTruncatedSurvivesRestart`, `TestTruncatedSurvivesCrashBeforeSave` (killed between the write error and the metadata save), `TestCompleteRecordingNotTruncated`; `internal/recording/diskfail_test.go:TestRecordingDiskFullMidCall` (real EFBIG); schema in `internal/callbacks/codec_test.go:TestRecordingSchemaStatusFields`; metric in `internal/app/metrics_it_test.go:TestMetricsEveryFamilyExposed` | unit, int |
 | Recording URL endpoint (302 to presigned URL) | `test/e2e/ops_test.go:TestRecording` | e2e |
 | Metrics with a `consumer` label, Prometheus scrape | `test/e2e/calls_test.go:TestCalls/metrics`, metrics checked in `TestTrunkDown`, `TestDrain`, `TestSourceFlood`, `TestInboundTCP`; `internal/telemetry/metrics_test.go:TestScrapeMatchesTable` | e2e, unit |
 | Metric manifest lists every name and label | `internal/telemetry/manifest_test.go:TestManifest` | unit |
@@ -169,6 +169,10 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 `TestDrain`, `TestStopEndsLiveCalls`, and the inbound rows in `TestInbound` and
 `TestInboundOutcomes`. `transport_error_*` and `internal_error_*` are unit-level only
 (`internal/session/outcomes_test.go:TestCallOutcomes`).
+The `stop` frame carries the ending's own reason (`system_shutdown` only for a drain):
+`TestCallOutcomes`, `TestInboundOutcomes` (`wantStop`), `TestStopReasonPerEnding`, and
+`internal/ws/frames_test.go:TestStopReasonsMatchSchema` (the edge's reasons are exactly the
+`ws-stop.json` enum).
 
 ### Errors before any 1xx
 
@@ -231,6 +235,8 @@ the tests below to fail; the mutants and their test commands are in
 | Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`, `TestConsumerCPS`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
 | Consumer bound to the API request (M3-api, `internal/control/auth.go`) | `internal/control:TestIsolation`, `TestAuth`; `test/e2e:TestQuotaIsolation` | e2e, unit |
 | Idempotency keys evicted per consumer (M3-idem, `internal/control/idempotency.go`) | `internal/control:TestIdemStoreBoundIsPerConsumer` | unit |
+| `409 conflict` details match `error.json` (recording POST `state` / `reason`, GET `recording_status`; no undocumented keys) | `internal/session/recording_test.go:TestRecordingConflictsMatchErrorSchema`, `test/conformance/app_test.go:TestRequestFixturesThroughTheApp/recording-conflict` | unit, conformance |
+| Idempotency body comparison by JSON value: number spelling (`1`, `1.0`, `1e0`) does not matter, exact values (beyond 2^53, huge exponents) stay distinct | `internal/control:TestBodyHashCanonicalNumbers` | unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
 | RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |

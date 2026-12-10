@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -98,16 +99,26 @@ const (
 	StopMediaTimeout   StopReason = "media_timeout"
 	StopSystemShutdown StopReason = "system_shutdown"
 	StopHandoff        StopReason = "handoff"
+	// The call's own ending, matching the hangup or inbound-status reason.
+	StopRingTimeout        StopReason = "ring_timeout"
+	StopSessionExpired     StopReason = "session_expired"
+	StopStreamLost         StopReason = "stream_lost"
+	StopStreamUnavailable  StopReason = "stream_unavailable"
+	StopTransportError     StopReason = "transport_error"
+	StopMediaNotAcceptable StopReason = "media_not_acceptable"
+	StopFallbackPlayed     StopReason = "fallback_played"
+	StopInternalError      StopReason = "internal_error"
 )
 
-// Valid reports whether r is a contract value.
-func (r StopReason) Valid() bool {
-	switch r {
-	case StopRemoteHangup, StopConsumerHangup, StopMaxDuration, StopMediaTimeout, StopSystemShutdown, StopHandoff:
-		return true
-	}
-	return false
+// stopReasons are the contract values (ws-stop.json).
+var stopReasons = []StopReason{
+	StopRemoteHangup, StopConsumerHangup, StopMaxDuration, StopMediaTimeout, StopSystemShutdown, StopHandoff,
+	StopRingTimeout, StopSessionExpired, StopStreamLost, StopStreamUnavailable, StopTransportError,
+	StopMediaNotAcceptable, StopFallbackPlayed, StopInternalError,
 }
+
+// Valid reports whether r is a contract value.
+func (r StopReason) Valid() bool { return slices.Contains(stopReasons, r) }
 
 // Stop is the last frame on the socket (ws-stop.json). Send it with Conn.Stop.
 type Stop struct {

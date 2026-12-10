@@ -48,8 +48,9 @@ func write(t *testing.T, conn *websocket.Conn, frame []byte) {
 }
 
 func TestReplayFrameFixtures(t *testing.T) {
-	// Every edge → consumer frame fixture is in the story or the inbound start below.
-	inStory := map[string]bool{"ws-start-inbound.json": true, "ws-start-resumed.json": true} // resumed: TestStreamResume
+	// Every edge → consumer frame fixture is in the story or the inbound stream below.
+	inStory := map[string]bool{"ws-start-inbound.json": true, "ws-stop-session-expired.json": true, // inbound below
+		"ws-start-resumed.json": true} // resumed: TestStreamResume
 	for _, f := range story {
 		inStory[f] = true
 	}
@@ -96,6 +97,10 @@ func TestReplayFrameFixtures(t *testing.T) {
 	write(t, conn, fixture(t, "ws-start-inbound.json"))
 	if _, err := s.WaitFrame(ctxT(t), IsEvent("start")); err != nil || s.CallID() != callB {
 		t.Fatalf("inbound start: %v, call %s", err, s.CallID())
+	}
+	write(t, conn, fixture(t, "ws-stop-session-expired.json"))
+	if f, err := s.WaitFrame(ctxT(t), IsEvent("stop")); err != nil || f.Reason != "session_expired" {
+		t.Fatalf("inbound stop %+v, %v", f, err)
 	}
 }
 

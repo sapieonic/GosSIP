@@ -17,7 +17,9 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   address gets neither RTP nor RTCP and never latches; packets from sources failing the policy
   are dropped as foreign (UDP SSRF guard, security review H3).
 - A **learning window** of 5 s opens at answer (and again after a re-INVITE that changes media).
-- A packet from the exact SDP address and port latches at once. Any other source is a
+- A packet from the exact SDP address and port latches at once, comfort noise (PT 13, RFC 3389)
+  included, so a peer that silence-suppresses from its first packet still latches. Comfort noise
+  never counts towards probation and never latches from any other source. Any other source is a
   candidate only if its IP is **trusted**: the SDP address's IP on another port, or one of the
   trunk's addresses (its pinned signalling addresses, and for inbound calls the INVITE's source
   IP; any port: the NAT'd-trunk case). Media from any other host never latches, inside or after
@@ -41,7 +43,9 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
 
 - A trunk that legitimately moves media mid-call without a re-INVITE loses audio after 5 s;
   this has not been seen in practice and is checked in the phase-0 spike.
-- The 30 s no-RTP timer (ADR 0025) only counts valid latched RTP.
+- The 30 s no-RTP timer (ADR 0025) counts every packet from the latched source (comfort noise
+  and payload types we do not decode included); before anything has latched, only a packet that
+  could latch counts.
 - A trunk whose media comes from a host that is neither in its SDP nor one of its signalling
   addresses gets no audio from that host; a per-trunk media address list would be the fix if
   such a trunk appears.

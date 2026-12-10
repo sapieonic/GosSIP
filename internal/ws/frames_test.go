@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,12 +71,35 @@ func TestEncodeEdgeFrameMatchesSchema(t *testing.T) {
 			validateEdge(t, b)
 		})
 	}
-	for _, r := range []StopReason{StopRemoteHangup, StopConsumerHangup, StopMaxDuration, StopMediaTimeout, StopSystemShutdown, StopHandoff} {
+	for _, r := range stopReasons {
 		b, err := EncodeEdgeFrame(&Stop{Reason: r}, 2, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		validateEdge(t, b)
+	}
+}
+
+// TestStopReasonsMatchSchema: the stop reasons the edge sends are exactly the enum of
+// ws-stop.json, so a new ending reason cannot be sent without a contract change.
+func TestStopReasonsMatchSchema(t *testing.T) {
+	b, err := fs.ReadFile(apifiles.Files, "schemas/ws-stop.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Reason struct {
+				Enum []StopReason `json:"enum"`
+			} `json:"reason"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(b, &schema); err != nil {
+		t.Fatal(err)
+	}
+	got, want := slices.Sorted(slices.Values(stopReasons)), slices.Sorted(slices.Values(schema.Properties.Reason.Enum))
+	if !slices.Equal(got, want) {
+		t.Fatalf("stop reasons %v, schema enum %v", got, want)
 	}
 }
 
@@ -201,7 +225,7 @@ func jsonEqual(t *testing.T, a, b []byte) {
 
 func TestEdgeFixturesRoundTrip(t *testing.T) {
 	for _, name := range []string{"ws-start.json", "ws-start-inbound.json", "ws-start-resumed.json", "ws-media-from-edge.json", "ws-dtmf.json",
-		"ws-mark-from-edge.json", "ws-mark-from-edge-cleared.json", "ws-stop.json"} {
+		"ws-mark-from-edge.json", "ws-mark-from-edge-cleared.json", "ws-stop.json", "ws-stop-session-expired.json"} {
 		t.Run(name, func(t *testing.T) {
 			raw := readFixture(t, name)
 			ef, err := DecodeEdgeFrame(raw)

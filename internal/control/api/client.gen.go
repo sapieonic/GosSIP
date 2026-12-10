@@ -230,7 +230,9 @@ type ClientInterface interface {
 	// Recording cannot be stopped early in v1. `409 conflict` with
 	// `details.reason: no_recording_bucket` when the consumer has no recording bucket
 	// configured (the call exists, so this is a conflict rather than the `400` a dial with
-	// `record: true` gets), and with `details.state: ending` once the call is ending.
+	// `record: true` gets), and with `details.state: ending` once the call is ending
+	// (`ended` once it has ended). The shared error schema (`error.json`) documents both
+	// keys for this operation.
 	//
 	// Corresponds with POST /v1/calls/{call_id}/recording (the `StartRecording` operationId).
 	StartRecording(ctx context.Context, callId CallId, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -609,7 +611,9 @@ func (c *Client) GetRecording(ctx context.Context, callId CallId, reqEditors ...
 // Recording cannot be stopped early in v1. `409 conflict` with
 // `details.reason: no_recording_bucket` when the consumer has no recording bucket
 // configured (the call exists, so this is a conflict rather than the `400` a dial with
-// `record: true` gets), and with `details.state: ending` once the call is ending.
+// `record: true` gets), and with `details.state: ending` once the call is ending
+// (`ended` once it has ended). The shared error schema (`error.json`) documents both
+// keys for this operation.
 //
 // Corresponds with POST /v1/calls/{call_id}/recording (the `StartRecording` operationId).
 func (c *Client) StartRecording(ctx context.Context, callId CallId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1790,7 +1794,9 @@ type ClientWithResponsesInterface interface {
 	// Recording cannot be stopped early in v1. `409 conflict` with
 	// `details.reason: no_recording_bucket` when the consumer has no recording bucket
 	// configured (the call exists, so this is a conflict rather than the `400` a dial with
-	// `record: true` gets), and with `details.state: ending` once the call is ending.
+	// `record: true` gets), and with `details.state: ending` once the call is ending
+	// (`ended` once it has ended). The shared error schema (`error.json`) documents both
+	// keys for this operation.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3514,7 +3520,9 @@ func (c *ClientWithResponses) GetRecordingWithResponse(ctx context.Context, call
 // Recording cannot be stopped early in v1. `409 conflict` with
 // `details.reason: no_recording_bucket` when the consumer has no recording bucket
 // configured (the call exists, so this is a conflict rather than the `400` a dial with
-// `record: true` gets), and with `details.state: ending` once the call is ending.
+// `record: true` gets), and with `details.state: ending` once the call is ending
+// (`ended` once it has ended). The shared error schema (`error.json`) documents both
+// keys for this operation.
 //
 // Returns a wrapper object for the known response body format(s).
 //

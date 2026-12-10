@@ -385,7 +385,13 @@ func TestFinalisationAndRepairBothFail(t *testing.T) {
 	waitWritten(t, r, 300)
 	release := stallWriter(r)
 	_ = r.f.Close() // the writer's file handle fails
-	writeFile(t, e.spool.metaPath(testCallA), []byte(`{"version":1,"state":`))
+	// Unreadable, and not rewritable by the recorder persisting its write error.
+	if err := os.Remove(e.spool.metaPath(testCallA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.spool.metaPath(testCallA), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	it, err := r.Close()
 	if err != nil {
 		t.Fatal(err)

@@ -35,7 +35,8 @@ info:
     across a reconnect).
 
     **Compatibility.** Edge → consumer frames are open: consumers must ignore unknown fields
-    and unknown `event` values. Consumer → edge frames are strict
+    and unknown `event` values, and must accept a `stop` reason they do not know (more may be
+    added within v1; treat it like `system_shutdown` and take the outcome from the callback). Consumer → edge frames are strict
     (`additionalProperties: false`); a frame that fails its schema is dropped and counted
     (`sip_media_ws_invalid_frames_total`), and the socket stays open.
 
@@ -71,7 +72,10 @@ info:
 
     **Ending.**
     * The call ends for any reason → the edge sends `stop` with a reason, then closes with
-      code 1000.
+      code 1000. The reason is `remote_hangup` or `consumer_hangup` for a hang-up,
+      `system_shutdown` only for the drain deadline, and otherwise the call's own ending, the
+      same reason as the `hangup` or `inbound-status` callback that follows (`stream_lost`,
+      `session_expired`, `internal_error`, ...; see `schemas/ws-stop.json`).
     * The consumer wants to hang up → it calls `DELETE /v1/calls/{id}`. It does not send `stop`.
     * The socket closes (any close code, from the consumer, 1000 included) or fails (no pong
       for 10 s, a write blocked 5 s, TCP reset) in the middle of a call → the edge reconnects
@@ -377,3 +381,5 @@ components:
       examples:
         - name: remote hang-up
           payload: { event: stop, sequence: 3011, timestamp: 60200, reason: remote_hangup }
+        - name: socket lost, reconnect failed
+          payload: { event: stop, sequence: 2, timestamp: 48260, reason: stream_lost }

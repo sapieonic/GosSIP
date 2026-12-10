@@ -219,6 +219,9 @@ write("ws-mark-from-edge-cleared.json", {"event": "mark", "sequence": 531, "time
 write("ws-clear.json", {"event": "clear"}, "schemas/ws-clear.json", kind="ws_frame", direction="consumer_to_edge")
 write("ws-stop.json", {"event": "stop", "sequence": 3011, "timestamp": 60200, "reason": "remote_hangup"},
       "schemas/ws-stop.json", kind="ws_frame", direction="edge_to_consumer")
+write("ws-stop-session-expired.json", {"event": "stop", "sequence": 2410, "timestamp": 48200, "reason": "session_expired"},
+      "schemas/ws-stop.json", kind="ws_frame", direction="edge_to_consumer",
+      note="the call's own ending, as in the hangup callback; system_shutdown is only the drain deadline")
 
 # ---------------- control API ----------------
 req = {"to": TO, "from": FROM, "trunk_id": TRUNK,
