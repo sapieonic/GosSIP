@@ -674,6 +674,46 @@ func TestAuditorWritesRecords(t *testing.T) {
 	}
 }
 
+// TestSessionPollsDoNotKeepAlive: a tab left open keeps polling the partials, but polls are
+// not activity, so the session still ends after the idle timeout; a page view is activity.
+func TestSessionPollsDoNotKeepAlive(t *testing.T) {
+	cfg := config.ForTest()
+	m, clk, _ := newManager(t, cfg)
+	_, _, c := login(m, "192.0.2.1:1000", goodUser, goodPass)
+	ok := m.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	get := func(path string) int {
+		r := withCookie(request(http.MethodGet, path, "192.0.2.1:1000"), c)
+		r.Header.Set("HX-Request", "true")
+		w := httptest.NewRecorder()
+		ok.ServeHTTP(w, r)
+		return w.Code
+	}
+	// Activity half-way keeps it alive: idle counts from the last page view.
+	clk.Add(cfg.SessionIdle / 2)
+	if code := get("/calls"); code != 204 {
+		t.Fatalf("page view = %d", code)
+	}
+	for _, p := range []string{"/partials/status", "/partials/calls", "/partials/calls/call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"} {
+		if code := get(p); code != 204 {
+			t.Fatalf("poll %s = %d", p, code)
+		}
+	}
+	// Only polls from now on, every 5 s, until just before the idle timeout …
+	elapsed := time.Duration(0)
+	for elapsed+5*time.Second < cfg.SessionIdle {
+		clk.Add(5 * time.Second)
+		elapsed += 5 * time.Second
+		if code := get("/partials/status"); code != 204 {
+			t.Fatalf("poll after %s = %d", elapsed, code)
+		}
+	}
+	// … then the idle timeout is reached, polls or not.
+	clk.Add(cfg.SessionIdle - elapsed)
+	if code := get("/partials/status"); code != http.StatusUnauthorized {
+		t.Fatalf("poll after idle = %d, want 401", code)
+	}
+}
+
 func TestNewManagerNeedsCredentials(t *testing.T) {
 	cfg := config.ForTest()
 	cfg.Password = ""

@@ -3,7 +3,12 @@ package web
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
+	"regexp"
+	"strings"
 	"testing"
+
+	"github.com/sapieonic/gossip/internal/testportal/auth"
 )
 
 // TestVendoredHTMXPinned pins the vendored htmx. Source:
@@ -23,5 +28,34 @@ func TestVendoredHTMXPinned(t *testing.T) {
 	}
 	if _, err := files.ReadFile("static/vendor/htmx-2.0.4.LICENSE"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPollsUnderPollPrefix: every element that polls on a timer polls a path under
+// auth.PollPrefix, which the session manager does not count as activity (so an unattended
+// tab still reaches the idle timeout).
+func TestPollsUnderPollPrefix(t *testing.T) {
+	poll := regexp.MustCompile(`<[^>]*hx-trigger="every [^"]*"[^>]*>`)
+	get := regexp.MustCompile(`hx-get="([^"]*)"`)
+	n := 0
+	err := fs.WalkDir(files, "templates", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := files.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, tag := range poll.FindAllString(string(b), -1) {
+			n++
+			m := get.FindStringSubmatch(tag)
+			if m == nil || !strings.HasPrefix(m[1], auth.PollPrefix) {
+				t.Errorf("%s: a timer poll outside %s: %s", p, auth.PollPrefix, tag)
+			}
+		}
+		return nil
+	})
+	if err != nil || n == 0 {
+		t.Fatalf("walk: %v, %d polls", err, n)
 	}
 }

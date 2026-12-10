@@ -213,7 +213,13 @@ func (m *SessionManager) Logout(w http.ResponseWriter, r *http.Request) {
 	m.setCookie(w, m.sessionCookie(), "", -1)
 }
 
-// Session returns a copy of the request's session when it is valid, and marks it used.
+// PollPrefix is the path prefix of the htmx partials that pages poll on a timer (status,
+// call list, call detail). A poll is not activity: it does not keep a session alive, so an
+// open but unattended tab still reaches the idle timeout.
+const PollPrefix = "/partials/"
+
+// Session returns a copy of the request's session when it is valid, and marks it used
+// (unless the request is a poll under PollPrefix).
 func (m *SessionManager) Session(r *http.Request) (*Session, bool) {
 	c, err := r.Cookie(m.sessionCookie())
 	if err != nil || c.Value == "" {
@@ -229,7 +235,9 @@ func (m *SessionManager) Session(r *http.Request) (*Session, bool) {
 		delete(m.sessions, k)
 		return nil, false
 	}
-	s.LastSeen = now
+	if !strings.HasPrefix(r.URL.Path, PollPrefix) {
+		s.LastSeen = now
+	}
 	cp := s.Session
 	return &cp, true
 }

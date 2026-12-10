@@ -191,7 +191,7 @@ shows up as `422 url_not_allowed` on the first dial or DID push, shown verbatim 
   compare too, a second marker in the same file: `guard:M11-cmp`).
 - **Sessions**: id = 32 bytes from `crypto/rand`, base64url. The map is keyed by
   `sha256(id)`. A session holds user, CSRF token (32 random bytes), created, last seen, client
-  IP (informational). Valid while `now < lastSeen+idle && now < created+max` (`guard:M12`).
+  IP (informational). Valid while `now < lastSeen+idle && now < created+max` (`guard:M12`). `lastSeen` is not refreshed by the timer polls under `/partials/` (status, call list, call detail), so an unattended open tab still reaches the idle timeout.
   At most 32 sessions; the oldest is evicted. Login always creates a new id (no fixation);
   logout deletes it.
 - **Cookie**: `__Host-tp_session`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Strict`, no
