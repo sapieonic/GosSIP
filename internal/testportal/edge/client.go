@@ -202,7 +202,7 @@ func (c *RealClient) Do(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(req.Context(), timeout)
 	defer cancel()
 	start := c.clock()
-	resp, err := c.http.Do(req.WithContext(ctx))
+	resp, err := c.http.Do(req.WithContext(ctx)) //nolint:gosec // G704: only the configured EDGE_CONTROL_URL (§7.1)
 	if err != nil {
 		x.Duration = c.clock().Sub(start)
 		x.TransportError = transportError(err)
