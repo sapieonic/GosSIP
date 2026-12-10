@@ -220,3 +220,40 @@ func TestIdempotencyPanicReleasesKey(t *testing.T) {
 	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
 	expectStatus(t, h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p"), http.StatusCreated)
 }
+
+// TestBodyHashCanonicalNumbers: a number is compared by value, so a client that rebuilds
+// the body with another JSON library (1 vs 1.0 vs 1e0) replays instead of getting
+// body_mismatch. Values are compared exactly, never through float64: integers beyond 2^53
+// and absurd exponents stay distinct.
+func TestBodyHashCanonicalNumbers(t *testing.T) {
+	same := [][]string{
+		{`{"a":1}`, `{"a":1.0}`, `{"a":1e0}`, `{"a":1E+0}`, `{"a":10e-1}`, `{"a":0.1e1}`, `{"a":1.000}`},
+		{`{"a":0}`, `{"a":-0}`, `{"a":0.0}`, `{"a":0e7}`, `{"a":-0.0E-3}`},
+		{`{"a":120}`, `{"a":1.2e2}`, `{"a":12E1}`, `{"a":120.00}`},
+		{`{"a":-0.05}`, `{"a":-5e-2}`, `{"a":-50E-3}`},
+		{`{"a":[1,2.50]}`, `{"a":[1.0,25e-1]}`},
+		{`{"a":1e400}`, `{"a":10e399}`},
+	}
+	for _, group := range same {
+		for _, b := range group[1:] {
+			if bodyHash([]byte(group[0])) != bodyHash([]byte(b)) {
+				t.Errorf("%s and %s hash differently", group[0], b)
+			}
+		}
+	}
+	differ := [][2]string{
+		{`{"a":1}`, `{"a":-1}`},
+		{`{"a":1}`, `{"a":10}`},
+		{`{"a":1}`, `{"a":"1"}`},
+		{`{"a":0.1}`, `{"a":1e-2}`},
+		{`{"a":9007199254740993}`, `{"a":9007199254740992}`},
+		{`{"a":12345678901234567890123}`, `{"a":12345678901234567890124}`},
+		{`{"a":1e400}`, `{"a":1e401}`},
+		{`{"a":1e99999999999999999999}`, `{"a":1e99999999999999999998}`},
+	}
+	for _, d := range differ {
+		if bodyHash([]byte(d[0])) == bodyHash([]byte(d[1])) {
+			t.Errorf("%s and %s hash the same", d[0], d[1])
+		}
+	}
+}

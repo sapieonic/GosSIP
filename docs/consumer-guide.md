@@ -118,7 +118,7 @@ attempt id). Keys are per consumer, kept 24 h in memory.
 
 | Situation | Answer |
 |---|---|
-| Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. |
+| Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. "Same" is the same JSON value: key order, whitespace, string escapes and number spelling (`1`, `1.0`, `1e0`) do not matter; numbers compare by exact value. |
 | Same key, different body | `409 idempotency_conflict`, `details.reason: body_mismatch`. |
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
 | Local refusal (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |

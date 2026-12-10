@@ -97,8 +97,12 @@ info:
     100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
     beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
     dials again.
-    * Same key, same body (compared as a SHA-256 of the canonical JSON) → the stored response is
-      replayed byte for byte with `Idempotent-Replayed: true`.
+    * Same key, same body → the stored response is replayed byte for byte with
+      `Idempotent-Replayed: true`. Bodies are compared as JSON values, not bytes: object key
+      order and whitespace do not matter, strings compare after unescaping, and numbers compare
+      by exact decimal value (`1`, `1.0`, `1e0` and `10e-1` are the same; no rounding through
+      floating point, so integers beyond 2^53 stay distinct; a number whose exponent does not
+      fit in 64 bits compares as written). Arrays keep their order.
     * Same key, different body → `409 idempotency_conflict`, `details.reason = body_mismatch`.
     * Same key while the first request is still waiting for its SIP outcome →
       `409 idempotency_conflict`, `details.reason = in_progress`, `retry_after_s = 1`.

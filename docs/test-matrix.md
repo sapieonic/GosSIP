@@ -235,6 +235,7 @@ the tests below to fail; the mutants and their test commands are in
 | Quota isolation (M3, `internal/limits`) | `internal/limits:TestChannelModel`, `TestConsumerAtMaxNeverBlocksReservation`, `TestConsumerCPS`; `test/e2e:TestQuotaIsolation`, `TestChannelCeilings` | e2e, unit |
 | Consumer bound to the API request (M3-api, `internal/control/auth.go`) | `internal/control:TestIsolation`, `TestAuth`; `test/e2e:TestQuotaIsolation` | e2e, unit |
 | Idempotency keys evicted per consumer (M3-idem, `internal/control/idempotency.go`) | `internal/control:TestIdemStoreBoundIsPerConsumer` | unit |
+| Idempotency body comparison by JSON value: number spelling (`1`, `1.0`, `1e0`) does not matter, exact values (beyond 2^53, huge exponents) stay distinct | `internal/control:TestBodyHashCanonicalNumbers` | unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |
 | RTP latching | `test/e2e/wire_test.go:TestRTPHijackIgnored`; `internal/rtp/latch_hijack_test.go`, `internal/rtp/stream_security_test.go` | e2e, unit |
