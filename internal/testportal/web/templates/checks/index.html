@@ -1,0 +1,56 @@
+{{define "title"}}Guided checks · GosSIP test portal{{end}}
+{{define "content"}}{{with .Data}}<h1>Guided spike checks</h1>
+<p>Each check fills a row of the results table of <code>docs/spike-checklist.md</code> §5. The portal compares what the edge reported with the expected outcome; you set the verdict.</p>
+{{if .Errors}}<section class="error" data-testid="check-errors">
+<h2>Not run{{with .Failed}} ({{.}}){{end}}</h2>
+<ul>{{range .Errors}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
+{{with .Edge}}{{template "edgeerror" .}}{{end}}
+
+<section class="card" data-testid="checks-meta">
+<h2>Export header</h2>
+<form method="post" action="/checks/meta">
+<input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
+<label>Trunk <input name="trunk" value="{{.Meta.Trunk}}" list="trunk-ids" autocomplete="off"></label>
+<datalist id="trunk-ids">{{range .Trunks}}<option value="{{.}}">{{end}}</datalist>
+<label>Provider <input name="provider" value="{{.Meta.Provider}}" autocomplete="off"></label>
+<label>Tested by <input name="tester" value="{{.Meta.Tester}}" autocomplete="off"></label>
+<label>Date <input name="date" value="{{.Meta.Date}}" placeholder="YYYY-MM-DD" autocomplete="off"></label>
+<button type="submit" class="btn">Save</button>
+</form>
+<p><a href="/checks/export.md" data-testid="export-md">Download export.md</a> · <a href="/checks/export.json" data-testid="export-json">Download export.json</a></p>
+</section>
+
+{{range $row := .Rows}}<section class="card check" id="check-{{$row.Check.ID}}" data-testid="check" data-check-id="{{$row.Check.ID}}">
+<h2>{{$row.Check.Title}} <small>§5 {{$row.Check.Row}}: {{$row.Check.RowCheck}}</small></h2>
+<p>{{$row.Plan.How}}{{if $row.Inbound}} The DID must be pushed to the edge first (DIDs page).{{end}}</p>
+<p><strong>Expected:</strong> {{$row.Check.Expect.Text}}</p>
+<form method="post" action="/checks/{{$row.Check.ID}}/run" data-testid="check-run-form">
+<input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
+<label>{{if $row.Inbound}}DID{{else}}Number{{end}} <input name="number" value="{{$row.Number}}" inputmode="tel" autocomplete="off" required data-testid="check-number"></label>
+{{if $row.Inbound}}{{if eq $row.Plan.Policy "reject"}}<label>Reject with <select name="reject_status">{{range $.Data.RejectStatuses}}<option value="{{.}}"{{if eq . 486}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+<button type="submit" class="btn" data-testid="check-run">Arm the DID</button>
+{{else}}<label>From <input name="from" value="{{$.Data.From}}" inputmode="tel" autocomplete="off"></label>
+<label>Trunk <select name="trunk_id">{{range $.Data.Trunks}}<option value="{{.}}"{{if eq . $.Data.TrunkID}} selected{{end}}>{{.}}</option>{{else}}<option value="">(no trunk pushed yet)</option>{{end}}</select></label>
+{{if $row.Plan.RingTimeoutS}}<label>Ring timeout (s) <input name="ring_timeout_s" value="{{$row.Plan.RingTimeoutS}}" inputmode="numeric"></label>{{end}}
+<button type="submit" class="btn" data-testid="check-run">Run (dial)</button>{{end}}
+</form>
+{{if $row.Runs}}<table class="runs">
+<thead><tr><th>Run</th><th>Call</th><th>Expected vs actual</th><th>Observed</th><th>Verdict and notes</th></tr></thead>
+<tbody>{{range $row.Runs}}<tr data-testid="run" data-run-id="{{.ID}}" data-auto="{{.AutoState}}">
+<td>{{.Started}}<br>{{.Number}}</td>
+<td>{{with .CallID}}<a href="/calls/{{pathEscape .}}">{{.}}</a>{{else}}(no call yet){{end}}</td>
+<td class="auto-{{.AutoState}}" data-testid="run-auto">{{.Auto}}</td>
+<td data-testid="run-observed">{{.Observed}}</td>
+<td><form method="post" action="/checks/{{$row.Check.ID}}/result" data-testid="run-result-form">
+<input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
+<input type="hidden" name="run" value="{{.ID}}">
+<select name="verdict" data-testid="run-verdict"><option value="">(no verdict)</option>{{$v := .Verdict}}{{range $.Data.Verdicts}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+<textarea name="notes" rows="2" maxlength="2000" data-testid="run-notes">{{.Notes}}</textarea>
+<button type="submit" class="btn" data-testid="run-save">Save</button>
+</form></td>
+</tr>
+{{end}}</tbody>
+</table>{{end}}
+</section>
+{{end}}{{end}}{{end}}
