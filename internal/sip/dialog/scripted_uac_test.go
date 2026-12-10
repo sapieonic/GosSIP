@@ -309,3 +309,78 @@ func TestScriptedProvisionals(t *testing.T) {
 	expectNoEvent(t, u.od, 30*time.Millisecond)
 	u.noTx(10 * time.Millisecond)
 }
+
+// TestScriptedRSeqGap: a reliable provisional whose RSeq is not exactly one
+// more than the last one PRACKed is neither PRACKed nor processed (RFC 3262
+// §4); the missing one, when it comes, is, and then the next.
+func TestScriptedRSeqGap(t *testing.T) {
+	t.Parallel()
+	u := newUAC(t, harnessOpts{})
+	rel := func(rseq string) []siplib.Header {
+		return []siplib.Header{siplib.NewHeader("Require", "100rel"), siplib.NewHeader("RSeq", rseq)}
+	}
+	rack := func(tx *fakeClientTx) string { return header(tx.req, "RAck") }
+	inv := " " + itoa(u.inv.req.CSeq().SeqNo) + " INVITE"
+	u.inv.res <- u.resp(183, "t1", nil, rel("1")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "1"+inv {
+		t.Errorf("RAck = %q", rack(pr))
+	}
+	expect[Provisional](t, u.od)
+	u.inv.res <- u.resp(180, "t1", nil, rel("3")...) // RSeq 2 was lost
+	u.noTx(30 * time.Millisecond)
+	expectNoEvent(t, u.od, 10*time.Millisecond)
+	u.inv.res <- u.resp(183, "t1", nil, rel("2")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "2"+inv {
+		t.Errorf("RAck = %q, want RSeq 2", rack(pr))
+	}
+	if p := expect[Provisional](t, u.od); p.Code != 183 {
+		t.Errorf("Provisional = %+v", p)
+	}
+	u.inv.res <- u.resp(180, "t1", nil, rel("3")...)
+	if pr := u.nextTx(siplib.PRACK); rack(pr) != "3"+inv {
+		t.Errorf("RAck = %q, want RSeq 3", rack(pr))
+	}
+	if p := expect[Provisional](t, u.od); p.Code != 180 {
+		t.Errorf("Provisional = %+v", p)
+	}
+	if u.counts.get(CountReliable1xx) != 3 {
+		t.Errorf("reliable_1xx counted %d", u.counts.get(CountReliable1xx))
+	}
+}
+
+// TestScriptedAnswerInReliable18x: once a reliable 18x carried the answer,
+// SDP in the 2xx of the same dialog is ignored (RFC 3261 §13.2.1); a 2xx
+// from another fork has its own answer.
+func TestScriptedAnswerInReliable18x(t *testing.T) {
+	t.Parallel()
+	moved := netip.MustParseAddrPort("127.0.0.1:20002")
+	for _, tt := range []struct {
+		name string
+		tag  string
+		sdp  func(ans []byte) []byte
+		want netip.AddrPort
+	}{
+		{"same dialog, media moved", "t1", func(ans []byte) []byte { return sdpWith(ans, "20000", "20002") }, peerRTP},
+		{"same dialog, stream rejected", "t1", func(ans []byte) []byte { return sdpWith(ans, "m=audio 20000", "m=audio 0") }, peerRTP},
+		{"another fork", "t2", func(ans []byte) []byte { return sdpWith(ans, "20000", "20002") }, moved},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			u := newUAC(t, harnessOpts{})
+			ans := u.answer()
+			u.inv.res <- u.resp(183, "t1", ans, siplib.NewHeader("Require", "100rel"), siplib.NewHeader("RSeq", "1"))
+			u.nextTx(siplib.PRACK).reply(200, "OK")
+			expect[Provisional](t, u.od)
+			u.inv.res <- u.resp(200, tt.tag, tt.sdp(ans))
+			u.nextWrite(siplib.ACK)
+			a := expect[Answered](t, u.od)
+			if a.Negotiated.Remote != tt.want {
+				t.Errorf("Answered remote %s, want %s", a.Negotiated.Remote, tt.want)
+			}
+			if tt.tag == "t1" && string(a.SDP) != string(ans) {
+				t.Errorf("Answered SDP is not the 183's:\n%s", a.SDP)
+			}
+			u.noTx(30 * time.Millisecond)
+		})
+	}
+}

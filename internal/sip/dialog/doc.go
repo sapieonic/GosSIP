@@ -58,7 +58,9 @@
 // refresh at SE/2 with a body-less UPDATE (if the trunk allows UPDATE) or a
 // re-INVITE with our unchanged SDP; 491 is retried once after 2.1–4 s
 // (0–2 s on inbound calls, whose Call-ID we do not own); a
-// failed refresh ends the call (SessionExpired).
+// failed refresh ends the call (SessionExpired). As the refresher our own
+// deadline is the full interval; a refresh still outstanding then (a
+// challenge restarted its guard) is dropped before the BYE.
 //
 // # Concurrency
 //

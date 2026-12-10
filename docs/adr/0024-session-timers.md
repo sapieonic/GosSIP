@@ -23,7 +23,10 @@ tears the call down if we do not.
 - **When a trunk insists that we refresh**: send a refresh at **SE/2** with the **same SDP** —
   UPDATE if the trunk's `Allow` lists UPDATE, otherwise re-INVITE. A failed refresh (timeout,
   481, 408) ends the call `completed`/`session_expired`; 491 is retried once after a random
-  2–4 s. We do not reject such calls.
+  2–4 s. We do not reject such calls. The early BYE margin above is the refreshed side's only
+  (RFC 4028 §10): as the refresher, with no successful refresh, we send BYE at the full interval,
+  so the BYE does not race our own refresh in flight, and a refresh still outstanding then is
+  dropped (its transaction terminated, a late 2xx not ACKed).
 - No `Session-Expires` in the 200: no timer; the no-RTP timeout and `max_duration` cover dead
   calls.
 - **RFC 4028 §9 for every request from the trunk**, the initial INVITE and its later re-INVITEs
