@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -271,6 +272,83 @@ func TestLibrary(t *testing.T) {
 	}
 	if l.List()[0].ID != "ca" {
 		t.Fatal("List not sorted")
+	}
+}
+
+// TestLibraryOneDecodeAtATime: while one upload is being decoded, another gets
+// ErrDecodeBusy at once (uploads cannot tie up every CPU); afterwards uploads work again.
+func TestLibraryOneDecodeAtATime(t *testing.T) {
+	l := NewClips(nil)
+	wav := pcmWAV(16000, 1, sine(16000, 1000, 0.3, 1600))
+	inDecode, release := make(chan struct{}), make(chan struct{})
+	l.onDec = func() { close(inDecode); <-release }
+	errc := make(chan error, 1)
+	go func() { _, err := l.Add("first", wav); errc <- err }()
+	<-inDecode
+	if _, err := l.Add("second", wav); !errors.Is(err, ErrDecodeBusy) {
+		t.Fatalf("concurrent decode: %v, want ErrDecodeBusy", err)
+	}
+	close(release)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	l.onDec = nil
+	if _, err := l.Add("second", wav); err != nil {
+		t.Fatalf("after the first decode: %v", err)
+	}
+}
+
+// resampleDirect is the filter of resample computed tap by tap for every output sample
+// (the reference the polyphase tables must match).
+func resampleDirect(x []float64, rate int) []float64 {
+	ratio := float64(rate) / 8000
+	nOut := int(float64(len(x)) / ratio)
+	half := halfWidthOut * ratio
+	fc := float64(cutoffHz) / float64(rate)
+	out := make([]float64, nOut)
+	for n := range out {
+		t := float64(n) * ratio
+		lo := max(0, int(math.Ceil(t-half)))
+		hi := min(len(x)-1, int(math.Floor(t+half)))
+		var acc, norm float64
+		for k := lo; k <= hi; k++ {
+			d := float64(k) - t
+			h := 2 * fc * sinc(2*fc*d) * blackman(d/half)
+			acc += x[k] * h
+			norm += h
+		}
+		if norm != 0 {
+			out[n] = acc / norm
+		}
+	}
+	return out
+}
+
+// TestResamplePolyphaseMatchesDirect: the precomputed polyphase filter gives the same
+// output as the filter evaluated tap by tap, at every rate (edges included), with at most
+// 8000/gcd(rate, 8000) phases.
+func TestResamplePolyphaseMatchesDirect(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, rate := range wavRates {
+		if rate == 8000 {
+			continue
+		}
+		x := make([]float64, int(rate)/10+7)
+		for i := range x {
+			x[i] = rng.Float64()*20000 - 10000
+		}
+		got, want := resample(x, int(rate)), resampleDirect(x, int(rate))
+		if len(got) != len(want) {
+			t.Fatalf("%d Hz: %d samples, want %d", rate, len(got), len(want))
+		}
+		for i := range got {
+			if math.Abs(got[i]-want[i]) > 1e-6 {
+				t.Fatalf("%d Hz: sample %d = %g, want %g", rate, i, got[i], want[i])
+			}
+		}
+		if p := newPolyphase(int(rate)); p.l > 320 || len(p.taps) != p.l {
+			t.Fatalf("%d Hz: %d phases", rate, p.l)
+		}
 	}
 }
 

@@ -214,6 +214,25 @@ func upload(t *testing.T, h http.Handler, csrf, id, filename string, file []byte
 	return w
 }
 
+// busyClips is a clip library that is always decoding another upload.
+type busyClips struct{ media.FakeClips }
+
+func (*busyClips) Add(string, []byte) (media.ClipInfo, error) {
+	return media.ClipInfo{}, media.ErrDecodeBusy
+}
+
+// TestClipUploadBusy: an upload while another is being decoded gets 503 with Retry-After
+// and a clear message.
+func TestClipUploadBusy(t *testing.T) {
+	d := fakeDeps()
+	d.Clips = &busyClips{}
+	w := upload(t, newTestServer(t, d), auth.FakeCSRF, "", "hello.wav", wav16k())
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" ||
+		!strings.Contains(w.Body.String(), "Another clip is being decoded") {
+		t.Fatalf("busy upload = %d %q\n%s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+}
+
 func TestClipsPages(t *testing.T) {
 	d := fakeDeps()
 	d.Clips = media.NewClips(d.Clock)

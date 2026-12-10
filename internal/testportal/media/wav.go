@@ -161,24 +161,64 @@ func (w wavPCM) mono() []float64 {
 	return out
 }
 
-// resample low-passes x (sampled at rate) at 3.4 kHz with a Blackman-windowed sinc and
-// samples it at 8 kHz: each output sample is the filter centred on its exact input time.
-func resample(x []float64, rate int) []float64 {
+// polyphase is the resampling filter of one input rate, precomputed: output sample n sits
+// at input time n·m/l, so its fractional offset takes only l values (the phases), and the
+// taps of each phase are computed once instead of once per output sample (an 8 MiB upload
+// at 48 kHz stereo decodes in tens of milliseconds, not seconds).
+type polyphase struct {
+	m, l  int         // output n is at input index (n·m)/l, phase (n·m)%l
+	first []int       // per phase: offset of its first tap from the integer input index
+	taps  [][]float64 // per phase: the filter taps
+}
+
+// newPolyphase builds the filter of rate: a 3.4 kHz Blackman-windowed sinc low-pass of
+// half-width halfWidthOut output periods, sampled at each phase's exact offsets.
+func newPolyphase(rate int) *polyphase {
+	g := gcd(rate, rtp.SampleRate)
+	p := &polyphase{m: rate / g, l: rtp.SampleRate / g}
 	ratio := float64(rate) / rtp.SampleRate
-	nOut := int(float64(len(x)) / ratio)
 	half := halfWidthOut * ratio // in input samples
 	fc := float64(cutoffHz) / float64(rate)
+	p.first = make([]int, p.l)
+	p.taps = make([][]float64, p.l)
+	for ph := range p.l {
+		frac := float64(ph) / float64(p.l)
+		lo := int(math.Ceil(frac - half))
+		hi := int(math.Floor(frac + half))
+		p.first[ph] = lo
+		taps := make([]float64, 0, hi-lo+1)
+		for j := lo; j <= hi; j++ {
+			d := float64(j) - frac
+			taps = append(taps, 2*fc*sinc(2*fc*d)*blackman(d/half))
+		}
+		p.taps[ph] = taps
+	}
+	return p
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+// resample low-passes x (sampled at rate) at 3.4 kHz and samples it at 8 kHz: each output
+// sample is the filter centred on its exact input time. Near the edges, where part of the
+// filter falls outside x, the taps used are renormalised.
+func resample(x []float64, rate int) []float64 {
+	p := newPolyphase(rate)
+	nOut := len(x) * p.l / p.m
 	out := make([]float64, nOut)
 	for n := range out {
-		t := float64(n) * ratio
-		lo := max(0, int(math.Ceil(t-half)))
-		hi := min(len(x)-1, int(math.Floor(t+half)))
+		i, ph := n*p.m/p.l, n*p.m%p.l
+		taps := p.taps[ph]
+		k0 := i + p.first[ph]
+		lo, hi := max(0, -k0), min(len(taps), len(x)-k0)
 		var acc, norm float64
-		for k := lo; k <= hi; k++ {
-			d := float64(k) - t
-			h := 2 * fc * sinc(2*fc*d) * blackman(d/half)
-			acc += x[k] * h
-			norm += h
+		for j := lo; j < hi; j++ {
+			acc += x[k0+j] * taps[j]
+			norm += taps[j]
 		}
 		if norm != 0 {
 			out[n] = acc / norm

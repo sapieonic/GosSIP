@@ -373,9 +373,9 @@ table exists in the portal.
 (`clips.MaxDuration`). Decode order: `clips.Decode` (mono 8 kHz A-law or PCM16); if it refuses
 because of rate or channels, the portal's `wav.go` accepts PCM16 LE, 1 or 2 channels, at 8000,
 11025, 16000, 22050, 32000, 44100 or 48000 Hz: chunk walk with bounds checks, `data` size
-clamped to the file, downmix, windowed-sinc low-pass at 3.4 kHz and resample to 8 kHz, encode
+clamped to the file, downmix, windowed-sinc low-pass at 3.4 kHz and resample to 8 kHz (polyphase: the taps of each phase are computed once, so 8 MiB of 48 kHz stereo decodes in about 0.1 s), encode
 A-law. Anything else is refused with a clear message. Clip ids are `^[a-z0-9][a-z0-9_-]{0,63}$`
-from the file name or the form. A fuzz target covers the decoder.
+from the file name or the form. One decode runs at a time: an upload meanwhile gets 503 with `Retry-After` ("another clip is being decoded"). A fuzz target covers the decoder.
 
 ### 4.8 Browser audio
 

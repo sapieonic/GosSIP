@@ -81,6 +81,11 @@ func (s *Server) clipUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, err := s.d.Clips.Add(id, raw)
+	if errors.Is(err, media.ErrDecodeBusy) {
+		w.Header().Set("Retry-After", "5")
+		fail(http.StatusServiceUnavailable, "Another clip is being decoded. Try again in a few seconds.", "503")
+		return
+	}
 	if err != nil {
 		fail(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), "media: "), "422")
 		return

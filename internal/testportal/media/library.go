@@ -24,11 +24,16 @@ var (
 	ErrBadClipID    = errors.New("media: a clip id is 1 to 64 characters: lower-case letters, digits, '-' and '_', starting with a letter or digit")
 	ErrTooManyClips = fmt.Errorf("media: the library holds at most %d clips; delete one first", MaxClips)
 	ErrClipTooLarge = fmt.Errorf("media: the file is larger than %d MiB", MaxUploadBytes>>20)
+	// ErrDecodeBusy: another upload is being decoded (one at a time, so uploads cannot
+	// tie up every CPU).
+	ErrDecodeBusy = errors.New("media: another clip is being decoded; try again in a few seconds")
 )
 
 // Library is the in-memory clip library (the real Clips). Safe for concurrent use.
 type Library struct {
-	clock func() time.Time
+	clock  func() time.Time
+	decode chan struct{} // one decode at a time; a second upload meanwhile gets ErrDecodeBusy
+	onDec  func()        // tests: called while the decode slot is held
 
 	mu    sync.Mutex
 	clips map[string]libClip
@@ -46,7 +51,7 @@ func NewClips(clock func() time.Time) *Library {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Library{clock: clock, clips: map[string]libClip{}}
+	return &Library{clock: clock, clips: map[string]libClip{}, decode: make(chan struct{}, 1)}
 }
 
 // ClipIDFromName derives a clip id from an uploaded file name: the base name without its
@@ -81,7 +86,8 @@ func ClipIDFromName(name string) string {
 	return id
 }
 
-// Add decodes wav (DecodeWAV) and stores it under id, replacing a clip with the same id.
+// Add decodes wav (DecodeWAV) and stores it under id, replacing a clip with the same id. Only
+// one decode runs at a time: while one runs, Add returns ErrDecodeBusy at once.
 func (l *Library) Add(id string, wav []byte) (ClipInfo, error) {
 	if !ClipIDPattern.MatchString(id) {
 		return ClipInfo{}, ErrBadClipID
@@ -96,7 +102,16 @@ func (l *Library) Add(id string, wav []byte) (ClipInfo, error) {
 	if full && !exists {
 		return ClipInfo{}, ErrTooManyClips
 	}
+	select {
+	case l.decode <- struct{}{}:
+	default:
+		return ClipInfo{}, ErrDecodeBusy
+	}
+	if l.onDec != nil {
+		l.onDec()
+	}
 	frames, source, err := decodeWAV(wav)
+	<-l.decode
 	if err != nil {
 		return ClipInfo{}, fmt.Errorf("media: clip refused: %w", err)
 	}
