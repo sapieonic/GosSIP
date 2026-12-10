@@ -236,8 +236,8 @@ func (d *dialog) sendDest(lg *leg) netip.AddrPort {
 
 // buildAck2xx builds the ACK for a 2xx to inv, our INVITE with CSeq seq,
 // on lg (RFC 3261 §13.2.2.4): its CSeq is the INVITE's, whatever was sent
-// in between (PRACK, LE §2.6 item 2), and it carries the INVITE's
-// credentials.
+// in between (PRACK, LE §2.6 item 2), it carries the INVITE's
+// credentials, and it goes where the INVITE went (sendDest).
 func (d *dialog) buildAck2xx(lg *leg, seq uint32, inv *siplib.Request) *siplib.Request {
 	ack := siplib.NewRequest(siplib.ACK, *lg.target.Clone())
 	ack.AppendHeader(d.newVia())
@@ -252,7 +252,7 @@ func (d *dialog) buildAck2xx(lg *leg, seq uint32, inv *siplib.Request) *siplib.R
 	ack.AppendHeader(&siplib.CSeqHeader{SeqNo: seq, MethodName: siplib.ACK})
 	copyCredentials(ack, inv)
 	ack.SetBody(nil)
-	setDest(ack, d.transport, lg.dest)
+	setDest(ack, d.transport, d.sendDest(lg))
 	return ack
 }
 

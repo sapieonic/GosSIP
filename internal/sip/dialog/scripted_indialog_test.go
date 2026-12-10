@@ -2,6 +2,7 @@ package dialog
 
 import (
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -395,6 +396,36 @@ func TestScriptedRefreshReInvite(t *testing.T) {
 	// The same 2xx after the transaction is gone (unmatched response).
 	h.l.onUnhandledResponse(ok)
 	h.nextWrite(siplib.ACK)
+}
+
+// TestScriptedRefreshAckRedial: on an inbound TCP call whose caller closed
+// its connection, the ACK to our refresh re-INVITE's 2xx goes where the
+// re-INVITE went (the caller's Contact port, sendDest), not to the closed
+// connection.
+func TestScriptedRefreshAckRedial(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, harnessOpts{transport: sip.TCP})
+	h.on(func() {
+		h.d.leg.dest = netip.MustParseAddrPort("127.0.0.1:41234")
+		h.d.leg.redial = netip.MustParseAddrPort("127.0.0.1:5070")
+	})
+	h.net.dead.Store(true)
+	h.startTimer(refreshIv, true, false)
+	h.advance(refreshIv / 2)
+	inv := h.nextTx(siplib.INVITE)
+	if inv.req.Destination() != "127.0.0.1:5070" {
+		t.Fatalf("re-INVITE to %s", inv.req.Destination())
+	}
+	ans, _, err := sdpAnswer(inv.req.Body())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := siplib.NewResponseFromRequest(inv.req, 200, "OK", ans)
+	ok.AppendHeader(siplib.NewHeader("Content-Type", "application/sdp"))
+	inv.res <- ok
+	if ack := h.nextWrite(siplib.ACK); ack.Destination() != "127.0.0.1:5070" {
+		t.Errorf("ACK to %s, want the redial address 127.0.0.1:5070", ack.Destination())
+	}
 }
 
 // --- requests from the trunk while something is pending ---
