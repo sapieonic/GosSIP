@@ -33,9 +33,9 @@ func (s *Server) routesDIDs() {
 
 // Values the DID policy form allows (§4.6).
 var (
-	policyActions  = []string{model.PolicyStream, model.PolicyReject, model.PolicyNoAnswer, model.PolicyInvalid}
-	clipIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	dtmfPattern    = regexp.MustCompile(`^[0-9*#A-D]{0,32}$`)
+	policyActions = []string{model.PolicyStream, model.PolicyReject, model.PolicyNoAnswer, model.PolicyInvalid}
+	clipIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	dtmfPattern   = regexp.MustCompile(`^[0-9*#A-D]{0,32}$`)
 )
 
 // Bounds of max_duration_s in an offer answer (inbound-offer-response.json).
