@@ -1,0 +1,39 @@
+{
+  "host": "sip.trunk-provider.example",
+  "port": 5060,
+  "transport": "udp",
+  "auth": {
+    "mode": "digest",
+    "username": "agency_7731",
+    "password": "s3cret-for-tests-only",
+    "realm": "sip.trunk-provider.example"
+  },
+  "register": {
+    "enabled": true,
+    "expires_s": 3600,
+    "contact_user": "918045671234"
+  },
+  "number_format": "e164_digits",
+  "country_code": "91",
+  "caller_id_header": "p_asserted_identity",
+  "allowed_prefixes": [
+    "+91"
+  ],
+  "allowed_caller_ids": [
+    "+918045"
+  ],
+  "inbound_source_cidrs": [
+    "203.0.113.10/32",
+    "203.0.113.11/32"
+  ],
+  "max_channels": 60,
+  "cps": 5,
+  "codecs": [
+    "pcma",
+    "pcmu"
+  ],
+  "options": {
+    "enabled": true,
+    "interval_s": 30
+  }
+}

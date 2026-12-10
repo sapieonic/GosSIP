@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: recording",
+  "description": "Inbound or outbound. Sent once per recording that the hangup (or inbound-status) callback announced with recording_pending: true: with status uploaded once the stereo recording is in the consumer's bucket (truncated: true if a spool write error, or the edge stopping mid-call, cut the audio short), or with status failed when the edge gave up on it (the object store kept refusing it for the maximum spool age, the audio file could not be completed, or it could not be queued for upload). Always comes after hangup (or inbound-status) for the same call, with a higher sequence. May arrive long after the call if the upload was retried from the spool after a restart. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "recording"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "recording"
+      ]
+    },
+    "recording": {
+      "type": "object",
+      "required": [
+        "status",
+        "bucket",
+        "key",
+        "region",
+        "content_type",
+        "format",
+        "started_at"
+      ],
+      "properties": {
+        "status": {
+          "description": "uploaded: the object is in the bucket. failed: it is not and never will be; failure_reason says why.",
+          "enum": [
+            "uploaded",
+            "failed"
+          ]
+        },
+        "failure_reason": {
+          "description": "Only with status failed. upload_gave_up: the object store refused every upload attempt until the maximum spool age (GOSSIP_RECORDING_MAX_SPOOL_AGE, default 168 h). audio_lost: the audio file could not be completed or disappeared from the spool. spool_error: the edge could not queue the recording for upload.",
+          "enum": [
+            "upload_gave_up",
+            "audio_lost",
+            "spool_error"
+          ]
+        },
+        "bucket": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 63
+        },
+        "key": {
+          "description": "Object key: the consumer's configured prefix, then yyyy/mm/dd/<call_id>.wav (date of started_at, UTC). With status failed, where the object would have been; nothing is stored there.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "content_type": {
+          "enum": [
+            "audio/wav"
+          ]
+        },
+        "format": {
+          "$ref": "common.json#/$defs/RecordingFormat"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 44
+        },
+        "sha256": {
+          "description": "Lower-case hex SHA-256 of the uploaded object.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "started_at": {
+          "$ref": "common.json#/$defs/Timestamp"
+        },
+        "ended_at": {
+          "$ref": "common.json#/$defs/Timestamp"
+        },
+        "truncated": {
+          "description": "Only with status uploaded. true: the edge stopped writing the audio before the call ended, because a spool write failed (disk full, I/O error) or because the edge process stopped mid-call and the file was repaired at the next start; the object is a valid WAV holding only the audio written until then, so duration_ms is shorter than the call (after a repair, ended_at is when the audio stops). false: the recording covers the whole call (or the rest of it, for a recording started mid-call). Sent with every uploaded recording; treat a missing field (older edges) as false.",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "uploaded"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "duration_ms",
+              "size_bytes",
+              "sha256",
+              "ended_at"
+            ],
+            "not": {
+              "required": [
+                "failure_reason"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "failure_reason"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "duration_ms"
+                  ]
+                },
+                {
+                  "required": [
+                    "size_bytes"
+                  ]
+                },
+                {
+                  "required": [
+                    "sha256"
+                  ]
+                },
+                {
+                  "required": [
+                    "ended_at"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncated"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

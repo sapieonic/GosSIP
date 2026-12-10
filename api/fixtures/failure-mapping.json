@@ -1,0 +1,1761 @@
+{
+  "spec": "api/failure-mapping.md",
+  "version": "v1",
+  "q850_map": {
+    "1": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "2": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "3": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "17": {
+      "status": "busy",
+      "reason": null
+    },
+    "18": {
+      "status": "no_answer",
+      "reason": null
+    },
+    "19": {
+      "status": "no_answer",
+      "reason": null
+    },
+    "20": {
+      "status": "no_answer",
+      "reason": null
+    },
+    "21": {
+      "status": "canceled",
+      "reason": "declined"
+    },
+    "22": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "28": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "34": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "38": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "41": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "42": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "44": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "47": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "58": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    },
+    "65": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    },
+    "88": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    }
+  },
+  "q850_generic": [
+    16,
+    31,
+    127
+  ],
+  "sip_map": {
+    "404": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "408": {
+      "status": "no_answer",
+      "reason": null
+    },
+    "410": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "415": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    },
+    "429": {
+      "status": "failed",
+      "reason": "rate_limited"
+    },
+    "480": {
+      "status": "no_answer",
+      "reason": null
+    },
+    "484": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "485": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "486": {
+      "status": "busy",
+      "reason": null
+    },
+    "487": {
+      "status": "canceled",
+      "reason": null
+    },
+    "488": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    },
+    "600": {
+      "status": "busy",
+      "reason": null
+    },
+    "603": {
+      "status": "canceled",
+      "reason": "declined"
+    },
+    "604": {
+      "status": "failed",
+      "reason": "invalid_number"
+    },
+    "606": {
+      "status": "failed",
+      "reason": "media_not_acceptable"
+    }
+  },
+  "sip_class_default": {
+    "3xx": {
+      "status": "failed",
+      "reason": "refused"
+    },
+    "4xx": {
+      "status": "failed",
+      "reason": "refused"
+    },
+    "5xx": {
+      "status": "failed",
+      "reason": "carrier_congestion"
+    },
+    "6xx": {
+      "status": "failed",
+      "reason": "refused"
+    }
+  },
+  "error_http_status": {
+    "invalid_request": 400,
+    "unauthorized": 401,
+    "destination_not_allowed": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "idempotency_conflict": 409,
+    "did_owned_by_other_consumer": 409,
+    "invalid_trunk_host": 422,
+    "url_not_allowed": 422,
+    "quota_exceeded": 429,
+    "rate_limited": 429,
+    "internal_error": 500,
+    "not_implemented": 501,
+    "auth_rejected": 502,
+    "refused": 502,
+    "trunk_down": 503,
+    "capacity_exceeded": 503,
+    "draining": 503,
+    "not_sent": 504
+  },
+  "call_outcomes": [
+    {
+      "id": "final_486",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 486,
+      "q850": null,
+      "expect_status": "busy",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_600",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 600,
+      "q850": null,
+      "expect_status": "busy",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_486_q17",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 486,
+      "q850": 17,
+      "expect_status": "busy",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q17",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 17,
+      "expect_status": "busy",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503_q17",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": 17,
+      "expect_status": "busy",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_408",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 408,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q18",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 18,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q19",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 19,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_404_q20",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 404,
+      "q850": 20,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500_q31",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": 31,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_603",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 603,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_403_q21",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 403,
+      "q850": 21,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_486_q21",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 486,
+      "q850": 21,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_404",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 404,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_410",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 410,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_484",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 484,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_485",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 485,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_604",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 604,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500_q1",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": 1,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q28",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 28,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_404_q3",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 404,
+      "q850": 3,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_404_q22",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 404,
+      "q850": 22,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_404_q16",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 404,
+      "q850": 16,
+      "expect_status": "failed",
+      "expect_reason": "invalid_number",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_502",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 502,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_504",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 504,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_580",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 580,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q34",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 34,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503_q38",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": 38,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500_q41",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": 41,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_486_q42",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 486,
+      "q850": 42,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503_q47",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": 47,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503_q16",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": 16,
+      "expect_status": "failed",
+      "expect_reason": "carrier_congestion",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_488",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 488,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_415",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 415,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_606",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 606,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_503_q58",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 503,
+      "q850": 58,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500_q65",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": 65,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_500_q88",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 500,
+      "q850": 88,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_487",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_487_q16",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": 16,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_401",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 401,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "auth_rejected",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_407",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 407,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "auth_rejected",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_407_q21",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 407,
+      "q850": 21,
+      "expect_status": "failed",
+      "expect_reason": "auth_rejected",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_429",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 429,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "rate_limited",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_302",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 302,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_400",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 400,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_403",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 403,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_405",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 405,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_420",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 420,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_482",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 482,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_491",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 491,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_499",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 499,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_607",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 607,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_608",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 608,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_699",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 699,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_480_q127",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 480,
+      "q850": 127,
+      "expect_status": "no_answer",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "final_403_q99",
+      "context": "final_response",
+      "direction": "outbound",
+      "sip_status": 403,
+      "q850": 99,
+      "expect_status": "failed",
+      "expect_reason": "refused",
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "consumer_cancel",
+      "context": "consumer_delete_before_answer",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "consumer_cancel_q850",
+      "context": "consumer_delete_before_answer",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": 16,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "q850 is what the trunk put on its 487, reported as received"
+    },
+    {
+      "id": "consumer_cancel_crossed_200",
+      "context": "consumer_delete_crossed_200",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "200 OK crossed our CANCEL: ACK then BYE, no media socket opened"
+    },
+    {
+      "id": "ring_timeout",
+      "context": "ring_timeout",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": "ring_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "ring_timeout_no_487",
+      "context": "ring_timeout_no_final",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": "ring_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "CANCEL sent, no 487 within 32 s (Timer B / 64*T1)"
+    },
+    {
+      "id": "ring_timeout_crossed_200",
+      "context": "ring_timeout_crossed_200",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": "ring_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "remote_bye",
+      "context": "remote_bye",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "remote_bye_q16",
+      "context": "remote_bye",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": 16,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "remote_bye_q17",
+      "context": "remote_bye",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": 17,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": true,
+      "note": "after answer any Q.850 on BYE still means completed; q850 is reported"
+    },
+    {
+      "id": "consumer_bye",
+      "context": "consumer_delete_after_answer",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "max_duration",
+      "context": "max_duration",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "max_duration",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "media_timeout",
+      "context": "media_timeout",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "media_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "session_expired",
+      "context": "session_expired",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "session_expired",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "stream_lost",
+      "context": "stream_lost",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "stream_lost",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)"
+    },
+    {
+      "id": "stream_unavailable",
+      "context": "stream_unavailable",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "stream_unavailable",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "drain_answered",
+      "context": "drain_deadline_answered",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "system_shutdown",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "drain_unanswered",
+      "context": "drain_deadline_unanswered",
+      "direction": "outbound",
+      "sip_status": 487,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "system_shutdown",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "edge_restart",
+      "context": "edge_restart",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "edge_restart",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal; ended_at is the restart time (ADR 0030)"
+    },
+    {
+      "id": "transport_before_answer",
+      "context": "transport_error_before_answer",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "transport_error",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "transport_after_answer",
+      "context": "transport_error_after_answer",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "transport_error",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "internal_error_before_answer",
+      "context": "internal_error_before_answer",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "internal_error",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "internal_error_after_answer",
+      "context": "internal_error_after_answer",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "internal_error",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "answer_unusable",
+      "context": "answer_unusable",
+      "direction": "outbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "the trunk's 200 OK carried no usable SDP answer: the edge ACKs then BYEs it (Q.850 88); no 488 exists, sip_status null"
+    },
+    {
+      "id": "in_remote_bye",
+      "context": "remote_bye",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_consumer_bye",
+      "context": "consumer_delete_after_answer",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_reject_603",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 603,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_reject_486",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 486,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_reject_403",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 403,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_reject_404",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 404,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_reject_480",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 480,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_reject_503",
+      "context": "inbound_consumer_reject",
+      "direction": "inbound",
+      "sip_status": 503,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "declined",
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "sip_status is the final response the edge sent"
+    },
+    {
+      "id": "in_offer_timeout",
+      "context": "inbound_offer_timeout",
+      "direction": "inbound",
+      "sip_status": 480,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": "offer_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "in_offer_invalid",
+      "context": "inbound_offer_invalid_answer",
+      "direction": "inbound",
+      "sip_status": 480,
+      "q850": null,
+      "expect_status": "no_answer",
+      "expect_reason": "offer_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "non-200 status, invalid JSON or schema failure counts as no answer"
+    },
+    {
+      "id": "in_offer_timeout_fallback",
+      "context": "inbound_offer_timeout_fallback",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "fallback_played",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_fallback_caller_bye",
+      "context": "inbound_fallback_remote_bye",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "fallback_played",
+      "expect_ended_by": "remote",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_caller_cancel",
+      "context": "inbound_caller_cancel",
+      "direction": "inbound",
+      "sip_status": 487,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": "caller hung up while the offer was pending; sip_status is the 487 the edge sent"
+    },
+    {
+      "id": "in_caller_cancel_q16",
+      "context": "inbound_caller_cancel",
+      "direction": "inbound",
+      "sip_status": 487,
+      "q850": 16,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "remote",
+      "expect_answered": false,
+      "note": ""
+    },
+    {
+      "id": "in_max_duration",
+      "context": "max_duration",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "max_duration",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_media_timeout",
+      "context": "media_timeout",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "media_timeout",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_stream_lost",
+      "context": "stream_lost",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "stream_lost",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the socket dropped mid-call and the edge could not reconnect within GOSSIP_STREAM_RECONNECT_WINDOW (ADR 0027)"
+    },
+    {
+      "id": "in_stream_unavailable",
+      "context": "stream_unavailable",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "stream_unavailable",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_drain",
+      "context": "drain_deadline_answered",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "system_shutdown",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": ""
+    },
+    {
+      "id": "in_edge_restart",
+      "context": "edge_restart",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "edge_restart",
+      "expect_ended_by": "system",
+      "expect_answered": true,
+      "note": "the edge process died with the call answered; its next start sent BYE (Q.850 41) from the crash-recovery journal (ADR 0030)"
+    },
+    {
+      "id": "in_codec_reject",
+      "context": "inbound_codec_reject",
+      "direction": "inbound",
+      "sip_status": 488,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "caller offered no G.711; edge answered 488"
+    },
+    {
+      "id": "in_answer_unusable",
+      "context": "answer_unusable",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "failed",
+      "expect_reason": "media_not_acceptable",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "offerless INVITE: the caller's ACK carried no usable SDP answer to our 200; the edge BYEs it (Q.850 88)"
+    },
+    {
+      "id": "in_consumer_delete_before_ack",
+      "context": "consumer_delete_before_answer",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": null,
+      "expect_ended_by": "local",
+      "expect_answered": false,
+      "note": "consumer DELETE after the edge's 200 OK but before the caller's ACK: BYE once the ACK arrives (or times out); no final non-2xx, so sip_status is null"
+    },
+    {
+      "id": "in_fallback_consumer_delete",
+      "context": "inbound_fallback_consumer_delete",
+      "direction": "inbound",
+      "sip_status": null,
+      "q850": null,
+      "expect_status": "completed",
+      "expect_reason": "fallback_played",
+      "expect_ended_by": "local",
+      "expect_answered": true,
+      "note": "consumer DELETE while the fallback clip plays: BYE"
+    },
+    {
+      "id": "in_drain_offering",
+      "context": "drain_deadline_unanswered",
+      "direction": "inbound",
+      "sip_status": 503,
+      "q850": null,
+      "expect_status": "canceled",
+      "expect_reason": "system_shutdown",
+      "expect_ended_by": "system",
+      "expect_answered": false,
+      "note": "drain deadline reached while the offer was pending (or before our 200): the edge answers 503 with Retry-After"
+    }
+  ],
+  "pre_1xx_errors": [
+    {
+      "id": "pre_no_response",
+      "transport_result": "no_response",
+      "sip_status": null,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "not_sent",
+      "expect_http_status": 504,
+      "expect_error_sip_status": null,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "not_sent"
+    },
+    {
+      "id": "pre_dns_failure",
+      "transport_result": "dns_failure",
+      "sip_status": null,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "not_sent",
+      "expect_http_status": 504,
+      "expect_error_sip_status": null,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "not_sent"
+    },
+    {
+      "id": "pre_connect_failure",
+      "transport_result": "connect_failure",
+      "sip_status": null,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "not_sent",
+      "expect_http_status": 504,
+      "expect_error_sip_status": null,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "not_sent"
+    },
+    {
+      "id": "pre_tcp_reset",
+      "transport_result": "transport_error",
+      "sip_status": null,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "not_sent",
+      "expect_http_status": 504,
+      "expect_error_sip_status": null,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "not_sent"
+    },
+    {
+      "id": "pre_401",
+      "transport_result": "response",
+      "sip_status": 401,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "auth_rejected",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 401,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "auth_rejected"
+    },
+    {
+      "id": "pre_407",
+      "transport_result": "response",
+      "sip_status": 407,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "auth_rejected",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 407,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "auth_rejected"
+    },
+    {
+      "id": "pre_429",
+      "transport_result": "response",
+      "sip_status": 429,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "rate_limited",
+      "expect_http_status": 429,
+      "expect_error_sip_status": 429,
+      "expect_retry_after_s": 1,
+      "expect_call_status": "failed",
+      "expect_call_reason": "rate_limited"
+    },
+    {
+      "id": "pre_429_ra",
+      "transport_result": "response",
+      "sip_status": 429,
+      "q850": null,
+      "retry_after_header": 5,
+      "expect_error_code": "rate_limited",
+      "expect_http_status": 429,
+      "expect_error_sip_status": 429,
+      "expect_retry_after_s": 5,
+      "expect_call_status": "failed",
+      "expect_call_reason": "rate_limited"
+    },
+    {
+      "id": "pre_503_ra",
+      "transport_result": "response",
+      "sip_status": 503,
+      "q850": null,
+      "retry_after_header": 30,
+      "expect_error_code": "rate_limited",
+      "expect_http_status": 429,
+      "expect_error_sip_status": 503,
+      "expect_retry_after_s": 30,
+      "expect_call_status": "failed",
+      "expect_call_reason": "carrier_congestion"
+    },
+    {
+      "id": "pre_503",
+      "transport_result": "response",
+      "sip_status": 503,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 503,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "carrier_congestion"
+    },
+    {
+      "id": "pre_503_q34",
+      "transport_result": "response",
+      "sip_status": 503,
+      "q850": 34,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 503,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "carrier_congestion"
+    },
+    {
+      "id": "pre_500",
+      "transport_result": "response",
+      "sip_status": 500,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 500,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "carrier_congestion"
+    },
+    {
+      "id": "pre_403",
+      "transport_result": "response",
+      "sip_status": 403,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 403,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "refused"
+    },
+    {
+      "id": "pre_404",
+      "transport_result": "response",
+      "sip_status": 404,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 404,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "invalid_number"
+    },
+    {
+      "id": "pre_404_q1",
+      "transport_result": "response",
+      "sip_status": 404,
+      "q850": 1,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 404,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "invalid_number"
+    },
+    {
+      "id": "pre_486",
+      "transport_result": "response",
+      "sip_status": 486,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 486,
+      "expect_retry_after_s": null,
+      "expect_call_status": "busy",
+      "expect_call_reason": null
+    },
+    {
+      "id": "pre_480_q17",
+      "transport_result": "response",
+      "sip_status": 480,
+      "q850": 17,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 480,
+      "expect_retry_after_s": null,
+      "expect_call_status": "busy",
+      "expect_call_reason": null
+    },
+    {
+      "id": "pre_488",
+      "transport_result": "response",
+      "sip_status": 488,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 488,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "media_not_acceptable"
+    },
+    {
+      "id": "pre_302",
+      "transport_result": "response",
+      "sip_status": 302,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 302,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "refused"
+    },
+    {
+      "id": "pre_603",
+      "transport_result": "response",
+      "sip_status": 603,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 603,
+      "expect_retry_after_s": null,
+      "expect_call_status": "canceled",
+      "expect_call_reason": "declined"
+    },
+    {
+      "id": "pre_604",
+      "transport_result": "response",
+      "sip_status": 604,
+      "q850": null,
+      "retry_after_header": null,
+      "expect_error_code": "refused",
+      "expect_http_status": 502,
+      "expect_error_sip_status": 604,
+      "expect_retry_after_s": null,
+      "expect_call_status": "failed",
+      "expect_call_reason": "invalid_number"
+    }
+  ]
+}

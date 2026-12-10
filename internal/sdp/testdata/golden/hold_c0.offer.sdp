@@ -1,0 +1,9 @@
+v=0
+o=CiscoSystemsSIP-GW-UserAgent 7531 2208 IN IP4 198.51.100.30
+s=SIP Call
+c=IN IP4 0.0.0.0
+t=0 0
+m=audio 18744 RTP/AVP 8 101
+a=rtpmap:8 PCMA/8000
+a=rtpmap:101 telephone-event/8000
+a=fmtp:101 0-16

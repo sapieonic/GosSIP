@@ -1,0 +1,36 @@
+# Mutation guards (ADR 0007, plan T1.22). Read by scripts/mutation-guards.sh.
+#
+# One mutant per line, fields separated by " | ":
+#   id | file | marker | perl substitution | package | -run regex
+#
+# The script finds the single line of <file> that contains <marker> and applies the
+# substitution to the first line, from the marker line through the three lines after it,
+# that the substitution changes (so a marker comment may sit just above its statement).
+# The mutant must compile, the tests must pass without it, and `go test -run <regex>
+# <package>` must FAIL with it. Every `// guard:<id>` in the repository needs at least one
+# row here for that id and file, or the script fails.
+#
+# Rows sharing an id are separate runs of the same mutation against different tests.
+
+M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./internal/signing | ^(TestVectorsVerify|TestVerifyTable|TestVerifyTamper|TestVerifyReplay)$
+M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./test/e2e | ^TestSignatureMismatch$
+
+M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./internal/netguard | ^(TestSourceFilterMembership|TestSourceFilterUnknownSourceDropsEveryKind)$
+M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./test/e2e | ^TestInbound$/^unknown_source_gets_nothing$
+M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./internal/sip | ^(TestUnknownSourceGetsNothingUDP|TestUnknownSourceGetsNothingTCP|TestRateLimitNewRequestsButNeverResponses)$
+M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./test/e2e | ^TestInboundTCP$/^unknown_source$
+
+M3      | internal/limits/limits.go     | guard:M3 — the consumer's own CPS budget | s/cs\.cps\.wait\(now\)/0 * cs.cps.wait(now)/ | ./internal/limits | ^TestConsumerCPS$
+M3      | internal/limits/limits.go     | guard:M3 — a consumer never exceeds its own maximum | s/if cs\.active >= cs\.quota\.Max \{/if false {/ | ./internal/limits | ^(TestChannelModel|TestConsumerAtMaxNeverBlocksReservation)$
+M3      | internal/limits/limits.go     | guard:M3 — a consumer never exceeds its own maximum | s/if cs\.active >= cs\.quota\.Max \{/if false {/ | ./test/e2e | ^(TestQuotaIsolation|TestChannelCeilings)$
+M3      | internal/limits/limits.go     | guard:M3 — above its reservation | s/if cs\.active >= cs\.quota\.Reserved && l\.sharedUsed >= l\.sharedCap \{/if false {/ | ./internal/limits | ^(TestChannelModel|TestConsumerAtMaxNeverBlocksReservation)$
+M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, p\)/principalKey{}, Principal{Role: p.Role})/ | ./internal/control | ^(TestIsolation|TestAuth)$
+M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, p\)/principalKey{}, Principal{Role: p.Role})/ | ./test/e2e | ^TestQuotaIsolation$
+M3-idem | internal/control/idempotency.go | // guard:M3-idem | s/l\.Front\(\)/s.order.Front()/ | ./internal/control | ^TestIdemStoreBoundIsPerConsumer$
+
+M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./internal/dids | ^(TestSingleOwnership|TestConcurrentOwnership)$
+M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./test/e2e | ^TestInbound$/^did_ownership$
+
+M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/netguard | ^TestResolvePublic$
+M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/trunks | ^TestPutRefusesNonPublicHosts$
+M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./test/e2e | ^TestSSRFRefusal$

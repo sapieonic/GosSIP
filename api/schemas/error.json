@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Error response",
+  "description": "Body of every non-2xx control API response (except 302 and 204). Clients must switch on error.code, not on message text. Clients must ignore unknown fields and treat an unknown code like its HTTP status class.",
+  "type": "object",
+  "required": [
+    "error"
+  ],
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "sip_status",
+        "retry_after_s",
+        "details"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "common.json#/$defs/ErrorCode"
+        },
+        "message": {
+          "description": "Human-readable English text for logs. Not stable.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "sip_status": {
+          "description": "Final SIP status from the trunk when the error came from the trunk (auth_rejected, refused, rate_limited). null otherwise.",
+          "$ref": "common.json#/$defs/NullableSipStatus"
+        },
+        "retry_after_s": {
+          "description": "Seconds to wait before retrying, when retrying makes sense: rate_limited, quota_exceeded, capacity_exceeded, draining, trunk_down, idempotency_conflict with reason in_progress, and conflict on a recording that is still uploading. Also sent as the Retry-After header. null otherwise.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "details": {
+          "description": "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.",
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "description": "A conflict carries only its documented details keys.",
+          "if": {
+            "properties": {
+              "code": {
+                "const": "conflict"
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "details": {
+                "type": "object",
+                "properties": {
+                  "recording_status": {
+                    "$ref": "common.json#/$defs/RecordingStatus"
+                  },
+                  "state": {
+                    "enum": [
+                      "ending",
+                      "ended"
+                    ]
+                  },
+                  "reason": {
+                    "enum": [
+                      "no_recording_bucket"
+                    ]
+                  },
+                  "did_count": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

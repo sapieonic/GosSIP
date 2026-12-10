@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "did_owned_by_other_consumer",
+    "message": "this number belongs to another consumer",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "number": "+918047112233"
+    }
+  }
+}

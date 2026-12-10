@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback envelope",
+  "description": "Fields every callback event carries. Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1.",
+  "type": "object",
+  "required": [
+    "event",
+    "event_id",
+    "sequence",
+    "call_id",
+    "consumer",
+    "direction",
+    "occurred_at"
+  ],
+  "properties": {
+    "event": {
+      "description": "Event name. Also sent as the X-Gossip-Event header.",
+      "type": "string",
+      "enum": [
+        "ringing",
+        "answer",
+        "hangup",
+        "recording",
+        "inbound-offer",
+        "inbound-status"
+      ]
+    },
+    "event_id": {
+      "$ref": "common.json#/$defs/EventId"
+    },
+    "sequence": {
+      "description": "Per-call counter starting at 1 and increasing by 1 for each event of that call, in the order the edge produced them. Survives restarts for events produced from the recording spool. Delivery is in sequence order per call (the next event is not sent until the previous one is delivered or abandoned), but consumers should still order by sequence.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "call_id": {
+      "$ref": "common.json#/$defs/CallId"
+    },
+    "consumer": {
+      "$ref": "common.json#/$defs/ConsumerId"
+    },
+    "direction": {
+      "$ref": "common.json#/$defs/Direction"
+    },
+    "occurred_at": {
+      "description": "When the edge observed the event.",
+      "$ref": "common.json#/$defs/Timestamp"
+    },
+    "client_ref": {
+      "$ref": "common.json#/$defs/ClientRef"
+    }
+  }
+}

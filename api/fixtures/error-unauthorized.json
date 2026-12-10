@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "unauthorized",
+    "message": "missing or invalid bearer token",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {}
+  }
+}

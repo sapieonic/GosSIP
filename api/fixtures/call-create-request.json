@@ -1,0 +1,17 @@
+{
+  "to": "+919812345678",
+  "from": "+918045671234",
+  "trunk_id": "vobiz-mumbai-1",
+  "stream_url": "wss://agency.internal.example/api/v1/webrtc-call/8812/pstn-stream?token=abc123",
+  "stream_params": {
+    "campaign": "diwali-2026",
+    "agent_queue": "sales-hi"
+  },
+  "callback_urls": {
+    "default": "https://agency.internal.example/api/v1/gossip/events"
+  },
+  "ring_timeout_s": 45,
+  "max_duration_s": 3600,
+  "record": true,
+  "client_ref": "lead-48213"
+}

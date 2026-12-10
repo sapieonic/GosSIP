@@ -1,0 +1,20 @@
+{
+  "host": "REPLACE-ME.plivo-zentrunk-domain.invalid",
+  "port": 5060,
+  "transport": "udp",
+  "auth": {
+    "mode": "ip"
+  },
+  "number_format": "e164_plus",
+  "country_code": "91",
+  "caller_id_header": "from",
+  "allowed_prefixes": ["+91"],
+  "inbound_source_cidrs": ["192.0.2.20/32"],
+  "max_channels": 10,
+  "cps": 1,
+  "codecs": ["pcma", "pcmu"],
+  "options": {
+    "enabled": true,
+    "interval_s": 30
+  }
+}

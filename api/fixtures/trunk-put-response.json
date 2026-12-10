@@ -1,0 +1,61 @@
+{
+  "id": "vobiz-mumbai-1",
+  "consumer": "agency",
+  "host": "sip.trunk-provider.example",
+  "port": 5060,
+  "transport": "udp",
+  "resolved_addresses": [
+    "203.0.113.10"
+  ],
+  "auth": {
+    "mode": "digest",
+    "username": "agency_7731",
+    "realm": "sip.trunk-provider.example",
+    "password_set": true
+  },
+  "register": {
+    "enabled": true,
+    "expires_s": 3600,
+    "contact_user": "918045671234"
+  },
+  "number_format": "e164_digits",
+  "country_code": "91",
+  "caller_id_header": "p_asserted_identity",
+  "allowed_prefixes": [
+    "+91"
+  ],
+  "allowed_caller_ids": [
+    "+918045"
+  ],
+  "inbound_source_cidrs": [
+    "203.0.113.10/32",
+    "203.0.113.11/32"
+  ],
+  "max_channels": 60,
+  "cps": 5,
+  "codecs": [
+    "pcma",
+    "pcmu"
+  ],
+  "options": {
+    "enabled": true,
+    "interval_s": 30
+  },
+  "state": "unknown",
+  "options_status": {
+    "last_checked_at": null,
+    "last_result": null,
+    "last_sip_status": null,
+    "consecutive_failures": 0,
+    "rtt_ms": null
+  },
+  "registration": {
+    "state": "registering",
+    "expires_at": null,
+    "last_sip_status": null,
+    "last_error": null
+  },
+  "active_channels": 0,
+  "created_at": "2026-12-08T10:14:00.000Z",
+  "updated_at": "2026-12-08T10:14:00.000Z"
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: mark",
+  "description": "Direction: both. The consumer sends a mark after some media frames; the edge echoes it back once all audio queued before the mark has been sent to the trunk (played). On clear, every pending mark is echoed at once with cleared=true. Validate against $defs/from_consumer or $defs/from_edge.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/from_consumer"
+    },
+    {
+      "$ref": "#/$defs/from_edge"
+    }
+  ],
+  "$defs": {
+    "from_consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "name"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "mark"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "from_edge": {
+      "type": "object",
+      "required": [
+        "event",
+        "sequence",
+        "timestamp",
+        "name",
+        "cleared"
+      ],
+      "properties": {
+        "event": {
+          "enum": [
+            "mark"
+          ]
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "timestamp": {
+          "description": "Media time (ms since start) when the last audio before the mark was played, or when the clear was processed.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "cleared": {
+          "description": "true if the mark is echoed because a clear flushed the audio before it, false if that audio was played.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

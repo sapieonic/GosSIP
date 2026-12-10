@@ -1,0 +1,36 @@
+{
+  "event": "inbound-status",
+  "event_id": "evt_01KBZ3MHSSHHHHHHHHHHHHHHHH",
+  "sequence": 2,
+  "call_id": "call_01KBZ3W9ZZ8Y7X6W5V4T3S2R1Q",
+  "consumer": "voice-core",
+  "direction": "inbound",
+  "occurred_at": "2026-12-08T10:18:05.520Z",
+  "client_ref": "conv-99102",
+  "did": "+918047112233",
+  "to": "+918047112233",
+  "from": "+919900112233",
+  "trunk_id": "airtel-pri-1",
+  "sip_call_id": "a84c1d2e-5b6f-4a70-8899-aabbccddeeff@198.51.100.20",
+  "status": "completed",
+  "reason": null,
+  "sip_status": null,
+  "q850": 16,
+  "ended_by": "remote",
+  "answered": true,
+  "duration_s": 185,
+  "ring_ms": 520,
+  "talk_ms": 185000,
+  "timings": {
+    "created_at": "2026-12-08T10:15:00.000Z",
+    "ringing_at": "2026-12-08T10:15:00.420Z",
+    "answered_at": "2026-12-08T10:15:00.520Z",
+    "ended_at": "2026-12-08T10:18:05.520Z"
+  },
+  "offer": {
+    "action": "stream",
+    "http_status": 200,
+    "response_ms": 310
+  },
+  "recording_pending": true
+}

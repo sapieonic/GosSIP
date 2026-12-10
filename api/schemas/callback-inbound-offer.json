@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: inbound-offer",
+  "description": "Inbound only. POSTed to the owning consumer's inbound offer URL (the DID's offer_url, else the consumer's configured one) after the edge has sent 100 Trying. This is a request-response callback: the consumer answers in the HTTP response body with an inbound-offer-response. The edge waits until offer_deadline_at (4 s after the INVITE by default) and is not retried after that. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "direction",
+    "did",
+    "to",
+    "from",
+    "trunk_id",
+    "sip_call_id",
+    "offer_deadline_at"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "inbound-offer"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "inbound"
+      ]
+    },
+    "did": {
+      "$ref": "common.json#/$defs/E164"
+    },
+    "to": {
+      "description": "Called number as received, normalised to E.164 when possible. Usually equal to did.",
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "sip_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "offer_deadline_at": {
+      "description": "The edge ignores any answer that arrives after this time and falls back (480 or the DID's fallback clip).",
+      "$ref": "common.json#/$defs/Timestamp"
+    }
+  }
+}

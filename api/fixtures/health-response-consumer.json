@@ -1,0 +1,26 @@
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "boot_id": "boot_01KBZ3HWBYHHHHHHHHHHHHHHHH",
+  "started_at": "2026-12-08T09:15:00.000Z",
+  "draining": false,
+  "drain": null,
+  "trunks": [
+    {
+      "consumer": "agency",
+      "id": "vobiz-mumbai-1",
+      "state": "up",
+      "registration_state": "registered",
+      "last_checked_at": "2026-12-08T10:14:55.000Z",
+      "active_channels": 12
+    },
+    {
+      "consumer": "agency",
+      "id": "plivo-backup",
+      "state": "down",
+      "registration_state": "disabled",
+      "last_checked_at": "2026-12-08T10:14:48.000Z",
+      "active_channels": 0
+    }
+  ]
+}

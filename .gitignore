@@ -11,8 +11,12 @@ coverage.*
 /tmp/
 .env
 .env.*
+*.env
 *.pem
 *.key
+
+# Audio clips the operator drops into the compose deployment (GOSSIP_CLIPS_DIR)
+/deploy/clips/
 
 # Editors
 .idea/
@@ -22,3 +26,6 @@ coverage.*
 
 # Go fuzz cache output
 testdata/fuzz/**/corpus-cache/
+
+# Secret files for the compose deployment (Docker secrets)
+/deploy/secrets/

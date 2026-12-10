@@ -1,0 +1,200 @@
+package sip
+
+import (
+	"bufio"
+	"errors"
+	"log/slog"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/netguard"
+)
+
+// assertOpen expects c to stay open and silent for d.
+func assertOpen(t *testing.T, c net.Conn, d time.Duration) {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(d))
+	var b [1]byte
+	n, err := c.Read(b[:])
+	var ne net.Error
+	if n > 0 || !errors.As(err, &ne) || !ne.Timeout() {
+		t.Fatalf("connection not open and idle: n=%d err=%v", n, err)
+	}
+	_ = c.SetReadDeadline(time.Time{})
+}
+
+func dropsWith(s *testStack, reason string) int {
+	n := 0
+	for _, d := range s.drops.snapshot() {
+		if d.reason == reason {
+			n++
+		}
+	}
+	return n
+}
+
+// One source IP gets at most MaxTCPConnsPerIP accepted connections at once;
+// a slot comes back when a connection closes (SEC-H2).
+func TestTCPConnectionsPerIPCapped(t *testing.T) {
+	s := newTestStack(t, func(c *Config) { c.MaxTCPConnsPerIP = 3 })
+	var conns []net.Conn
+	for range 3 {
+		conns = append(conns, dialTCP(t, loopback, s.LocalAddr(TCP)))
+	}
+	waitFor(t, "3 accepted", func() bool { return s.conns.open() == 3 })
+	for _, c := range conns {
+		assertOpen(t, c, 20*time.Millisecond)
+	}
+	extra := dialTCP(t, loopback, s.LocalAddr(TCP))
+	assertNoBytes(t, extra)
+	waitFor(t, "drop reported", func() bool { return dropsWith(s, ReasonTooManyConnections) == 1 })
+	_ = conns[0].Close()
+	waitFor(t, "slot released", func() bool { return s.conns.open() == 2 })
+	again := dialTCP(t, loopback, s.LocalAddr(TCP))
+	r := bufio.NewReader(again)
+	from := again.LocalAddr().(*net.TCPAddr).AddrPort()
+	writeString(t, again, buildRequest(reqOpts{method: "OPTIONS", transport: "TCP", from: from}))
+	if _, err := readStreamMessage(r); err != nil {
+		t.Fatalf("connection after a slot came back: %v", err)
+	}
+}
+
+// The edge accepts at most MaxTCPConns connections at once, whatever their
+// sources.
+func TestTCPConnectionsTotalCapped(t *testing.T) {
+	s := newTestStack(t, func(c *Config) {
+		c.MaxTCPConns = 2
+		f := netguard.NewSourceFilter(netguard.Limits{})
+		f.Update([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/24")})
+		c.Filter = f
+	})
+	a := dialTCP(t, loopback, s.LocalAddr(TCP))
+	b := dialTCP(t, stranger, s.LocalAddr(TCP))
+	waitFor(t, "2 accepted", func() bool { return s.conns.open() == 2 })
+	assertOpen(t, a, 20*time.Millisecond)
+	assertOpen(t, b, 20*time.Millisecond)
+	assertNoBytes(t, dialTCP(t, netip.MustParseAddr("127.0.0.3"), s.LocalAddr(TCP)))
+	waitFor(t, "drop reported", func() bool { return dropsWith(s, ReasonTooManyConnections) == 1 })
+}
+
+// A connection that sends no complete message within the first-message
+// timeout is closed; one that does is kept until it idles out (SEC-H2).
+func TestTCPFirstMessageAndIdleTimeouts(t *testing.T) {
+	s := newTestStack(t, func(c *Config) {
+		c.TCPFirstMessageTimeout = 150 * time.Millisecond
+		c.TCPIdleTimeout = 1200 * time.Millisecond
+	})
+	silent := dialTCP(t, loopback, s.LocalAddr(TCP))
+	partial := dialTCP(t, loopback, s.LocalAddr(TCP))
+	writeString(t, partial, "OPTIONS sip:gossip@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/TCP")
+	keepalive := dialTCP(t, loopback, s.LocalAddr(TCP))
+	writeString(t, keepalive, "\r\n\r\n")
+	talker := dialTCP(t, loopback, s.LocalAddr(TCP))
+	r := bufio.NewReader(talker)
+	from := talker.LocalAddr().(*net.TCPAddr).AddrPort()
+	writeString(t, talker, buildRequest(reqOpts{method: "OPTIONS", transport: "TCP", from: from}))
+	if _, err := readStreamMessage(r); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	assertNoBytes(t, silent)
+	assertNoBytes(t, partial)
+	_ = keepalive.SetReadDeadline(time.Now().Add(2 * time.Second))
+	pong, err := bufio.NewReader(keepalive).ReadString(0) // the pong, then EOF
+	if err == nil || strings.Trim(pong, "\r\n") != "" {
+		t.Fatalf("keep-alive-only connection: %q, %v", pong, err)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("silent connections closed after %v", el)
+	}
+	// The talker sent a message: it outlives the first-message timeout
+	// and is closed only once idle for TCPIdleTimeout.
+	assertOpen(t, talker, 250*time.Millisecond)
+	assertNoBytesReader(t, talker, r)
+	waitFor(t, "slots released", func() bool { return s.conns.open() == 0 && s.streams.len() == 0 })
+}
+
+// Requests of a known dialog pass without a token, so a flood of forged
+// in-dialog requests from a trunk's (spoofed) address cannot starve the
+// trunk's real BYE (SEC-H3, D4).
+func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now }
+		c.KnownDialog = func(id string) bool { return id == "live-1" }
+	})
+	p := newUDPPeer(t, loopback)
+	for range 20 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "BYE", from: p.addr(), toTag: "x", callID: "forged-" + siplib.GenerateTagN(6), cseq: 2}))
+	}
+	waitFor(t, "forged requests limited", func() bool { return dropsWith(s, "rate_limited") >= 10 })
+	for { // the 481s to the forged BYEs that got through
+		if m, _ := p.recv(50 * time.Millisecond); m == nil {
+			break
+		}
+	}
+	for i := range 10 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "BYE", from: p.addr(), toTag: "x", callID: "live-1", cseq: 10 + i}))
+		p.mustResponse(481) // reached the stack (no dialog layer here)
+	}
+}
+
+// A 1.5 kB INVITE over UDP is answered with a large response: sipgo's
+// default UDP limit (1300 bytes) would refuse to send it (SIP-H1).
+func TestLargeUDPMessages(t *testing.T) {
+	s := newTestStack(t, nil)
+	body := "v=0\r\n" + strings.Repeat("a=x-filler:"+strings.Repeat("y", 60)+"\r\n", 25)
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		res := siplib.NewResponseFromRequest(req, 200, "OK", []byte(body))
+		res.AppendHeader(siplib.NewHeader("Content-Type", "application/sdp"))
+		res.AppendHeader(s.Contact(UDP, "gossip"))
+		if err := tx.Respond(res); err != nil {
+			t.Errorf("respond: %v", err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	inv := buildRequest(reqOpts{method: "INVITE", from: p.addr(), body: body,
+		extra: "Content-Type: application/sdp\r\n"})
+	if len(inv) < 1500 {
+		t.Fatalf("INVITE is only %d bytes", len(inv))
+	}
+	p.send(s.LocalAddr(UDP), inv)
+	res := p.mustResponse(200)
+	if len(res.Body()) != len(body) || len(res.String()) < 1500 {
+		t.Fatalf("response of %d bytes, body %d", len(res.String()), len(res.Body()))
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+// A TCP connection closed for idling is not logged as an error.
+func TestReadTimeoutLogDemoted(t *testing.T) {
+	rec := func(msg string, err error) slog.Record {
+		r := slog.NewRecord(time.Now(), slog.LevelError, msg, 0)
+		r.AddAttrs(slog.Any("error", err))
+		return r
+	}
+	if !demote(rec("Read error", &net.OpError{Op: "read", Err: timeoutError{}})) {
+		t.Error("read timeout not demoted")
+	}
+	if demote(rec("Read error", errors.New("connection reset"))) {
+		t.Error("other read error demoted")
+	}
+	if demote(rec("something else", timeoutError{})) {
+		t.Error("other message demoted")
+	}
+}

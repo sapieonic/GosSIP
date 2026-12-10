@@ -1,0 +1,267 @@
+package telemetry
+
+// Kind is the instrument type of a metric.
+type Kind int
+
+// Metric kinds. The Prometheus type each one is exposed as is in Kind.String.
+const (
+	// Counter is a monotonic count (Prometheus counter).
+	Counter Kind = iota + 1
+	// UpDown is a count that goes up and down (Prometheus gauge).
+	UpDown
+	// Gauge is a value set to its current level (Prometheus gauge). Series can
+	// be removed, so a deleted trunk does not linger.
+	Gauge
+	// Histogram is a distribution of observations (Prometheus histogram).
+	Histogram
+)
+
+// String returns the Prometheus type name.
+func (k Kind) String() string {
+	switch k {
+	case Counter:
+		return "counter"
+	case UpDown, Gauge:
+		return "gauge"
+	case Histogram:
+		return "histogram"
+	}
+	return "unknown"
+}
+
+// Def describes one metric. Name is the final exposed Prometheus name: the
+// exporter adds no suffixes (histograms still get _bucket, _sum and _count).
+type Def struct {
+	Name   string
+	Kind   Kind
+	Unit   string // UCUM-style unit, for the manifest and OTel ("1" for counts)
+	Labels []string
+	Help   string
+	// Buckets are the explicit histogram boundaries (Histogram only).
+	Buckets []float64
+}
+
+// Label keys. Every metric carries LabelConsumer first.
+const (
+	LabelConsumer  = "consumer"
+	LabelDirection = "direction"
+	LabelResult    = "result"
+	LabelCode      = "code"
+	LabelTrunk     = "trunk"
+	LabelReason    = "reason"
+	LabelTransport = "transport"
+	LabelEvent     = "event"
+	LabelRoute     = "route"
+	LabelMethod    = "method"
+	LabelOutcome   = "outcome"
+	LabelLimit     = "limit"
+	LabelStatus    = "status"
+	LabelState     = "state"
+	LabelVersion   = "version"
+	LabelGoVersion = "go_version"
+	LabelComponent = "component"
+)
+
+// Consumer label values for samples that are not attributed to a consumer.
+const (
+	// ConsumerNone marks a sample that by nature belongs to no consumer
+	// (process state, packets from unknown sources).
+	ConsumerNone = "none"
+	// ConsumerUnknown marks a sample whose consumer could not be determined
+	// (for example an unauthenticated control request). An empty consumer
+	// argument is recorded as ConsumerUnknown.
+	ConsumerUnknown = "unknown"
+)
+
+// id indexes table.
+type id int
+
+const (
+	mCallsActive id = iota
+	mInvites
+	mFinalResponses
+	mCodecRejects
+	mOfferTimeouts
+	mTrunkUp
+	mRegisterFailures
+	mRTPPacketsReceived
+	mRTPPacketsSent
+	mRTPPacketsLost
+	mRTPJitter
+	mRTPForeignDrops
+	mRTPInvalidDrops
+	mRTPUnderruns
+	mMediaWSDropped
+	mMediaWSInvalid
+	mMediaWSReconnects
+	mRecordingUploads
+	mRecordingUploadFailures
+	mRecordingGiveUps
+	mRecordingTruncated
+	mRecordingSpoolFiles
+	mRecordingSpoolBytes
+	mUnknownSourceDrops
+	mCallbacksDelivered
+	mCallbackDeliverySeconds
+	mCallbacksRetried
+	mCallbacksDropped
+	mControlRequests
+	mControlRequestSeconds
+	mControlAuthFailures
+	mIdempotencyHits
+	mLimitRefusals
+	mDIDPuts
+	mDrainState
+	mCallsEnded
+	mRegistrationState
+	mTrunks
+	mDIDs
+	mBuildInfo
+	mPanics
+	numMetrics
+)
+
+var (
+	jitterBuckets   = []float64{0.001, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.06, 0.08, 0.12, 0.2}
+	latencyBuckets  = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+	deliveryBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}
+)
+
+// table is the single source of truth for every metric GosSIP exposes. It is
+// rendered to docs/metrics.md by TestManifest.
+var table = [numMetrics]Def{
+	mCallsActive: {"sip_calls_active", UpDown, "{call}",
+		[]string{LabelConsumer, LabelDirection},
+		"Calls currently in progress (from INVITE to teardown).", nil},
+	mInvites: {"sip_invites_total", Counter, "{invite}",
+		[]string{LabelConsumer, LabelDirection, LabelTrunk, LabelResult},
+		"INVITEs sent (outbound) or received (inbound), counted once at their outcome (answered, a call status, or an inbound refusal such as no_trunk); trunk is the trunk id, none for an inbound INVITE that matched no DID on a trunk. Outbound requests refused before an INVITE is sent are in sip_limit_refusals_total.", nil},
+	mFinalResponses: {"sip_final_responses_total", Counter, "{response}",
+		[]string{LabelConsumer, LabelDirection, LabelTrunk, LabelCode},
+		"Final responses to INVITEs, by status code: direction outbound counts the responses the trunk sent to our INVITEs (carrier view), inbound the responses the edge sent to the trunk's INVITEs (our refusals and answers). A 2xx counts as 200; codes outside 100-699 are other.", nil},
+	mCodecRejects: {"sip_codec_rejections_total", Counter, "{call}",
+		[]string{LabelConsumer, LabelDirection},
+		"Calls refused because the peer offered no G.711 codec (488).", nil},
+	mOfferTimeouts: {"sip_inbound_offer_timeouts_total", Counter, "{call}",
+		[]string{LabelConsumer},
+		"Inbound offers the consumer did not answer within the budget.", nil},
+	mTrunkUp: {"sip_trunk_up", Gauge, "1",
+		[]string{LabelConsumer, LabelTrunk},
+		"1 if the trunk's last health probe succeeded, 0 otherwise.", nil},
+	mRegisterFailures: {"sip_register_failures_total", Counter, "{failure}",
+		[]string{LabelConsumer, LabelTrunk, LabelReason},
+		"Failed REGISTER attempts, by reason.", nil},
+	mRTPPacketsReceived: {"sip_rtp_packets_received_total", Counter, "{packet}",
+		[]string{LabelConsumer, LabelTrunk},
+		"RTP packets accepted from trunks.", nil},
+	mRTPPacketsSent: {"sip_rtp_packets_sent_total", Counter, "{packet}",
+		[]string{LabelConsumer, LabelTrunk},
+		"RTP packets sent to trunks.", nil},
+	mRTPPacketsLost: {"sip_rtp_packets_lost_total", Counter, "{packet}",
+		[]string{LabelConsumer, LabelTrunk},
+		"RTP packets lost on receive (RFC 3550 cumulative loss).", nil},
+	mRTPJitter: {"sip_rtp_jitter_seconds", Histogram, "s",
+		[]string{LabelConsumer, LabelTrunk},
+		"RTP interarrival jitter samples (RFC 3550).", jitterBuckets},
+	mRTPForeignDrops: {"sip_rtp_foreign_drops_total", Counter, "{packet}",
+		[]string{LabelConsumer},
+		"RTP packets dropped because they came from a source latching refused.", nil},
+	mRTPInvalidDrops: {"sip_rtp_invalid_drops_total", Counter, "{packet}",
+		[]string{LabelConsumer},
+		"Packets on an RTP port dropped as invalid (not RTP, unknown payload type or size).", nil},
+	mRTPUnderruns: {"sip_rtp_underruns_total", Counter, "{frame}",
+		[]string{LabelConsumer},
+		"Silence frames played for lack of audio (jitter buffer underruns).", nil},
+	mMediaWSDropped: {"sip_media_ws_dropped_frames_total", Counter, "{frame}",
+		[]string{LabelConsumer, LabelDirection},
+		"Media frames dropped (to_consumer: full WebSocket send queue, or no socket while reconnecting; to_trunk: full play-out queue).", nil},
+	mMediaWSInvalid: {"sip_media_ws_invalid_frames_total", Counter, "{frame}",
+		[]string{LabelConsumer, LabelReason},
+		"Frames from the consumer's media WebSocket dropped as invalid.", nil},
+	mMediaWSReconnects: {"sip_media_ws_reconnects_total", Counter, "{reconnect}",
+		[]string{LabelConsumer, LabelResult},
+		"Media WebSocket reconnects after a mid-call drop (result: ok when a resumed socket is alive, or failed when the reconnect window passed without one).", nil},
+	mRecordingUploads: {"sip_recording_uploads_total", Counter, "{upload}",
+		[]string{LabelConsumer},
+		"Recordings uploaded to object storage.", nil},
+	mRecordingUploadFailures: {"sip_recording_upload_failures_total", Counter, "{failure}",
+		[]string{LabelConsumer},
+		"Failed recording upload attempts (the file stays in the spool).", nil},
+	mRecordingGiveUps: {"sip_recording_give_ups_total", Counter, "{recording}",
+		[]string{LabelConsumer},
+		"Recordings given up (upload failing for the maximum spool age, audio lost, or not queued); a recording callback with status failed is sent.", nil},
+	mRecordingTruncated: {"sip_recording_truncated_total", Counter, "{recording}",
+		[]string{LabelConsumer},
+		"Recordings uploaded truncated: a spool write failed (disk full, I/O error), or the process stopped mid-call and the file was repaired at the next start, and only the audio written until then was uploaded; the recording callback has truncated: true.", nil},
+	mRecordingSpoolFiles: {"sip_recording_spool_files", Gauge, "{file}",
+		[]string{LabelConsumer},
+		"Recordings waiting in the local spool (consumer is always none: one total for the process).", nil},
+	mRecordingSpoolBytes: {"sip_recording_spool_bytes", Gauge, "By",
+		[]string{LabelConsumer},
+		"Bytes of recordings waiting in the local spool (consumer is always none: one total for the process).", nil},
+	mUnknownSourceDrops: {"sip_unknown_source_drops_total", Counter, "{packet}",
+		[]string{LabelConsumer, LabelTransport, LabelReason},
+		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections).", nil},
+	mCallbacksDelivered: {"sip_callbacks_delivered_total", Counter, "{callback}",
+		[]string{LabelConsumer, LabelEvent},
+		"Callbacks the consumer acknowledged with 2xx.", nil},
+	mCallbackDeliverySeconds: {"sip_callback_delivery_seconds", Histogram, "s",
+		[]string{LabelConsumer, LabelEvent},
+		"Time from queueing a callback to its successful delivery, retries included.", deliveryBuckets},
+	mCallbacksRetried: {"sip_callbacks_retried_total", Counter, "{attempt}",
+		[]string{LabelConsumer, LabelEvent, LabelReason},
+		"Callback attempts that failed and will be retried.", nil},
+	mCallbacksDropped: {"sip_callbacks_dropped_total", Counter, "{callback}",
+		[]string{LabelConsumer, LabelEvent, LabelReason},
+		"Callbacks abandoned without delivery.", nil},
+	mControlRequests: {"sip_control_requests_total", Counter, "{request}",
+		[]string{LabelConsumer, LabelRoute, LabelMethod, LabelCode},
+		"Control API requests, by route pattern and HTTP status.", nil},
+	mControlRequestSeconds: {"sip_control_request_seconds", Histogram, "s",
+		[]string{LabelConsumer, LabelRoute, LabelMethod},
+		"Control API request latency.", latencyBuckets},
+	mControlAuthFailures: {"sip_control_auth_failures_total", Counter, "{request}",
+		[]string{LabelConsumer, LabelReason},
+		"Control API requests refused by authentication or signature checks.", nil},
+	mIdempotencyHits: {"sip_control_idempotency_hits_total", Counter, "{request}",
+		[]string{LabelConsumer, LabelOutcome},
+		"Requests that reused an Idempotency-Key (replayed, conflict, in_progress).", nil},
+	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
+		[]string{LabelConsumer, LabelLimit},
+		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
+	mDIDPuts: {"sip_did_puts_total", Counter, "{request}",
+		[]string{LabelConsumer, LabelResult},
+		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration.", nil},
+	mDrainState: {"sip_drain_state", Gauge, "1",
+		[]string{LabelConsumer},
+		"1 while the process is draining, 0 while serving (consumer is always none).", nil},
+	mCallsEnded: {"sip_calls_ended_total", Counter, "{call}",
+		[]string{LabelConsumer, LabelDirection, LabelStatus, LabelReason},
+		"Calls ended, counted exactly once per call id (failures before any 1xx included), by final status and reason (none when the status has no reason).", nil},
+	mRegistrationState: {"sip_registration_state", Gauge, "1",
+		[]string{LabelConsumer, LabelTrunk},
+		"REGISTER state of each trunk with registration enabled, read at scrape time: 0 failed, 1 registering, 2 registered. Trunks without registration have no series.", nil},
+	mTrunks: {"sip_trunks", Gauge, "{trunk}",
+		[]string{LabelConsumer, LabelState},
+		"Trunks pushed by each consumer, by health state (up, down, unknown), read at scrape time. Every configured consumer always has the three series, so a drop of the sum (for example to 0 after a restart) shows trunks were not re-pushed.", nil},
+	mDIDs: {"sip_dids", Gauge, "{did}",
+		[]string{LabelConsumer},
+		"DIDs owned by each consumer, read at scrape time (every configured consumer has a series).", nil},
+	mBuildInfo: {"gossip_build_info", Gauge, "1",
+		[]string{LabelVersion, LabelGoVersion},
+		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
+	mPanics: {"sip_panics_total", Counter, "{panic}",
+		[]string{LabelConsumer, LabelComponent},
+		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
+}
+
+// Definitions returns a copy of the metric table, in table order.
+func Definitions() []Def {
+	out := make([]Def, len(table))
+	for i, d := range table {
+		d.Labels = append([]string(nil), d.Labels...)
+		d.Buckets = append([]float64(nil), d.Buckets...)
+		out[i] = d
+	}
+	return out
+}

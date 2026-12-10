@@ -1,0 +1,155 @@
+name: ci
+
+# Pushes to a PR branch run once, through pull_request; push covers main only.
+# workflow_dispatch runs CI by hand on a branch with no PR.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR cancels the run it supersedes; runs on main are never
+# cancelled, so every main commit gets a result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# With GOTOOLCHAIN=local, setup-go reads the `go 1.27` directive of go.mod (not the
+# `toolchain` line) and installs the newest 1.27.x, so CI gets Go patch releases first.
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
+      - name: go.mod tidy
+        run: go mod tidy -diff
+      - name: contract tools regenerate the fixtures
+        run: ./scripts/check-contract-tools.sh
+      - name: Prometheus alert rules are valid PromQL
+        run: >
+          docker run --rm -v "$PWD/deploy/prometheus:/r:ro" --entrypoint promtool
+          prom/prometheus:v3.5.0 check rules /r/gossip-alerts.yml
+      - name: vet
+        run: go vet ./...
+      - name: generated code is up to date
+        run: |
+          go generate ./...
+          git diff --exit-code
+          test -z "$(git status --porcelain | tee /dev/stderr)"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+      - name: golangci-lint (scenario build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags scenario ./test/e2e/...
+      - name: golangci-lint (chaos build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags chaos ./test/e2e/...
+      - name: golangci-lint (soak build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags soak ./test/e2e/...
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: race tests (unit, conformance, e2e)
+        run: go test -race -count=1 ./...
+
+  # The real binary as a process: start-up, bad configuration, ops and health endpoints,
+  # calls through the simulated trunk, SIGTERM drain, SIGKILL and restart, and the
+  # post-deploy checker cmd/gossip-smoke (make smoke; build tag smoke).
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: binary smoke tests
+        run: go test -tags smoke -count=1 -v ./test/smoke/
+
+  # Multi-call end-to-end stories (test/e2e/scenario_*_test.go, build tag scenario): a
+  # predictive campaign, AI calls, announcements, tenants, trunk lifecycle, restart, drain,
+  # long calls. A few minutes; each story checks for leaked calls, ports and goroutines.
+  scenario:
+    runs-on: ubuntu-latest
+    needs: [test]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make scenario
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: fuzz every target briefly
+        run: ./scripts/fuzz-smoke.sh 10s
+
+  vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Same pinned version as `make vuln`.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  build:
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - name: docker build
+        run: docker build -f deploy/Dockerfile --build-arg VERSION="${GITHUB_SHA::12}" -t gossip:ci .
+
+  # Disables each security guard in a temporary copy of the tree and requires the tests in
+  # scripts/mutation-guards.txt to fail (ADR 0007). Slower than the other jobs.
+  mutation:
+    runs-on: ubuntu-latest
+    needs: [test]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: every guard mutant is killed
+        # The mutated tests are meant to fail; drop setup-go's problem matcher so those
+        # expected failures do not show up as error annotations on a passing job.
+        run: |
+          echo "::remove-matcher owner=go::"
+          ./scripts/mutation-guards.sh

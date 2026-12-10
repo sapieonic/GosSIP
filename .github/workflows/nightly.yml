@@ -1,0 +1,47 @@
+name: nightly
+
+# Long fault-injection and soak runs: too slow and too timing-sensitive for every push.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      soak_duration:
+        description: Soak duration (Go duration)
+        default: 10m
+      outage:
+        description: Consumer and storage outage length in the chaos suite (Go duration)
+        default: 2m
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: chaos suite (tag chaos)
+        env:
+          GOSSIP_CHAOS_OUTAGE: ${{ inputs.outage || '2m' }}
+          # A fresh seed every night; the log prints it so a failure can be replayed.
+          GOSSIP_CHAOS_SEED: ${{ github.run_id }}
+        run: make chaos
+
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: soak (tag soak)
+        run: make soak SOAK_DURATION=${{ inputs.soak_duration || '10m' }}

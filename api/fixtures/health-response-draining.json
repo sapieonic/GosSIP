@@ -1,0 +1,13 @@
+{
+  "status": "draining",
+  "version": "0.1.0",
+  "boot_id": "boot_01KBZ3HWBYHHHHHHHHHHHHHHHH",
+  "started_at": "2026-12-08T09:15:00.000Z",
+  "draining": true,
+  "drain": {
+    "draining": true,
+    "started_at": "2026-12-08T10:15:00.000Z",
+    "deadline_at": "2026-12-08T10:25:00.000Z",
+    "active_calls": 37
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "internal_error",
+    "message": "internal error",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {}
+  }
+}

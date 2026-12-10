@@ -1,0 +1,1524 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: GosSIP control API
+  version: 1.0.0
+  summary: Control API, callbacks and inbound offer of the GosSIP SIP/RTP edge.
+  description: |
+    GosSIP is a SIP/RTP edge shared by several **consumers** (for example `agency` and
+    `voice-core`). A consumer dials and hangs up calls, pushes its trunks and DIDs, and
+    receives signed callbacks. Audio flows over a media WebSocket that the edge opens to the
+    consumer (see `asyncapi.yaml`).
+
+    ## Authentication
+    * **Consumer token.** Every `/v1` call except `/v1/health` needs
+      `Authorization: Bearer <token>`. The token identifies the consumer; there is no
+      separate consumer header. Tokens are set by the operator in edge configuration
+      (one or two per consumer, so they can be rotated without downtime).
+    * **Admin token.** `/v1/admin/*` needs the separate operator admin token. A consumer
+      token there gets `401 unauthorized`, and the admin token is not accepted on consumer
+      paths (it does not identify a consumer).
+    * The API listens on a private address only. Tokens are compared in constant time.
+
+    ## Isolation between consumers
+    Every call, trunk and DID belongs to exactly one consumer. A consumer asking for another
+    consumer's call, trunk or DID gets `404 not_found`, exactly as if it did not exist, so
+    existence does not leak. Trunk ids are scoped to the consumer (two consumers may both
+    have a trunk called `main`). Call ids are global ULIDs.
+
+    The one deliberate exception is `PUT /v1/dids/{number}`: a telephone number is a global
+    resource that only one consumer may own, so claiming a number another consumer owns
+    returns `409 did_owned_by_other_consumer`. This tells the caller "someone else owns this
+    number" (never who). We accept this small leak because the caller must already know the
+    number, the alternative (pretending success, or a vague 404 on PUT) would silently break
+    inbound routing, and the operator needs a clear signal to resolve the conflict. DID PUTs
+    are counted per consumer and result (`sip_did_puts_total`) so enumeration attempts show up
+    in metrics.
+
+    ## Errors
+    Every error body is `{"error":{"code","message","sip_status","retry_after_s","details"}}`
+    (`schemas/error.json`). Each code always uses the same HTTP status:
+
+    | code | HTTP | meaning |
+    |---|---|---|
+    | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. |
+    | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
+    | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
+    | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
+    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). `details` holds one of `did_count`, `recording_status`, `state` or `reason` (see `error.json`). |
+    | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
+    | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
+    | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
+    | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes. |
+    | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. |
+    | `internal_error` | 500 | Bug or unexpected failure in the edge. |
+    | `not_implemented` | 501 | Reserved feature (handoff). |
+    | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
+    | `refused` | 502 | The trunk answered 3xx, 403, any other 4xx, 5xx (without Retry-After) or 6xx before any 1xx. |
+    | `trunk_down` | 503 | The trunk failed three OPTIONS probes in a row; nothing was sent. |
+    | `capacity_exceeded` | 503 | The trunk's channel ceiling or CPS, or the global ceiling, is reached, or the edge has no free RTP port pair (`rtp_ports`) or is out of file descriptors (`system_resources`). `details.limit`. Retry after `retry_after_s`. |
+    | `draining` | 503 | The edge is draining and refuses new calls. |
+    | `not_sent` | 504 | No SIP response within about 4 s, or DNS/connect/transport failure. The attempt is abandoned. |
+
+    Any operation may answer `500 internal_error`; each declares it.
+
+    `retry_after_s` (and the `Retry-After` header) is set for `rate_limited`, `quota_exceeded`,
+    `capacity_exceeded`, `draining`, `trunk_down`, `idempotency_conflict` (`in_progress`) and the
+    "recording not uploaded yet" `conflict`. Values are clamped to 1–3600 s.
+
+    ## POST /v1/calls outcomes
+    The request blocks until the first SIP 1xx (100 Trying counts), a final response, or the
+    dial response timeout (default 4 s):
+    * **first 1xx** → `201 Created` with the call. Everything after that (ringing, answer,
+      busy, no answer, …) arrives as callbacks, ending with exactly one `hangup`. If the edge
+      process dies while the call is answered, its next start ends the trunk leg and sends that
+      `hangup` with `reason: edge_restart` (`ended_at` is the restart time, so talk time is
+      approximate); a call still ringing at the crash gets none.
+    * **final non-2xx before any 1xx** → a typed error: `auth_rejected` (502), `refused` (502),
+      `rate_limited` (429). `details` carries `call_id`, `q850`, and the `call_status` /
+      `call_reason` that `api/failure-mapping.md` gives for that response, so the consumer can
+      still tell "busy" from "invalid number". **No callbacks are sent** for such a call; the
+      call can still be read with `GET /v1/calls/{id}` for 24 h.
+    * **2xx before any 1xx** (rare, but legal) → treated as a 1xx: `201`, then `answer`.
+    * **nothing within the timeout** → `504 not_sent`. The edge abandons the attempt: if a 1xx
+      arrives later it sends CANCEL, if a 200 arrives later it sends ACK then BYE. The call ends
+      as `failed`/`not_sent` and no callbacks are sent.
+    * **refused locally** (validation, limits, trunk down, draining) → error, no INVITE sent,
+      no call id.
+
+    502 is used for trunk refusals because the edge acted as a gateway and the upstream refused;
+    429 for `rate_limited` so ordinary HTTP back-off logic applies; 504 for `not_sent` because the
+    upstream did not answer in time.
+
+    ## Idempotency
+    `POST /v1/calls` accepts an `Idempotency-Key` **header** (not a body field), 1–255 printable
+    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory, at most
+    100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
+    beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
+    dials again.
+    * Same key, same body → the stored response is replayed byte for byte with
+      `Idempotent-Replayed: true`. Bodies are compared as JSON values, not bytes: object key
+      order and whitespace do not matter, strings compare after unescaping, and numbers compare
+      by exact decimal value (`1`, `1.0`, `1e0` and `10e-1` are the same; no rounding through
+      floating point, so integers beyond 2^53 stay distinct; a number whose exponent does not
+      fit in 64 bits compares as written). Arrays keep their order.
+    * Same key, different body → `409 idempotency_conflict`, `details.reason = body_mismatch`.
+    * Same key while the first request is still waiting for its SIP outcome →
+      `409 idempotency_conflict`, `details.reason = in_progress`, `retry_after_s = 1`.
+    * Only outcomes produced **after an INVITE was sent** are stored (`201`, `auth_rejected`,
+      `refused`, `rate_limited`, `not_sent`). Errors where nothing was sent (`invalid_request`,
+      limits, `trunk_down`, `draining`, …) are not stored, so the same key can be retried.
+    * Keys are lost on restart (the boot id changes). A retry after a restart may dial again.
+
+    ## Boot id
+    Every response carries `X-Gossip-Boot-Id`. When it changes, the edge has restarted and lost
+    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs.
+
+    ## Callbacks
+    See `webhooks`. All callbacks are signed (`api/signing.md`), carry the envelope in
+    `schemas/callback-envelope.json`, and are retried with back-off on 408, 429, 5xx,
+    timeouts and connection errors, keeping per-call order.
+  contact:
+    name: GosSIP maintainers
+servers:
+  - url: http://{private_host}:{port}
+    description: Private control listener. Never exposed to the internet.
+    variables:
+      private_host:
+        default: 10.0.0.10
+      port:
+        default: "8080"
+security:
+  - consumerBearer: []
+tags:
+  - name: calls
+    description: Outbound dialling, hang-up, recording and (reserved) handoff.
+  - name: trunks
+    description: The consumer's SIP trunks, pushed into memory.
+  - name: dids
+    description: Inbound numbers, each owned by exactly one consumer.
+  - name: health
+    description: Boot id, drain state and trunk states.
+  - name: admin
+    description: Operator-only actions, with the admin token.
+
+paths:
+  /v1/calls:
+    post:
+      tags: [calls]
+      operationId: createCall
+      summary: Dial an outbound call
+      description: |
+        Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
+        outcomes" in the API description. Checks run in this order, and the first failure is
+        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        without a recording bucket is `400 invalid_request`, `details.field = record`,
+        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+        (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
+        caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
+        `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
+        (channels, CPS).
+        CPS checks wait up to 1 s for a token before failing.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallCreateRequest'
+            examples:
+              basic:
+                externalValue: fixtures/call-create-request.json
+      responses:
+        '201':
+          description: The trunk sent its first 1xx. The call exists and callbacks will follow.
+          headers:
+            Location:
+              description: /v1/calls/{id}
+              schema: { type: string }
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+            X-Gossip-Boot-Id:
+              $ref: '#/components/headers/BootId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Call'
+              examples:
+                created:
+                  externalValue: fixtures/call-create-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/DestinationNotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '422': { $ref: '#/components/responses/UrlNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '502': { $ref: '#/components/responses/TrunkRefused' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/NotSent' }
+
+  /v1/calls/{call_id}:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    get:
+      tags: [calls]
+      operationId: getCall
+      summary: Read a call
+      description: Live calls, and ended calls for 24 h after they ended.
+      responses:
+        '200':
+          description: The call.
+          headers:
+            X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+              examples:
+                ended:
+                  externalValue: fixtures/call-get-response-ended.json
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [calls]
+      operationId: hangUpCall
+      summary: Hang up a call
+      description: |
+        Before answer the edge sends CANCEL (the call ends `canceled`, `ended_by: local`);
+        after answer it sends BYE (`completed`, `ended_by: local`). Returns at once with the call
+        in state `ending`; the `hangup` callback follows. Repeating the DELETE while the call is
+        `ending` returns 202 again. Once the call has `ended`, DELETE returns `404 not_found`
+        ("already gone"), even though GET still returns it.
+      responses:
+        '202':
+          description: CANCEL or BYE sent.
+          headers:
+            X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/calls/{call_id}/recording:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: startRecording
+      summary: Start recording a call on demand
+      description: |
+        Turns recording on for a live call. Before answer, recording starts at answer; after
+        answer it starts at once (the file covers only the part after this request). No body.
+        Recording cannot be stopped early in v1. `409 conflict` with
+        `details.reason: no_recording_bucket` when the consumer has no recording bucket
+        configured (the call exists, so this is a conflict rather than the `400` a dial with
+        `record: true` gets), and with `details.state: ending` once the call is ending
+        (`ended` once it has ended). The shared error schema (`error.json`) documents both
+        keys for this operation.
+      responses:
+        '202':
+          description: Recording was off and is now requested or running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallRecording' }
+              examples:
+                started:
+                  externalValue: fixtures/call-recording-start-response.json
+        '200':
+          description: Recording was already on; nothing changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallRecording' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [calls]
+      operationId: getRecording
+      summary: Fetch the recording
+      description: |
+        Redirects to a presigned S3 GET URL (valid for 5 minutes by default) once the recording
+        is uploaded. `404 not_found` if the call was never recorded; `409 conflict` with
+        `details.recording_status` and `retry_after_s` while it is still recording or uploading.
+      responses:
+        '302':
+          description: Redirect to the presigned URL.
+          headers:
+            Location:
+              description: Presigned S3 URL.
+              schema: { type: string, format: uri }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/calls/{call_id}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/CallId'
+    post:
+      tags: [calls]
+      operationId: handoffCall
+      summary: Move a live call's media to another consumer (reserved, returns 501)
+      description: |
+        **Reserved. Phases 1–3 authenticate the caller, check that it owns the call (404
+        otherwise), then return `501 not_implemented`.**
+
+        Intended behaviour: the owning consumer moves an answered call's media to
+        `target_consumer` without touching the trunk leg. The operator must allow the pair
+        (configuration `handoff_allowed_to`); otherwise `403`-class refusal will be added as a new
+        code. The edge opens a WebSocket to `stream_url` (signed with the **target** consumer's
+        secret), sends `start` there, then sends `stop` with reason `handoff` on the old socket and
+        closes it. Ownership of the call, its remaining events (`hangup`, `recording`) and its
+        channel count move to the target consumer; the source gets a final `hangup` with status
+        `completed`, reason null, `ended_by: local` for its part of the call. If the new socket
+        fails to open, the call stays with the source consumer and the request fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandoffRequest' }
+            examples:
+              basic:
+                externalValue: fixtures/call-handoff-request.json
+      responses:
+        '202':
+          description: (Future) handoff completed; returns the call as seen by the source consumer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+
+  /v1/trunks:
+    get:
+      tags: [trunks]
+      operationId: listTrunks
+      summary: List the consumer's own trunks
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of the caller's trunks, sorted by id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrunkList' }
+              examples:
+                page:
+                  externalValue: fixtures/trunk-list-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/trunks/{trunk_id}:
+    parameters:
+      - $ref: '#/components/parameters/TrunkId'
+    put:
+      tags: [trunks]
+      operationId: putTrunk
+      summary: Create or replace a trunk
+      description: |
+        Full replace (send every field, including the digest password). Stored in memory only;
+        re-push after the boot id changes. The host is resolved once here and the addresses are
+        pinned; to re-resolve, PUT again. Every resolved address must be public: private
+        (RFC 1918, RFC 6598 shared, ULA), loopback, link-local, multicast, unspecified,
+        documentation ranges and the edge's own addresses are refused with
+        `422 invalid_trunk_host`. Live calls keep the settings they started with; new calls
+        use the new settings. Changing `register` restarts registration. A PUT whose body
+        and resolved addresses are exactly what is stored changes nothing: `200` with the trunk
+        as it is (state, probe schedule, registration and `updated_at` kept), so re-pushing an
+        unchanged table is safe. Use `POST /v1/trunks/{trunk_id}/check` to probe at once.
+
+        Per-consumer caps, set by the operator: creating one trunk more than
+        `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` (default 50), or going over
+        `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` (default 256) `inbound_source_cidrs`
+        entries over all the consumer's trunks, is `400 invalid_request` with
+        `details.problem = limit_reached` (`details.field` is `trunk_id` or
+        `inbound_source_cidrs`). Replacing a trunk never counts against the trunk cap, and a
+        replacement that does not add source CIDRs always passes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrunkPutRequest' }
+            examples:
+              digest:
+                externalValue: fixtures/trunk-put-request.json
+      responses:
+        '200':
+          description: Replaced.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trunk' }
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trunk' }
+              examples:
+                created:
+                  externalValue: fixtures/trunk-put-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/InvalidTrunkHost' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [trunks]
+      operationId: getTrunk
+      summary: Read a trunk and its live state
+      responses:
+        '200':
+          description: The trunk. The password is never returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trunk' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [trunks]
+      operationId: deleteTrunk
+      summary: Delete a trunk
+      description: |
+        Stops new calls and registration on the trunk at once. Live calls continue until they end.
+        Refused with `409 conflict` while any of the consumer's DIDs point at the trunk
+        (`details.did_count`); delete or move those DIDs first.
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/trunks/{trunk_id}/check:
+    parameters:
+      - $ref: '#/components/parameters/TrunkId'
+    post:
+      tags: [trunks]
+      operationId: checkTrunk
+      summary: Probe a trunk now
+      description: |
+        Sends one OPTIONS (or, if `register.enabled`, one REGISTER) and waits for the result,
+        at most 5 s. The result updates the trunk's state like a scheduled probe does. If a probe
+        is already in flight for this trunk the request waits for that one. The operation takes
+        no body; a request body, if sent, is ignored.
+      responses:
+        '200':
+          description: Probe result (also when the probe failed; see `result`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrunkCheckResult' }
+              examples:
+                ok:
+                  externalValue: fixtures/trunk-check-response.json
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/dids:
+    get:
+      tags: [dids]
+      operationId: listDids
+      summary: List the consumer's own DIDs
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: trunk_id
+          in: query
+          required: false
+          description: Only DIDs on this trunk.
+          schema: { $ref: './schemas/common.json#/$defs/TrunkId' }
+      responses:
+        '200':
+          description: One page of the caller's DIDs, sorted by number.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DidList' }
+              examples:
+                page:
+                  externalValue: fixtures/did-list-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/dids/{number}:
+    parameters:
+      - $ref: '#/components/parameters/DidNumber'
+    put:
+      tags: [dids]
+      operationId: putDid
+      summary: Claim or update a DID
+      description: |
+        Creates or replaces the caller's DID. `trunk_id` must be one of the caller's trunks
+        (`404 not_found`, `details.resource = trunk`, otherwise). If another consumer owns the
+        number: `409 did_owned_by_other_consumer` (see "Isolation between consumers"). A
+        number is released only by its owner's DELETE (or by an edge restart). Stored in memory
+        only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
+        operator setting) is `400 invalid_request` with `details.field = number`,
+        `details.problem = limit_reached`; updating a number the consumer already owns is
+        always allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DidPutRequest' }
+            examples:
+              basic:
+                externalValue: fixtures/did-put-request.json
+      responses:
+        '200':
+          description: Replaced.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Did' }
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Did' }
+              examples:
+                created:
+                  externalValue: fixtures/did-put-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/DidOwnedByOtherConsumer' }
+        '422': { $ref: '#/components/responses/UrlNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [dids]
+      operationId: getDid
+      summary: Read a DID
+      responses:
+        '200':
+          description: The DID.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Did' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [dids]
+      operationId: deleteDid
+      summary: Release a DID
+      description: Live inbound calls on the DID continue. New INVITEs to it get 404 with no callback.
+      responses:
+        '204': { description: Released. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Boot id, drain state and (when authenticated) trunk states
+      description: |
+        Works without a token, for load balancers and probes: returns status, version, boot id
+        and drain state only. With a consumer token it also lists **that consumer's** trunks.
+        With the admin token it lists every trunk with its consumer. A token that is present but
+        invalid gets `401` (never a silent downgrade). Always 200 while the process serves
+        HTTP, including while draining (`status: draining`).
+      security:
+        - {}
+        - consumerBearer: []
+        - adminBearer: []
+      responses:
+        '200':
+          description: Health.
+          headers:
+            X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+              examples:
+                public:
+                  externalValue: fixtures/health-response-public.json
+                consumer:
+                  externalValue: fixtures/health-response-consumer.json
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/drain:
+    post:
+      tags: [admin]
+      operationId: startDrain
+      summary: Put the edge into drain mode
+      description: |
+        Admin token only. From now on new outbound calls get `503 draining` and new inbound
+        INVITEs get `503 Service Unavailable` with `Retry-After`. Live calls continue until they
+        end or the deadline passes; at the deadline the edge ends what is left (`system_shutdown`,
+        see failure mapping). A drain started here does not stop the process: the operator (or
+        orchestrator) sends SIGTERM once `active_calls` is 0, and the process then exits. A
+        drain started by SIGTERM exits on its own when the calls are gone or the deadline
+        passes. Drain cannot be undone except by a restart. Calling again is allowed
+        and replaces the deadline. SIGTERM starts the same drain with the configured deadline.
+      security:
+        - adminBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DrainRequest' }
+            examples:
+              basic:
+                externalValue: fixtures/admin-drain-request.json
+      responses:
+        '202':
+          description: Draining.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrainStatus' }
+              examples:
+                draining:
+                  externalValue: fixtures/admin-drain-response.json
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+webhooks:
+  inbound-offer:
+    post:
+      operationId: inboundOffer
+      summary: Inbound call offered to the owning consumer
+      description: |
+        Sent to the DID's `offer_url`, else the consumer's configured inbound offer URL, after the
+        edge has sent 100 Trying. The consumer must answer within the budget (4 s after the
+        INVITE, see `offer_deadline_at`) with a 2xx status (200 recommended) and a JSON body:
+        `{"action":"stream",...}` or `{"action":"reject",...}`. A non-2xx status, an invalid
+        body or no answer in time is treated as no answer: the edge plays the DID's fallback clip
+        if it has one (answers, plays, hangs up) or sends 480. Redirects are not followed. The
+        offer is not retried after the deadline, nor after any HTTP response; a connection
+        failure (no response at all) is retried once, at once, if time remains, with the same
+        `X-Gossip-Event-Id` and `X-Gossip-Delivery-Attempt: 2`. A stream answer with
+        `record: true` for a consumer that has no recording bucket is an invalid answer
+        (fallback as above), as a dial with `record: true` is refused with `400 invalid_request`
+        (`details.problem: no_recording_bucket`).
+      parameters:
+        - $ref: '#/components/parameters/SigConsumer'
+        - $ref: '#/components/parameters/SigTimestamp'
+        - $ref: '#/components/parameters/SigNonce'
+        - $ref: '#/components/parameters/SigSignature'
+        - $ref: '#/components/parameters/EventName'
+        - $ref: '#/components/parameters/EventIdHeader'
+        - $ref: '#/components/parameters/DeliveryAttempt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-inbound-offer.json' }
+            examples:
+              offer:
+                externalValue: fixtures/callback-inbound-offer.json
+      responses:
+        '2XX':
+          description: The consumer's decision (any 2xx status; 200 recommended).
+          content:
+            application/json:
+              schema: { $ref: './schemas/inbound-offer-response.json' }
+              examples:
+                stream:
+                  externalValue: fixtures/inbound-offer-response-stream.json
+                reject:
+                  externalValue: fixtures/inbound-offer-response-reject.json
+  ringing:
+    post:
+      operationId: ringingCallback
+      summary: Outbound call is ringing
+      parameters: &callbackHeaders
+        - $ref: '#/components/parameters/SigConsumer'
+        - $ref: '#/components/parameters/SigTimestamp'
+        - $ref: '#/components/parameters/SigNonce'
+        - $ref: '#/components/parameters/SigSignature'
+        - $ref: '#/components/parameters/EventName'
+        - $ref: '#/components/parameters/EventIdHeader'
+        - $ref: '#/components/parameters/DeliveryAttempt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-ringing.json' }
+            examples:
+              ringing:
+                externalValue: fixtures/callback-ringing.json
+      responses: &callbackResponses
+        '2XX':
+          description: Accepted. Any 2xx counts; the body is ignored.
+        '4XX':
+          description: Not retried (except 408 and 429, which are retried). The event is dropped and counted.
+        '5XX':
+          description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, then dropped and counted. Later events for the same call wait.
+  answer:
+    post:
+      operationId: answerCallback
+      summary: Outbound call answered
+      parameters: *callbackHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-answer.json' }
+            examples:
+              answer:
+                externalValue: fixtures/callback-answer.json
+      responses: *callbackResponses
+  hangup:
+    post:
+      operationId: hangupCallback
+      summary: Outbound call ended
+      parameters: *callbackHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-hangup.json' }
+            examples:
+              completed:
+                externalValue: fixtures/callback-hangup-completed.json
+              busy:
+                externalValue: fixtures/callback-hangup-busy.json
+              edge_restart:
+                summary: The edge crashed mid-call; its next start ended the leg (ADR 0030)
+                externalValue: fixtures/callback-hangup-completed-edge-restart.json
+      responses: *callbackResponses
+  recording:
+    post:
+      operationId: recordingCallback
+      summary: Recording uploaded, or given up
+      description: |
+        Exactly one per recording announced by `recording_pending: true` on the `hangup` or
+        `inbound-status` callback: `status: uploaded` once the object is in the consumer's bucket,
+        or `status: failed` (with `failure_reason`) when the edge gave up on it. An uploaded
+        recording has `truncated: true` when a spool write error (disk full) or the edge
+        process stopping mid-call (the file repaired at the next start) ended the recording
+        early: the object then holds only the audio written until then, and
+        `duration_ms` is shorter than the call. A failed
+        recording is also visible as `recording.status: failed` on `GET /v1/calls/{call_id}`
+        while the call is retained.
+      parameters: *callbackHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-recording.json' }
+            examples:
+              uploaded:
+                externalValue: fixtures/callback-recording.json
+              truncated:
+                externalValue: fixtures/callback-recording-truncated.json
+              failed:
+                externalValue: fixtures/callback-recording-failed.json
+      responses: *callbackResponses
+  inbound-status:
+    post:
+      operationId: inboundStatusCallback
+      summary: Offered inbound call ended
+      parameters: *callbackHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-inbound-status.json' }
+            examples:
+              completed:
+                externalValue: fixtures/callback-inbound-status-completed.json
+      responses: *callbackResponses
+
+components:
+  securitySchemes:
+    consumerBearer:
+      type: http
+      scheme: bearer
+      description: Consumer control token. Identifies the consumer.
+    adminBearer:
+      type: http
+      scheme: bearer
+      description: Operator admin token (configuration GOSSIP_ADMIN_TOKEN). Only for /v1/admin/* and /v1/health.
+
+  headers:
+    BootId:
+      description: Boot id of the edge process that answered. Present on every response.
+      schema: { $ref: './schemas/common.json#/$defs/BootId' }
+    IdempotentReplayed:
+      description: '"true" when this response is a replay of a stored response for the same Idempotency-Key.'
+      schema: { type: string, enum: ['true'] }
+    RetryAfter:
+      description: Seconds, same value as error.retry_after_s.
+      schema: { type: integer, minimum: 1 }
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: See "Idempotency". Strongly recommended for every dial.
+      schema:
+        type: string
+        pattern: '^[\x21-\x7E]{1,255}$'
+    CallId:
+      name: call_id
+      in: path
+      required: true
+      schema: { $ref: './schemas/common.json#/$defs/CallId' }
+    TrunkId:
+      name: trunk_id
+      in: path
+      required: true
+      schema: { $ref: './schemas/common.json#/$defs/TrunkId' }
+    DidNumber:
+      name: number
+      in: path
+      required: true
+      description: E.164 number. Send '+' as is or as %2B; both are accepted. The server never turns '+' into a space in the path.
+      schema: { $ref: './schemas/common.json#/$defs/E164' }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: next_cursor from the previous page. Opaque.
+      schema: { type: string, maxLength: 512 }
+    SigConsumer:
+      name: X-Gossip-Consumer
+      in: header
+      required: true
+      schema: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+    SigTimestamp:
+      name: X-Gossip-Timestamp
+      in: header
+      required: true
+      description: Unix time in seconds, decimal. See api/signing.md.
+      schema: { type: string, pattern: '^[0-9]{1,12}$' }
+    SigNonce:
+      name: X-Gossip-Nonce
+      in: header
+      required: true
+      description: 32 lower-case hex characters (128 random bits). See api/signing.md.
+      schema: { type: string, pattern: '^[0-9a-f]{32}$' }
+    SigSignature:
+      name: X-Gossip-Signature
+      in: header
+      required: true
+      description: One or two comma-separated v1=<hex> entries. See api/signing.md.
+      schema: { type: string, maxLength: 1024 }
+    EventName:
+      name: X-Gossip-Event
+      in: header
+      required: true
+      description: Same as the body's event field (for routing without parsing).
+      schema: { type: string }
+    EventIdHeader:
+      name: X-Gossip-Event-Id
+      in: header
+      required: true
+      description: Same as the body's event_id field.
+      schema: { $ref: './schemas/common.json#/$defs/EventId' }
+    DeliveryAttempt:
+      name: X-Gossip-Delivery-Attempt
+      in: header
+      required: true
+      description: 1 for the first attempt, then 2, 3, … Not signed; information only.
+      schema: { type: string, pattern: '^[1-9][0-9]{0,3}$' }
+
+  responses:
+    InvalidRequest:
+      description: invalid_request
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-invalid_request.json }
+    Unauthorized:
+      description: unauthorized
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, enum: ['Bearer'] }
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-unauthorized.json }
+    DestinationNotAllowed:
+      description: destination_not_allowed
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-destination_not_allowed.json }
+    NotFound:
+      description: not_found
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-not_found.json }
+    Conflict:
+      description: conflict
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-conflict.json }
+    IdempotencyConflict:
+      description: idempotency_conflict
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-idempotency_conflict.json }
+    DidOwnedByOtherConsumer:
+      description: did_owned_by_other_consumer
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-did_owned_by_other_consumer.json }
+    InvalidTrunkHost:
+      description: invalid_trunk_host
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-invalid_trunk_host.json }
+    UrlNotAllowed:
+      description: url_not_allowed
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-url_not_allowed.json }
+    TooManyRequests:
+      description: quota_exceeded or rate_limited
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            quota_exceeded: { externalValue: fixtures/error-quota_exceeded.json }
+            rate_limited: { externalValue: fixtures/error-rate_limited.json }
+    InternalError:
+      description: internal_error
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-internal_error.json }
+    NotImplemented:
+      description: not_implemented
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-not_implemented.json }
+    TrunkRefused:
+      description: auth_rejected or refused
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            auth_rejected: { externalValue: fixtures/error-auth_rejected.json }
+            refused: { externalValue: fixtures/error-refused.json }
+    Unavailable:
+      description: trunk_down, capacity_exceeded or draining
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            trunk_down: { externalValue: fixtures/error-trunk_down.json }
+            capacity_exceeded: { externalValue: fixtures/error-capacity_exceeded.json }
+            draining: { externalValue: fixtures/error-draining.json }
+    NotSent:
+      description: not_sent
+      content:
+        application/json:
+          schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-not_sent.json }
+
+  schemas:
+    Error:
+      $ref: './schemas/error.json'
+
+    CallCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [to, from, trunk_id, stream_url]
+      properties:
+        to:
+          description: Number to dial, E.164. Rewritten to the trunk's number_format on the wire.
+          $ref: './schemas/common.json#/$defs/E164'
+        from:
+          description: Caller ID, E.164. Sent in the header named by the trunk's caller_id_header.
+          $ref: './schemas/common.json#/$defs/E164'
+        trunk_id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        stream_url: { $ref: './schemas/common.json#/$defs/StreamUrl' }
+        stream_params: { $ref: './schemas/common.json#/$defs/StreamParams' }
+        callback_urls: { $ref: './schemas/common.json#/$defs/CallbackUrls' }
+        ring_timeout_s:
+          description: After this many seconds without answer (counted from the INVITE), the edge sends CANCEL and the call ends no_answer / ring_timeout.
+          type: integer
+          minimum: 5
+          maximum: 180
+          default: 45
+        max_duration_s:
+          description: Talk time limit. At the limit the edge sends BYE (completed / max_duration).
+          type: integer
+          minimum: 10
+          maximum: 14400
+          default: 3600
+        record:
+          type: boolean
+          default: false
+        client_ref: { $ref: './schemas/common.json#/$defs/ClientRef' }
+
+    Call:
+      type: object
+      required:
+        - id
+        - consumer
+        - direction
+        - state
+        - to
+        - from
+        - did
+        - trunk_id
+        - sip_call_id
+        - codec
+        - sip_status
+        - q850
+        - status
+        - reason
+        - ended_by
+        - answered
+        - client_ref
+        - record
+        - recording
+        - timings
+        - ring_ms
+        - talk_ms
+        - duration_s
+      properties:
+        id: { $ref: './schemas/common.json#/$defs/CallId' }
+        consumer: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+        direction: { $ref: './schemas/common.json#/$defs/Direction' }
+        state: { $ref: './schemas/common.json#/$defs/CallState' }
+        to: { $ref: './schemas/common.json#/$defs/PartyNumber' }
+        from: { $ref: './schemas/common.json#/$defs/PartyNumber' }
+        did:
+          description: Inbound only; null for outbound.
+          anyOf:
+            - $ref: './schemas/common.json#/$defs/E164'
+            - type: 'null'
+        trunk_id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        sip_call_id: { type: string, minLength: 1, maxLength: 256 }
+        codec:
+          description: Codec agreed with the trunk; null until answered.
+          anyOf:
+            - $ref: '#/components/schemas/Codec'
+            - type: 'null'
+        sip_status:
+          description: Final non-2xx SIP status, same meaning as in the hangup callback. null while live and when answered.
+          $ref: './schemas/common.json#/$defs/NullableSipStatus'
+        q850: { $ref: './schemas/common.json#/$defs/NullableQ850Cause' }
+        status:
+          description: null until the call has ended.
+          anyOf:
+            - $ref: './schemas/common.json#/$defs/CallStatus'
+            - type: 'null'
+        reason: { $ref: './schemas/common.json#/$defs/NullableCallReason' }
+        ended_by:
+          anyOf:
+            - $ref: './schemas/common.json#/$defs/EndedBy'
+            - type: 'null'
+        answered: { type: boolean }
+        client_ref: { $ref: './schemas/common.json#/$defs/ClientRef' }
+        record:
+          description: Whether recording is on (asked at dial time or later).
+          type: boolean
+        recording:
+          anyOf:
+            - $ref: '#/components/schemas/CallRecording'
+            - type: 'null'
+        timings: { $ref: './schemas/common.json#/$defs/Timings' }
+        ring_ms:
+          description: Same as in the hangup callback. null until answered or ended.
+          type: [integer, 'null']
+          minimum: 0
+        talk_ms:
+          description: null until ended.
+          type: [integer, 'null']
+          minimum: 0
+        duration_s:
+          description: null until ended.
+          type: [integer, 'null']
+          minimum: 0
+
+    CallRecording:
+      type: object
+      required: [call_id, status, requested_at, started_at, ended_at, duration_ms, bucket, key]
+      properties:
+        call_id: { $ref: './schemas/common.json#/$defs/CallId' }
+        status: { $ref: './schemas/common.json#/$defs/RecordingStatus' }
+        requested_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        started_at: { $ref: './schemas/common.json#/$defs/NullableTimestamp' }
+        ended_at: { $ref: './schemas/common.json#/$defs/NullableTimestamp' }
+        duration_ms: { type: [integer, 'null'], minimum: 0 }
+        bucket: { type: [string, 'null'] }
+        key:
+          description: Set once uploaded.
+          type: [string, 'null']
+
+    HandoffRequest:
+      type: object
+      additionalProperties: false
+      required: [target_consumer, stream_url]
+      properties:
+        target_consumer: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+        stream_url: { $ref: './schemas/common.json#/$defs/StreamUrl' }
+        stream_params: { $ref: './schemas/common.json#/$defs/StreamParams' }
+        callback_urls: { $ref: './schemas/common.json#/$defs/CallbackUrls' }
+        client_ref: { $ref: './schemas/common.json#/$defs/ClientRef' }
+
+    Transport:
+      type: string
+      enum: [udp, tcp]
+      description: TLS is reserved for phase 4.
+    NumberFormat:
+      type: string
+      enum: [e164_plus, e164_digits, national_0, national]
+      description: |
+        How numbers are written in Request-URI, To and caller-ID headers for this trunk.
+        For +919812345678 with country_code 91: e164_plus → +919812345678,
+        e164_digits → 919812345678, national_0 → 09812345678, national → 9812345678.
+        Inbound numbers are parsed with the same rule and reported in E.164 where possible.
+    CallerIdHeader:
+      type: string
+      enum: [from, p_asserted_identity, p_preferred_identity]
+      description: |
+        Where the caller ID goes. from: only the From user part. p_asserted_identity /
+        p_preferred_identity: the header is added with the caller ID, and From carries it too.
+    Codec:
+      type: string
+      enum: [pcma, pcmu]
+
+    TrunkAuthInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [ip, digest]
+          description: 'ip: the trunk trusts our source address. digest: answer 401/407 challenges (MD5 and SHA-256, RFC 8760).'
+        username:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_.+-]*$'
+          description: Digest username. Also the user part of From, To and Contact on requests to the trunk, so limited to characters that need no escaping there.
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+          description: Kept in memory only. Never returned, never logged.
+        realm:
+          description: If set, only challenges for this realm are answered.
+          type: string
+          maxLength: 256
+      if:
+        properties: { mode: { enum: [digest] } }
+      then:
+        required: [username, password]
+
+    TrunkAuth:
+      type: object
+      required: [mode, username, realm, password_set]
+      properties:
+        mode: { type: string, enum: [ip, digest] }
+        username: { type: [string, 'null'] }
+        realm: { type: [string, 'null'] }
+        password_set: { type: boolean }
+
+    TrunkRegister:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        expires_s:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 3600
+          description: Requested expiry. The edge refreshes at half the granted expiry (at most expiry minus 30 s).
+        contact_user:
+          type: string
+          pattern: '^[A-Za-z0-9_.+-]{1,64}$'
+          description: User part of our Contact (often the account number or main DID). Defaults to auth.username.
+
+    TrunkOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean, default: true }
+        interval_s: { type: integer, minimum: 10, maximum: 300, default: 30 }
+
+    TrunkPutRequest:
+      type: object
+      additionalProperties: false
+      required: [host, transport, auth, number_format, caller_id_header, max_channels, cps]
+      properties:
+        host:
+          description: DNS name or IPv4 literal of the trunk's SIP server. A/AAAA lookup only (no SRV/NAPTR in v1).
+          type: string
+          minLength: 1
+          maxLength: 253
+        port: { type: integer, minimum: 1, maximum: 65535, default: 5060 }
+        transport: { $ref: '#/components/schemas/Transport' }
+        auth: { $ref: '#/components/schemas/TrunkAuthInput' }
+        register: { $ref: '#/components/schemas/TrunkRegister' }
+        number_format: { $ref: '#/components/schemas/NumberFormat' }
+        country_code:
+          description: Country calling code used by the national formats.
+          type: string
+          pattern: '^[1-9][0-9]{0,2}$'
+          default: '91'
+        caller_id_header: { $ref: '#/components/schemas/CallerIdHeader' }
+        allowed_prefixes:
+          description: |
+            Destination allowlist. Empty or absent means any destination. The operator's
+            edge-wide allowlist (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`) applies on top: a number
+            must match both, else `403 destination_not_allowed`.
+          type: array
+          maxItems: 64
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        allowed_caller_ids:
+          description: |
+            Caller-id allowlist (E.164 prefixes) for outbound calls, for example the numbers the
+            carrier has assigned to the account. Empty or absent means any caller id. A call whose
+            `from` matches none is refused before any INVITE with `400 invalid_request`
+            (`details.field = from`, `details.problem = caller_id_not_allowed`).
+          type: array
+          maxItems: 64
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        inbound_source_cidrs:
+          description: |
+            Source addresses whose INVITEs may arrive on this trunk. Defaults to the pinned
+            addresses of host (/32). Must be public, like host. Several trunks (of any consumers)
+            may share a source; the DID then decides the owner. If the called number, read with
+            each such trunk's number_format, matches DIDs of more than one consumer, the INVITE is
+            refused with 403 (ADR 0029).
+          type: array
+          maxItems: 32
+          items: { type: string, pattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$' }
+        max_channels:
+          description: Ceiling of simultaneous calls on this trunk (both directions).
+          type: integer
+          minimum: 1
+          maximum: 10000
+        cps:
+          description: New outbound calls per second on this trunk (token bucket, burst = max(1, cps)).
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000
+        codecs:
+          description: Preference order offered and accepted. G.711 only.
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Codec' }
+          default: [pcma, pcmu]
+        options: { $ref: '#/components/schemas/TrunkOptions' }
+      allOf:
+        - if:
+            required: [register]
+            properties: { register: { properties: { enabled: { enum: [true] } } } }
+          then:
+            properties: { auth: { properties: { mode: { enum: [digest] } } } }
+
+    TrunkState:
+      type: string
+      enum: [up, down, unknown]
+      description: unknown until the first probe after a PUT. down after three failed probes in a row; one success brings it back up. Only down refuses dials.
+
+    TrunkOptionsStatus:
+      type: object
+      required: [last_checked_at, last_result, last_sip_status, consecutive_failures, rtt_ms]
+      properties:
+        last_checked_at: { $ref: './schemas/common.json#/$defs/NullableTimestamp' }
+        last_result:
+          anyOf:
+            - $ref: '#/components/schemas/ProbeResult'
+            - type: 'null'
+          description: Result of the last probe, same meaning as TrunkCheckResult.result. null before the first probe.
+        last_sip_status: { $ref: './schemas/common.json#/$defs/NullableSipStatus' }
+        consecutive_failures: { type: integer, minimum: 0 }
+        rtt_ms: { type: [integer, 'null'], minimum: 0 }
+
+    TrunkRegistrationStatus:
+      type: object
+      required: [state, expires_at, last_sip_status, last_error]
+      properties:
+        state:
+          type: string
+          enum: [disabled, registering, registered, failed]
+        expires_at: { $ref: './schemas/common.json#/$defs/NullableTimestamp' }
+        last_sip_status: { $ref: './schemas/common.json#/$defs/NullableSipStatus' }
+        last_error: { type: [string, 'null'], maxLength: 256 }
+
+    Trunk:
+      type: object
+      required:
+        - id
+        - consumer
+        - host
+        - port
+        - transport
+        - resolved_addresses
+        - auth
+        - register
+        - number_format
+        - country_code
+        - caller_id_header
+        - allowed_prefixes
+        - allowed_caller_ids
+        - inbound_source_cidrs
+        - max_channels
+        - cps
+        - codecs
+        - options
+        - state
+        - options_status
+        - registration
+        - active_channels
+        - created_at
+        - updated_at
+      properties:
+        id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        consumer: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+        host: { type: string }
+        port: { type: integer }
+        transport: { $ref: '#/components/schemas/Transport' }
+        resolved_addresses:
+          description: Addresses pinned at PUT time. SIP is only sent to these.
+          type: array
+          items: { type: string }
+        auth: { $ref: '#/components/schemas/TrunkAuth' }
+        register:
+          type: object
+          required: [enabled, expires_s, contact_user]
+          properties:
+            enabled: { type: boolean }
+            expires_s: { type: integer }
+            contact_user: { type: [string, 'null'] }
+        number_format: { $ref: '#/components/schemas/NumberFormat' }
+        country_code: { type: string }
+        caller_id_header: { $ref: '#/components/schemas/CallerIdHeader' }
+        allowed_prefixes:
+          type: array
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        allowed_caller_ids:
+          type: array
+          items: { $ref: './schemas/common.json#/$defs/E164Prefix' }
+        inbound_source_cidrs:
+          type: array
+          items: { type: string }
+        max_channels: { type: integer }
+        cps: { type: number }
+        codecs:
+          type: array
+          items: { $ref: '#/components/schemas/Codec' }
+        options:
+          type: object
+          required: [enabled, interval_s]
+          properties:
+            enabled: { type: boolean }
+            interval_s: { type: integer }
+        state: { $ref: '#/components/schemas/TrunkState' }
+        options_status: { $ref: '#/components/schemas/TrunkOptionsStatus' }
+        registration: { $ref: '#/components/schemas/TrunkRegistrationStatus' }
+        active_channels: { type: integer, minimum: 0 }
+        created_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        updated_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+
+    TrunkList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Trunk' }
+        next_cursor: { type: [string, 'null'] }
+
+    ProbeResult:
+      type: string
+      enum: [ok, timeout, rejected, error]
+      description: |
+        ok: OPTIONS got any final response except 408/503, or REGISTER got 2xx.
+        timeout: no response. rejected: REGISTER refused (for example 403 after digest)
+        or OPTIONS got 408/503. error: DNS, connect or transport failure.
+
+    TrunkCheckResult:
+      type: object
+      required: [trunk_id, kind, result, sip_status, rtt_ms, checked_at, trunk_state]
+      properties:
+        trunk_id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        kind: { type: string, enum: [options, register] }
+        result:
+          $ref: '#/components/schemas/ProbeResult'
+        sip_status: { $ref: './schemas/common.json#/$defs/NullableSipStatus' }
+        rtt_ms: { type: [integer, 'null'], minimum: 0 }
+        checked_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        trunk_state: { $ref: '#/components/schemas/TrunkState' }
+
+    DidPutRequest:
+      type: object
+      additionalProperties: false
+      required: [trunk_id]
+      properties:
+        trunk_id:
+          description: The caller's trunk that delivers this number. INVITEs for the number are accepted only from that trunk's inbound sources.
+          $ref: './schemas/common.json#/$defs/TrunkId'
+        offer_url:
+          description: Overrides the consumer's configured inbound offer URL for this number.
+          $ref: './schemas/common.json#/$defs/HttpUrl'
+        fallback_clip_id:
+          description: Id of an operator-installed audio clip played when the offer gets no valid answer in time (the file <GOSSIP_CLIPS_DIR>/<id>.wav, mono 8000 Hz A-law or 16-bit PCM WAV, at most 60 s; see docs/operations.md). Unknown id → 400 invalid_request.
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+
+    Did:
+      type: object
+      required: [number, consumer, trunk_id, offer_url, fallback_clip_id, created_at, updated_at]
+      properties:
+        number: { $ref: './schemas/common.json#/$defs/E164' }
+        consumer: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+        trunk_id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        offer_url: { type: [string, 'null'] }
+        fallback_clip_id: { type: [string, 'null'] }
+        created_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        updated_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+
+    DidList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Did' }
+        next_cursor: { type: [string, 'null'] }
+
+    TrunkHealth:
+      type: object
+      required: [consumer, id, state, registration_state, last_checked_at, active_channels]
+      properties:
+        consumer: { $ref: './schemas/common.json#/$defs/ConsumerId' }
+        id: { $ref: './schemas/common.json#/$defs/TrunkId' }
+        state: { $ref: '#/components/schemas/TrunkState' }
+        registration_state:
+          type: string
+          enum: [disabled, registering, registered, failed]
+        last_checked_at: { $ref: './schemas/common.json#/$defs/NullableTimestamp' }
+        active_channels: { type: integer, minimum: 0 }
+
+    Health:
+      type: object
+      required: [status, version, boot_id, started_at, draining, drain]
+      properties:
+        status:
+          type: string
+          enum: [ok, draining]
+        version: { type: string }
+        boot_id: { $ref: './schemas/common.json#/$defs/BootId' }
+        started_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        draining: { type: boolean }
+        drain:
+          anyOf:
+            - $ref: '#/components/schemas/DrainStatus'
+            - type: 'null'
+        trunks:
+          description: Absent without a token. The caller's own trunks with a consumer token; all trunks with the admin token.
+          type: array
+          items: { $ref: '#/components/schemas/TrunkHealth' }
+
+    DrainRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        deadline_s:
+          description: Seconds from now after which remaining calls are ended. Default from configuration (GOSSIP_DRAIN_DEADLINE, 600).
+          type: integer
+          minimum: 0
+          maximum: 86400
+
+    DrainStatus:
+      type: object
+      required: [draining, started_at, deadline_at, active_calls]
+      properties:
+        draining: { type: boolean, enum: [true] }
+        started_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        deadline_at: { $ref: './schemas/common.json#/$defs/Timestamp' }
+        active_calls: { type: integer, minimum: 0 }

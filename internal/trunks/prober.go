@@ -1,0 +1,187 @@
+package trunks
+
+import (
+	"context"
+	"math/rand/v2"
+	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
+)
+
+// flight is one probe in progress. Everyone who wants a probe of the same
+// kind on the same trunk while it runs waits for it instead of sending
+// another (api/openapi.yaml, POST /v1/trunks/{id}/check).
+type flight struct {
+	kind  ProbeKind
+	done  chan struct{}
+	out   Outcome   // set before done is closed
+	at    time.Time // when the outcome arrived
+	state State     // trunk state after the outcome
+}
+
+// defaultJitter spreads the first probe uniformly over one interval (so a
+// restart or a bulk push does not burst, PA-8) and then probes every
+// interval ± 10 %.
+func defaultJitter(interval time.Duration, first bool) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	if first {
+		return rand.N(interval) //nolint:gosec // G404: scheduling jitter, not security
+	}
+	spread := interval / 10
+	if spread <= 0 {
+		return interval
+	}
+	return interval - spread + rand.N(2*spread+1) //nolint:gosec // G404: scheduling jitter, not security
+}
+
+// startLocked gives a new record its context and, when OPTIONS probing is
+// enabled, its probe loop. Called with r.mu held for writing.
+func (r *Registry) startLocked(rec *record) {
+	rec.ctx, rec.cancel = context.WithCancel(r.ctx)
+	if r.closed || r.cfg.Prober == nil || !rec.settings.Options.Enabled {
+		return
+	}
+	r.wg.Add(1)
+	go r.loop(rec.ctx, rec.key, rec.gen, rec.settings.Options.Interval)
+}
+
+// stopLocked stops a record's loop and cancels its probes in progress.
+// Called with r.mu held for writing.
+func (r *Registry) stopLocked(rec *record) {
+	if rec.cancel != nil {
+		rec.cancel()
+	}
+}
+
+// loop probes one generation of one trunk until its context ends.
+func (r *Registry) loop(ctx context.Context, key core.TrunkKey, gen uint64, interval time.Duration) {
+	defer r.wg.Done()
+	first := true
+	for {
+		wait := r.cfg.Jitter(interval, first)
+		first = false
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.cfg.Clock.After(wait):
+		}
+		r.mu.Lock()
+		rec, ok := r.trunks[key]
+		if !ok || rec.gen != gen {
+			r.mu.Unlock()
+			return
+		}
+		f := r.flightLocked(rec, KindOptions) //nolint:contextcheck // probes run on the record's context
+		r.mu.Unlock()
+		if f == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.done:
+		}
+	}
+}
+
+// flightLocked returns the probe of this kind in progress on rec, starting
+// one if there is none. It returns nil once the registry is closed. Called
+// with r.mu held for writing.
+func (r *Registry) flightLocked(rec *record, kind ProbeKind) *flight {
+	if f := rec.flights[kind]; f != nil {
+		return f
+	}
+	if r.closed {
+		return nil
+	}
+	f := &flight{kind: kind, done: make(chan struct{})}
+	rec.flights[kind] = f
+	r.wg.Add(1)
+	go r.fly(rec, rec.target(), f)
+	return f
+}
+
+// fly runs one probe and applies its outcome to the trunk, unless the trunk
+// was replaced, deleted or the registry closed meanwhile (a probe cut short
+// by us is not the trunk's failure).
+func (r *Registry) fly(rec *record, target Target, f *flight) {
+	defer r.wg.Done()
+	ctx, cancel := context.WithTimeout(rec.ctx, r.cfg.CheckTimeout)
+	out := r.cfg.Prober.Probe(ctx, target, f.kind)
+	cancel()
+	at := r.now()
+
+	r.mu.Lock()
+	from := rec.health.State
+	if rec.ctx.Err() == nil && r.trunks[rec.key] == rec {
+		rec.health = rec.health.apply(out, at)
+	}
+	to := rec.health.State
+	f.out, f.at, f.state = out, at, to
+	delete(rec.flights, f.kind)
+	r.mu.Unlock()
+	close(f.done)
+
+	log := r.log.With("consumer", rec.key.Consumer, "trunk", rec.key.ID, "kind", f.kind,
+		"result", out.Result, "sip_status", out.SIPStatus, "rtt", out.RTT)
+	if out.Err != nil {
+		log = log.With("error", out.Err)
+	}
+	if from == to {
+		log.Debug("trunk probed")
+		return
+	}
+	log.Info("trunk state changed", "from", from, "to", to)
+	if r.cfg.OnStateChange != nil {
+		r.cfg.OnStateChange(rec.key, StateChange{From: from, To: to, Outcome: out, At: at})
+	}
+}
+
+// Check probes consumer c's trunk id now, with one OPTIONS, or one REGISTER
+// when register.enabled, waits for the result (at most Config.CheckTimeout)
+// and returns it. A probe of that kind already in progress is waited for
+// instead. The outcome updates the trunk's state like a scheduled probe.
+// Errors: ErrNotFound, or the context's error when ctx ends first.
+func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (CheckResult, error) {
+	key := core.TrunkKey{Consumer: c, ID: id}
+	r.mu.Lock()
+	rec, ok := r.trunks[key]
+	if !ok {
+		r.mu.Unlock()
+		return CheckResult{}, ErrNotFound
+	}
+	kind := KindOptions
+	if rec.settings.Register.Enabled {
+		kind = KindRegister
+	}
+	var f *flight
+	if r.cfg.Prober != nil {
+		f = r.flightLocked(rec, kind) //nolint:contextcheck // a caller going away must not cut the probe short
+	}
+	state := rec.health.State
+	r.mu.Unlock()
+
+	if f == nil {
+		return CheckResult{
+			TrunkID: id, Kind: kind, Result: ResultError,
+			CheckedAt: Timestamp(r.now()), TrunkState: state,
+		}, nil
+	}
+	select {
+	case <-ctx.Done():
+		return CheckResult{}, ctx.Err()
+	case <-f.done:
+	}
+	res := CheckResult{
+		TrunkID:    id,
+		Kind:       kind,
+		Result:     f.out.Result,
+		SIPStatus:  nullableInt(f.out.SIPStatus),
+		RTTMs:      rttMs(f.out),
+		CheckedAt:  Timestamp(f.at),
+		TrunkState: f.state,
+	}
+	return res, nil
+}

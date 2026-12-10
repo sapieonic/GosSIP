@@ -1,0 +1,14 @@
+{
+  "action": "stream",
+  "stream_url": "wss://voice.internal.example/media/gossip?session=s-77c1",
+  "stream_params": {
+    "agent_id": "support-hi-v3",
+    "language": "hi-IN"
+  },
+  "max_duration_s": 1800,
+  "record": true,
+  "client_ref": "conv-99102",
+  "callback_urls": {
+    "default": "https://voice.internal.example/hooks/gossip"
+  }
+}

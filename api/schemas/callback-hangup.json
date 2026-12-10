@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: hangup",
+  "description": "Outbound only, and only for calls whose POST /v1/calls returned 201. Sent exactly once when the call has ended. status and reason follow api/failure-mapping.md. Direction: edge to consumer.",
+  "allOf": [
+    {
+      "$ref": "callback-envelope.json"
+    }
+  ],
+  "type": "object",
+  "required": [
+    "event",
+    "direction",
+    "to",
+    "from",
+    "trunk_id",
+    "sip_call_id",
+    "status",
+    "reason",
+    "sip_status",
+    "q850",
+    "ended_by",
+    "answered",
+    "duration_s",
+    "ring_ms",
+    "talk_ms",
+    "timings",
+    "recording_pending"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "hangup"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "outbound"
+      ]
+    },
+    "to": {
+      "$ref": "common.json#/$defs/E164"
+    },
+    "from": {
+      "$ref": "common.json#/$defs/PartyNumber"
+    },
+    "trunk_id": {
+      "$ref": "common.json#/$defs/TrunkId"
+    },
+    "sip_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "$ref": "common.json#/$defs/CallStatus"
+    },
+    "reason": {
+      "$ref": "common.json#/$defs/NullableCallReason"
+    },
+    "sip_status": {
+      "description": "Final SIP status of the INVITE when it was not 2xx (for example 486, or 487 after a CANCEL). null when the call was answered or no final response arrived.",
+      "$ref": "common.json#/$defs/NullableSipStatus"
+    },
+    "q850": {
+      "description": "Q.850 cause from a Reason header received from the trunk on the final response, CANCEL or BYE that ended the call. null if none was received, and always null when the edge or the consumer ended the call (the Reason the edge itself sends is listed in api/failure-mapping.md).",
+      "$ref": "common.json#/$defs/NullableQ850Cause"
+    },
+    "ended_by": {
+      "$ref": "common.json#/$defs/EndedBy"
+    },
+    "answered": {
+      "description": "True if the call reached the answered state (200 OK ACKed and the consumer was connected or due to be connected).",
+      "type": "boolean"
+    },
+    "duration_s": {
+      "description": "Talk time in whole seconds, rounded up: ceil(talk_ms / 1000). 0 when not answered.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "ring_ms": {
+      "description": "Milliseconds from created_at to answered_at, or to ended_at when the call was not answered.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "talk_ms": {
+      "description": "Milliseconds from answered_at to ended_at. 0 when not answered.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "timings": {
+      "$ref": "common.json#/$defs/Timings"
+    },
+    "recording_pending": {
+      "description": "True if a recording callback for this call will follow.",
+      "type": "boolean"
+    }
+  }
+}

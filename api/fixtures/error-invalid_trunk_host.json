@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "invalid_trunk_host",
+    "message": "trunk host resolves to a private address",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "host": "pbx.corp.example",
+      "problem": "private_address"
+    }
+  }
+}

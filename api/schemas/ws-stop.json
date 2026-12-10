@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Media frame: stop",
+  "description": "Direction: edge to consumer only. Last frame on the socket; the edge then closes the WebSocket with code 1000. The full outcome comes in the hangup or inbound-status callback. To end a call the consumer calls DELETE /v1/calls/{id}; it never sends stop. Closing the socket does not hang up: if the consumer closes it (with any code) or it fails mid-call, the edge keeps the trunk leg up and reconnects to stream_url (ADR 0027); only if no new socket opens within the reconnect window does the edge send BYE, and the call then ends completed / stream_lost / ended_by system. A deliberate hang-up must use DELETE. Open schema.",
+  "type": "object",
+  "required": [
+    "event",
+    "sequence",
+    "timestamp",
+    "reason"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "stop"
+      ]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "timestamp": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reason": {
+      "description": "Why the socket is stopping. remote_hangup: far end sent BYE. consumer_hangup: DELETE /v1/calls/{id}. max_duration, media_timeout, ring_timeout, session_expired: edge timers (max_duration, no RTP, no answer in time, the trunk stopped refreshing the session timer). system_shutdown: drain deadline only. stream_lost: the media socket was lost and no new one opened within the reconnect window. stream_unavailable: the media socket could not be opened. transport_error: the SIP transport to the trunk failed. media_not_acceptable: the trunk's SDP answer was unusable. fallback_played: an inbound call that fell back to the fallback clip ended. internal_error: an edge fault. Every value except handoff matches the reason of the hangup or inbound-status callback that follows, which carries the full outcome. handoff: reserved for the handoff feature (media moved to another consumer). More values may be added within v1: treat an unknown reason like system_shutdown and take the outcome from the callback.",
+      "enum": [
+        "remote_hangup",
+        "consumer_hangup",
+        "max_duration",
+        "media_timeout",
+        "system_shutdown",
+        "handoff",
+        "ring_timeout",
+        "session_expired",
+        "stream_lost",
+        "stream_unavailable",
+        "transport_error",
+        "media_not_acceptable",
+        "fallback_played",
+        "internal_error"
+      ]
+    }
+  }
+}

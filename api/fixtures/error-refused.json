@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "refused",
+    "message": "trunk refused the call before any 1xx",
+    "sip_status": 486,
+    "retry_after_s": null,
+    "details": {
+      "call_id": "call_01KBZ3Y2A1B2C3D4E5F6G7H8J9",
+      "q850": 17,
+      "call_status": "busy",
+      "call_reason": null
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "call_id": "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7",
+  "status": "recording",
+  "requested_at": "2026-12-08T10:15:30.000Z",
+  "started_at": "2026-12-08T10:15:30.000Z",
+  "ended_at": null,
+  "duration_ms": null,
+  "bucket": null,
+  "key": null
+}

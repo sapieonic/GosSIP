@@ -1,0 +1,393 @@
+{
+  "spec": "api/signing.md",
+  "version": "v1",
+  "skew_seconds": 300,
+  "notes": "body_base64 is authoritative; body_utf8 is for reading. verifier_seen_nonces lists [consumer, nonce] pairs already in the replay cache. Positive vectors use verifier_now = timestamp + 7.",
+  "vectors": [
+    {
+      "id": "post_callback",
+      "description": "Normal POST callback (hangup) to the consumer's callback URL.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "ws_upgrade_get",
+      "description": "WebSocket upgrade: GET, full stream URL as given (wss scheme, with query), empty body.",
+      "method": "GET",
+      "url": "wss://agency.internal.example/api/v1/webrtc-call/8812/pstn-stream?token=abc123",
+      "body_utf8": "",
+      "body_base64": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nGET\nwss://agency.internal.example/api/v1/webrtc-call/8812/pstn-stream?token=abc123\n1796724930\n9e8d7c6b5a4f30210fedcba987654321\nagency\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "9e8d7c6b5a4f30210fedcba987654321",
+        "X-Gossip-Signature": "v1=f63d70a3684e1db5f7463c12d75b858f94f6bf93ab9d98fd3c9207f549e05cb7"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "post_query_string",
+      "description": "URL with a query string, including a percent-encoded character, signed exactly as sent.",
+      "method": "POST",
+      "url": "https://voice.internal.example:8443/hooks/gossip?tenant=t-42&path=a%2Fb&x=1",
+      "body_utf8": "{\"event\":\"ringing\"}",
+      "body_base64": "eyJldmVudCI6InJpbmdpbmcifQ==",
+      "body_sha256": "75ac2024a64fbd998c27841f6ffacfed244f45b47b51564c775e6f73c9d07460",
+      "signing_secrets": [
+        "gsk_test_voicecore_5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://voice.internal.example:8443/hooks/gossip?tenant=t-42&path=a%2Fb&x=1\n1796724930\n00112233445566778899aabbccddeeff\nvoice-core\n75ac2024a64fbd998c27841f6ffacfed244f45b47b51564c775e6f73c9d07460",
+      "headers": {
+        "X-Gossip-Consumer": "voice-core",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "00112233445566778899aabbccddeeff",
+        "X-Gossip-Signature": "v1=a935ab438554d81e80c44d5a4522bf7fb785bccaa28dc5855a6dfdd5d6bfe071"
+      },
+      "verifier_consumer": "voice-core",
+      "verifier_secrets": [
+        "gsk_test_voicecore_5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "unicode_body",
+      "description": "Body containing non-ASCII UTF-8 (Devanagari, check mark, accented Latin). The hash is over the raw UTF-8 bytes.",
+      "method": "POST",
+      "url": "https://voice.internal.example/inbound/offer",
+      "body_utf8": "{\"event\":\"inbound-offer\",\"event_id\":\"evt_01KBZ3WA0B1C2D3E4F5G6H7J8K\",\"sequence\":1,\"call_id\":\"call_01KBZ3W9ZZ8Y7X6W5V4T3S2R1Q\",\"consumer\":\"voice-core\",\"direction\":\"inbound\",\"occurred_at\":\"2026-12-08T10:15:30.002Z\",\"client_ref\":\"नमस्ते-ग्राहक-७ ✓ café\"}",
+      "body_base64": "eyJldmVudCI6ImluYm91bmQtb2ZmZXIiLCJldmVudF9pZCI6ImV2dF8wMUtCWjNXQTBCMUMyRDNFNEY1RzZIN0o4SyIsInNlcXVlbmNlIjoxLCJjYWxsX2lkIjoiY2FsbF8wMUtCWjNXOVpaOFk3WDZXNVY0VDNTMlIxUSIsImNvbnN1bWVyIjoidm9pY2UtY29yZSIsImRpcmVjdGlvbiI6ImluYm91bmQiLCJvY2N1cnJlZF9hdCI6IjIwMjYtMTItMDhUMTA6MTU6MzAuMDAyWiIsImNsaWVudF9yZWYiOiLgpKjgpK7gpLjgpY3gpKTgpYct4KSX4KWN4KSw4KS+4KS54KSVLeClrSDinJMgY2Fmw6kifQ==",
+      "body_sha256": "b8ab596e8c93b0133c11f6293b1652e7578744677afc2acb68f3aa6717659476",
+      "signing_secrets": [
+        "gsk_test_voicecore_5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://voice.internal.example/inbound/offer\n1796724930\na1b2c3d4e5f60718293a4b5c6d7e8f90\nvoice-core\nb8ab596e8c93b0133c11f6293b1652e7578744677afc2acb68f3aa6717659476",
+      "headers": {
+        "X-Gossip-Consumer": "voice-core",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "X-Gossip-Signature": "v1=5adfe4dfaf1b62e0894e949181169ababe0cc0f8d027ec5848a85610d7e45bf0"
+      },
+      "verifier_consumer": "voice-core",
+      "verifier_secrets": [
+        "gsk_test_voicecore_5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "rotation_two_signatures",
+      "description": "During rotation the edge signs with the old and the new secret; a verifier holding either one accepts.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e",
+        "gsk_test_agency_next_0b1c2d3e4f5061728394a5b6c7d8e9f0"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\nfedcba9876543210fedcba9876543210\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "fedcba9876543210fedcba9876543210",
+        "X-Gossip-Signature": "v1=9b143c39652a4075293c317b5525d94c72734ee5717f9359281900166e2e20ed,v1=7a42b841ee89eead9f94ea6ca57abf88301f6bcb887958024f58f6e71ff119db"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_next_0b1c2d3e4f5061728394a5b6c7d8e9f0"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "rotation_verifier_has_old_secret",
+      "description": "Same request as rotation_two_signatures, verified by a consumer that still only knows the old secret.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e",
+        "gsk_test_agency_next_0b1c2d3e4f5061728394a5b6c7d8e9f0"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\nfedcba9876543210fedcba9876543210\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "fedcba9876543210fedcba9876543210",
+        "X-Gossip-Signature": "v1=9b143c39652a4075293c317b5525d94c72734ee5717f9359281900166e2e20ed,v1=7a42b841ee89eead9f94ea6ca57abf88301f6bcb887958024f58f6e71ff119db"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": true,
+      "expect_reason": "ok"
+    },
+    {
+      "id": "neg_tampered_body",
+      "description": "Headers from post_callback, but one byte of the body changed (486 to 480).",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":480,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDgwLCJxODUwIjoxN30=",
+      "body_sha256": "2db583f68784174acd111e582440b7c2c34a9843310eaa35328c0c64624362ad",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\n2db583f68784174acd111e582440b7c2c34a9843310eaa35328c0c64624362ad",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "signature_mismatch"
+    },
+    {
+      "id": "neg_wrong_secret",
+      "description": "post_callback verified with another consumer's secret.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_voicecore_5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "signature_mismatch"
+    },
+    {
+      "id": "neg_stale_timestamp",
+      "description": "post_callback received 301 s after its timestamp (window is 300 s).",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796725231,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "timestamp_out_of_window"
+    },
+    {
+      "id": "neg_future_timestamp",
+      "description": "post_callback received 301 s before its timestamp.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724629,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "timestamp_out_of_window"
+    },
+    {
+      "id": "neg_replayed_nonce",
+      "description": "post_callback delivered a second time with the same nonce inside the window.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [
+        [
+          "agency",
+          "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7"
+        ]
+      ],
+      "expect_valid": false,
+      "expect_reason": "nonce_replayed"
+    },
+    {
+      "id": "neg_wrong_url",
+      "description": "post_callback verified against a different URL (path changed): the URL is signed.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events2",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "signature_mismatch"
+    },
+    {
+      "id": "neg_only_unknown_version",
+      "description": "Signature header carries only a v2= entry; v1 verifiers reject.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "agency",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v2=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "no_v1_signature"
+    },
+    {
+      "id": "neg_consumer_header_mismatch",
+      "description": "X-Gossip-Consumer says voice-core but the verifier is agency.",
+      "method": "POST",
+      "url": "https://agency.internal.example/api/v1/gossip/events",
+      "body_utf8": "{\"event\":\"hangup\",\"event_id\":\"evt_01KBZ3VD4R8S0T2V4W6X8Y0Z2A\",\"sequence\":4,\"call_id\":\"call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7\",\"consumer\":\"agency\",\"direction\":\"outbound\",\"occurred_at\":\"2026-12-08T10:15:29.874Z\",\"status\":\"busy\",\"reason\":null,\"sip_status\":486,\"q850\":17}",
+      "body_base64": "eyJldmVudCI6Imhhbmd1cCIsImV2ZW50X2lkIjoiZXZ0XzAxS0JaM1ZENFI4UzBUMlY0VzZYOFkwWjJBIiwic2VxdWVuY2UiOjQsImNhbGxfaWQiOiJjYWxsXzAxS0JaM1Y4UTZXMk01TjdQOVIxVDNYNVk3IiwiY29uc3VtZXIiOiJhZ2VuY3kiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsIm9jY3VycmVkX2F0IjoiMjAyNi0xMi0wOFQxMDoxNToyOS44NzRaIiwic3RhdHVzIjoiYnVzeSIsInJlYXNvbiI6bnVsbCwic2lwX3N0YXR1cyI6NDg2LCJxODUwIjoxN30=",
+      "body_sha256": "bdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "signing_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "canonical_string": "v1\nPOST\nhttps://agency.internal.example/api/v1/gossip/events\n1796724930\n3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7\nagency\nbdb2e46f2dbd1563ded64f27fcc42e713a6aeb9de8d8636a2bf3a73477ea01fb",
+      "headers": {
+        "X-Gossip-Consumer": "voice-core",
+        "X-Gossip-Timestamp": "1796724930",
+        "X-Gossip-Nonce": "3f2a9c1e5b7d40a8b6c4e2f0a1b3c5d7",
+        "X-Gossip-Signature": "v1=5a70563be20552baecc24eae18d8e2464048665f83d45b8b261d53cc38257dfb"
+      },
+      "verifier_consumer": "agency",
+      "verifier_secrets": [
+        "gsk_test_agency_7f3c2a9e41b84d0c9a6e5f1d2b3c4a5e"
+      ],
+      "verifier_now": 1796724937,
+      "verifier_seen_nonces": [],
+      "expect_valid": false,
+      "expect_reason": "consumer_mismatch"
+    }
+  ]
+}

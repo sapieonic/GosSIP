@@ -1,0 +1,48 @@
+version: "2"
+run:
+  timeout: 5m
+  tests: true
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - prealloc
+    - revive
+    - unconvert
+    - unparam
+    - copyloopvar
+  settings:
+    misspell:
+      locale: UK
+    gosec:
+      excludes:
+        - G104 # covered by errcheck
+        - G115 # integer conversions are deliberate in RTP/audio code; reviewed by hand
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+        - name: var-naming
+          disabled: true
+    gocritic:
+      disabled-checks:
+        - ifElseChain
+  exclusions:
+    generated: lax
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, unparam, prealloc]
+      - path: test/
+        linters: [gosec, noctx, unparam, prealloc]
+formatters:
+  enable:
+    - gofmt
+    - goimports
