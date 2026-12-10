@@ -203,9 +203,11 @@ shows up as `422 url_not_allowed` on the first dial or DID push, shown verbatim 
   sends the header through `<body hx-headers='{"X-CSRF-Token":"…"}'>` (plain JSON, no eval).
   The login form uses a pre-session cookie `__Host-tp_pre` (random, 10 min) whose HMAC is the
   form token.
-- **Login rate limit**: per client IP, 5 failures in 10 min lock the IP for 5 min
-  (`guard:M14`); a global ceiling of 30 failures per minute locks all logins for 1 min. Locked
-  attempts get the same page as a wrong password plus "try again later", and are not
+- **Login rate limit**: per client IP (IPv6: per /64), 5 failures in 10 min lock the IP for
+  5 min (`guard:M14`); a global ceiling of 100 failures per minute locks all logins for 1 min.
+  Each attempt is counted as a failure under the same lock as the check, before the
+  comparison (a good login gives it back), so concurrent guesses get at most 5 comparisons.
+  Locked attempts get the same page as a wrong password plus "try again later", and are not
   compared. Bounded maps (10 000 IPs, oldest dropped). Client IP is `RemoteAddr`, or the last
   `X-Forwarded-For` entry when `RemoteAddr` is in `TRUSTED_PROXIES`.
 - **Headers on every response**: `Content-Security-Policy: default-src 'none'; script-src

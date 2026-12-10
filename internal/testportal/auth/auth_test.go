@@ -487,6 +487,31 @@ func TestLoginOKGivesBackReservation(t *testing.T) {
 	}
 }
 
+// TestLoginLockoutIPv6Per64: IPv6 failures are counted per /64, so rotating addresses
+// within one /64 does not escape the lock; another /64 is not affected.
+func TestLoginLockoutIPv6Per64(t *testing.T) {
+	m, _, _ := newManager(t, config.ForTest())
+	for i := range IPFailures {
+		if _, locked, _ := login(m, fmt.Sprintf("[2001:db8:1:2::%x]:1000", i+1), goodUser, "wrong"); locked {
+			t.Fatalf("locked at failure %d", i+1)
+		}
+	}
+	if ok, locked, _ := login(m, "[2001:db8:1:2:ffff::9]:1000", goodUser, goodPass); ok || !locked {
+		t.Fatalf("same /64 = %v %v, want locked", ok, locked)
+	}
+	if ok, locked, _ := login(m, "[2001:db8:1:3::1]:1000", goodUser, goodPass); !ok || locked {
+		t.Fatalf("other /64 = %v %v", ok, locked)
+	}
+	for in, want := range map[string]string{
+		"192.0.2.1": "192.0.2.1", "::ffff:192.0.2.1": "192.0.2.1", "2001:db8::1": "2001:db8::/64",
+		"fe80::1%eth0": "fe80::/64", "not-an-ip": "not-an-ip",
+	} {
+		if got := limitKey(in); got != want {
+			t.Errorf("limitKey(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
 func TestLoginUnlockAfterLock(t *testing.T) {
 	m, clk, _ := newManager(t, config.ForTest())
 	const ip = "192.0.2.7:1000"
