@@ -56,6 +56,6 @@ func (a *App) recoverDialogs(ctx context.Context) {
 		},
 	})
 	a.log.Warn("recovered calls of the previous run", "calls", rep.Calls, "bye_ok", rep.ByeOK,
-		"bye_refused", rep.ByeRefused, "bye_failed", rep.ByeFailed, "recordings_pending", rep.RecordingsPending,
+		"bye_refused", rep.ByeRefused, "bye_challenged", rep.ByeChallenged, "bye_failed", rep.ByeFailed, "recordings_pending", rep.RecordingsPending,
 		"left_for_next_start", len(entries)-rep.Calls)
 }

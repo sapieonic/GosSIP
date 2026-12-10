@@ -282,7 +282,9 @@ exact header lines into the results table and note the pcap file and time.
   CDR end time) and what it bills; whether the trunk sends a session refresh (UPDATE or
   re-INVITE) at `Session-Expires`/2 and what our `481` (or no answer, before the re-push)
   makes it do; whether it has its own RTP-inactivity or maximum-duration timer; for inbound
-  calls, what Session-Expires the carrier's INVITE asked for.
+  calls, what Session-Expires the carrier's INVITE asked for; the restart's
+  `recovered calls of the previous run` line, and for a digest trunk whether it answered the
+  recovery BYE `401`/`407` (`bye_challenged`: the journal cannot end that leg, ADR 0030).
 * **GosSIP assumes:** a trunk that honours RFC 4028 tears the leg down within about
   `GOSSIP_SESSION_EXPIRES` (600 s) of the crash (`docs/operations.md`, "Edge crash"). A trunk
   that keeps the leg longer needs a lower `GOSSIP_SESSION_EXPIRES`, a trunk-side timer, or the

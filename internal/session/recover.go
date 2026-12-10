@@ -84,8 +84,11 @@ type RecoverOptions struct {
 type RecoverReport struct {
 	Calls int
 	// ByeOK: a 2xx; ByeRefused: another final response (481: the trunk had already ended
-	// the dialog); ByeFailed: no response, a transport error or an unusable record.
-	ByeOK, ByeRefused, ByeFailed int
+	// the dialog); ByeChallenged: 401/407, which a restart cannot answer (the trunk's
+	// credentials come back only when its consumer re-pushes it, after recovery, and the
+	// journal never stores them): the leg may stay up until the carrier's timers end it;
+	// ByeFailed: no response, a transport error or an unusable record.
+	ByeOK, ByeRefused, ByeChallenged, ByeFailed int
 	// RecordingsPending counts calls whose recording callback follows.
 	RecordingsPending int
 }
@@ -137,6 +140,8 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 				rep.ByeOK++
 			case byeRefused:
 				rep.ByeRefused++
+			case byeChallenged:
+				rep.ByeChallenged++
 			default:
 				rep.ByeFailed++
 			}
@@ -159,6 +164,7 @@ const (
 	byeFailed byeOutcome = iota
 	byeOK
 	byeRefused
+	byeChallenged
 )
 
 func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions) byeOutcome {
@@ -176,6 +182,10 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 		case err == nil:
 			log.Info("recovered call: trunk leg ended", "dest", r.Dest.String())
 			return byeOK
+		case errors.As(err, &be) && (be.Code == 401 || be.Code == 407):
+			log.Warn("recovered call: BYE challenged for digest credentials, which a restart does not have; "+
+				"the trunk leg may stay up until the carrier's timers end it", "status", be.Code, "dest", r.Dest.String())
+			return byeChallenged
 		case errors.As(err, &be):
 			log.Info("recovered call: BYE refused (the trunk had ended it)", "status", be.Code)
 			return byeRefused

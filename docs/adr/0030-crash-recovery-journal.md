@@ -64,7 +64,8 @@ state can tell the edge where those calls went.
    - sends BYE with `Reason: Q.850;cause=41;text="edge_restart"` to the pinned destination over
      the recorded transport (`dialog.Layer.ByeFromRecord`: built from the record, never added
      to the routing table, no credentials), 3 attempts of 2 s; a final non-2xx (481: the carrier
-     had already ended it) is not retried. The destinations are let through the SIP source
+     had already ended it) is not retried. A 401/407 is not answered either (see Consequences)
+     and is reported apart, as `bye_challenged`. The destinations are let through the SIP source
      filter for the duration (no trunk is configured yet, and their 200s would be dropped);
    - emits the final callback: `hangup` (outbound) or `inbound-status` (inbound), `status:
      completed`, the **new reason `edge_restart`**, `ended_by: system`, `answered: true`,
@@ -99,8 +100,16 @@ they include the downtime and are an approximate upper bound.
   - the spool must persist across restarts; a host replaced with an empty disk recovers
     nothing;
   - a target refresh after the answer is not journaled (the BYE uses the Contact at answer
-    time; the destination is pinned anyway); a carrier that challenges BYE with digest gets an
-    unauthenticated one only (`bye_failed`);
+    time; the destination is pinned anyway);
+  - **a carrier that challenges BYE with digest (401/407) keeps the leg up** until its own
+    timers end it: the recovery BYE carries no credentials and is not retried. Recovery runs
+    before the control API serves, when the trunk registry is empty (consumers re-push trunks,
+    and their credentials, on the new boot id, ADR 0003), and the journal deliberately holds no
+    trunk passwords. The edge logs it at `warn` and reports it as `bye_challenged`; the consumer
+    still gets its final callback. Session timers (ADR 0024) are the backstop. Answering the
+    challenge would mean either writing trunk passwords to the spool or keeping entries until
+    the consumer re-pushes the trunk and BYEing then; both are left until a trunk is seen to
+    challenge BYE (spike check 2.18);
   - a restart long after the crash usually finds the leg already ended (481) and delivers the
     hangup late.
 - The journal holds callback URLs (which may carry consumer tokens), numbers and call ids: it

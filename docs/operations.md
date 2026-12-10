@@ -369,9 +369,9 @@ recording uploader resumes, the edge:
    `recording_pending: true` when the spool holds the call's recording, whose `recording`
    callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
 4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
-   `bye_refused`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
-   entries not reached stay for the next start. A `bye_failed` call may still be up at the
-   carrier: check it with the carrier if it matters.
+   `bye_refused`, `bye_challenged`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   entries not reached stay for the next start. A `bye_failed` or `bye_challenged` call may
+   still be up at the carrier: check it with the carrier if it matters.
 
 Limits:
 
@@ -383,9 +383,16 @@ Limits:
   compose file's `spool` volume), not on the container's own filesystem or a `tmpfs`. A host
   replaced with an empty disk recovers nothing.
 * Refreshes that changed the carrier's Contact after the answer are not journaled: the BYE uses
-  the Contact as it was at answer time (it always goes to the same pinned address). A BYE is
-  never answered with digest credentials (the journal holds none); a carrier that challenges it
-  shows up as `bye_failed`.
+  the Contact as it was at answer time (it always goes to the same pinned address).
+* **Digest-challenged BYEs are outside the guarantee.** The recovery BYE is never answered with
+  digest credentials: it runs before the control API serves, when no trunk is configured (the
+  consumers re-push trunks, credentials included, only after the restart), and the journal
+  never stores trunk passwords. A carrier that answers it `401`/`407` (possible on a digest
+  trunk such as `deploy/trunks/vobiz-digest.json`) keeps the leg up until its own timers end
+  it; the edge logs `recovered call: BYE challenged for digest credentials` (level `warn`)
+  and counts it as `bye_challenged`. The consumer still gets its `hangup`/`inbound-status`
+  with `edge_restart`. Session timers (below) are the backstop; record in spike check 2.18
+  whether each digest trunk challenges BYE.
 * If the restart happens long after the crash, the carrier has usually ended the leg already
   (`bye_refused`), and the consumer gets the `hangup` late.
 * With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
@@ -414,8 +421,9 @@ deploy, a new boot id, or `docker inspect` showing `OOMKilled: true` / exit code
 1. Find the cause first: `docker logs --since 30m gossip-gossip-1` for a `panic:` stack or the
    last lines, `dmesg | grep -i oom` for an OOM kill, the host's system log for a dockerd restart
    or reboot. Keep the logs.
-2. Check the recovery line `recovered calls of the previous run`: `bye_failed` calls may still be
-   up at the carrier; ask the carrier (or check its portal/CDRs) to clear them.
+2. Check the recovery line `recovered calls of the previous run`: `bye_failed` and
+   `bye_challenged` calls may still be up at the carrier; ask the carrier (or check its
+   portal/CDRs) to clear them.
 3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push on the new boot
    id).
 4. Tell the consumers the crash time and both boot ids: answered calls got a `hangup` with

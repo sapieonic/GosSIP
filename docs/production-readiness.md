@@ -44,7 +44,7 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 
 | Finding | State |
 |---|---|
-| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **fixed**, ADR 0030 (crash recovery journal, final `hangup` callback with reason `edge_restart`) |
+| A crash leaves trunk legs up (we asked `Session-Expires: 1800`, refresh at ~900 s); not documented | **fixed**: `GOSSIP_SESSION_EXPIRES` (default 600 s, 90–7200) on outbound INVITEs; crash exposure and runbook in [`operations.md`](operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure); kill test 2.18 in the [spike checklist](spike-checklist.md). BYE for orphaned dialogs at the next start: **fixed**, ADR 0030 (crash recovery journal, final `hangup` callback with reason `edge_restart`), **except on a trunk that challenges BYE with digest** (401/407): the recovery BYE carries no credentials (the trunk's come back only when its consumer re-pushes it, after recovery), so that leg stays up until the carrier's own timers end it; the consumer still gets its final callback. Logged and counted as `bye_challenged`; record per trunk in spike check 2.18 whether it challenges BYE |
 | `GOSSIP_ALLOW_INSECURE_URLS` could be switched on in production with only a warning | **fixed**: refused (exit 2) unless `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`, like the other development switches |
 | Consumer TLS trust path unspecified | **fixed**: `GOSSIP_CONSUMER_CA_FILE` adds a private CA to the system roots for consumer connections; `SSL_CERT_FILE`/`SSL_CERT_DIR` documented (and tested); see [`operations.md`](operations.md#consumer-tls) |
 | Toll fraud: empty `allowed_prefixes` allows any destination; no caller-id control | **fixed**: edge-wide `GOSSIP_ALLOWED_DESTINATION_PREFIXES` on every dial (warning when empty); per-trunk `allowed_caller_ids` (`400 invalid_request`, `caller_id_not_allowed`) |
@@ -77,7 +77,9 @@ Before the first real call, in order.
 2. **Crash exposure.** *Fixed in code and docs:* `GOSSIP_SESSION_EXPIRES` (keep 300–600 s) and
    the "Edge crash" runbook. *Still to do:* run spike check 2.18 (`docker kill -s KILL` during an
    answered call on each trunk; record how long the trunk keeps the leg and what it bills).
-   *Fixed:* ADR 0030 (crash recovery journal): the next start BYEs orphaned dialogs.
+   *Fixed:* ADR 0030 (crash recovery journal): the next start BYEs orphaned dialogs, except
+   where the trunk challenges BYE with digest (the restart has no credentials; such legs show
+   as `bye_challenged` and rely on the carrier's timers and `GOSSIP_SESSION_EXPIRES`).
 3. **Consumer TLS.** *Fixed:* consumer URLs are `https`/`wss` (insecure URLs are refused in
    production); trust is the system roots or `GOSSIP_CONSUMER_CA_FILE`. *To decide:* public-CA
    certificate on an internal ALB, or a private CA mounted into the container.

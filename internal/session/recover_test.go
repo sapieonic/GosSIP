@@ -442,8 +442,12 @@ func TestRecoverByeAttempts(t *testing.T) {
 		attempts int
 		want     RecoverReport
 	}{
-		"retry then ok":  {[]error{context.DeadlineExceeded, errors.New("send failed")}, 3, RecoverReport{Calls: 1, ByeOK: 1}},
-		"481 no retry":   {[]error{refused}, 1, RecoverReport{Calls: 1, ByeRefused: 1}},
+		"retry then ok": {[]error{context.DeadlineExceeded, errors.New("send failed")}, 3, RecoverReport{Calls: 1, ByeOK: 1}},
+		"481 no retry":  {[]error{refused}, 1, RecoverReport{Calls: 1, ByeRefused: 1}},
+		// A digest trunk challenging the BYE: no credentials after a restart, no retry, and
+		// not reported as a trunk that had already ended the leg.
+		"401 challenged": {[]error{&dialog.ByeError{Code: 401}}, 1, RecoverReport{Calls: 1, ByeChallenged: 1}},
+		"407 challenged": {[]error{&dialog.ByeError{Code: 407}}, 1, RecoverReport{Calls: 1, ByeChallenged: 1}},
 		"never answered": {[]error{context.DeadlineExceeded, context.DeadlineExceeded, context.DeadlineExceeded, nil}, 3, RecoverReport{Calls: 1, ByeFailed: 1}},
 		"bad record":     {[]error{dialog.ErrInvalidRecord}, 1, RecoverReport{Calls: 1, ByeFailed: 1}},
 	} {
