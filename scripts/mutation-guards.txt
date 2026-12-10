@@ -44,3 +44,5 @@ M12     | internal/testportal/auth/session.go | // guard:M12 | s/if !now\.Before
 M13     | internal/testportal/auth/csrf.go | // guard:M13 | s/if subtle\.ConstantTimeCompare\(got, want\) != 1 \{/if false {/ | ./internal/testportal/auth | ^TestCSRFRequired$
 M13     | internal/testportal/auth/csrf.go | // guard:M13 | s/if subtle\.ConstantTimeCompare\(got, want\) != 1 \{/if false {/ | ./internal/testportal/web | ^TestEveryUnsafeRouteNeedsCSRF$
 M14     | internal/testportal/auth/session.go | // guard:M14 | s/if m\.limit\.lockedLocked\(ip, now\) \{/if false {/ | ./internal/testportal/auth | ^TestLoginLockout$
+M17     | internal/testportal/web/routes_dial.go | // guard:M17 | s/if !allowedDestination\(in\.To, s\.d\.Cfg\.AllowedDestinationPrefixes\) \{/if false {/ | ./internal/testportal/web | ^(TestDialRefusesDestinationOutsidePrefixes|TestCheckRunGuards)$
+M18     | internal/testportal/store/memory.go | // guard:M18 | s/e\.Raw = model\.Redact\(e\.Raw\)/_ = e.Raw/ | ./internal/testportal/store | ^TestRedactsPasswordAndStreamURL$

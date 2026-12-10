@@ -133,7 +133,7 @@ func allowedDestination(to string, prefixes []string) bool {
 func (s *Server) dial(r *http.Request, in DialInput) DialOutcome {
 	var out DialOutcome
 	// The destination prefix check is a portal guard: never skipped (toll fraud, §7.1).
-	if !allowedDestination(in.To, s.d.Cfg.AllowedDestinationPrefixes) { // guard:M41
+	if !allowedDestination(in.To, s.d.Cfg.AllowedDestinationPrefixes) { // guard:M17
 		out.Errors = append(out.Errors, fmt.Sprintf("to: %q is outside the portal's allowed destination prefixes (%s)",
 			in.To, strings.Join(s.d.Cfg.AllowedDestinationPrefixes, ", ")))
 		return out

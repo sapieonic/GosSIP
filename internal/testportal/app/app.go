@@ -19,8 +19,8 @@ import (
 	"github.com/sapieonic/gossip/internal/testportal/config"
 	"github.com/sapieonic/gossip/internal/testportal/edge"
 	"github.com/sapieonic/gossip/internal/testportal/media"
-	"github.com/sapieonic/gossip/internal/testportal/model"
 	"github.com/sapieonic/gossip/internal/testportal/repush"
+	"github.com/sapieonic/gossip/internal/testportal/store"
 	"github.com/sapieonic/gossip/internal/testportal/web"
 )
 
@@ -37,6 +37,7 @@ type App struct {
 	cfg     config.Config
 	log     *slog.Logger
 	handler http.Handler
+	store   *store.Memory
 }
 
 // New wires every component from cfg.
@@ -50,16 +51,27 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	authm := auth.Manager(sm)
+	st, err := store.NewMemory(store.Options{Clock: time.Now, Log: log, DataDir: cfg.DataDir})
+	if err != nil {
+		return nil, err
+	}
+	if err := checks.Validate(); err != nil {
+		return nil, err
+	}
+	book := &checks.Book{}
+	if _, err := store.RestoreInto(cfg.DataDir, time.Now(), book); err != nil {
+		log.Warn("check runs not fully restored", "err", err)
+	}
 	d := web.Deps{
 		Cfg:     cfg,
 		Auth:    authm,
 		Audit:   auth.NewAuditor(log, authm, nil),
 		Edge:    e,
-		Store:   model.NewFakeStore(),                      // fake: WP4 store.NewMemory
+		Store:   st,
 		Repush:  repush.NewFake(e),                         // fake: WP2 repush.New
 		Media:   media.NewFakeSessions(cfg.MediaURLPrefix), // fake: WP3 media.NewSessions
 		Clips:   &media.FakeClips{},                        // fake: WP3 media.NewClips
-		Checks:  &checks.Book{},
+		Checks:  book,
 		Clock:   time.Now,
 		Log:     log,
 		Version: version,
@@ -68,7 +80,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, log: log, handler: s}, nil
+	return &App{cfg: cfg, log: log, handler: s, store: st}, nil
 }
 
 // Handler returns the portal's HTTP handler (for tests).
@@ -103,6 +115,11 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
 	defer cancel()
+	defer func() {
+		if err := a.store.Close(); err != nil {
+			a.log.Warn("closing the store", "err", err)
+		}
+	}()
 	if err := srv.Shutdown(sctx); err != nil {
 		return fmt.Errorf("app: shutdown: %w", err)
 	}
