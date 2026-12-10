@@ -12,8 +12,8 @@ decisions.
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
 
-All ADRs below are **Accepted** (2026-12-08); 0025 and 0002 are partially superseded (by 0027
-and 0029).
+All ADRs below are **Accepted** (2026-12-08) except 0031, which is **Proposed**; 0025 and 0002
+are partially superseded (by 0027 and 0029).
 
 | ADR | Title |
 |---|---|
@@ -47,3 +47,4 @@ and 0029).
 | [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |
 | [0029](0029-did-ownership-by-consumers.md) | DID ownership is controlled by consumers |
 | [0030](0030-crash-recovery-journal.md) | Crash recovery journal for live dialogs |
+| [0031](0031-test-portal.md) | A browser test portal as a separate, test-only consumer binary (Proposed) |
