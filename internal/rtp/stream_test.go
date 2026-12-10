@@ -717,3 +717,32 @@ func TestStreamLastRTPKeepsMonotonicClock(t *testing.T) {
 		t.Fatalf("LastRTP %v, want %v", last, now)
 	}
 }
+
+// A peer that silence-suppresses from its first packet (muted caller, IVR
+// waiting) sends only comfort noise. From the exact SDP address that latches
+// like a first audio packet, or LastRTP stays zero and the call ends
+// media_timeout. Comfort noise from any other source never latches.
+func TestStreamComfortNoiseOnlyLatchesFromSDP(t *testing.T) {
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: sdpAddr, PT: 8, DTMFPT: 101})
+	// Same IP as the SDP address, other port: trusted but not exact.
+	for i := range 5 {
+		s.handleRTP(rawRTP(PayloadTypeCN, uint16(1+i), uint32(160*i), 3, []byte{60}), natAddr, at(20*i))
+	}
+	s.handleRTP(rawRTP(PayloadTypeCN, 1, 0, 9, []byte{60}), evilAddr, at(200))
+	if _, ok := latchedOf(s); ok || !s.LastRTP().IsZero() {
+		t.Fatalf("comfort noise from a non-SDP source latched or counted: LastRTP %v", s.LastRTP())
+	}
+	for i := 1; i <= 8; i++ {
+		s.handleRTP(rawRTP(PayloadTypeCN, uint16(i), uint32(160*i), 7, []byte{60}), sdpAddr, at(5000*i))
+		if got := s.LastRTP(); !got.Equal(at(5000 * i)) {
+			t.Fatalf("CN %d from SDP address: LastRTP %v, want %v", i, got, at(5000*i))
+		}
+	}
+	if l, ok := latchedOf(s); !ok || l != sdpAddr {
+		t.Fatalf("latched %v %v, want %v", l, ok, sdpAddr)
+	}
+	if st := s.Stats(); st.PacketsIn != 8 || s.rs.received != 8 {
+		t.Fatalf("stats %+v received %d", st, s.rs.received)
+	}
+}

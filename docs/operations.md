@@ -828,7 +828,9 @@ fails.
 (default 30 s) ends `media_timeout`. Every packet from the latched source counts, including
 comfort noise (payload type 13, RFC 3389) and payload types the edge does not decode: a trunk
 with silence suppression that sends only comfort noise while the callee is quiet keeps the
-call up. Comfort noise is not played to the consumer; it hears silence frames instead. The
+call up. Comfort noise from the exact SDP address also latches, like a first audio packet, so a
+peer that silence-suppresses from its first packet (muted caller, IVR waiting) stays up;
+comfort noise from any other address never latches. Comfort noise is not played to the consumer; it hears silence frames instead. The
 edge does not offer comfort noise in its SDP.
 
 **Session timers (ADR 0024, RFC 4028).** Outbound INVITEs ask the trunk to refresh
