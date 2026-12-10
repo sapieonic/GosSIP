@@ -1,0 +1,22 @@
+{{define "title"}}Clips · GosSIP test portal{{end}}
+{{define "content"}}<h1>Clips</h1>
+<p>Audio the portal plays in <strong>clip</strong> mode. At most {{.Data.MaxClips}} clips of up to 60 s each, files up to {{.Data.MaxMiB}} MiB.
+WAV only: 8 kHz mono A-law or PCM 16-bit, or PCM 16-bit mono or stereo at 11025 to 48000 Hz (resampled to 8 kHz).
+These clips are the portal's own; a DID's fallback clip is an edge clip and is not listed here.</p>
+{{with .Data.Error}}<section class="error" data-testid="clip-error"><p>{{.}}</p></section>{{end}}
+{{with .Data.Added}}<p data-testid="clip-added">Added clip <strong>{{.ID}}</strong>: {{.Frames}} frames ({{.Duration}}), {{.Source}}.</p>{{end}}
+<form method="post" action="/clips" enctype="multipart/form-data" data-testid="clip-upload">
+<input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<label>File <input type="file" name="file" accept=".wav,audio/wav" required></label>
+<label>Clip id (optional, from the file name otherwise) <input type="text" name="id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64"></label>
+<button type="submit" class="btn">Upload</button>
+</form>
+<table data-testid="clips">
+<thead><tr><th>Id</th><th>Duration</th><th>Frames</th><th>Decoded as</th><th>Upload size</th><th>Added (UTC)</th><th></th></tr></thead>
+<tbody>
+{{range .Data.Clips}}<tr data-testid="clip-{{.ID}}">
+<td>{{.ID}}</td><td>{{.Duration}}</td><td>{{.Frames}}</td><td>{{.Source}}</td><td>{{.Bytes}} bytes</td><td>{{utc .AddedAt}}</td>
+<td><form method="post" action="/clips/{{pathEscape .ID}}/delete"><input type="hidden" name="csrf" value="{{$.Layout.CSRF}}"><button type="submit" class="btn">Delete</button></form></td>
+</tr>{{else}}<tr><td colspan="7">No clips yet.</td></tr>{{end}}
+</tbody>
+</table>{{end}}
