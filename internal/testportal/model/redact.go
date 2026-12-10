@@ -127,11 +127,10 @@ func redactValue(v []byte, key string, depth int) ([]byte, bool, error) {
 		if err := json.Unmarshal(v, &s); err != nil {
 			return nil, false, err
 		}
-		r := s
-		switch {
-		case key == "stream_url":
+		var r string
+		if key == "stream_url" {
 			r = redactStreamURL(s)
-		default:
+		} else {
 			r, _ = redactPrefixed(s)
 		}
 		if r == s {
