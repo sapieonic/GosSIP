@@ -192,15 +192,23 @@ func TestProcessAndHook(t *testing.T) {
 		if err != nil || st.FinalCode != 486 {
 			t.Fatalf("busy number: %+v %v", st, err)
 		}
-		// The call shows in GET /calls as one the trunk received.
-		code, b := do(t, http.MethodGet, s.Hook+"/calls", "", nil)
-		var list []CallView
-		if code != http.StatusOK || json.Unmarshal(b, &list) != nil {
-			t.Fatalf("GET /calls: %d %s", code, b)
-		}
-		i := slices.IndexFunc(list, func(v CallView) bool { return v.ID == c.ID })
-		if i < 0 || list[i].Direction != "incoming" || list[i].FinalCode != 486 || list[i].State != "ended" || list[i].Script != "busy" {
-			t.Fatalf("GET /calls: %s", b)
+		// The call shows in GET /calls as one the trunk received. The caller can see the
+		// 486 a moment before the trunk's own record of the call is updated, so poll.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			code, b := do(t, http.MethodGet, s.Hook+"/calls", "", nil)
+			var list []CallView
+			if code != http.StatusOK || json.Unmarshal(b, &list) != nil {
+				t.Fatalf("GET /calls: %d %s", code, b)
+			}
+			i := slices.IndexFunc(list, func(v CallView) bool { return v.ID == c.ID })
+			if i >= 0 && list[i].Direction == "incoming" && list[i].FinalCode == 486 && list[i].State == "ended" && list[i].Script == "busy" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("GET /calls: %s", b)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	})
 
