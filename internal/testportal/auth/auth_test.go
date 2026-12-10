@@ -561,6 +561,47 @@ func TestAuditor(t *testing.T) {
 	}
 }
 
+type recorded struct {
+	kind string
+	data any
+}
+
+type sliceRecorder struct {
+	mu   sync.Mutex
+	recs []recorded
+}
+
+func (s *sliceRecorder) Record(kind string, data any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recs = append(s.recs, recorded{kind, data})
+}
+
+// TestAuditorWritesRecords: every audit line also goes to the JSONL sink as an "audit"
+// record that marshals with its attributes, without forbidden keys (§4.10).
+func TestAuditorWritesRecords(t *testing.T) {
+	var rec sliceRecorder
+	clk := newClock()
+	a := NewAuditor(nil, nil, clk.Now).WithRecorder(&rec)
+	a.Audit(nil, "trunk.put", slog.String("user", "system"), slog.String("trunk_id", "t1"), slog.Int("result", 201),
+		slog.String("password", "p"))
+	if len(rec.recs) != 1 || rec.recs[0].kind != RecordKind {
+		t.Fatalf("records = %+v", rec.recs)
+	}
+	b, err := json.Marshal(rec.recs[0].data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Record
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != "trunk.put" || got.User != "system" || got.Attrs["trunk_id"] != "t1" || got.Attrs["result"] != "201" ||
+		got.DroppedKey != 1 || strings.Contains(string(b), "password") || !got.At.Equal(clk.Now()) {
+		t.Fatalf("record = %s", b)
+	}
+}
+
 func TestNewManagerNeedsCredentials(t *testing.T) {
 	cfg := config.ForTest()
 	cfg.Password = ""

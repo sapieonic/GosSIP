@@ -38,6 +38,7 @@ type App struct {
 	edge    *edge.RealClient
 	repush  *repush.Loop
 	media   *media.Manager
+	audit   *auth.RingAuditor
 }
 
 // New wires every component from cfg.
@@ -61,6 +62,8 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err := checks.Validate(); err != nil {
 		return nil, err
 	}
+	// Every audit line goes to the log, the /audit ring and the JSONL sink (§4.10).
+	auditor := auth.NewAuditor(log, authm, nil).WithRecorder(st)
 	rp, err := repush.New(repush.Options{Edge: ec, Store: st, Interval: cfg.SyncInterval, Log: log})
 	if err != nil {
 		return nil, err
@@ -74,7 +77,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	d := web.Deps{
 		Cfg:     cfg,
 		Auth:    authm,
-		Audit:   auth.NewAuditor(log, authm, nil),
+		Audit:   auditor,
 		Edge:    ec,
 		Store:   st,
 		Repush:  rp,
@@ -89,7 +92,7 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, log: log, handler: s, store: st, media: sessions, edge: ec, repush: rp}, nil
+	return &App{cfg: cfg, log: log, handler: s, store: st, media: sessions, edge: ec, repush: rp, audit: auditor}, nil
 }
 
 // Handler returns the portal's HTTP handler (for tests).

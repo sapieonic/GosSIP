@@ -39,12 +39,44 @@ func forbiddenKey(k string) bool {
 	return false
 }
 
+// RecordKind is the JSONL sink record kind of an audit line (store.KindAudit, §4.10).
+const RecordKind = "audit"
+
+// Recorder is where the auditor writes each line as a JSONL record (model.Store's Record).
+type Recorder interface {
+	Record(kind string, data any)
+}
+
+// Record is the JSONL form of an AuditEntry: attribute values as text, so it marshals.
+type Record struct {
+	At         time.Time         `json:"at"`
+	User       string            `json:"user"`
+	IP         string            `json:"ip"`
+	Action     string            `json:"action"`
+	Attrs      map[string]string `json:"attrs,omitempty"`
+	DroppedKey int               `json:"dropped_keys,omitempty"`
+}
+
+// RecordOf returns the JSONL form of e.
+func RecordOf(e AuditEntry) Record {
+	r := Record{At: e.At, User: e.User, IP: e.IP, Action: e.Action, DroppedKey: e.DroppedKey}
+	if len(e.Attrs) > 0 {
+		r.Attrs = make(map[string]string, len(e.Attrs))
+		for _, a := range e.Attrs {
+			r.Attrs[a.Key] = a.Value.String()
+		}
+	}
+	return r
+}
+
 // RingAuditor is the real Auditor: one slog line msg=audit per action with user, ip and
-// action first, and the last AuditRing lines kept for /audit. Safe for concurrent use.
+// action first, the last AuditRing lines kept for /audit, and each line written to the
+// JSONL sink when a Recorder is set. Safe for concurrent use.
 type RingAuditor struct {
 	log   *slog.Logger
 	who   Manager
 	clock func() time.Time
+	rec   Recorder // nil: no JSONL records
 
 	mu   sync.Mutex
 	ring []AuditEntry // circular, len ≤ AuditRing
@@ -63,6 +95,13 @@ func NewAuditor(log *slog.Logger, who Manager, clock func() time.Time) *RingAudi
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &RingAuditor{log: log, who: who, clock: clock}
+}
+
+// WithRecorder makes the auditor write every line to rec as a RecordKind record, and
+// returns the auditor. Call it before the auditor is shared.
+func (a *RingAuditor) WithRecorder(rec Recorder) *RingAuditor {
+	a.rec = rec
+	return a
 }
 
 // Audit records action. A "user" attribute overrides the session's user (login.ok, and the
@@ -91,6 +130,9 @@ func (a *RingAuditor) Audit(r *http.Request, action string, attrs ...slog.Attr) 
 	line = append(line, slog.String("user", e.User), slog.String("ip", e.IP), slog.String("action", e.Action))
 	line = append(line, e.Attrs...)
 	a.log.LogAttrs(context.Background(), slog.LevelInfo, "audit", line...)
+	if a.rec != nil {
+		a.rec.Record(RecordKind, RecordOf(e))
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
