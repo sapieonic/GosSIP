@@ -59,6 +59,8 @@ type SessionManager struct {
 	userHash, passHash [sha256.Size]byte
 	preKey             [32]byte // HMAC key of the login form's pre-session token
 
+	onCompare func() // tests: called before each password comparison
+
 	mu        sync.Mutex
 	sessions  map[[sha256.Size]byte]*session
 	limit     *limiter
@@ -155,12 +157,13 @@ func (m *SessionManager) Login(w http.ResponseWriter, r *http.Request, user, pas
 		m.mu.Unlock()
 		return false, true
 	}
+	// Reserve the attempt as a failure under the same lock as the check, so concurrent
+	// guesses cannot all pass the check before any is counted (at most IPFailures
+	// comparisons per lock); a good login gives the reservation back.
+	m.limit.failLocked(ip, now)
 	m.mu.Unlock()
 
 	if !m.checkPassword(user, pass) {
-		m.mu.Lock()
-		m.limit.failLocked(ip, now)
-		m.mu.Unlock()
 		return false, false
 	}
 
@@ -171,7 +174,7 @@ func (m *SessionManager) Login(w http.ResponseWriter, r *http.Request, user, pas
 		return false, false
 	}
 	m.mu.Lock()
-	m.limit.okLocked(ip)
+	m.limit.okLocked(ip, now)
 	if old, err := r.Cookie(m.sessionCookie()); err == nil {
 		delete(m.sessions, key(old.Value)) // a login replaces the browser's old session
 	}

@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -437,6 +439,51 @@ func TestLoginLockout(t *testing.T) {
 	// Another address is not locked.
 	if ok, locked, _ := login(m, "192.0.2.8:1000", goodUser, goodPass); !ok || locked {
 		t.Fatalf("other address = %v %v", ok, locked)
+	}
+}
+
+// TestLoginConcurrentGuessesBounded: guesses that arrive together are counted before they
+// are compared, so a burst from one address gets at most IPFailures comparisons.
+func TestLoginConcurrentGuessesBounded(t *testing.T) {
+	m, _, _ := newManager(t, config.ForTest())
+	const n = 50
+	var compares, locked atomic.Int32
+	release := make(chan struct{})
+	m.onCompare = func() {
+		compares.Add(1)
+		<-release // hold every comparison until each attempt has compared or been refused
+	}
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			if _, l, _ := login(m, "192.0.2.7:1000", goodUser, "wrong"); l {
+				locked.Add(1)
+			}
+		})
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for compares.Load()+locked.Load() < n && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	close(release)
+	wg.Wait()
+	if c := compares.Load(); c > IPFailures || c+locked.Load() != n {
+		t.Fatalf("%d comparisons, %d locked; want at most %d comparisons", c, locked.Load(), IPFailures)
+	}
+}
+
+// TestLoginOKGivesBackReservation: a good login does not count towards the global ceiling.
+func TestLoginOKGivesBackReservation(t *testing.T) {
+	m, _, _ := newManager(t, config.ForTest())
+	for range GlobalFails + 5 {
+		if ok, locked, _ := login(m, "192.0.2.1:1000", goodUser, goodPass); !ok || locked {
+			t.Fatalf("good login = %v %v", ok, locked)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.limit.global) != 0 {
+		t.Fatalf("global failures after good logins = %d", len(m.limit.global))
 	}
 }
 

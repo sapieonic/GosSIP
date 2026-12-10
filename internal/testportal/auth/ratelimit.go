@@ -65,8 +65,17 @@ func (l *limiter) failLocked(ip string, now time.Time) {
 	}
 }
 
-// okLocked forgets ip's failures after a good login.
-func (l *limiter) okLocked(ip string) { delete(l.ips, ip) }
+// okLocked forgets ip's failures after a good login, and gives back the global failure that
+// Login reserved for it at now.
+func (l *limiter) okLocked(ip string, now time.Time) {
+	delete(l.ips, ip)
+	for i := len(l.global) - 1; i >= 0; i-- {
+		if l.global[i].Equal(now) {
+			l.global = append(l.global[:i], l.global[i+1:]...)
+			break
+		}
+	}
+}
 
 // evictLocked drops the least recently seen address.
 func (l *limiter) evictLocked() {
