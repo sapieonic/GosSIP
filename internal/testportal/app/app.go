@@ -64,7 +64,8 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 	}
 	// Every audit line goes to the log, the /audit ring and the JSONL sink (§4.10).
 	auditor := auth.NewAuditor(log, authm, nil).WithRecorder(st)
-	rp, err := repush.New(repush.Options{Edge: ec, Store: st, Interval: cfg.SyncInterval, Log: log})
+	rp, err := repush.New(repush.Options{Edge: ec, Store: st, Interval: cfg.SyncInterval, Log: log,
+		Audit: systemAudit(auditor)})
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +94,14 @@ func New(cfg config.Config, version string, log *slog.Logger) (*App, error) {
 		return nil, err
 	}
 	return &App{cfg: cfg, log: log, handler: s, store: st, media: sessions, edge: ec, repush: rp, audit: auditor}, nil
+}
+
+// systemAudit writes the re-push loop's audit lines through a, as user "system" (they have
+// no request).
+func systemAudit(a auth.Auditor) repush.AuditFunc {
+	return func(action string, attrs ...slog.Attr) {
+		a.Audit(nil, action, append([]slog.Attr{slog.String("user", "system")}, attrs...)...)
+	}
 }
 
 // Handler returns the portal's HTTP handler (for tests).
