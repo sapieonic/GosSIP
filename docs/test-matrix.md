@@ -297,6 +297,20 @@ Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairm
 | Wall-clock steps | `internal/rtp/stream_test.go:TestStreamLastRTPKeepsMonotonicClock`, `internal/netguard/filter_test.go:TestSourceFilterSurvivesClockStepBack` | timers use the monotonic clock |
 | Soak: 10 CPS mixed traffic (outbound, inbound, recordings, consumer hang-ups), echo media | `soak_test.go:TestSoak` | zero violations; no drift in goroutines, heap, fds, RTP pool; back to the idle baseline |
 
+## Test portal
+
+The browser test portal (`cmd/gossip-testportal`, ADR 0031, runbook
+[`test-portal.md`](test-portal.md)) is test tooling, not part of the edge; its suites prove
+the portal itself. The test plan with every test name is in
+[`test-portal-design.md`](test-portal-design.md) §9; the guard mutants (M10–M16) are in
+`scripts/mutation-guards.txt`.
+
+| Suite | What it covers | Where | Level |
+|---|---|---|---|
+| Unit | start-up guards, login, sessions, CSRF, rate limit, security headers and banner, callback and media-upgrade signatures, offer decision, media modes, A-law, WAV decoding (`FuzzDecodeWAV`), browser relay, edge client, re-push, store bounds and redaction, results export and its drift test against `spike-checklist.md` §5, import rules | `internal/testportal/...`, `cmd/gossip-testportal`, `test/simtrunk/plan`, `test/simtrunk/cmd/gossip-simtrunk` (run by `make race` and CI `test`) | unit |
+| Go end-to-end | the edge and the portal binaries with the simulated trunk in-process: login and lockout, trunk push, outbound echo, busy, no answer, cancel, far-end hang-up, the three inbound policies, re-push on a new boot id, a badly signed callback not applied, guided export | `test/testportal` (build tag `testportal`, `make testportal-e2e`, CI `testportal`) | smoke |
+| Browser | Playwright (Chromium, fake microphone) against the three binaries: login, CSRF, dial form validation, a live call in browser mode, call detail timeline, checks export | `test/testportal/browser/*.test.cjs`, run by `TestBrowser` (skipped without `node` and `playwright` unless `GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1`, as in CI) | smoke |
+
 ## Known gaps
 
 - Jitter buffer depth, 20 ms pacing and comfort silence are proven by unit and integration
