@@ -1,12 +1,21 @@
 name: ci
 
+# Pushes to a PR branch run once, through pull_request; push covers main only.
+# workflow_dispatch runs CI by hand on a branch with no PR.
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push to the same PR cancels the run it supersedes; runs on main are never
+# cancelled, so every main commit gets a result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # With GOTOOLCHAIN=local, setup-go reads the `go 1.27` directive of go.mod (not the
 # `toolchain` line) and installs the newest 1.27.x, so CI gets Go patch releases first.
