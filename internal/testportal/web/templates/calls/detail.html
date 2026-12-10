@@ -1,0 +1,22 @@
+{{define "title"}}Call {{.Data.ID}} · GosSIP test portal{{end}}
+{{define "content"}}<h1>Call <span data-testid="call-id">{{.Data.ID}}</span></h1>
+{{with .Data.ActionError}}<section class="error" data-testid="action-error"><p>{{.}}</p></section>{{end}}
+{{with .Data.Edge}}{{template "edgeerror" .}}{{end}}
+<section class="card actions" data-testid="call-actions">
+<h2>Actions</h2>
+<form method="post" action="/calls/{{pathEscape .Data.ID}}/hangup"><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="hangup">Hang up</button></form>
+<form method="post" action="/calls/{{pathEscape .Data.ID}}/recording"><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="record">Start recording</button></form>
+<form method="post" action="/calls/{{pathEscape .Data.ID}}/clear"><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="clear">Clear</button></form>
+<form method="post" action="/calls/{{pathEscape .Data.ID}}/mark"><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="mark">Mark</button></form>
+<form method="post" action="/calls/{{pathEscape .Data.ID}}/media"><input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<label>Media mode <select name="mode" data-testid="media-mode">{{range .Data.Modes}}<option value="{{.}}"{{if eq . $.Data.Mode}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Clip <select name="clip_id"><option value="">(none)</option>{{range .Data.Clips}}<option value="{{.ID}}"{{if eq .ID $.Data.ClipID}} selected{{end}}>{{.ID}}</option>{{end}}</select></label>
+<button type="submit" class="btn" data-testid="media-change">Change mode (sends clear first)</button></form>
+</section>
+<div id="audio" class="card" data-call-id="{{.Data.ID}}" data-ws-url="/calls/{{pathEscape .Data.ID}}/audio">
+<button id="audio-listen" class="btn">Listen</button>
+<button id="audio-talk" class="btn">Talk</button>
+<span id="audio-status"></span>
+</div>
+<script src="{{static "js/audio.js"}}" defer></script>
+{{template "calldetail" .}}{{end}}

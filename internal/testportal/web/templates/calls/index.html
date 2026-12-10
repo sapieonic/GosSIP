@@ -1,0 +1,4 @@
+{{define "title"}}Calls · GosSIP test portal{{end}}
+{{define "content"}}<h1>Calls</h1>
+<p>Calls this portal dialled or was offered. The state comes from the edge's <code>GET /v1/calls/{id}</code>; the API has no list of calls.</p>
+{{template "calllist" .}}{{end}}
