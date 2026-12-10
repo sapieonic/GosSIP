@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
@@ -163,10 +164,14 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
 	}
 	srv.RegisterOnShutdown(a.handler.Shutdown) // held offers end at once, within ShutdownTimeout
+	// The background loops stop, and are waited for, before Serve returns (and before the
+	// store closes), so none of them logs or writes after it.
 	bg, stopBG := context.WithCancel(ctx)
-	defer stopBG()
-	go a.edge.RunScraper(bg)
-	go a.repush.Run(bg)
+	var wg sync.WaitGroup
+	wg.Go(func() { a.edge.RunScraper(bg) })
+	wg.Go(func() { a.repush.Run(bg) })
+	stopBackground := func() { stopBG(); wg.Wait() }
+	defer stopBackground()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	a.log.Info("listening", "addr", ln.Addr().String(), "public_url", a.cfg.PublicURL, "consumer", a.cfg.ConsumerID)
@@ -175,6 +180,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		return fmt.Errorf("app: serve: %w", err)
 	case <-ctx.Done():
 	}
+	stopBackground()
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
 	defer cancel()
 	defer func() {
