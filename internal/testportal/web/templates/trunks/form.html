@@ -1,0 +1,48 @@
+{{define "title"}}Trunk {{.Data.Form.ID}} · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}{{$f := $d.Form}}{{$e := $d.Errors}}
+<h1>{{if $f.New}}New trunk{{with $d.Template}} from {{.}}{{end}}{{else}}Trunk {{$f.ID}}{{end}}</h1>
+{{if $d.Saved}}<p class="ok" data-testid="saved">The edge accepted the trunk; the portal re-pushes it after an edge restart.</p>{{end}}
+{{with $d.ErrorList}}<section class="error" data-testid="field-errors"><p>Not sent: fix these first (or tick "skip local validation" to see the edge's own answer).</p>{{template "fielderrors" .}}</section>{{end}}
+{{with $d.Answer}}<h2>Edge answer</h2>{{template "edgeanswer" .}}{{end}}
+<form method="post" action="{{if $f.New}}/trunks{{else}}/trunks/{{pathEscape $f.ID}}{{end}}" data-testid="trunk-form">
+<input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<fieldset><legend>Trunk</legend>
+{{if $f.New}}<label>id <input name="id" value="{{$f.ID}}" required></label>{{template "fielderrors" index $e "id"}}{{end}}
+<label>host <input name="host" value="{{$f.Host}}"></label>{{template "fielderrors" index $e "host"}}
+<label>port <input name="port" value="{{$f.Port}}" inputmode="numeric"></label>{{template "fielderrors" index $e "port"}}
+<label>transport <select name="transport">{{range $d.Choices.Transports}}<option{{if eq . $f.Transport}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{template "fielderrors" index $e "transport"}}
+</fieldset>
+<fieldset><legend>Authentication</legend>
+<label>mode <select name="auth_mode">{{range $d.Choices.AuthModes}}<option{{if eq . $f.AuthMode}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{template "fielderrors" index $e "auth"}}{{template "fielderrors" index $e "auth.mode"}}
+<label>username <input name="auth_username" value="{{$f.AuthUsername}}" autocomplete="off"></label>{{template "fielderrors" index $e "auth.username"}}
+<label>password <input type="password" name="auth_password" value="" autocomplete="new-password"></label>
+<small data-testid="password-hint">{{if $f.PasswordHeld}}A password is held in memory: leave empty to keep it.{{else}}Digest only. Never shown again; held in memory only.{{end}}</small>{{template "fielderrors" index $e "auth.password"}}
+<label>realm <input name="auth_realm" value="{{$f.AuthRealm}}"></label>{{template "fielderrors" index $e "auth.realm"}}
+</fieldset>
+<fieldset><legend>Registration</legend>
+<label><input type="checkbox" name="register_enabled"{{if $f.RegisterEnabled}} checked{{end}}> register</label>{{template "fielderrors" index $e "register"}}{{template "fielderrors" index $e "register.enabled"}}
+<label>expires_s <input name="register_expires_s" value="{{$f.RegisterExpiresS}}" inputmode="numeric"></label>{{template "fielderrors" index $e "register.expires_s"}}
+<label>contact_user <input name="register_contact_user" value="{{$f.RegisterContactUser}}"></label>{{template "fielderrors" index $e "register.contact_user"}}
+</fieldset>
+<fieldset><legend>Numbers</legend>
+<label>number_format <select name="number_format">{{range $d.Choices.NumberFormats}}<option{{if eq . $f.NumberFormat}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{template "fielderrors" index $e "number_format"}}
+<label>country_code <input name="country_code" value="{{$f.CountryCode}}"></label>{{template "fielderrors" index $e "country_code"}}
+<label>caller_id_header <select name="caller_id_header">{{range $d.Choices.CallerIDHeaders}}<option{{if eq . $f.CallerIDHeader}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{template "fielderrors" index $e "caller_id_header"}}
+<label>allowed_prefixes <input name="allowed_prefixes" value="{{$f.AllowedPrefixes}}" placeholder="+91"></label>{{template "fielderrors" index $e "allowed_prefixes"}}
+<label>allowed_caller_ids <input name="allowed_caller_ids" value="{{$f.AllowedCallerIDs}}"></label>{{template "fielderrors" index $e "allowed_caller_ids"}}
+<label>inbound_source_cidrs <input name="inbound_source_cidrs" value="{{$f.InboundSourceCIDRs}}" placeholder="203.0.113.10/32"></label>{{template "fielderrors" index $e "inbound_source_cidrs"}}
+</fieldset>
+<fieldset><legend>Capacity and media</legend>
+<label>max_channels <input name="max_channels" value="{{$f.MaxChannels}}" inputmode="numeric"></label>{{template "fielderrors" index $e "max_channels"}}
+<label>cps <input name="cps" value="{{$f.CPS}}" inputmode="decimal"></label>{{template "fielderrors" index $e "cps"}}
+<label>codecs <input name="codecs" value="{{$f.Codecs}}" placeholder="pcma,pcmu"></label>{{template "fielderrors" index $e "codecs"}}
+</fieldset>
+<fieldset><legend>OPTIONS probe</legend>
+<label>enabled <select name="options_enabled"><option value=""{{if eq $f.OptionsEnabled ""}} selected{{end}}>(default)</option><option{{if eq $f.OptionsEnabled "true"}} selected{{end}}>true</option><option{{if eq $f.OptionsEnabled "false"}} selected{{end}}>false</option></select></label>{{template "fielderrors" index $e "options.enabled"}}
+<label>interval_s <input name="options_interval_s" value="{{$f.OptionsIntervalS}}" inputmode="numeric"></label>{{template "fielderrors" index $e "options.interval_s"}}{{template "fielderrors" index $e "options"}}
+</fieldset>
+<label><input type="checkbox" name="skip_validation"{{if $f.SkipValidation}} checked{{end}}> skip local validation</label>
+<button type="submit">Save and push</button>
+</form>
+<p><a href="/trunks">Back to trunks</a></p>
+{{end}}

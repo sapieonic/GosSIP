@@ -1,4 +1,9 @@
 {{define "title"}}Status · GosSIP test portal{{end}}
 {{define "content"}}<h1>Status</h1>
-<p>Placeholder (WP2 replaces this page).</p>
-{{template "status" .}}{{end}}
+{{template "status" .}}
+<h2>Edge configuration for this consumer</h2>
+<p>Put these lines in the edge's configuration (<code>gossip.env</code>) for the consumer <code>{{.Layout.ConsumerID}}</code>:</p>
+<pre data-testid="edge-env">{{range .Data.EdgeEnv}}{{.}}
+{{end}}</pre>
+<p>Portal public URL: <code>{{.Data.Public}}</code>. Destination prefixes the portal allows: <code data-testid="prefixes">{{range $i, $p := .Data.Prefixes}}{{if $i}},{{end}}{{$p}}{{end}}</code>.</p>
+{{end}}

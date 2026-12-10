@@ -1,3 +1,49 @@
-{{define "status"}}<section id="status" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML">
-<p>Edge boot id: {{or .Layout.EdgeBootID "?"}}</p>
+{{define "status"}}{{$d := .Data}}<section id="status" hx-get="/partials/status" hx-trigger="every 5s" hx-swap="outerHTML" data-testid="status">
+<h2>Edge</h2>
+{{with $d.Health}}<dl class="health" data-testid="health">
+<dt>status</dt><dd data-testid="health-status">{{.Status}}</dd>
+<dt>version</dt><dd>{{.Version}}</dd>
+<dt>boot id</dt><dd data-testid="health-boot-id">{{.BootId}}</dd>
+<dt>started at</dt><dd>{{utc .StartedAt}}</dd>
+<dt>draining</dt><dd data-testid="health-draining">{{.Draining}}{{with .Drain}} (deadline {{utc .DeadlineAt}}, {{.ActiveCalls}} active calls){{end}}</dd>
+</dl>{{else}}<p class="error">The edge's health could not be read.</p>{{template "edgeanswer" $d.HealthError}}{{end}}
+
+<h3>This consumer's trunks</h3>
+{{if $d.Trunks}}<table data-testid="health-trunks"><thead><tr><th>trunk</th><th>state</th><th>registration</th><th>active channels</th><th>last checked</th></tr></thead><tbody>
+{{range $d.Trunks}}<tr><td>{{.Id}}</td><td>{{.State}}</td><td>{{.RegistrationState}}</td><td>{{.ActiveChannels}}</td><td>{{with .LastCheckedAt}}{{utc .}}{{else}}never{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p>No trunks on the edge for this consumer.</p>{{end}}
+
+<h3>Readiness</h3>
+{{if not $d.OpsEnabled}}<p>No ops URL configured (GOSSIP_TESTPORTAL_EDGE_OPS_URL): readiness and metrics are hidden.</p>
+{{else}}{{with $d.ReadyError}}<p class="error">readyz: {{.}}</p>{{else}}<p>GET /readyz → HTTP <span data-testid="readyz-status">{{$d.ReadyStatus}}</span></p><pre data-testid="readyz-body">{{$d.ReadyBody}}</pre>{{end}}
+
+<h3>Key metrics</h3>
+{{with $d.MetricsError}}<p class="error">metrics: {{.}}</p>{{end}}
+{{with $d.Metrics}}<p>Scraped {{utc .At}}. Build: {{.BuildInfo}}. Drain state: {{.DrainState}}.</p>
+<table data-testid="metrics"><thead><tr><th>metric</th><th>labels</th><th>value</th></tr></thead><tbody>
+{{range .CallsActive}}<tr><td>sip_calls_active</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .TrunkUp}}<tr><td>sip_trunk_up</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .Registration}}<tr><td>sip_registration_state</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .CallsEnded}}<tr><td>sip_calls_ended_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .CallbacksDropped}}<tr><td>sip_callbacks_dropped_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .WSDropped}}<tr><td>sip_media_ws_dropped_frames_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+{{range .LimitRefusals}}<tr><td>sip_limit_refusals_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>
+<h4>Recent final responses (last minute)</h4>
+{{if .HasHistory}}{{if .RecentFinal}}<table data-testid="recent-final"><thead><tr><th>labels</th><th>new responses</th></tr></thead><tbody>
+{{range .RecentFinal}}<tr><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>None in the last minute.</p>{{end}}{{else}}<p>Not enough scrapes yet for a delta; totals:</p>
+<table data-testid="final-totals"><tbody>{{range .FinalTotals}}<tr><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}</tbody></table>{{end}}
+{{end}}{{end}}
+
+<h2>Sync</h2>
+{{with $d.Sync}}<dl data-testid="sync">
+<dt>boot id</dt><dd>{{or .BootID "?"}}</dd>
+<dt>last fully synced</dt><dd data-testid="sync-last">{{or .LastSynced "never"}}</dd>
+<dt>last check</dt><dd>{{if .LastCheck.IsZero}}never{{else}}{{utc .LastCheck}}{{end}}</dd>
+<dt>last re-push</dt><dd data-testid="sync-result">{{if .LastPushOK}}ok{{else}}failed{{with .LastPushError}}: {{.}}{{end}}{{end}}</dd>
+</dl>
+{{if .History}}<table data-testid="boot-history"><thead><tr><th>boot id</th><th>version</th><th>first seen</th><th>re-push</th></tr></thead><tbody>
+{{range .History}}<tr><td>{{.BootID}}</td><td>{{.Version}}</td><td>{{utc .FirstSeen}}</td><td>{{if .PushOK}}ok{{else}}failed {{.PushError}}{{end}}</td></tr>
+{{end}}</tbody></table>{{end}}{{end}}
 </section>{{end}}
