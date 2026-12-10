@@ -222,10 +222,10 @@ var wantStop = map[Ending]ws.StopReason{
 	EndMaxDuration:               ws.StopMaxDuration,
 	EndMediaTimeout:              ws.StopMediaTimeout,
 	EndDrainAnswered:             ws.StopSystemShutdown,
-	EndSessionExpired:            ws.StopSystemShutdown,
-	EndStreamLost:                ws.StopSystemShutdown,
-	EndTransportErrorAfterAnswer: ws.StopSystemShutdown,
-	EndInternalErrorAfterAnswer:  ws.StopSystemShutdown,
+	EndSessionExpired:            ws.StopSessionExpired,
+	EndStreamLost:                ws.StopStreamLost,
+	EndTransportErrorAfterAnswer: ws.StopTransportError,
+	EndInternalErrorAfterAnswer:  ws.StopInternalError,
 }
 
 // TestCallOutcomes runs every outbound call_outcomes row of
@@ -349,6 +349,28 @@ func validateEvents(t *testing.T, evs []callbacks.Event) {
 		}
 		if err := set.Validate("callback-"+string(ev.Name())+".json", body); err != nil {
 			t.Fatalf("%s: %v\n%s", ev.Name(), err, body)
+		}
+	}
+}
+
+// TestStopReasonPerEnding: every ending sends a stop reason of the contract, system_shutdown
+// only for a drain (ws-stop.json defines it as the drain deadline), and an ending the edge
+// decides sends the same reason whichever path decides it.
+func TestStopReasonPerEnding(t *testing.T) {
+	for e := range fixed {
+		got := stopFor(e)
+		if !got.Valid() {
+			t.Errorf("%s: stop reason %q is not in ws-stop.json", e, got)
+		}
+		drain := e == EndDrainAnswered || e == EndDrainUnanswered
+		// No media socket exists for these: no offer was answered, or the call was
+		// ended by the next start (ADR 0030).
+		noSocket := e == EndInboundOfferTimeout || e == EndInboundOfferInvalidAnswer || e == EndEdgeRestart
+		if (got == ws.StopSystemShutdown) != drain && !noSocket {
+			t.Errorf("%s: stop reason %q", e, got)
+		}
+		if le, ok := localEnds[e]; ok && le.stop != got {
+			t.Errorf("%s: applyLocal sends %q, decideRemote %q", e, le.stop, got)
 		}
 	}
 }

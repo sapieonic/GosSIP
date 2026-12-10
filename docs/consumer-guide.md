@@ -245,7 +245,7 @@ Every message is one JSON text frame. Audio is **G.711 A-law**, 8000 Hz, mono, b
 | `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` (`cleared: true`). |
 | `clear` | you → GosSIP | `{"event":"clear"}`: drop all queued audio now (barge-in). |
 | `dtmf` | GosSIP → you | One per digit (RFC 4733): `digit`, `duration_ms`. |
-| `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. |
+| `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. `remote_hangup`, `consumer_hangup`, `system_shutdown` (drain deadline only), or the call's own ending: `max_duration`, `media_timeout`, `ring_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `transport_error`, `media_not_acceptable`, `fallback_played`, `internal_error` (the same reason as the `hangup` or `inbound-status` callback). |
 
 Mapping onto the dialects you already have (field names differ by carrier; this is the shape):
 
@@ -261,7 +261,9 @@ Mapping onto the dialects you already have (field names differ by carrier; this 
 
 Rules:
 
-* Edge → you frames are **open**: ignore unknown fields and unknown `event` values.
+* Edge → you frames are **open**: ignore unknown fields and unknown `event` values. New `stop`
+  reasons may be added within v1: treat an unknown one like `system_shutdown` and take the
+  outcome from the `hangup` or `inbound-status` callback.
 * You → edge frames are **strict**: an unknown field makes the frame invalid; it is dropped and
   counted, and the socket stays open.
 * Back-pressure: GosSIP never blocks. If you read too slowly it drops the oldest media frames
@@ -459,7 +461,7 @@ and run them through your adapter:
   what your offer handler must produce (validate yours against
   `schemas/inbound-offer-response.json`).
 * **Frames:** `ws-start.json`, `ws-start-inbound.json`, `ws-start-resumed.json`, `ws-media-from-edge.json`, `ws-dtmf.json`,
-  `ws-mark-from-edge.json`, `ws-mark-from-edge-cleared.json`, `ws-stop.json` (parse), and
+  `ws-mark-from-edge.json`, `ws-mark-from-edge-cleared.json`, `ws-stop.json`, `ws-stop-session-expired.json` (parse), and
   `ws-media-from-consumer.json`, `ws-mark-from-consumer.json`, `ws-clear.json` (what you send).
 * **Control API:** `call-create-request.json`, `call-create-response.json`, `trunk-put-request.json`,
   `did-put-request.json`, `health-response-*.json`, and every `error-*.json`.

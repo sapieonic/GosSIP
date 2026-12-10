@@ -169,6 +169,10 @@ Edge-made endings in the fixture are covered too: `TestCalls/max_duration`,
 `TestDrain`, `TestStopEndsLiveCalls`, and the inbound rows in `TestInbound` and
 `TestInboundOutcomes`. `transport_error_*` and `internal_error_*` are unit-level only
 (`internal/session/outcomes_test.go:TestCallOutcomes`).
+The `stop` frame carries the ending's own reason (`system_shutdown` only for a drain):
+`TestCallOutcomes`, `TestInboundOutcomes` (`wantStop`), `TestStopReasonPerEnding`, and
+`internal/ws/frames_test.go:TestStopReasonsMatchSchema` (the edge's reasons are exactly the
+`ws-stop.json` enum).
 
 ### Errors before any 1xx
 

@@ -330,17 +330,17 @@ func (c *call) onEvent(ev dialog.Event) {
 		} else if c.answered {
 			c.decideRemote(EndRemoteBye, ws.StopRemoteHangup)
 		} else {
-			c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+			c.decideRemote(EndInternalErrorBeforeAnswer, "")
 		}
 		c.finish()
 	case dialog.SessionExpired:
-		c.decideRemote(EndSessionExpired, ws.StopSystemShutdown)
+		c.decideRemote(EndSessionExpired, "")
 		c.finish()
 	case dialog.TransportError:
 		if c.answered {
-			c.decideRemote(EndTransportErrorAfterAnswer, ws.StopSystemShutdown)
+			c.decideRemote(EndTransportErrorAfterAnswer, "")
 		} else {
-			c.decideRemote(EndTransportErrorBeforeAnswer, ws.StopSystemShutdown)
+			c.decideRemote(EndTransportErrorBeforeAnswer, "")
 		}
 		c.finish()
 	case dialog.ByeCompleted:
@@ -360,7 +360,7 @@ func (c *call) onEvent(ev dialog.Event) {
 // response (no 488 was received or sent).
 func (c *call) onAnswerUnusable() {
 	c.m.d.Metrics.CodecReject(string(c.cons.ID), string(c.dir))
-	c.decideRemote(EndAnswerUnusable, ws.StopSystemShutdown)
+	c.decideRemote(EndAnswerUnusable, "")
 	c.finish()
 }
 
@@ -438,7 +438,7 @@ func (c *call) onCanceled(ev dialog.Canceled) {
 	}
 	if !c.decided {
 		// Not ours: the layer only reports Canceled after Cancel.
-		c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+		c.decideRemote(EndInternalErrorBeforeAnswer, "")
 	}
 	switch {
 	case ev.Crossed && c.ending == EndConsumerDeleteBeforeAnswer:
@@ -459,9 +459,9 @@ func (c *call) onEventsClosed() {
 	}
 	if !c.decided {
 		if c.answered {
-			c.decideRemote(EndInternalErrorAfterAnswer, ws.StopSystemShutdown)
+			c.decideRemote(EndInternalErrorAfterAnswer, "")
 		} else {
-			c.decideRemote(EndInternalErrorBeforeAnswer, ws.StopSystemShutdown)
+			c.decideRemote(EndInternalErrorBeforeAnswer, "")
 		}
 	}
 	c.finish()
@@ -545,16 +545,34 @@ var localEnds = map[Ending]localEnd{
 	EndConsumerDeleteBeforeAnswer:    {16, "consumer_hangup", ws.StopConsumerHangup},
 	EndConsumerDeleteAfterAnswer:     {16, "consumer_hangup", ws.StopConsumerHangup},
 	EndInboundFallbackConsumerDelete: {16, "consumer_hangup", ws.StopConsumerHangup},
-	EndRingTimeout:                   {19, "ring_timeout", ws.StopSystemShutdown},
+	EndRingTimeout:                   {19, "ring_timeout", ws.StopRingTimeout},
 	EndMaxDuration:                   {16, "max_duration", ws.StopMaxDuration},
 	EndMediaTimeout:                  {16, "media_timeout", ws.StopMediaTimeout},
-	EndStreamLost:                    {16, "stream_lost", ws.StopSystemShutdown},
-	EndStreamUnavailable:             {16, "stream_unavailable", ws.StopSystemShutdown},
+	EndStreamLost:                    {16, "stream_lost", ws.StopStreamLost},
+	EndStreamUnavailable:             {16, "stream_unavailable", ws.StopStreamUnavailable},
 	EndDrainAnswered:                 {41, "system_shutdown", ws.StopSystemShutdown},
 	EndDrainUnanswered:               {41, "system_shutdown", ws.StopSystemShutdown},
-	EndInternalErrorBeforeAnswer:     {41, "internal_error", ws.StopSystemShutdown},
-	EndInternalErrorAfterAnswer:      {41, "internal_error", ws.StopSystemShutdown},
-	EndInboundOfferFallback:          {16, "fallback_played", ws.StopSystemShutdown},
+	EndInternalErrorBeforeAnswer:     {41, "internal_error", ws.StopInternalError},
+	EndInternalErrorAfterAnswer:      {41, "internal_error", ws.StopInternalError},
+	EndInboundOfferFallback:          {16, "fallback_played", ws.StopFallbackPlayed},
+}
+
+// stopFor is the stop frame reason of an ending: remote_hangup or consumer_hangup for a
+// hang-up, else the reason of the hangup or inbound-status callback that follows.
+// system_shutdown is only the drain's (ws-stop.json), so a media adapter never takes a
+// lost socket or a fault for a drain.
+func stopFor(e Ending) ws.StopReason {
+	res := Classify(Outcome{Ending: e})
+	switch res.EndedBy {
+	case core.EndedByRemote:
+		return ws.StopRemoteHangup
+	case core.EndedByLocal:
+		return ws.StopConsumerHangup
+	}
+	if r := ws.StopReason(res.Reason); r.Valid() && r != ws.StopHandoff {
+		return r
+	}
+	return ws.StopSystemShutdown
 }
 
 // applyLocal ends the call the edge's way: CANCEL before answer, BYE after. The outcome is
@@ -591,10 +609,14 @@ func (c *call) applyLocal(e Ending) {
 }
 
 // decideRemote records an ending reported by the dialog (or its absence), unless one was
-// already decided.
+// already decided. stop is the stop frame reason for a hang-up (remote_hangup); empty
+// or system_shutdown means the ending's own reason (stopFor).
 func (c *call) decideRemote(e Ending, stop ws.StopReason) {
 	if c.decided {
 		return
+	}
+	if stop == "" || stop == ws.StopSystemShutdown {
+		stop = stopFor(e)
 	}
 	c.decided, c.ending, c.stop = true, e, stop
 	c.endedAt = c.now()

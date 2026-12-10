@@ -1,0 +1,6 @@
+{
+  "event": "stop",
+  "sequence": 2410,
+  "timestamp": 48200,
+  "reason": "session_expired"
+}
