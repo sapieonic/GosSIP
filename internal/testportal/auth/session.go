@@ -20,9 +20,9 @@ import (
 
 // Bounds and timings of §4.2.
 const (
-	MaxSessions   = 32               // the oldest session is evicted beyond this
-	sweepInterval = time.Minute      // expired sessions and stale limiter entries are dropped
-	idBytes       = 32               // session id and CSRF token entropy
+	MaxSessions   = 32          // the oldest session is evicted beyond this
+	sweepInterval = time.Minute // expired sessions and stale limiter entries are dropped
+	idBytes       = 32          // session id and CSRF token entropy
 	cookieSession = "__Host-tp_session"
 	cookiePre     = "__Host-tp_pre"
 	devCookieSess = "tp_session"
@@ -129,6 +129,7 @@ func (m *SessionManager) randomID(n int) (string, error) {
 }
 
 func (m *SessionManager) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	//nolint:gosec // G124: Secure is off only with INSECURE_DEV, on a loopback http:// URL (§8.1)
 	http.SetCookie(w, &http.Cookie{
 		Name:     name,
 		Value:    value,
