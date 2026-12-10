@@ -1,6 +1,6 @@
 # 0031. A browser test portal as a separate, test-only consumer binary
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-10
 - Deciders: lead, product owner (brief: "test portal for staging")
 
