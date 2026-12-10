@@ -411,7 +411,7 @@ func (f *fakeCalls) StartRecording(_ context.Context, c core.ConsumerID, id stri
 		return api.CallRecording{}, false, err
 	}
 	if call.State == api.CommonCallState(core.StateEnded) {
-		return api.CallRecording{}, false, Conflict("call has ended", 0, nil)
+		return api.CallRecording{}, false, Conflict("call has ended", 0, map[string]any{"state": string(core.StateEnded)})
 	}
 	if call.Recording != nil {
 		return *call.Recording, false, nil

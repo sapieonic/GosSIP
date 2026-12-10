@@ -8,11 +8,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/app"
 	"github.com/sapieonic/gossip/internal/config"
+	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/netguard"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -158,6 +160,18 @@ func TestRequestFixturesThroughTheApp(t *testing.T) {
 		send(t, vc, http.MethodPut, "/v1/dids/+918047112233", "did-put-request.json", http.StatusOK, nil)
 		send(t, vc, http.MethodGet, "/v1/dids", "", http.StatusOK, nil)
 		send(t, ag, http.MethodGet, "/v1/dids/+918047112233", "", http.StatusNotFound, nil)
+	})
+
+	t.Run("recording-conflict", func(t *testing.T) {
+		// The call ended not_sent: POST recording is a conflict whose details match the
+		// shared error schema (error.json documents state for this operation).
+		res := send(t, ag, http.MethodPost, "/v1/calls/"+callID+"/recording", "", http.StatusConflict, nil)
+		if err := contract.ValidateSchema("error.json", res); err != nil {
+			t.Fatalf("%s: %v", res, err)
+		}
+		if !strings.Contains(string(res), `"state":"ended"`) {
+			t.Fatalf("details: %s", res)
+		}
 	})
 
 	t.Run("call-handoff-request", func(t *testing.T) {

@@ -46,7 +46,7 @@ info:
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
-    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
+    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). `details` holds one of `did_count`, `recording_status`, `state` or `reason` (see `error.json`). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
@@ -261,7 +261,9 @@ paths:
         Recording cannot be stopped early in v1. `409 conflict` with
         `details.reason: no_recording_bucket` when the consumer has no recording bucket
         configured (the call exists, so this is a conflict rather than the `400` a dial with
-        `record: true` gets), and with `details.state: ending` once the call is ending.
+        `record: true` gets), and with `details.state: ending` once the call is ending
+        (`ended` once it has ended). The shared error schema (`error.json`) documents both
+        keys for this operation.
       responses:
         '202':
           description: Recording was off and is now requested or running.
@@ -2287,8 +2289,33 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on a recording). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
+          allOf:
+            - description: "A conflict carries only its documented details keys."
+              if:
+                properties:
+                  "code":
+                    const: "conflict"
+                required:
+                  - "code"
+              then:
+                properties:
+                  "details":
+                    type: "object"
+                    properties:
+                      "recording_status": {"$ref": "#/components/schemas/common__RecordingStatus"}
+                      "state":
+                        enum:
+                          - "ending"
+                          - "ended"
+                      "reason":
+                        enum:
+                          - "no_recording_bucket"
+                      "did_count":
+                        type: "integer"
+                        minimum: 1
+                    additionalProperties: false
     common__StreamUrl:
       description: "WebSocket URL the edge connects to when the call is answered. wss:// is required unless the operator allows ws:// for local development. Must match one of the consumer's configured allowed URL prefixes. Treated as a secret: it is never echoed back in API responses."
       type: "string"

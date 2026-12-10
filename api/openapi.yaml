@@ -45,7 +45,7 @@ info:
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
-    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). |
+    | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). `details` holds one of `did_count`, `recording_status`, `state` or `reason` (see `error.json`). |
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
@@ -258,7 +258,9 @@ paths:
         Recording cannot be stopped early in v1. `409 conflict` with
         `details.reason: no_recording_bucket` when the consumer has no recording bucket
         configured (the call exists, so this is a conflict rather than the `400` a dial with
-        `record: true` gets), and with `details.state: ending` once the call is ending.
+        `record: true` gets), and with `details.state: ending` once the call is ending
+        (`ended` once it has ended). The shared error schema (`error.json`) documents both
+        keys for this operation.
       responses:
         '202':
           description: Recording was off and is now requested or running.

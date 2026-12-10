@@ -2,12 +2,14 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
@@ -261,4 +263,60 @@ func TestRecordingNotQueuedSendsFailedCallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRecordingConflictsMatchErrorSchema: every 409 of POST /v1/calls/{id}/recording and
+// GET /v1/calls/{id}/recording, as the control API renders it, validates against
+// api/schemas/error.json, whose conflict branch admits only the documented details keys.
+func TestRecordingConflictsMatchErrorSchema(t *testing.T) {
+	check := func(t *testing.T, what string, err error, wantKey string) {
+		t.Helper()
+		var e *Error
+		if !errors.As(err, &e) || e.Code != core.ErrConflict {
+			t.Fatalf("%s: %v, want conflict", what, err)
+		}
+		if _, ok := e.Details[wantKey]; !ok {
+			t.Errorf("%s: details %v lack %s", what, e.Details, wantKey)
+		}
+		var retry *int
+		if e.RetryAfterS > 0 {
+			retry = &e.RetryAfterS
+		}
+		body, jerr := json.Marshal(map[string]any{"error": map[string]any{
+			"code": e.Code, "message": e.Message, "sip_status": nil, "retry_after_s": retry, "details": e.Details}})
+		if jerr != nil {
+			t.Fatal(jerr)
+		}
+		if verr := contract.ValidateSchema("error.json", body); verr != nil {
+			t.Errorf("%s: %s does not match error.json: %v", what, body, verr)
+		}
+	}
+
+	r := newRig(t)
+	c := r.m.cfg.Consumers[agency]
+	c.RecordingBucket = ""
+	r.m.cfg.Consumers[agency] = c
+	id, d := r.connect(baseReq())
+	_, _, err := r.m.StartRecording(agency, id)
+	check(t, "no bucket", err, "reason")
+	d.push(dialog.Failed{Code: 486})
+	r.waitEnded(id)
+	_, _, err = r.m.StartRecording(agency, id)
+	check(t, "ended", err, "state")
+
+	r = newRig(t)
+	id, d = r.connect(baseReq())
+	r.answer(d)
+	if _, _, err := r.m.StartRecording(agency, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Hangup(agency, id); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = r.m.StartRecording(agency, id)
+	check(t, "ending", err, "state")
+	_, err = r.m.RecordingURL(context.Background(), agency, id)
+	check(t, "not uploaded", err, "recording_status")
+	d.push(dialog.ByeCompleted{Code: 200})
+	r.waitEnded(id)
 }
