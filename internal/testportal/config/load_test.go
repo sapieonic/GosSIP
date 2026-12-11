@@ -199,18 +199,21 @@ func TestRefusesWithoutEnabled(t *testing.T) {
 
 // TestRefusesShortPassword is the M11 guard.
 func TestRefusesShortPassword(t *testing.T) {
-	for _, pw := range []string{"x", "fifteen-chars-x", strings.Repeat("a", 15)} {
+	// Characters are counted, not bytes: 15 two-byte or four-byte characters are too short.
+	for _, pw := range []string{"x", "fifteen-chars-x", strings.Repeat("a", 15), strings.Repeat("é", 15), strings.Repeat("🔑", 15)} {
 		m := validEnv()
 		m["PASSWORD"] = pw
 		_, probs := load(t, m)
 		if len(probs) != 1 || !strings.HasPrefix(probs[0], Prefix+"PASSWORD: too short") || strings.Contains(probs[0], pw) {
-			t.Errorf("password %d chars: problems = %q", len(pw), probs)
+			t.Errorf("password of %d bytes: problems = %q", len(pw), probs)
 		}
 	}
 	m := validEnv()
-	m["PASSWORD"] = strings.Repeat("a", 16)
-	if _, probs := load(t, m); probs != nil {
-		t.Fatalf("16 characters refused: %q", probs)
+	for _, pw := range []string{strings.Repeat("a", 16), strings.Repeat("é", 16)} {
+		m["PASSWORD"] = pw
+		if _, probs := load(t, m); probs != nil {
+			t.Fatalf("16 characters refused: %q", probs)
+		}
 	}
 }
 

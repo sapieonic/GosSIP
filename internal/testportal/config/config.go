@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
@@ -341,11 +342,13 @@ func (l *loader) password(c *Config) {
 	if !set {
 		return
 	}
-	if len(pw) < MinPasswordLen { // guard:M11
+	// Characters, not bytes: "é" counts as one.
+	n := utf8.RuneCountInString(pw)
+	if n < MinPasswordLen { // guard:M11
 		l.addf("PASSWORD", "too short: want at least %d characters", MinPasswordLen)
 		return
 	}
-	if len(pw) > MaxPasswordLen {
+	if n > MaxPasswordLen {
 		l.addf("PASSWORD", "too long: want at most %d characters", MaxPasswordLen)
 		return
 	}
