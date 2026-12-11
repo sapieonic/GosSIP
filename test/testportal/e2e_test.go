@@ -438,8 +438,16 @@ func TestInboundRouted(t *testing.T) {
 	if j.Direction != "inbound" || j.DID != plan.DIDRouted {
 		t.Fatalf("inbound call: direction %q, did %q", j.Direction, j.DID)
 	}
-	if !hasEvent(j, "offer", "offer") && !slices.ContainsFunc(j.Events, func(e web.EventJSON) bool { return e.Kind == "offer" && e.Sig == "valid" }) {
-		t.Fatalf("no valid offer in the timeline:\n%s", dump(j.Events))
+	// The edge's signed offer, then the portal's 200 answer to it.
+	if !slices.ContainsFunc(j.Events, func(e web.EventJSON) bool {
+		return e.Kind == "offer" && e.Name == "inbound-offer" && e.Sig == "valid"
+	}) {
+		t.Fatalf("no validly signed offer in the timeline:\n%s", dump(j.Events))
+	}
+	if !slices.ContainsFunc(j.Events, func(e web.EventJSON) bool {
+		return e.Kind == "offer" && e.Name == "offer.answer" && e.HTTPStatus == http.StatusOK
+	}) {
+		t.Fatalf("no 200 answer to the offer in the timeline:\n%s", dump(j.Events))
 	}
 	if !hasEvent(j, "ws", "start") || j.WS.Counts["in:media"] == 0 {
 		t.Fatalf("no media socket with media:\n%s", dump(j))
