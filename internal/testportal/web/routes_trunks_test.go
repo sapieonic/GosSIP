@@ -49,8 +49,9 @@ func TestTrunkPutOK(t *testing.T) {
 	f.Set("id", "vobiz-1")
 	res := w.post(t, "/trunks", f)
 	body := res.Body.String()
-	if res.Code != 200 || !strings.Contains(body, `data-testid="saved"`) || !strings.Contains(body, "HTTP 201") {
-		t.Fatalf("POST /trunks = %d\n%s", res.Code, body)
+	// POST-redirect-GET: a reload of the list does not PUT again.
+	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/trunks#trunk-vobiz-1" {
+		t.Fatalf("POST /trunks = %d %q\n%s", res.Code, res.Header().Get("Location"), body)
 	}
 	if len(got) != 1 {
 		t.Fatalf("PUTs = %d", len(got))
@@ -83,14 +84,14 @@ func TestTrunkPutOK(t *testing.T) {
 	f = digestForm()
 	f.Del("auth_password")
 	f.Set("host", "sip2.example.net")
-	if res := w.post(t, "/trunks/vobiz-1", f); res.Code != 200 || strings.Contains(res.Body.String(), trunkPassword) {
+	if res := w.post(t, "/trunks/vobiz-1", f); res.Code != http.StatusSeeOther || strings.Contains(res.Body.String(), trunkPassword) {
 		t.Fatalf("second put = %d", res.Code)
 	}
 	if len(got) != 2 || got[1].Auth.Password == nil || *got[1].Auth.Password != trunkPassword || got[1].Host != "sip2.example.net" {
 		t.Fatalf("second PUT body = %+v", got[1])
 	}
 	// The list shows the trunk as desired.
-	if l := w.get(t, "/trunks").Body.String(); !strings.Contains(l, `data-testid="trunk-vobiz-1"`) || !strings.Contains(l, "desired") || strings.Contains(l, trunkPassword) {
+	if l := w.get(t, "/trunks").Body.String(); !strings.Contains(l, `<tr id="trunk-vobiz-1" data-testid="trunk-vobiz-1">`) || !strings.Contains(l, "desired") || strings.Contains(l, trunkPassword) {
 		t.Fatalf("list:\n%s", l)
 	}
 }

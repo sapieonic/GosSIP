@@ -102,7 +102,10 @@ async function pushTrunk(page, id, { screenshotForm = false } = {}) {
   await form.locator('[name=options_enabled]').selectOption('false');
   if (screenshotForm) await shot(page, 'trunk-form');
   await submit(page, '[data-testid=trunk-form] button[type=submit]');
-  assert.ok(await page.locator('[data-testid=saved]').isVisible(), `trunk ${id} not saved: ${await page.textContent('main')}`);
+  // Saved: the portal redirects to the list (POST-redirect-GET), the trunk's row in view.
+  assert.equal(new URL(page.url()).pathname, '/trunks', `trunk ${id} not saved: ${await page.textContent('main')}`);
+  assert.ok(await page.locator(`[data-testid=trunk-${id}]`).isVisible(), `trunk ${id} not listed`);
+  assert.match(await page.textContent(`[data-testid=trunk-${id}]`), /desired/);
 }
 
 // dial fills the dial form and returns the call id from the call page it leads to.

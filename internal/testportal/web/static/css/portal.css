@@ -162,6 +162,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .table th { background: #eef0f4; font-weight: 600; white-space: nowrap; }
 .table tbody tr:hover { background: #f9fafb; }
 .table-compact th, .table-compact td { padding: .2rem .4rem; }
+/* The row a link points at (#trunk-id after saving a trunk) is highlighted. */
+.table tr:target td { background: var(--ok-bg); }
 
 /* Key/value tables (call detail) wrap long values instead of widening the page. */
 .kv th { width: 1%; }

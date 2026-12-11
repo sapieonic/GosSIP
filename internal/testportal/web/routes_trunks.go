@@ -157,7 +157,6 @@ type trunkFormPage struct {
 	Templates []string
 	Template  string
 	Answer    *edgeAnswer // the edge's answer to the PUT
-	Saved     bool
 }
 
 func (s *Server) renderTrunkForm(w http.ResponseWriter, r *http.Request, status int, d trunkFormPage) {
@@ -436,12 +435,14 @@ func (s *Server) trunkPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if keepErr != nil {
 		page.Errors.add("body", keepErr.Error())
-	} else {
-		page.Saved = true
+		page.Form.PasswordHeld = body.Auth.Password != nil
+		page.Form.New = false
+		s.renderTrunkForm(w, r, http.StatusOK, page)
+		return
 	}
-	page.Form.PasswordHeld = body.Auth.Password != nil
-	page.Form.New = false
-	s.renderTrunkForm(w, r, http.StatusOK, page)
+	// POST-redirect-GET: reloading the page that follows must not PUT the trunk again. The
+	// list shows the trunk (its row highlighted) as on the edge and desired.
+	http.Redirect(w, r, "/trunks#trunk-"+id, http.StatusSeeOther) //nolint:gosec // a local path: id matched TrunkIDPattern
 }
 
 func (s *Server) trunkDelete(w http.ResponseWriter, r *http.Request) {

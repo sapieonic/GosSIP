@@ -1,7 +1,6 @@
 {{define "title"}}Trunk {{.Data.Form.ID}} · GosSIP test portal{{end}}
 {{define "content"}}{{$d := .Data}}{{$f := $d.Form}}{{$e := $d.Errors}}
 <h1>{{if $f.New}}New trunk{{with $d.Template}} from {{.}}{{end}}{{else}}Trunk {{$f.ID}}{{end}}</h1>
-{{if $d.Saved}}<p class="ok" data-testid="saved">The edge accepted the trunk; the portal re-pushes it after an edge restart.</p>{{end}}
 {{with $d.ErrorList}}<section class="error" data-testid="field-errors"><p>Not sent: fix these first (or tick "skip local validation" to see the edge's own answer).</p>{{template "fielderrors" .}}</section>{{end}}
 {{with $d.Answer}}<h2>Edge answer</h2>{{template "edgeanswer" .}}{{end}}
 <form class="form" method="post" action="{{if $f.New}}/trunks{{else}}/trunks/{{pathEscape $f.ID}}{{end}}" data-testid="trunk-form">

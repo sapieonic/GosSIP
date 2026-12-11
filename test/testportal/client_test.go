@@ -213,11 +213,12 @@ func (st *stack) trunkForm(id string) url.Values {
 	}
 }
 
-// pushTrunk posts the trunk form and fails unless the edge accepted it.
+// pushTrunk posts the trunk form and fails unless the edge accepted it: the portal then
+// redirects to the trunks list (POST-redirect-GET), which shows the trunk.
 func (c *client) pushTrunk(form url.Values) *page {
 	c.t.Helper()
 	p := c.post("/trunks", form)
-	if p.Status != http.StatusOK || findTestID(p.Doc(), "saved") == nil {
+	if p.Status != http.StatusOK || p.URL.Path != "/trunks" || findTestID(p.Doc(), "trunk-"+form.Get("id")) == nil {
 		c.t.Fatalf("push trunk %s: %d\n%s", form.Get("id"), p.Status, visibleText(p.Doc(), 3000))
 	}
 	return p
