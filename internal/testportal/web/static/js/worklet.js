@@ -9,10 +9,11 @@
 // Playback (output 0): {type: "play", pcm: ArrayBuffer} messages of PCM16 LE at 8 kHz go
 // into a 2 s ring buffer; playing starts after 60 ms of prefill and interpolates 8 kHz to
 // the context rate. On underrun it plays silence, counts the underrun and waits for the
-// prefill again.
+// prefill again. Latency is capped: when more than 400 ms is buffered (a burst after a
+// stall), the oldest audio is dropped down to 120 ms and the trim is counted.
 //
-// About every 100 ms it posts {type: "levels", rx, tx, underruns}: the RMS (0..1) of the
-// audio played and captured, and the underrun count.
+// About every 100 ms it posts {type: "levels", rx, tx, underruns, trims}: the RMS (0..1) of
+// the audio played and captured, and the underrun and latency trim counts.
 "use strict";
 
 const NET_RATE = 8000;
@@ -21,6 +22,8 @@ const TAPS = 31;
 const CUTOFF = 3400;
 const RING = 2 * NET_RATE; // 2 s
 const PREFILL = (60 * NET_RATE) / 1000; // 60 ms
+const MAX_BUFFERED = (400 * NET_RATE) / 1000; // above this much buffered audio...
+const TRIM_TO = (120 * NET_RATE) / 1000; // ...drop the oldest down to this
 
 function lowPass(rate) {
   const h = new Float32Array(TAPS);
@@ -58,6 +61,7 @@ class TPAudio extends AudioWorkletProcessor {
     this.playing = false;
     this.playStep = NET_RATE / sampleRate;
     this.underruns = 0;
+    this.trims = 0;
     // Levels.
     this.rxSum = 0;
     this.txSum = 0;
@@ -74,6 +78,12 @@ class TPAudio extends AudioWorkletProcessor {
       this.ring[this.head] = v.getInt16(2 * i, true) / 32768;
       this.head = (this.head + 1) % RING;
       if (this.avail < RING) this.avail++; // when full the oldest sample is overwritten
+    }
+    if (this.avail > MAX_BUFFERED) {
+      // Keep only the newest TRIM_TO samples: the tail moves forward, the head stays.
+      this.avail = TRIM_TO;
+      this.frac = 0;
+      this.trims++;
     }
   }
 
@@ -148,6 +158,7 @@ class TPAudio extends AudioWorkletProcessor {
         rx: Math.sqrt(this.rxSum / n),
         tx: Math.sqrt(this.txSum / Math.max(1, (n * NET_RATE) / sampleRate)),
         underruns: this.underruns,
+        trims: this.trims,
       });
       this.rxSum = 0;
       this.txSum = 0;

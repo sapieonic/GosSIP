@@ -26,6 +26,7 @@
 //   data-rx-rms     RMS (0..1) of the audio played, about every 100 ms
 //   data-tx-frames  number of 20 ms frames sent to the server
 //   data-underruns  playback underruns
+//   data-trims      times the playback latency was capped (old audio dropped)
 // and a short status text in #audio-status. No inline script, no eval (CSP script-src 'self').
 "use strict";
 
@@ -112,6 +113,7 @@
     box.dataset.txFrames = "0";
     box.dataset.rxRms = "0";
     box.dataset.underruns = "0";
+    box.dataset.trims = "0";
     setState("connecting");
     setStatus("connecting…");
     (talk ? talkBtn : listenBtn).classList.add("active");
@@ -155,6 +157,7 @@
       } else if (msg.type === "levels") {
         box.dataset.rxRms = msg.rx.toFixed(4);
         box.dataset.underruns = String(msg.underruns);
+        box.dataset.trims = String(msg.trims || 0);
       }
     };
     const sock = new WebSocket(wsURL());
