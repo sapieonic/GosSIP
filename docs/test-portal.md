@@ -277,7 +277,9 @@ curl -sS https://portal.example.com/healthz     # ok
 
 Open `https://portal.example.com/` in Chrome, Edge or Firefox on the tester's machine. Log
 in with `GOSSIP_TESTPORTAL_USERNAME` and the password from `secrets/testportal_password`.
-After five wrong passwords, logins from that address are locked for five minutes.
+After five wrong passwords from one address within 10 minutes, logins from that address
+are locked for five minutes. 100 failures within a minute from all addresses together
+lock every login for a minute.
 
 Every page shows the red banner **"Test portal: not for production"**, the edge's version and
 boot id, and who is logged in. The **Status** page (`/`) shows:
