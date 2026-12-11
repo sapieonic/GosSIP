@@ -98,19 +98,10 @@ func autoText(a checks.AutoResult) string {
 // every run with a call and saves what changed.
 func (s *Server) refreshRuns() {
 	runs := s.d.Checks.Runs()
-	var calls []model.CallView
+	s.linkInboundRuns(runs)
 	for _, run := range runs {
 		c, _, ok := checks.Lookup(run.CheckID)
-		if !ok {
-			continue
-		}
-		if run.CallID == "" && c.Direction == model.DirectionInbound && run.Number != "" {
-			if calls == nil {
-				calls = s.d.Store.Calls(false, 0)
-			}
-			s.linkInbound(&run, calls)
-		}
-		if run.CallID == "" {
+		if !ok || run.CallID == "" {
 			continue
 		}
 		v, evs, ok := s.d.Store.Call(run.CallID)
@@ -142,19 +133,63 @@ func (s *Server) refreshRuns() {
 	}
 }
 
-// linkInbound links an inbound run to the newest inbound call on its DID that arrived after
-// the run started and belongs to no other run.
-func (s *Server) linkInbound(run *checks.Run, calls []model.CallView) {
+// linkInboundRuns links each unlinked inbound run to the newest inbound call on its DID that
+// arrived in the run's window: from the run's start until the next inbound run on the same
+// DID started (that run owns later calls). A call already linked to a run is never taken
+// again. It sets CallID in runs; refreshRuns saves it.
+func (s *Server) linkInboundRuns(runs []checks.Run) {
+	byDID := map[string][]int{} // inbound runs on each DID, oldest first
+	unlinked := false
+	for i, run := range runs {
+		c, _, ok := checks.Lookup(run.CheckID)
+		if !ok || c.Direction != model.DirectionInbound || run.Number == "" {
+			continue
+		}
+		byDID[run.Number] = append(byDID[run.Number], i)
+		unlinked = unlinked || run.CallID == ""
+	}
+	if !unlinked {
+		return
+	}
+	claimed := map[string]bool{}
+	for _, run := range runs {
+		if run.CallID != "" {
+			claimed[run.CallID] = true
+		}
+	}
+	calls := s.d.Store.Calls(false, 0) // newest first
+	for _, idx := range byDID {
+		slices.SortStableFunc(idx, func(a, b int) int { return runs[a].StartedAt.Compare(runs[b].StartedAt) })
+		for k, i := range idx {
+			if runs[i].CallID != "" {
+				continue
+			}
+			var until time.Time // zero: no newer run on this DID
+			if k+1 < len(idx) {
+				until = runs[idx[k+1]].StartedAt
+			}
+			s.linkInbound(&runs[i], calls, until, claimed)
+		}
+	}
+}
+
+// linkInbound links run to the newest unclaimed inbound call on its DID that arrived at or
+// after the run started and, when until is set, before until.
+func (s *Server) linkInbound(run *checks.Run, calls []model.CallView, until time.Time, claimed map[string]bool) {
 	for _, c := range calls { // newest first
 		if c.Direction != model.DirectionInbound || c.DID != run.Number || c.CreatedAt.Before(run.StartedAt) {
 			continue
 		}
-		if c.CheckRunID != "" && c.CheckRunID != run.ID {
+		if !until.IsZero() && !c.CreatedAt.Before(until) {
+			continue
+		}
+		if claimed[c.ID] || (c.CheckRunID != "" && c.CheckRunID != run.ID) {
 			continue
 		}
 		runID := run.ID
 		s.d.Store.UpdateCall(c.ID, func(v *model.CallView) { v.CheckRunID = runID })
 		run.CallID = c.ID
+		claimed[c.ID] = true
 		return
 	}
 }

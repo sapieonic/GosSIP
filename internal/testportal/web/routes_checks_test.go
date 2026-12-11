@@ -1,6 +1,7 @@
 package web
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -397,5 +398,55 @@ func TestCheckRunsSurviveRestart(t *testing.T) {
 	}
 	if b.Meta().Tester != "Asha" {
 		t.Fatalf("meta = %+v", b.Meta())
+	}
+}
+
+// Inbound runs on one DID each own the calls that arrived from their start until the next
+// run on that DID started: an older unlinked run never takes the call of a newer run, and
+// two runs never share a call.
+func TestCheckRunInboundLinksToItsOwnRun(t *testing.T) {
+	d := fakeDeps()
+	clk := &stepClock{now: testNow}
+	d.Clock = clk.Now
+	s := newTestServer(t, d)
+	const did = "+918000000001"
+	arm := func(check string, v url.Values) {
+		t.Helper()
+		v.Set("number", did)
+		if w := postForm(t, s, "/checks/"+check+"/run", v); w.Code != http.StatusSeeOther {
+			t.Fatalf("arm %s = %d\n%s", check, w.Code, w.Body.String())
+		}
+	}
+	call := func(id string) {
+		d.Store.UpdateCall(id, func(c *model.CallView) {
+			c.Direction, c.DID, c.CreatedAt = model.DirectionInbound, did, clk.Now()
+		})
+	}
+	arm("inbound_routed", url.Values{}) // run A: a call arrives
+	clk.Add(time.Second)
+	call("call_a")
+	clk.Add(time.Minute)
+	arm("inbound_rejected", url.Values{"reject_status": {"486"}}) // run B: no call before C
+	clk.Add(time.Minute)
+	arm("inbound_timeout", url.Values{}) // run C: two calls; the newest is its call
+	clk.Add(time.Second)
+	call("call_c1")
+	clk.Add(time.Second)
+	call("call_c2")
+	do(t, s, http.MethodGet, "/checks", nil)
+	got := map[string]string{}
+	for _, r := range d.Checks.Runs() {
+		got[r.CheckID] = r.CallID
+	}
+	want := map[string]string{"inbound_routed": "call_a", "inbound_rejected": "", "inbound_timeout": "call_c2"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("links = %v, want %v", got, want)
+	}
+	// A later page view does not move the calls.
+	do(t, s, http.MethodGet, "/checks", nil)
+	for _, r := range d.Checks.Runs() {
+		if r.CallID != want[r.CheckID] {
+			t.Fatalf("after a second view %s = %q", r.CheckID, r.CallID)
+		}
 	}
 }
