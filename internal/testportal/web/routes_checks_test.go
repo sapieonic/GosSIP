@@ -91,7 +91,7 @@ func TestCheckRunGuards(t *testing.T) {
 	}{
 		{"/checks/nope/run", url.Values{"number": {"+919990000002"}}, 404, ""},
 		{"/checks/busy/run", url.Values{"number": {"12345"}}, 422, "E.164"},
-		{"/checks/busy/run", url.Values{"number": {"+14155550100"}}, 422, "allowed destination prefixes"},
+		{"/checks/busy/run", url.Values{"number": {"+14155550100"}, "from": {"+919990009999"}}, 422, "allowed destination prefixes"},
 		{"/checks/inbound_rejected/run", url.Values{"number": {"+918000000002"}, "reject_status": {"200"}}, 422, "reject status"},
 	} {
 		w := postForm(t, s, tc.path, tc.form)
@@ -450,3 +450,33 @@ func TestCheckRunInboundLinksToItsOwnRun(t *testing.T) {
 		}
 	}
 }
+
+// The checks page fills From from CHECK_NUMBERS["from"], else from the last dial the edge
+// accepted; From is required, and a run without it is refused with a plain message.
+func TestChecksFromDefault(t *testing.T) {
+	d := fakeDeps()
+	var rec dialRecorder
+	d.Edge.(*edge.Fake).DialFn = rec.ok("call_01FROM")
+	s := newTestServer(t, d)
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); !strings.Contains(body, `name="from" value="" inputmode="tel" autocomplete="off" required`) {
+		t.Fatalf("empty From not required:\n%s", body)
+	}
+	w := postForm(t, s, "/checks/busy/run", url.Values{"number": {"+919990000002"}, "trunk_id": {"sim-1"}})
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "the number to call from is needed") || len(rec.reqs) != 0 {
+		t.Fatalf("run without From = %d, %d dials\n%s", w.Code, len(rec.reqs), w.Body.String())
+	}
+	if w := postForm(t, s, "/checks/busy/run", url.Values{"number": {"+919990000002"}, "from": {"+919990001111"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run = %d\n%s", w.Code, w.Body.String())
+	}
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); !strings.Contains(body, `name="from" value="&#43;919990001111"`) {
+		t.Fatalf("From of the last dial not offered:\n%s", body)
+	}
+	d.Cfg.CheckNumbers = map[string]string{"from": "+919990009999"}
+	s = newTestServer(t, d)
+	s.lastFrom.Store(ptrTo("+919990001111"))
+	if body := do(t, s, http.MethodGet, "/checks", nil).Body.String(); !strings.Contains(body, `name="from" value="&#43;919990009999"`) {
+		t.Fatalf("configured From not preferred:\n%s", body)
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }

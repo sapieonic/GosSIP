@@ -153,6 +153,8 @@ type Server struct {
 
 	audio      audioSockets  // open browser audio sockets by session (routes_audio.go)
 	audioCheck time.Duration // AudioSessionCheck when 0 (tests set it shorter)
+
+	lastFrom atomic.Pointer[string] // From of the last dial the edge accepted (checks page default)
 }
 
 // Shutdown ends what would hold a request past the server's shutdown timeout: held

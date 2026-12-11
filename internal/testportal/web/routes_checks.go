@@ -198,6 +198,9 @@ func (s *Server) checksData() ChecksPage {
 	s.refreshRuns()
 	p := ChecksPage{Meta: s.d.Checks.Meta(), Verdicts: verdicts, RejectStatuses: rejectStatuses,
 		From: s.d.Cfg.CheckNumbers["from"]}
+	if f := s.lastFrom.Load(); p.From == "" && f != nil { // else the From of the last accepted dial
+		p.From = *f
+	}
 	for _, t := range s.d.Store.DesiredTrunks() {
 		p.Trunks = append(p.Trunks, t.ID)
 	}
@@ -377,6 +380,9 @@ func (s *Server) checkRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var errs []string
+	if formValue(r, "from") == "" {
+		errs = append(errs, "from: the number to call from is needed, in E.164 such as +918045671234")
+	}
 	if id == checks.IDDTMF {
 		if d := strings.ToUpper(strings.ReplaceAll(formValue(r, "digits"), " ", "")); d != "" {
 			if !checks.ValidDTMF(d) {

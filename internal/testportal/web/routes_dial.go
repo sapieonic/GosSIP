@@ -206,6 +206,10 @@ func (s *Server) dial(r *http.Request, in DialInput) DialOutcome {
 		})
 		s.d.Store.AppendEvent(ev)
 		s.d.Audit.Audit(r, "call.dial", slog.String("call_id", call.Id), slog.String("result", strconv.Itoa(ex.Status)))
+		if in.From != "" {
+			from := in.From
+			s.lastFrom.Store(&from)
+		}
 		return out
 	}
 

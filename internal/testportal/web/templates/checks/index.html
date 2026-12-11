@@ -30,7 +30,7 @@
 <label>{{if $row.Inbound}}DID{{else}}Number{{end}} <input name="number" value="{{$row.Number}}" inputmode="tel" autocomplete="off" required data-testid="check-number"></label>
 {{if $row.Inbound}}{{if eq $row.Plan.Policy "reject"}}<label>Reject with <select name="reject_status">{{range $.Data.RejectStatuses}}<option value="{{.}}"{{if eq . 486}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 <button type="submit" class="btn" data-testid="check-run">Arm the DID</button>
-{{else}}<label>From <input name="from" value="{{$.Data.From}}" inputmode="tel" autocomplete="off"></label>
+{{else}}<label>From <input name="from" value="{{$.Data.From}}" inputmode="tel" autocomplete="off" required></label>
 <label>Trunk <select name="trunk_id">{{range $.Data.Trunks}}<option value="{{.}}"{{if eq . $.Data.TrunkID}} selected{{end}}>{{.}}</option>{{else}}<option value="">(no trunk pushed yet)</option>{{end}}</select></label>
 {{if $row.Plan.RingTimeoutS}}<label>Ring timeout (s) <input name="ring_timeout_s" value="{{$row.Plan.RingTimeoutS}}" inputmode="numeric"></label>{{end}}
 {{if eq $row.Check.ID "dtmf"}}<label>Digits you will press <input name="digits" maxlength="32" autocomplete="off" placeholder="0123456789*#" data-testid="check-digits"></label>{{end}}
