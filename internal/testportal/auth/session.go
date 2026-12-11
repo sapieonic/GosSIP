@@ -160,7 +160,7 @@ func (m *SessionManager) Login(w http.ResponseWriter, r *http.Request, user, pas
 	// Reserve the attempt as a failure under the same lock as the check, so concurrent
 	// guesses cannot all pass the check before any is counted (at most IPFailures
 	// comparisons per lock); a good login gives the reservation back.
-	m.limit.failLocked(ip, now)
+	m.limit.failLocked(ip, now) // guard:M27
 	m.mu.Unlock()
 
 	if !m.checkPassword(user, pass) {
@@ -275,7 +275,7 @@ func (m *SessionManager) Sessions() int {
 // 303 for a browser, 401 with HX-Redirect for an htmx request.
 func (m *SessionManager) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := m.Session(r); ok {
+		if _, ok := m.Session(r); ok { // guard:M26
 			next.ServeHTTP(w, r)
 			return
 		}

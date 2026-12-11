@@ -28,7 +28,7 @@ func (h *Handler) Offers(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.v.Verify(r.Header, r.Method, h.verifyURL(r, false), body)
 	sig, detail := Label(err)
-	if err != nil {
+	if err != nil { // guard:M19 an unsigned offer is never answered
 		callID, _ := untrustedFields(body)
 		h.rejectUnverified(w, r, model.EventOffer, callID, "inbound-offer", body, sig, detail)
 		return

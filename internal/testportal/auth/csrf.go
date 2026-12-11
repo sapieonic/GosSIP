@@ -32,7 +32,7 @@ func requestToken(r *http.Request) string {
 
 // sameOrigin checks the browser's own claims: Origin, when present, must be the public
 // origin; Sec-Fetch-Site, when present, must be same-origin.
-func sameOrigin(r *http.Request, public string) bool {
+func sameOrigin(r *http.Request, public string) bool { // guard:M24
 	if o := r.Header.Get("Origin"); o != "" && o != public {
 		return false
 	}
@@ -108,5 +108,5 @@ func (m *SessionManager) CheckLoginToken(r *http.Request) bool {
 		return false
 	}
 	got := r.PostFormValue(CSRFField)
-	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(m.preToken(c.Value))) == 1
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(m.preToken(c.Value))) == 1 // guard:M25
 }
