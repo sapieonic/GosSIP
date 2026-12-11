@@ -22,6 +22,11 @@ const HistoryLen = 20
 // DefaultInterval is the loop's period when Options.Interval is 0.
 const DefaultInterval = 5 * time.Second
 
+// MaxBackoff bounds the wait between re-pushes that keep failing on one boot id: after the
+// n-th failure the loop waits Interval·2^(n-1), at most MaxBackoff. A new boot id re-pushes
+// at once.
+const MaxBackoff = 5 * time.Minute
+
 // AuditFunc writes one audit line for an action of the loop (user "system").
 type AuditFunc func(action string, attrs ...slog.Attr)
 
@@ -43,8 +48,12 @@ type Loop struct {
 
 	push sync.Mutex // held for every PUT of a trunk or DID: edits and re-pushes never interleave
 
-	mu     sync.Mutex // guards status
+	mu     sync.Mutex // guards status and the back-off below
 	status Status
+	// Back-off of a re-push that keeps failing on one boot id.
+	failBoot  string
+	failures  int
+	nextRetry time.Time
 }
 
 var _ Pusher = (*Loop)(nil)
@@ -130,8 +139,9 @@ func (l *Loop) Tick(ctx context.Context) {
 		}
 	}
 	synced := l.status.LastSynced == boot
+	waiting := l.failBoot == boot && now.Before(l.nextRetry)
 	l.mu.Unlock()
-	if synced {
+	if synced || waiting {
 		return
 	}
 	okAll, firstErr := l.pushAll(ctx, boot)
@@ -140,6 +150,17 @@ func (l *Loop) Tick(ctx context.Context) {
 	l.status.LastPushOK, l.status.LastPushError = okAll, firstErr
 	if okAll {
 		l.status.LastSynced = boot
+		l.failBoot, l.failures = "", 0
+	} else {
+		if l.failBoot != boot {
+			l.failBoot, l.failures = boot, 0
+		}
+		l.failures++
+		wait := MaxBackoff
+		if l.failures <= 16 {
+			wait = min(l.o.Interval<<(l.failures-1), MaxBackoff)
+		}
+		l.nextRetry = now.Add(wait)
 	}
 	for i := range l.status.History {
 		if l.status.History[i].BootID == boot {

@@ -44,6 +44,7 @@ type rig struct {
 	store *eventStore
 	loop  *Loop
 	boot  atomic.Value
+	now   atomic.Int64 // unix nanoseconds of the rig's clock
 	mu    sync.Mutex
 	audit []string
 }
@@ -52,6 +53,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{fake: &edge.Fake{}, store: &eventStore{FakeStore: model.NewFakeStore()}}
 	r.boot.Store("boot_A")
+	r.now.Store(t0.UnixNano())
 	r.fake.HealthFn = func(context.Context) (*api.Health, edge.Exchange, error) {
 		h := edge.FakeHealth()
 		h.BootId = r.boot.Load().(string)
@@ -63,7 +65,7 @@ func newRig(t *testing.T) *rig {
 	r.fake.PutDIDFn = func(_ context.Context, n string, _ api.DidPutRequest) (*api.Did, edge.Exchange, error) {
 		return &api.Did{Number: n}, edge.Exchange{Method: "PUT", Path: "/v1/dids/" + n, Status: 201}, nil
 	}
-	l, err := New(Options{Edge: r.fake, Store: r.store, Clock: func() time.Time { return t0 }, Audit: func(a string, attrs ...slog.Attr) {
+	l, err := New(Options{Edge: r.fake, Store: r.store, Clock: func() time.Time { return time.Unix(0, r.now.Load()).UTC() }, Audit: func(a string, attrs ...slog.Attr) {
 		parts := []string{a}
 		for _, at := range attrs {
 			parts = append(parts, at.String())
@@ -96,6 +98,9 @@ func (r *rig) desire(t *testing.T) {
 		}
 	}
 }
+
+// advance moves the rig's clock on by d.
+func (r *rig) advance(d time.Duration) { r.now.Add(int64(d)) }
 
 // edgeCalls returns the fake's calls without the Health checks.
 func (r *rig) edgeCalls() []string {
@@ -188,11 +193,13 @@ func TestRepushRetryOnFailure(t *testing.T) {
 	if got := r.edgeCalls(); len(got) != 4 {
 		t.Fatalf("calls = %v", got)
 	}
+	r.advance(DefaultInterval)
 	r.loop.Tick(context.Background()) // retried on the next tick
 	if got := r.edgeCalls(); len(got) != 8 {
 		t.Fatalf("not retried: %v", got)
 	}
 	fail.Store(false)
+	r.advance(2 * DefaultInterval)
 	r.loop.Tick(context.Background())
 	st = r.loop.Status()
 	if st.LastSynced != "boot_A" || !st.LastPushOK || st.LastPushError != "" || !st.History[0].PushOK {
@@ -396,5 +403,44 @@ func TestDeleteNotUndoneByRepush(t *testing.T) {
 		if tr.ID == "zeta" {
 			t.Fatal("deleted trunk still desired")
 		}
+	}
+}
+
+// A re-push that keeps failing on one boot id backs off (Interval, 2·Interval, … up to
+// MaxBackoff) instead of PUTting everything every tick; a new boot id re-pushes at once.
+func TestRepushBacksOffOnFailure(t *testing.T) {
+	r := newRig(t)
+	r.desire(t)
+	r.fake.PutDIDFn = func(_ context.Context, n string, _ api.DidPutRequest) (*api.Did, edge.Exchange, error) {
+		return nil, edge.Exchange{Status: 500}, &edge.StatusError{Status: 500}
+	}
+	rounds := func() int { return strings.Count(strings.Join(r.edgeCalls(), ","), "PutTrunk alpha") }
+	r.loop.Tick(context.Background())
+	want := 1
+	for _, wait := range []time.Duration{DefaultInterval, 2 * DefaultInterval, 4 * DefaultInterval, 8 * DefaultInterval} {
+		r.advance(wait - time.Second)
+		r.loop.Tick(context.Background())
+		if got := rounds(); got != want {
+			t.Fatalf("re-pushed %d times before the %s back-off ended, want %d", got, wait, want)
+		}
+		r.advance(time.Second)
+		r.loop.Tick(context.Background())
+		want++
+		if got := rounds(); got != want {
+			t.Fatalf("re-pushed %d times after the %s back-off, want %d", got, wait, want)
+		}
+	}
+	for range 10 { // the wait never exceeds MaxBackoff
+		r.advance(MaxBackoff)
+		r.loop.Tick(context.Background())
+		want++
+	}
+	if got := rounds(); got != want {
+		t.Fatalf("re-pushed %d times at the cap, want %d", got, want)
+	}
+	r.boot.Store("boot_B")
+	r.loop.Tick(context.Background())
+	if got := rounds(); got != want+1 {
+		t.Fatal("a new boot id did not re-push at once")
 	}
 }
