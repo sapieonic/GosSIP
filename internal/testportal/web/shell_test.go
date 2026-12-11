@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
+	"github.com/sapieonic/gossip/internal/testportal/edge"
 )
 
 // realAuthDeps returns fakeDeps with the real SessionManager, the fake auditor and the
@@ -450,5 +451,49 @@ func TestAuditPage(t *testing.T) {
 	i, j := strings.Index(body, "login.fail"), strings.Index(body, "trunk.put")
 	if i < 0 || j < 0 || i > j || !strings.Contains(body, "trunk_id=&lt;t1&gt;") || strings.Contains(body, "<t1>") {
 		t.Fatalf("audit page:\n%s", body)
+	}
+}
+
+// TestNotFoundPage: an unknown path gets the portal's 404 page with the banner and the
+// security headers; signed in it has the layout, signed out it shows no data (no edge
+// version, boot id or consumer). A known path with another method stays 405.
+func TestNotFoundPage(t *testing.T) {
+	d, m, _ := realAuthDeps(t)
+	d.Cfg.ConsumerID = "consumer-secretish"
+	s := newTestServer(t, d)
+	cookie, _ := signIn(t, m)
+	for _, tc := range []struct {
+		name   string
+		cookie *http.Cookie
+	}{{"signed in", cookie}, {"signed out", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				r := httptest.NewRequest(method, "/no/such/page", nil)
+				if tc.cookie != nil {
+					r.AddCookie(tc.cookie)
+				}
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				body := w.Body.String()
+				if w.Code != http.StatusNotFound || !strings.Contains(body, Banner) || !strings.Contains(body, notFoundMessage) ||
+					strings.Contains(body, "404 page not found") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+					t.Fatalf("%s = %d %q\n%s", method, w.Code, w.Header().Get("Content-Type"), body)
+				}
+				for k, v := range securityHeaders {
+					if w.Header().Get(k) != v {
+						t.Errorf("%s: header %s = %q", method, k, w.Header().Get(k))
+					}
+				}
+				signedIn := strings.Contains(body, "consumer-secretish") || strings.Contains(body, edge.FakeBootID)
+				if signedIn != (tc.cookie != nil) {
+					t.Fatalf("%s: data shown = %v\n%s", method, signedIn, body)
+				}
+			}
+		})
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/healthz", nil))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /healthz = %d, want 405", w.Code)
 	}
 }
