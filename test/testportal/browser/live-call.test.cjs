@@ -2,10 +2,10 @@
 // A live call in browser mode (§9.3): push the sim trunk, dial the answering number, Listen
 // (a double click counts once) and Talk with Chromium's fake microphone (a beep); the trunk
 // echoes it back through the edge and the portal, so the played audio's RMS (data-rx-rms)
-// rises. Then a mark, whose
-// echo shows in the timeline, and hang up.
+// rises. Then Mark (its echo shows in the timeline), Clear, Change mode and Start recording
+// (refused: no bucket) without leaving the page, the audio still going, and hang up.
 const { test, before, after } = require('node:test');
-const { assert, env, launch, newPage, shot, login, pushTrunk, dial, submit, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
+const { assert, env, launch, newPage, shot, fitsPhone, login, pushTrunk, dial, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -54,14 +54,34 @@ test('browser mode call: talk, hear the echo, mark, hang up', async () => {
   await shot(list, 'calls');
   await list.close();
 
-  // Mark: the edge echoes it back on the media socket.
-  await submit(page, '[data-testid=mark]');
-  await waitFor('the mark echo', async () => {
-    await page.reload();
-    return timelineHas(page, 'ws', 'mark');
-  }, 10000, 500);
+  // The call actions post with htmx: the page is not reloaded and the audio keeps going.
+  await page.evaluate(() => { window.tpNoReload = true; });
+  const audioUp = async (what) => {
+    assert.equal(await page.getAttribute('#audio', 'data-state'), 'talking', `audio after ${what}: ${await page.textContent('#audio-status')}`);
+    assert.equal(await page.evaluate(() => window.tpNoReload), true, `${what} reloaded the page`);
+  };
+  // Mark: the edge echoes it back on the media socket; the polled timeline shows it.
+  await page.click('[data-testid=mark]');
+  await waitFor('the mark action', () => timelineHas(page, 'action', 'mark'), 5000);
+  await waitFor('the mark echo', () => timelineHas(page, 'ws', 'mark'), 10000);
+  await audioUp('Mark');
+  await page.click('[data-testid=clear]');
+  await waitFor('the clear action', () => timelineHas(page, 'action', 'clear'), 5000);
+  await audioUp('Clear');
+  await page.selectOption('[data-testid=media-mode]', 'silence');
+  await page.click('[data-testid=media-change]');
+  await waitFor('the mode change', () => timelineHas(page, 'action', 'media.mode'), 5000);
+  await audioUp('Change mode');
+  // A refused action shows the edge's answer verbatim (no recording bucket on this edge).
+  await page.click('[data-testid=record]');
+  await waitFor('the edge error', () => page.locator('#call-messages [data-testid=edge-error]').isVisible(), 5000);
+  console.log(`record: ${(await page.innerText('#call-messages')).replace(/\s+/g, ' ').slice(0, 200)}`);
+  assert.notEqual((await page.textContent('#call-messages [data-testid=edge-error-code]')).trim(), '', 'the edge error code');
+  await audioUp('Start recording');
+  await fitsPhone(page, 'call detail with an edge error');
 
-  await submit(page, '[data-testid=hangup]');
+  await page.click('[data-testid=hangup]');
+  await waitFor('the hang-up request', () => timelineHas(page, 'control', 'DELETE /v1/calls/{id}'), 5000);
   await waitFinal(page);
   const final = (await page.innerText('[data-testid=call-final]')).replace(/\s+/g, ' ');
   assert.match(final, /status completed/, final);

@@ -1,6 +1,6 @@
 {{define "kvtable"}}<div class="table-wrap"><table class="table kv"><tbody>{{range .}}<tr><th>{{.Key}}</th><td>{{.Value}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
-{{define "calldetail"}}{{with .Data}}<section id="call-detail" data-testid="call-detail" data-live="{{.Live}}"{{if .Live}} hx-get="/partials/calls/{{pathEscape .ID}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+{{define "calldetail"}}{{with .Data}}<section id="call-detail" data-testid="call-detail" data-live="{{.Live}}" data-mode="{{.Mode}}"{{if .Live}} hx-get="/partials/calls/{{pathEscape .ID}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
 <h2>Summary</h2>
 {{template "kvtable" .Summary}}
 <h2>Final</h2>

@@ -1,9 +1,9 @@
 'use strict';
 // The call detail timeline (§9.3): the control request and response, ringing, answer, the
 // media socket's start, and hangup, each callback with a valid signature; an event's raw
-// JSON opens as JSON.
+// JSON opens as JSON. A call action refused with the portal's error box shows it in place.
 const { test, before, after } = require('node:test');
-const { assert, env, launch, newPage, fitsPhone, login, pushTrunk, dial, submit, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
+const { assert, env, launch, newPage, fitsPhone, login, pushTrunk, dial, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -18,7 +18,20 @@ test('timeline with valid signatures; raw JSON opens', async () => {
     await page.reload();
     return timelineHas(page, 'callback', 'answer');
   });
-  await submit(page, '[data-testid=hangup]');
+  // An action refused before it reaches the handler (here an expired form: no CSRF token)
+  // answers with the portal's error box only; it shows in #call-messages.
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-testid=call-actions] input[name=csrf]').forEach((i) => { i.value = 'expired'; });
+    document.body.setAttribute('hx-headers', '{}');
+  });
+  await page.click('[data-testid=mark]');
+  await waitFor('the error box', () => page.locator('#call-messages [data-testid=error]').isVisible(), 5000);
+  assert.match(await page.textContent('#call-messages [data-testid=error]'), /403/);
+  assert.ok(await page.locator('[data-testid=call-detail]').isVisible(), 'the call detail is still shown');
+  await page.reload();
+
+  await page.click('[data-testid=hangup]');
+  await waitFor('the hang-up request', () => timelineHas(page, 'control', 'DELETE /v1/calls/{id}'), 5000);
   await waitFinal(page);
 
   assert.ok(await timelineHas(page, 'control', 'POST /v1/calls'), 'control request and response');
