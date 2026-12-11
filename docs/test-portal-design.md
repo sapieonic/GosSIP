@@ -1051,7 +1051,8 @@ plain `docker compose up`):
 - `testportal`: `image: ${GOSSIP_TESTPORTAL_IMAGE:-gossip-testportal:unset}` (a default, so
   the file still interpolates when the profile is unused), `network_mode: host`, `env_file:
   testportal.env`, secrets `testportal_password`, `testportal_edge_token`,
-  `testportal_callback_secrets`, optional `testportal_admin_token`, `read_only`, `cap_drop:
+  `testportal_callback_secrets`, optional `admin_token` (the edge's own admin token secret,
+  commented out by default), `read_only`, `cap_drop:
   [ALL]`, `no-new-privileges`, volume `testportal-data` for `DATA_DIR`, volume
   `testportal-run` at `/run/gossip-testportal` for the unix socket (`LISTEN_ADDR`), healthcheck none
   (distroless has no shell; Caddy's upstream health is enough).
@@ -1062,11 +1063,16 @@ plain `docker compose up`):
   (the portal's socket), env from its own `testportal-caddy.env` (domain, ACME settings and
   CIDR lists only: nothing of the portal's configuration is in Caddy's environment).
 
-`deploy/Caddyfile.testportal`:
+`deploy/Caddyfile.testportal` (without its header comment; the file is the authority):
 
 ```
 {
 	email {$GOSSIP_TESTPORTAL_ACME_EMAIL}
+	# Let's Encrypt staging while trying the set-up (rate limits); production for the real
+	# test (browsers and the edge do not trust the staging certificate). This global also
+	# applies to the explicit "issuer acme" block below (checked with `caddy adapt`, v2.10.2:
+	# the issuer gets this "ca").
+	acme_ca {$GOSSIP_TESTPORTAL_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 	admin off
 }
 
@@ -1087,7 +1093,10 @@ plain `docker compose up`):
 		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
 
-	@tester remote_ip {$GOSSIP_TESTPORTAL_TESTER_CIDRS}
+	@tester {
+		not path /gossip/*
+		remote_ip {$GOSSIP_TESTPORTAL_TESTER_CIDRS}
+	}
 	handle @tester {
 		reverse_proxy unix//run/gossip-testportal/portal.sock
 	}
@@ -1103,7 +1112,11 @@ EIP and connects to it; AWS routes the hairpin through the internet gateway, so 
 the EIP. The security group allows 443 from the EIP and the testers, and 80 from anywhere
 (only the ACME HTTP-01 challenge and the redirect answer there).
 `GOSSIP_TESTPORTAL_EDGE_SOURCE_CIDRS` is the EIP `/32` and the private address `/32`. The
-runbook's check: `curl -sS https://<domain>/healthz` from the host. Fallback if hairpin is not
+runbook's check, from the host (so from the EIP, as the edge): `curl -X POST
+https://<domain>/gossip/callbacks -d '{}'` answers `401` (the portal refused an unsigned
+request, so the path works); Caddy's `403` means the EIP is missing from
+`EDGE_SOURCE_CIDRS`, a time-out the security group or the hairpin. The testers check
+`https://<domain>/healthz` from their machines. Fallback if hairpin is not
 possible on a network: point the name at the private address for the edge only with
 `extra_hosts` on the edge service (private consumer addresses are allowed by the edge).
 
