@@ -552,6 +552,13 @@ disagree about the secret or the URL being signed.
   `:443`), every signature fails. Copy the lines from the portal's Status page.
 * `stale`: the host clock is off by more than 300 s. Check `chronyc tracking`.
 
+**`GOSSIP_TESTPORTAL_DOMAIN` and `GOSSIP_TESTPORTAL_PUBLIC_URL` disagree.** Nothing checks
+that the domain in `testportal-caddy.env` is the host of the public URL in `testportal.env`.
+If they differ, Caddy gets a certificate for one name while the edge and the browsers use
+the other: TLS errors (`x509: certificate is valid for …` in the edge's logs, a browser
+warning), or every callback answered by Caddy's site for no host. Make both the same name,
+restart both services, and copy the edge lines from the Status page again.
+
 **`422 url_not_allowed` on a dial or a DID push.** The stream URL or offer URL the portal sent
 does not start with any of the edge's `GOSSIP_CONSUMER_TESTPORTAL_ALLOWED_URL_PREFIXES`.
 Both prefixes must be there, `https://<domain>/gossip/` and `wss://<domain>/gossip/media/`,
