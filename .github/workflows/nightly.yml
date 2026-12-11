@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: chaos suite (tag chaos)
         env:
           GOSSIP_CHAOS_OUTAGE: ${{ inputs.outage || '2m' }}
@@ -43,5 +44,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: soak (tag soak)
         run: make soak SOAK_DURATION=${{ inputs.soak_duration || '10m' }}

@@ -1,5 +1,5 @@
 GO ?= go
-export GOTOOLCHAIN ?= go1.27.4
+export GOTOOLCHAIN ?= go1.27.5
 BIN := bin/gossip
 PKGS := ./...
 FUZZTIME ?= 10s

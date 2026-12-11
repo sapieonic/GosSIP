@@ -20,7 +20,7 @@
 #   crane digest gcr.io/distroless/static-debian12:nonroot
 # The build image is pinned by tag only: it does not ship in the final image, and its
 # digest could not be resolved when this was written (Docker Hub rate limit).
-ARG GO_IMAGE=golang:1.27.4-bookworm
+ARG GO_IMAGE=golang:1.27.5-bookworm
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 # ---- build ---------------------------------------------------------------

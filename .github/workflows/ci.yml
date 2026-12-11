@@ -19,6 +19,8 @@ concurrency:
 
 # With GOTOOLCHAIN=local, setup-go reads the `go 1.27` directive of go.mod (not the
 # `toolchain` line) and installs the newest 1.27.x, so CI gets Go patch releases first.
+# check-latest makes it look the version up rather than take whatever 1.27.x the runner
+# image has cached (a cached 1.27.4 once hid the 1.27.5 security fixes from govulncheck).
 env:
   GOTOOLCHAIN: local
 
@@ -30,6 +32,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: gofmt
         run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
       - name: go.mod tidy
@@ -90,6 +93,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: race tests (unit, conformance, e2e)
         run: go test -race -count=1 ./...
 
@@ -104,6 +108,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: binary smoke tests
         run: go test -tags smoke -count=1 -v ./test/smoke/
 
@@ -119,6 +124,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - run: make scenario
 
   fuzz-smoke:
@@ -128,6 +134,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: fuzz every target briefly
         run: ./scripts/fuzz-smoke.sh 10s
 
@@ -138,6 +145,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       # Same pinned version as `make vuln`.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
@@ -149,6 +157,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - run: make build
       - run: make testportal
       - name: docker build
@@ -189,6 +198,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -211,6 +221,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: every guard mutant is killed
         # The mutated tests are meant to fail; drop setup-go's problem matcher so those
         # expected failures do not show up as error annotations on a passing job.

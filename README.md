@@ -36,7 +36,7 @@ The full guide is [`docs/consumer-guide.md`](docs/consumer-guide.md). The contra
 
 ## Quick start
 
-You need Go 1.27 (the Makefile sets `GOTOOLCHAIN=go1.27.4`). Docker is optional.
+You need Go 1.27 (the Makefile sets `GOTOOLCHAIN=go1.27.5`). Docker is optional.
 
 ```sh
 make build            # CGO_ENABLED=0 static binary in bin/gossip
