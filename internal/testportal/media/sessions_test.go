@@ -570,3 +570,35 @@ func TestStopAfterHangupFillsFinalStopReason(t *testing.T) {
 		t.Fatalf("final %+v", v.Final)
 	}
 }
+
+// A socket that reconnects just as the linger time runs out keeps a live session: the
+// timer never ends the session the new socket attached to.
+func TestLingerRaceKeepsReconnectedSession(t *testing.T) {
+	r := newRig(t)
+	var fire func()
+	r.m.o.AfterFunc = func(_ time.Duration, f func()) func() { fire = f; return func() {} }
+	p := pendingStream{mode: model.ModeSilence}
+	for i := range 1000 {
+		s1 := &socket{q: newOutQueue(OutQueueFrames)}
+		cs, err := r.m.attach(callA, p, s1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs.detach(s1, 1006, "")
+		var wg sync.WaitGroup
+		var cs2 *callSession
+		s2 := &socket{q: newOutQueue(OutQueueFrames)}
+		wg.Go(fire)
+		wg.Go(func() { cs2, _ = r.m.attach(callA, p, s2) })
+		wg.Wait()
+		cur, ok := r.m.session(callA)
+		cs2.mu.Lock()
+		ended, sock := cs2.ended, cs2.sock
+		cs2.mu.Unlock()
+		if !ok || cur != cs2 || ended || sock != s2 {
+			t.Fatalf("iteration %d: the reconnected socket's session was ended (in map %v, ended %v)", i, ok && cur == cs2, ended)
+		}
+		cs2.detach(s2, 1000, "")
+		fire()
+	}
+}

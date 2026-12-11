@@ -361,8 +361,10 @@ func (m *Manager) attach(callID string, p pendingStream, s *socket) (*callSessio
 		}
 		m.calls[callID] = cs
 	}
-	m.mu.Unlock()
+	// cs.mu is taken before m.mu is released (lock order m.mu, then cs.mu), so a linger
+	// timer cannot end the session between finding it here and attaching s (endIfIdle).
 	cs.mu.Lock()
+	m.mu.Unlock()
 	if cs.stopLinger != nil {
 		cs.stopLinger()
 		cs.stopLinger = nil
@@ -378,12 +380,28 @@ func (m *Manager) attach(callID string, p pendingStream, s *socket) (*callSessio
 
 // endSession removes cs (if still current) and stops its source.
 func (m *Manager) endSession(cs *callSession) {
+	m.endIf(cs, func() bool { return true })
+}
+
+// endIfIdle ends cs only if no socket is attached, checked under both locks, so a socket
+// that reconnects just as the linger time runs out keeps its session.
+func (m *Manager) endIfIdle(cs *callSession) {
+	m.endIf(cs, func() bool { return cs.sock == nil })
+}
+
+// endIf ends cs when cond (called with m.mu and cs.mu held) is true.
+func (m *Manager) endIf(cs *callSession, cond func() bool) {
 	m.mu.Lock()
+	cs.mu.Lock()
+	if !cond() {
+		cs.mu.Unlock()
+		m.mu.Unlock()
+		return
+	}
 	if m.calls[cs.callID] == cs {
 		delete(m.calls, cs.callID)
 	}
 	m.mu.Unlock()
-	cs.mu.Lock()
 	cs.stopSourceLocked()
 	mode := cs.mode
 	cs.ended = true
@@ -688,14 +706,7 @@ func (cs *callSession) detach(s *socket, code int, reason string) {
 	cs.flushLocked()
 	stopped, mode := cs.stopped, cs.mode
 	if !stopped {
-		cs.stopLinger = cs.m.o.AfterFunc(cs.m.o.Linger, func() {
-			cs.mu.Lock()
-			idle := cs.sock == nil
-			cs.mu.Unlock()
-			if idle {
-				cs.m.endSession(cs)
-			}
-		})
+		cs.stopLinger = cs.m.o.AfterFunc(cs.m.o.Linger, func() { cs.m.endIfIdle(cs) })
 	}
 	cs.mu.Unlock()
 	if stopped {
