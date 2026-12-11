@@ -16,7 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/testportal/auth"
@@ -278,14 +278,15 @@ func (s *Server) register(pattern string, class Class, h http.HandlerFunc, opts 
 		next = s.requireSession(s.requireCSRF(next))
 	}
 	limit := rt.BodyLimit
-	timeout := s.d.BodyTimeout
-	if rt.SlowBody {
-		timeout *= UploadBodyTimeoutFactor
-	}
-	inner := withBodyDeadline(next, timeout)
+	slow := rt.SlowBody
+	timeout := s.d.BodyTimeout * UploadBodyTimeoutFactor
+	inner := next
 	next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			if slow { // the whole-mux deadline (secure) is extended for uploads
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+			}
 		}
 		inner.ServeHTTP(w, r)
 	})
@@ -293,12 +294,15 @@ func (s *Server) register(pattern string, class Class, h http.HandlerFunc, opts 
 	s.routes = append(s.routes, rt)
 }
 
-// withBodyDeadline sets a read deadline of d on the connection of a request that has a body,
-// and clears it once the body is read to the end (or the handler returns). A request without
-// a body (GET, WebSocket upgrades) is left alone: its connection may stay open for long.
-// Clearing matters: once the body is read the server watches the connection for a client
-// hang-up, and a deadline firing there would cancel a request that waits on purpose (a held
-// offer).
+// withBodyDeadline sets a read deadline of d on the connection of a request that has a body
+// (secure applies it to the whole mux: matched routes, 404s and 405s alike). It clears the
+// deadline only once the body has been read to the end: once the body is read the server
+// watches the connection for a client hang-up, and a deadline firing there would cancel a
+// request that waits on purpose (a held offer). A handler that answers without reading the
+// body (a redirect to the login page, a 404) leaves the deadline in place and its response
+// says Connection: close, so the server neither drains the unread body nor waits for it: a
+// client trickling a body cannot hold a connection. A request without a body (GET,
+// WebSocket upgrades) is left alone: its connection may stay open for long.
 func withBodyDeadline(next http.Handler, d time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body == nil || r.Body == http.NoBody || d <= 0 {
@@ -306,17 +310,50 @@ func withBodyDeadline(next http.Handler, d time.Duration) http.Handler {
 			return
 		}
 		rc := http.NewResponseController(w)
-		if err := rc.SetReadDeadline(time.Now().Add(d)); err != nil {
+		if err := rc.SetReadDeadline(time.Now().Add(d)); err != nil { // guard:M28 body deadline
 			next.ServeHTTP(w, r) // not supported (a test recorder)
 			return
 		}
-		var once sync.Once
-		clear := func() { once.Do(func() { _ = rc.SetReadDeadline(time.Time{}) }) }
-		defer clear()
-		r.Body = &eofHook{ReadCloser: r.Body, onEOF: clear}
-		next.ServeHTTP(w, r)
+		cw := &closeUnread{ResponseWriter: w}
+		r.Body = &eofHook{ReadCloser: r.Body, onEOF: func() {
+			if cw.eof.CompareAndSwap(false, true) {
+				_ = rc.SetReadDeadline(time.Time{})
+			}
+		}}
+		next.ServeHTTP(cw, r)
+		cw.closeIfUnread() // answered without a header write (an empty 200)
 	})
 }
+
+// closeUnread adds Connection: close to a response written before the request body was
+// read to the end.
+type closeUnread struct {
+	http.ResponseWriter
+	eof   atomic.Bool
+	wrote bool
+}
+
+func (c *closeUnread) closeIfUnread() {
+	if !c.wrote && !c.eof.Load() {
+		c.ResponseWriter.Header().Set("Connection", "close")
+	}
+	c.wrote = true
+}
+
+func (c *closeUnread) WriteHeader(code int) {
+	if code >= 200 { // not a 1xx
+		c.closeIfUnread()
+	}
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *closeUnread) Write(b []byte) (int, error) {
+	c.closeIfUnread()
+	return c.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (c *closeUnread) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // eofHook calls onEOF when the body has been read to the end.
 type eofHook struct {

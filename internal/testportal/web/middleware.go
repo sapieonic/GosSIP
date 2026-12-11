@@ -22,8 +22,11 @@ var securityHeaders = map[string]string{
 	"Permissions-Policy":      PermissionsPolicy,
 }
 
-// secure wraps the whole mux: it runs for every request, matched or not.
-func (s *Server) secure(h http.Handler) http.Handler { return s.withSecurityHeaders(h) }
+// secure wraps the whole mux: it runs for every request, matched or not (404 and 405
+// included): the security headers and the body read deadline.
+func (s *Server) secure(h http.Handler) http.Handler {
+	return s.withSecurityHeaders(withBodyDeadline(h, s.d.BodyTimeout))
+}
 
 // withSecurityHeaders sets the headers of §4.2 on every response, and Cache-Control:
 // no-store on everything except /static/ (whose handler sets its own).

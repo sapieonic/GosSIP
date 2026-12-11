@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -253,5 +254,56 @@ func TestShutdownEndsHeldOffers(t *testing.T) {
 	s.ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable || time.Since(start) > time.Second {
 		t.Fatalf("held offer after Shutdown = %d after %s", w.Code, time.Since(start))
+	}
+}
+
+// TestTrickledBodyNotHeld: a request answered without its body being read (the login
+// redirect of an action, a 404, a 405) is answered at once with Connection: close, and the
+// connection is closed while the client still trickles the body: the server neither drains
+// it nor waits for it beyond the body deadline.
+func TestTrickledBodyNotHeld(t *testing.T) {
+	for _, path := range []string{"/trunks", "/no-such-path", "/healthz"} {
+		t.Run(path, func(t *testing.T) {
+			d := fakeDeps()
+			m, err := auth.NewManager(d.Cfg, auth.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Auth = m // the real manager: no session, so POST /trunks is redirected unread
+			d.BodyTimeout = 200 * time.Millisecond
+			srv := httptest.NewServer(newTestServer(t, d))
+			t.Cleanup(srv.Close)
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: portal.test\r\n"+
+				"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 200000\r\n\r\nx")
+			br := bufio.NewReader(conn)
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Fatalf("no answer within 2 s: %v", err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if !resp.Close {
+				t.Errorf("status %d without Connection: close", resp.StatusCode)
+			}
+			// Keep trickling: the server must have closed the connection.
+			done := time.Now().Add(2 * time.Second)
+			for time.Now().Before(done) {
+				_, _ = conn.Write([]byte("y"))
+				_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+				if _, err := br.ReadByte(); err != nil {
+					if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+						continue
+					}
+					return // closed
+				}
+			}
+			t.Fatal("connection still open after 2 s of trickling (body deadline 200 ms)")
+		})
 	}
 }

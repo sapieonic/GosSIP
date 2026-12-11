@@ -52,3 +52,4 @@ M22     | internal/testportal/web/routes_admin.go | // guard:M22 | s/return s\.d
 M23     | internal/testportal/web/routes_dids.go | // guard:M23 | s/return ip != nil && ip\.IsLoopback\(\)/return ip != nil \|\| true/ | ./internal/testportal/web | ^TestDevInboundLoopbackOnly$
 M15     | internal/testportal/hooks/callbacks.go | // guard:M15 | s/if err != nil \{/if false {/ | ./internal/testportal/hooks | ^TestBadSignatureNotApplied$
 M16     | internal/testportal/hooks/media.go | // guard:M16 | s/if err != nil \{/if false {/ | ./internal/testportal/hooks | ^TestMediaUpgradeNeedsSignature$
+M28     | internal/testportal/web/server.go | // guard:M28 | s/rc\.SetReadDeadline\(time\.Now\(\)\.Add\(d\)\)/error(nil)/ | ./internal/testportal/web | ^(TestTrickledBodyNotHeld|TestSlowBodyCut)$
