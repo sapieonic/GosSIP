@@ -99,7 +99,7 @@ func NewManager(cfg config.Config, o Options) (*SessionManager, error) {
 		userHash: sha256.Sum256([]byte(cfg.Username)),
 		passHash: sha256.Sum256([]byte(cfg.Password)),
 		sessions: map[[sha256.Size]byte]*session{},
-		limit:    newLimiter(),
+		limit:    newLimiter(cfg.SessionMax),
 	}
 	if _, err := io.ReadFull(m.rand, m.preKey[:]); err != nil {
 		return nil, fmt.Errorf("auth: random key: %w", err)

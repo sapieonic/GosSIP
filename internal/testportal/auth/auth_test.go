@@ -102,7 +102,7 @@ func TestLoginWrongPassword(t *testing.T) {
 			t.Fatalf("pass %q: login = %v %v %v", pass, ok, locked, c)
 		}
 		m.mu.Lock()
-		m.limit = newLimiter() // stay below the lockout
+		m.limit = newLimiter(time.Hour) // stay below the lockout
 		m.mu.Unlock()
 	}
 	if m.Sessions() != 0 {
@@ -117,7 +117,7 @@ func TestLoginWrongUser(t *testing.T) {
 			t.Fatalf("user %q: login = %v %v %v", user, ok, locked, c)
 		}
 		m.mu.Lock()
-		m.limit = newLimiter()
+		m.limit = newLimiter(time.Hour)
 		m.mu.Unlock()
 	}
 }
@@ -568,7 +568,7 @@ func TestLoginGlobalCeiling(t *testing.T) {
 }
 
 func TestLimiterBounded(t *testing.T) {
-	l := newLimiter()
+	l := newLimiter(time.Hour)
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	for i := range MaxLimiterIPs + 10 {
 		l.failLocked(fmt.Sprintf("ip-%d", i), now.Add(time.Duration(i)*time.Millisecond))
@@ -739,5 +739,42 @@ func TestNewManagerNeedsCredentials(t *testing.T) {
 	cfg.Password = ""
 	if _, err := NewManager(cfg, Options{}); err == nil {
 		t.Fatal("no password accepted")
+	}
+}
+
+// TestGlobalLockSparesTrustedAddresses: once the global ceiling locks every login, an
+// address that signed in successfully within the session lifetime may still sign in (its
+// own per-address lock still applies); a new address, and one whose success is older than
+// the session lifetime, are locked.
+func TestGlobalLockSparesTrustedAddresses(t *testing.T) {
+	cfg := config.ForTest()
+	m, clk, _ := newManager(t, cfg)
+	const tester, old = "198.51.100.7:1000", "198.51.100.8:1000"
+	if ok, _, _ := login(m, old, goodUser, goodPass); !ok {
+		t.Fatal("first login failed")
+	}
+	clk.Add(cfg.SessionMax - time.Minute)
+	if ok, _, _ := login(m, tester, goodUser, goodPass); !ok {
+		t.Fatal("tester login failed")
+	}
+	clk.Add(2 * time.Minute) // old's success is now older than the session lifetime
+	for i := range GlobalFails {
+		login(m, fmt.Sprintf("203.0.113.%d:1000", i%250+1), goodUser, "wrong")
+	}
+	if ok, locked, _ := login(m, "192.0.2.200:1000", goodUser, goodPass); ok || !locked {
+		t.Fatalf("new address under the global lock = %v %v, want locked", ok, locked)
+	}
+	if ok, locked, _ := login(m, old, goodUser, goodPass); ok || !locked {
+		t.Fatalf("address trusted too long ago = %v %v, want locked", ok, locked)
+	}
+	if ok, locked, _ := login(m, tester, goodUser, goodPass); !ok || locked {
+		t.Fatalf("trusted address under the global lock = %v %v, want signed in", ok, locked)
+	}
+	// The per-address lock still applies to a trusted address.
+	for range IPFailures {
+		login(m, tester, goodUser, "wrong")
+	}
+	if ok, locked, _ := login(m, tester, goodUser, goodPass); ok || !locked {
+		t.Fatalf("trusted address after its own failures = %v %v, want locked", ok, locked)
 	}
 }

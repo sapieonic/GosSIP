@@ -30,9 +30,17 @@ type limiter struct {
 	ips         map[string]*ipState
 	global      []time.Time // failures within GlobalWindow, at most GlobalFails
 	globalUntil time.Time
+	// trusted holds the addresses (limitKey) that signed in successfully, with the time of
+	// the last success. Within trustFor of it the global lock does not apply to them (an
+	// attacker inside the tester CIDRs cannot lock the testers out); their own per-address
+	// lock still does. At most MaxLimiterIPs.
+	trusted  map[string]time.Time
+	trustFor time.Duration
 }
 
-func newLimiter() *limiter { return &limiter{ips: map[string]*ipState{}} }
+func newLimiter(trustFor time.Duration) *limiter {
+	return &limiter{ips: map[string]*ipState{}, trusted: map[string]time.Time{}, trustFor: trustFor}
+}
 
 // limitKey is the key an address is counted under: an IPv4 address as it is, an IPv6
 // address as its /64. Anything else (not an address) as it is.
@@ -53,13 +61,21 @@ func limitKey(ip string) string {
 }
 
 // lockedLocked reports whether a login from ip must be refused without comparing: the
-// address is locked, or every login is (the global ceiling).
+// address is locked, or every login is (the global ceiling) and the address has not signed
+// in successfully within trustFor.
 func (l *limiter) lockedLocked(ip string, now time.Time) bool {
-	if now.Before(l.globalUntil) {
+	k := limitKey(ip)
+	if now.Before(l.globalUntil) && !l.trustedLocked(k, now) {
 		return true
 	}
-	s, ok := l.ips[limitKey(ip)]
+	s, ok := l.ips[k]
 	return ok && now.Before(s.until)
+}
+
+// trustedLocked reports whether the address k signed in successfully within trustFor.
+func (l *limiter) trustedLocked(k string, now time.Time) bool {
+	at, ok := l.trusted[k]
+	return ok && now.Before(at.Add(l.trustFor))
 }
 
 // failLocked records a failed login from ip.
@@ -92,7 +108,19 @@ func (l *limiter) failLocked(ip string, now time.Time) {
 // okLocked forgets ip's failures after a good login, and gives back the global failure that
 // Login reserved for it at now.
 func (l *limiter) okLocked(ip string, now time.Time) {
-	delete(l.ips, limitKey(ip))
+	k := limitKey(ip)
+	delete(l.ips, k)
+	if _, ok := l.trusted[k]; !ok && len(l.trusted) >= MaxLimiterIPs {
+		var oldest string
+		var at time.Time
+		for t, ts := range l.trusted {
+			if oldest == "" || ts.Before(at) {
+				oldest, at = t, ts
+			}
+		}
+		delete(l.trusted, oldest)
+	}
+	l.trusted[k] = now
 	for i := len(l.global) - 1; i >= 0; i-- {
 		if l.global[i].Equal(now) {
 			l.global = append(l.global[:i], l.global[i+1:]...)
@@ -114,8 +142,14 @@ func (l *limiter) evictLocked() {
 	delete(l.ips, oldest)
 }
 
-// sweepLocked drops addresses that are neither locked nor have recent failures.
+// sweepLocked drops addresses that are neither locked nor have recent failures, and
+// trusted addresses whose last success is older than trustFor.
 func (l *limiter) sweepLocked(now time.Time) {
+	for k := range l.trusted {
+		if !l.trustedLocked(k, now) {
+			delete(l.trusted, k)
+		}
+	}
 	for ip, s := range l.ips {
 		s.fails = prune(s.fails, now.Add(-IPWindow))
 		if len(s.fails) == 0 && !now.Before(s.until) {
