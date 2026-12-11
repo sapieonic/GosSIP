@@ -287,7 +287,8 @@ boot id, and who is logged in. The **Status** page (`/`) shows:
 * the last sync: boot ids seen and the result of the last re-push;
 * the edge settings the portal expects (the three URL lines of section 6).
 
-Sessions end after 30 minutes idle or 8 hours in all. Log out from the menu when you finish.
+Sessions end after 30 minutes idle or 8 hours in all. Press **Sign out** (at the end of the
+navigation bar) when you finish.
 
 ## 9. Push a trunk
 
@@ -340,7 +341,7 @@ action). These actions do not reload the page, so listening in the browser carri
 **Browser** mode, and listening in the browser, use the tester's microphone and speakers:
 use a headset. The browser asks for microphone permission once.
 
-The **Live calls** page (`/calls`) lists the calls the portal knows (there is no list in the
+The **Calls** page (`/calls`) lists the calls the portal knows (there is no list in the
 edge API). Each event's raw JSON opens from the timeline.
 
 ## 11. DIDs and inbound calls
