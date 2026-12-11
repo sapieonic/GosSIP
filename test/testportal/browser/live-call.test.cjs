@@ -51,8 +51,22 @@ test('browser mode call: talk, hear the echo, mark, hang up', async () => {
   const list = await page.context().newPage();
   await list.goto(env.url + '/calls');
   assert.ok(await list.locator(`[data-testid=call-row][data-call-id="${id}"]`).first().isVisible());
+  // The list is polled every 2 s; a focused link keeps the focus (keyboard users).
+  await list.locator(`[data-testid=call-row][data-call-id="${id}"] a`).first().focus();
+  await list.waitForResponse((r) => r.url().endsWith('/partials/calls'), { timeout: 5000 });
+  await list.waitForTimeout(200);
+  assert.equal(await list.evaluate(() => document.activeElement && document.activeElement.getAttribute('href')),
+    `/calls/${encodeURIComponent(id)}`, 'focus kept on the call link across a poll');
   await shot(list, 'calls');
   await list.close();
+
+  // The timeline is polled too; a focused raw JSON link keeps the focus.
+  const raw = page.locator('[data-testid=event-raw]').first();
+  const rawID = await raw.getAttribute('id');
+  await raw.focus();
+  await page.waitForResponse((r) => r.url().includes('/partials/calls/'), { timeout: 5000 });
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), rawID, 'focus kept on the timeline link');
 
   // The call actions post with htmx: the page is not reloaded and the audio keeps going.
   await page.evaluate(() => { window.tpNoReload = true; });

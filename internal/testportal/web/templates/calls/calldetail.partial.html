@@ -17,7 +17,7 @@
 <td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Kind}}</td><td>{{.Name}}</td>
 <td>{{.Summary}}{{if .Unverified}} <strong class="not-applied" data-testid="not-applied">not applied</strong>{{end}}{{range .Violations}}<br><span class="violation">{{.}}</span>{{end}}</td>
 <td data-testid="event-sig">{{.Sig}}</td><td>{{.HTTPStatus}}</td>
-<td><a href="{{.RawURL}}" target="_blank" rel="noopener noreferrer" data-testid="event-raw">JSON</a></td>
+<td><a id="event-raw-{{.Seq}}{{if .Unverified}}-u{{end}}" href="{{.RawURL}}" target="_blank" rel="noopener noreferrer" data-testid="event-raw">JSON</a></td>
 </tr>
 {{end}}</tbody>
 </table></div>
