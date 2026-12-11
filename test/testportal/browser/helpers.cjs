@@ -52,6 +52,19 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(env.shots, `${name}.png`), fullPage: true });
 }
 
+// fitsPhone asserts that the current page, at a phone's viewport (390 x 844), is no wider
+// than the screen: nothing scrolls sideways except inside a .table-wrap. It restores the
+// desktop viewport afterwards.
+async function fitsPhone(page, what) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+    assert.ok(sw <= iw, `${what} is ${sw} px wide at a 390 px viewport (scrolls sideways)`);
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+}
+
 async function fillLogin(page, user, password) {
   await page.goto(env.url + '/login');
   await page.fill('input[name=username]', user);
@@ -130,4 +143,4 @@ async function waitFinal(page, ms = 15000) {
   }, ms, 500);
 }
 
-module.exports = { assert, env, launch, newPage, shot, fillLogin, login, submit, pushTrunk, dial, waitFor, timelineHas, waitFinal };
+module.exports = { assert, env, launch, newPage, shot, fitsPhone, fillLogin, login, submit, pushTrunk, dial, waitFor, timelineHas, waitFinal };

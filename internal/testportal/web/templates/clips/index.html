@@ -11,7 +11,7 @@ These clips are the portal's own; a DID's fallback clip is an edge clip and is n
 <label>Clip id (optional, from the file name otherwise) <input type="text" name="id" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64"></label>
 <button type="submit" class="btn">Upload</button>
 </form>
-<table data-testid="clips">
+<div class="table-wrap"><table class="table" data-testid="clips">
 <thead><tr><th>Id</th><th>Duration</th><th>Frames</th><th>Decoded as</th><th>Upload size</th><th>Added (UTC)</th><th></th></tr></thead>
 <tbody>
 {{range .Data.Clips}}<tr data-testid="clip-{{.ID}}">
@@ -19,4 +19,4 @@ These clips are the portal's own; a DID's fallback clip is an edge clip and is n
 <td><form method="post" action="/clips/{{pathEscape .ID}}/delete"><input type="hidden" name="csrf" value="{{$.Layout.CSRF}}"><button type="submit" class="btn">Delete</button></form></td>
 </tr>{{else}}<tr><td colspan="7">No clips yet.</td></tr>{{end}}
 </tbody>
-</table>{{end}}
+</table></div>{{end}}

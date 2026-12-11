@@ -7,13 +7,13 @@
 {{define "callhead"}}<thead><tr><th>Call</th><th>Direction</th><th>To</th><th>From</th><th>Trunk</th><th>Edge state</th><th>Mode</th><th>Created (UTC)</th><th>Outcome</th></tr></thead>{{end}}
 {{define "calllist"}}<section id="calls" hx-get="/partials/calls" hx-trigger="every 2s" hx-swap="outerHTML" data-testid="calls">
 <h2>Live</h2>
-{{if .Data.Live}}<table>
+{{if .Data.Live}}<div class="table-wrap"><table class="table">
 {{template "callhead"}}
 <tbody>{{template "callrows" .Data.Live}}</tbody>
-</table>{{else}}<p>No live calls.</p>{{end}}
+</table></div>{{else}}<p>No live calls.</p>{{end}}
 <h2>Ended (last 50)</h2>
-{{if .Data.Ended}}<table>
+{{if .Data.Ended}}<div class="table-wrap"><table class="table">
 {{template "callhead"}}
 <tbody>{{template "callrows" .Data.Ended}}</tbody>
-</table>{{else}}<p>No ended calls yet.</p>{{end}}
+</table></div>{{else}}<p>No ended calls yet.</p>{{end}}
 </section>{{end}}

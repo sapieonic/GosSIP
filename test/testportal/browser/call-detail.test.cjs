@@ -3,7 +3,7 @@
 // media socket's start, and hangup, each callback with a valid signature; an event's raw
 // JSON opens as JSON.
 const { test, before, after } = require('node:test');
-const { assert, env, launch, newPage, login, pushTrunk, dial, submit, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
+const { assert, env, launch, newPage, fitsPhone, login, pushTrunk, dial, submit, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -28,6 +28,7 @@ test('timeline with valid signatures; raw JSON opens', async () => {
     assert.ok(await row.isVisible(), `${name} callback in the timeline`);
     assert.equal((await row.locator('[data-testid=event-sig]').textContent()).trim(), 'valid', `${name} signature`);
   }
+  await fitsPhone(page, 'call detail with a timeline');
   const control = page.locator('[data-testid=event][data-kind=control][data-name="POST /v1/calls"]').first();
   assert.match(await control.textContent(), /201/, 'the edge answered 201');
 

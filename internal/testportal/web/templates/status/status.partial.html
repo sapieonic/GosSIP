@@ -9,9 +9,9 @@
 </dl>{{else}}<p class="error">The edge's health could not be read.</p>{{template "edgeanswer" $d.HealthError}}{{end}}
 
 <h3>This consumer's trunks</h3>
-{{if $d.Trunks}}<table data-testid="health-trunks"><thead><tr><th>trunk</th><th>state</th><th>registration</th><th>active channels</th><th>last checked</th></tr></thead><tbody>
+{{if $d.Trunks}}<div class="table-wrap"><table class="table" data-testid="health-trunks"><thead><tr><th>trunk</th><th>state</th><th>registration</th><th>active channels</th><th>last checked</th></tr></thead><tbody>
 {{range $d.Trunks}}<tr><td>{{.Id}}</td><td>{{.State}}</td><td>{{.RegistrationState}}</td><td>{{.ActiveChannels}}</td><td>{{with .LastCheckedAt}}{{utc .}}{{else}}never{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<p>No trunks on the edge for this consumer.</p>{{end}}
+{{end}}</tbody></table></div>{{else}}<p>No trunks on the edge for this consumer.</p>{{end}}
 
 <h3>Readiness</h3>
 {{if not $d.OpsEnabled}}<p>No ops URL configured (GOSSIP_TESTPORTAL_EDGE_OPS_URL): readiness and metrics are hidden.</p>
@@ -20,7 +20,7 @@
 <h3>Key metrics</h3>
 {{with $d.MetricsError}}<p class="error">metrics: {{.}}</p>{{end}}
 {{with $d.Metrics}}<p>Scraped {{utc .At}}. Build: {{.BuildInfo}}. Drain state: {{.DrainState}}.</p>
-<table data-testid="metrics"><thead><tr><th>metric</th><th>labels</th><th>value</th></tr></thead><tbody>
+<div class="table-wrap"><table class="table" data-testid="metrics"><thead><tr><th>metric</th><th>labels</th><th>value</th></tr></thead><tbody>
 {{range .CallsActive}}<tr><td>sip_calls_active</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
 {{range .TrunkUp}}<tr><td>sip_trunk_up</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
 {{range .Registration}}<tr><td>sip_registration_state</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
@@ -28,12 +28,12 @@
 {{range .CallbacksDropped}}<tr><td>sip_callbacks_dropped_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
 {{range .WSDropped}}<tr><td>sip_media_ws_dropped_frames_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
 {{range .LimitRefusals}}<tr><td>sip_limit_refusals_total</td><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
-</tbody></table>
+</tbody></table></div>
 <h4>Recent final responses (last minute)</h4>
-{{if .HasHistory}}{{if .RecentFinal}}<table data-testid="recent-final"><thead><tr><th>labels</th><th>new responses</th></tr></thead><tbody>
+{{if .HasHistory}}{{if .RecentFinal}}<div class="table-wrap"><table class="table" data-testid="recent-final"><thead><tr><th>labels</th><th>new responses</th></tr></thead><tbody>
 {{range .RecentFinal}}<tr><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}
-</tbody></table>{{else}}<p>None in the last minute.</p>{{end}}{{else}}<p>Not enough scrapes yet for a delta; totals:</p>
-<table data-testid="final-totals"><tbody>{{range .FinalTotals}}<tr><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}</tbody></table>{{end}}
+</tbody></table></div>{{else}}<p>None in the last minute.</p>{{end}}{{else}}<p>Not enough scrapes yet for a delta; totals:</p>
+<div class="table-wrap"><table class="table" data-testid="final-totals"><tbody>{{range .FinalTotals}}<tr><td>{{.Labels}}</td><td>{{.Value}}</td></tr>{{end}}</tbody></table></div>{{end}}
 {{end}}{{end}}
 
 <h2>Sync</h2>
@@ -43,7 +43,7 @@
 <dt>last check</dt><dd>{{if .LastCheck.IsZero}}never{{else}}{{utc .LastCheck}}{{end}}</dd>
 <dt>last re-push</dt><dd data-testid="sync-result">{{if .LastPushOK}}ok{{else}}failed{{with .LastPushError}}: {{.}}{{end}}{{end}}</dd>
 </dl>
-{{if .History}}<table data-testid="boot-history"><thead><tr><th>boot id</th><th>version</th><th>first seen</th><th>re-push</th></tr></thead><tbody>
+{{if .History}}<div class="table-wrap"><table class="table" data-testid="boot-history"><thead><tr><th>boot id</th><th>version</th><th>first seen</th><th>re-push</th></tr></thead><tbody>
 {{range .History}}<tr><td>{{.BootID}}</td><td>{{.Version}}</td><td>{{utc .FirstSeen}}</td><td>{{if .PushOK}}ok{{else}}failed {{.PushError}}{{end}}</td></tr>
-{{end}}</tbody></table>{{end}}{{end}}
+{{end}}</tbody></table></div>{{end}}{{end}}
 </section>{{end}}

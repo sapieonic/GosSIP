@@ -1,8 +1,9 @@
 'use strict';
 // Every main page opens behind the login with the banner and the navigation, and (with
-// SCREENSHOT_DIR) is captured: status, trunks, DIDs, admin, recordings, audit, clips.
+// SCREENSHOT_DIR) is captured: status, trunks, DIDs, admin, recordings, audit, clips. At a
+// phone's width no page scrolls sideways (call detail and checks with runs: their specs).
 const { test, before, after } = require('node:test');
-const { assert, env, launch, newPage, shot, login } = require('./helpers.cjs');
+const { assert, env, launch, newPage, shot, fitsPhone, login } = require('./helpers.cjs');
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -27,6 +28,17 @@ test('main pages render with the banner', async () => {
     assert.ok(await page.locator(marker).first().isVisible(), `${p} shows ${marker}`);
     assert.equal(await page.locator(`nav a[aria-current=page]`).count(), 1, `${p} marks its nav entry`);
     if (name !== 'status') await shot(page, name); // live-call.test.cjs captures status with a trunk
+  }
+  await page.context().close();
+});
+
+test('no main page is wider than a phone', async () => {
+  const page = await newPage(browser, '192.0.2.72');
+  await login(page);
+  for (const p of ['/', '/trunks', '/trunks/new', '/dids', '/dial', '/calls', '/checks', '/clips', '/recordings', '/admin', '/audit']) {
+    const resp = await page.goto(env.url + p);
+    assert.equal(resp.status(), 200, `${p} answers 200`);
+    await fitsPhone(page, p);
   }
   await page.context().close();
 });

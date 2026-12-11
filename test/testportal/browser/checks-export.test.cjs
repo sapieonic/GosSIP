@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, before, after } = require('node:test');
-const { assert, env, launch, newPage, shot, login, pushTrunk, submit, waitFinal } = require('./helpers.cjs');
+const { assert, env, launch, newPage, shot, fitsPhone, login, pushTrunk, submit, waitFinal } = require('./helpers.cjs');
 
 let browser;
 before(async () => { browser = await launch(); });
@@ -45,6 +45,7 @@ test('run busy, mark pass, export.md', async () => {
   await run.locator('[data-testid=run-notes]').fill('busy seen in the browser');
   await submit(page, `[data-testid=run][data-run-id="${await run.getAttribute('data-run-id')}"] [data-testid=run-save]`);
   await shot(page, 'checks');
+  await fitsPhone(page, '/checks with a run');
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-testid=export-md]')]);
   const file = await download.path();

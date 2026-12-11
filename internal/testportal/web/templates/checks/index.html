@@ -36,7 +36,7 @@
 {{if eq $row.Check.ID "dtmf"}}<label>Digits you will press <input name="digits" maxlength="32" autocomplete="off" placeholder="0123456789*#" data-testid="check-digits"></label>{{end}}
 <button type="submit" class="btn" data-testid="check-run">Run (dial)</button>{{end}}
 </form>
-{{if $row.Runs}}<table class="runs">
+{{if $row.Runs}}<div class="table-wrap"><table class="table runs">
 <thead><tr><th>Run</th><th>Call</th><th>Expected vs actual</th><th>Observed</th><th>Verdict and notes</th></tr></thead>
 <tbody>{{range $row.Runs}}<tr data-testid="run" data-run-id="{{.ID}}" data-auto="{{.AutoState}}">
 <td>{{.Started}}<br>{{.Number}}{{with .Expects}}<br><span data-testid="run-expects">{{.}}</span>{{end}}</td>
@@ -57,6 +57,6 @@
 </form></td>
 </tr>
 {{end}}</tbody>
-</table>{{end}}
+</table></div>{{end}}
 </section>
 {{end}}{{end}}{{end}}

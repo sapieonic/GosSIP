@@ -6,7 +6,7 @@
 {{with $d.ListError}}<p class="error">The edge's DID list could not be read.</p>{{template "edgeanswer" .}}{{end}}
 {{with $d.PolicyErrors}}<section class="error" data-testid="policy-errors"><p>Offer policy of {{$d.PolicyNumber}} not saved:</p>{{template "fielderrors" .}}</section>{{end}}
 
-{{if $d.Rows}}<table data-testid="dids"><thead><tr><th>number</th><th>on edge</th><th>trunk</th><th>offer URL</th><th>fallback clip</th><th>portal</th><th>offer policy</th><th></th></tr></thead><tbody>
+{{if $d.Rows}}<div class="table-wrap"><table class="table" data-testid="dids"><thead><tr><th>number</th><th>on edge</th><th>trunk</th><th>offer URL</th><th>fallback clip</th><th>portal</th><th>offer policy</th><th></th></tr></thead><tbody>
 {{range $d.Rows}}{{$p := .Policy}}<tr data-testid="did-{{.Number}}"><td>{{.Number}}</td>
 {{with .Edge}}<td>yes</td><td>{{.TrunkId}}</td><td>{{with .OfferUrl}}{{.}}{{else}}(consumer default){{end}}</td><td>{{with .FallbackClipId}}{{.}}{{else}}-{{end}}</td>{{else}}<td>no</td><td colspan="3">not on the edge</td>{{end}}
 <td>{{if .Desired}}desired{{else}}-{{end}}</td>
@@ -21,7 +21,7 @@
 <select name="reject_status" aria-label="reject status">{{range $d.RejectStatuses}}<option{{if eq . (or $p.RejectStatus 486)}} selected{{end}}>{{.}}</option>{{end}}</select>
 <button type="submit">set policy</button></form></td>
 <td><form method="post" action="/dids/{{pathEscape .Number}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">delete</button></form></td></tr>
-{{end}}</tbody></table>{{else}}<p>No DIDs yet.</p>{{end}}
+{{end}}</tbody></table></div>{{else}}<p>No DIDs yet.</p>{{end}}
 
 <h2>Add or change a DID</h2>
 <p>The offer URL is always <code data-testid="offer-url">{{$d.OfferURL}}</code>.</p>
