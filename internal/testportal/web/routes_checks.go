@@ -51,7 +51,7 @@ type RunRow struct {
 	ID, CallID, Number, Started, Observed, Verdict, Notes, VerdictAt string
 	AutoState, Auto                                                  string
 	Expects                                                          string    // what this run expects beyond the check (DTMF digits, reject status)
-	HangUp                                                           bool      // a live call the check ends from the portal (cancel, long call)
+	HangUp                                                           bool      // the run's call is live: offer Hang up
 	Timer                                                            *RunTimer // long call: answered at and talk time so far
 }
 
@@ -231,7 +231,7 @@ func (s *Server) checksData() ChecksPage {
 			case r.RejectStatus != 0:
 				rr.Expects = "reject " + strconv.Itoa(r.RejectStatus)
 			}
-			if r.CallID != "" && (c.ID == checks.IDCancel || c.ID == checks.IDLongCall) {
+			if r.CallID != "" {
 				if v, _, ok := s.d.Store.Call(r.CallID); ok && v.Live() {
 					rr.HangUp = true
 				}

@@ -480,3 +480,28 @@ func TestChecksFromDefault(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// Every run whose call is live offers Hang up (muted, DTMF, far-end BYE, inbound … not only
+// cancel and long call).
+func TestCheckHangUpForAnyLiveRun(t *testing.T) {
+	d := fakeDeps()
+	var rec dialRecorder
+	d.Edge.(*edge.Fake).DialFn = rec.ok("call_01MUTED")
+	s := newTestServer(t, d)
+	if w := postForm(t, s, "/checks/muted/run", url.Values{"number": {"+919990000009"}, "from": {"+919990009999"}, "trunk_id": {"sim-1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("run = %d", w.Code)
+	}
+	if w := postForm(t, s, "/checks/inbound_routed/run", url.Values{"number": {"+918000000001"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("arm = %d", w.Code)
+	}
+	d.Store.UpdateCall("call_01IN", func(c *model.CallView) {
+		c.Direction, c.DID, c.CreatedAt = model.DirectionInbound, "+918000000001", testNow
+	})
+	body := do(t, s, http.MethodGet, "/checks", nil).Body.String()
+	for _, want := range []string{`action="/calls/call_01MUTED/hangup"`, `name="back" value="muted"`,
+		`action="/calls/call_01IN/hangup"`, `name="back" value="inbound_routed"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("no %s:\n%s", want, body)
+		}
+	}
+}
