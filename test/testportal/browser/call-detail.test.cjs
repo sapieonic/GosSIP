@@ -1,7 +1,8 @@
 'use strict';
 // The call detail timeline (§9.3): the control request and response, ringing, answer, the
 // media socket's start, and hangup, each callback with a valid signature; an event's raw
-// JSON opens as JSON. A call action refused with the portal's error box shows it in place.
+// JSON opens as JSON. Talk is enabled only in browser mode. A call action refused with the
+// portal's error box shows it in place.
 const { test, before, after } = require('node:test');
 const { assert, env, launch, newPage, fitsPhone, login, pushTrunk, dial, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
 
@@ -16,8 +17,19 @@ test('timeline with valid signatures; raw JSON opens', async () => {
   const id = await dial(page, { to: '+919990000201', trunk: 'detail', mode: 'echo' });
   await waitFor('answer', async () => {
     await page.reload();
-    return timelineHas(page, 'callback', 'answer');
+    return (await timelineHas(page, 'callback', 'answer')) && (await timelineHas(page, 'ws', 'start'));
   });
+  // Talk is only for browser mode: off in echo mode, on once the mode is changed (Listen
+  // keeps going across the change).
+  assert.ok(await page.locator('#audio-talk').isDisabled(), 'Talk is off in echo mode');
+  assert.ok(await page.locator('#audio-listen').isEnabled(), 'Listen is on');
+  await page.click('#audio-listen');
+  await waitFor('listening', async () => (await page.getAttribute('#audio', 'data-state')) === 'listening', 10000);
+  await page.selectOption('[data-testid=media-mode]', 'browser');
+  await page.click('[data-testid=media-change]');
+  await waitFor('Talk to switch on', () => page.locator('#audio-talk').isEnabled(), 5000);
+  assert.equal(await page.getAttribute('#audio', 'data-state'), 'listening');
+  await page.click('#audio-listen');
   // An action refused before it reaches the handler (here an expired form: no CSRF token)
   // answers with the portal's error box only; it shows in #call-messages.
   await page.evaluate(() => {

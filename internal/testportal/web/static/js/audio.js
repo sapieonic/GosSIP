@@ -17,7 +17,9 @@
 // message is read from the layout's <body hx-headers='{"X-CSRF-Token":"…"}'>.
 //
 // "Listen" plays the edge's audio in every media mode; "Talk" also sends the microphone, which
-// the server relays only in browser mode. Pressing the active button again stops; a double
+// the server relays only in browser mode, so Talk is enabled only in browser mode (or while
+// talking, to stop). The mode is the last one heard: #call-detail's data-mode (rendered by
+// the server, refreshed by htmx) or the "state" message on the audio socket. Pressing the active button again stops; a double
 // click on a button that is still connecting counts once. The
 // WebSocket URL is built from location (wss: on https:). This script writes, on #audio:
 //   data-state      idle | connecting | listening | talking | closed
@@ -51,6 +53,7 @@
 
   function setState(s) {
     box.dataset.state = s;
+    syncTalk();
   }
 
   function csrfToken() {
@@ -175,6 +178,7 @@
         mode = msg.mode || "";
         wsState = msg.ws || "";
         describe();
+        syncTalk();
       } else if (msg.type === "bye") {
         stop("call ended");
       }
@@ -203,15 +207,30 @@
     if (st === "connecting" && wantTalk) return;
     if (st === "talking") stop(""); else start(true);
   });
-  // When the call has ended (#call-detail, rendered by the server and refreshed by htmx
-  // polls, says data-live="false"), the audio stops and both buttons are disabled.
+  let ended = false;
+
+  // syncTalk enables Talk in browser mode, and while talking (so that it can stop).
+  function syncTalk() {
+    const st = box.dataset.state;
+    const active = st === "talking" || (st === "connecting" && wantTalk);
+    talkBtn.disabled = ended || (!active && mode !== "browser");
+    talkBtn.title = talkBtn.disabled && !ended ? "Talk works only in browser media mode" : "";
+  }
+
+  // syncCall reads #call-detail (rendered by the server, refreshed by htmx polls and call
+  // actions): its media mode, and whether the call has ended. When it has, the audio stops
+  // and both buttons are disabled.
   function syncCall() {
     const detail = document.getElementById("call-detail");
-    if (!detail || detail.dataset.live !== "false") return;
-    const st = box.dataset.state;
-    if (st !== "idle" && st !== "closed") stop("call ended");
-    listenBtn.disabled = true;
-    talkBtn.disabled = true;
+    if (!detail) return;
+    if (detail.dataset.mode) mode = detail.dataset.mode;
+    if (detail.dataset.live === "false") {
+      ended = true;
+      const st = box.dataset.state;
+      if (st !== "idle" && st !== "closed") stop("call ended");
+      listenBtn.disabled = true;
+    }
+    syncTalk();
   }
   document.body.addEventListener("htmx:afterSettle", syncCall);
 
