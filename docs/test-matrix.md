@@ -302,7 +302,7 @@ Run with `make chaos` and `make soak` (`.github/workflows/nightly.yml`). Impairm
 The browser test portal (`cmd/gossip-testportal`, ADR 0031, runbook
 [`test-portal.md`](test-portal.md)) is test tooling, not part of the edge; its suites prove
 the portal itself. The test plan with every test name is in
-[`test-portal-design.md`](test-portal-design.md) §9; the guard mutants (M10–M16) are in
+[`test-portal-design.md`](test-portal-design.md) §9; the guard mutants (M10–M18, M20–M23) are in
 `scripts/mutation-guards.txt`.
 
 | Suite | What it covers | Where | Level |

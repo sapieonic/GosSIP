@@ -943,22 +943,27 @@ in the output (as `test/smoke` does for the edge).
 
 ### 7.4 Mutation guards
 
-Rows added to `scripts/mutation-guards.txt` (markers `// guard:M<n>` in non-test files; the
-script's coverage check then requires a row for each):
+Rows in `scripts/mutation-guards.txt` (markers `// guard:M<n>` in non-test files; the
+script's coverage check then requires a row for each). That file is the authority: this
+table mirrors it, substitutions as written there (Perl, applied to the marker line or one
+of the three lines after it).
 
 | id | File | Mutation | Must fail |
 |---|---|---|---|
 | M10 | `internal/testportal/config/config.go` | `if v != "true" {` → `if false {` | `./internal/testportal/config` `^TestRefusesWithoutEnabled$`; `./cmd/gossip-testportal` `^TestExit2WithoutEnabled$` |
 | M11 | `internal/testportal/config/config.go` | `if len(pw) < MinPasswordLen {` → `if false {` | `./internal/testportal/config` `^TestRefusesShortPassword$` |
-| M11-cmp | `internal/testportal/auth/password.go` | `ok := userOK & passOK` → `ok := 1` | `./internal/testportal/auth` `^(TestLoginWrongPassword|TestLoginWrongUser)$` |
-| M12 | `internal/testportal/auth/session.go` | `if !now.Before(s.LastSeen.Add(m.idle)) \|\| !now.Before(s.Created.Add(m.max)) {` → `if false {` | `./internal/testportal/auth` `^(TestSessionIdleExpiry|TestSessionAbsoluteExpiry)$` |
+| M11-cmp | `internal/testportal/auth/password.go` | `userOK & passOK` → `userOK\|1\|passOK` | `./internal/testportal/auth` `^(TestLoginWrongPassword\|TestLoginWrongUser)$` |
+| M12 | `internal/testportal/auth/session.go` | `if !now.Before(s.LastSeen.Add(m.idle)) \|\| !now.Before(s.Created.Add(m.max)) {` → `if false {` | `./internal/testportal/auth` `^(TestSessionIdleExpiry\|TestSessionAbsoluteExpiry)$` |
 | M13 | `internal/testportal/auth/csrf.go` | `if subtle.ConstantTimeCompare(got, want) != 1 {` → `if false {` | `./internal/testportal/auth` `^TestCSRFRequired$`; `./internal/testportal/web` `^TestEveryUnsafeRouteNeedsCSRF$` |
-| M14 | `internal/testportal/auth/ratelimit.go` | `if l.lockedLocked(ip, now) {` → `if false {` | `./internal/testportal/auth` `^TestLoginLockout$` |
-| M15 | `internal/testportal/hooks/callbacks.go` | `if err != nil { // guard:M15` → `if false {` | `./internal/testportal/hooks` `^TestBadSignatureNotApplied$` |
-| M16 | `internal/testportal/hooks/media.go` | `if err != nil { // guard:M16` → `if false {` | `./internal/testportal/hooks` `^TestMediaUpgradeNeedsSignature$` |
-
-The exact substitution strings are fixed when the code is written; the rows above fix the
-intent and the tests.
+| M14 | `internal/testportal/auth/session.go` | `if m.limit.lockedLocked(ip, now) {` → `if false {` | `./internal/testportal/auth` `^TestLoginLockout$` |
+| M15 | `internal/testportal/hooks/callbacks.go` | `if err != nil {` → `if false {` | `./internal/testportal/hooks` `^TestBadSignatureNotApplied$` |
+| M16 | `internal/testportal/hooks/media.go` | `if err != nil {` → `if false {` | `./internal/testportal/hooks` `^TestMediaUpgradeNeedsSignature$` |
+| M17 | `internal/testportal/web/routes_dial.go` | `if !allowedDestination(in.To, s.d.Cfg.AllowedDestinationPrefixes) {` → `if false {` | `./internal/testportal/web` `^(TestDialRefusesDestinationOutsidePrefixes\|TestCheckRunGuards)$` |
+| M18 | `internal/testportal/store/memory.go` | `e.Raw = model.Redact(e.Raw)` → `_ = e.Raw` | `./internal/testportal/store` `^TestRedactsPasswordAndStreamURL$` |
+| M20 | `internal/testportal/edge/client.go` | `return http.ErrUseLastResponse` → `return nil` | `./internal/testportal/edge` `^TestRedirectNotFollowed$` |
+| M21 | `internal/testportal/web/routes_recordings.go` | `return u.Scheme == "https" && u.Host != "" && u.User == nil` → `return u != nil` | `./internal/testportal/web` `^TestRecordingRedirectHTTPSOnly$` |
+| M22 | `internal/testportal/web/routes_admin.go` | `return s.d.Cfg.AllowDrain && s.d.Cfg.AdminToken != ""` → `return true` | `./internal/testportal/web` `^TestDrainNeedsFlagAndToken$` |
+| M23 | `internal/testportal/web/routes_dids.go` | `return ip != nil && ip.IsLoopback()` → `return ip != nil \|\| true` | `./internal/testportal/web` `^TestDevInboundLoopbackOnly$` |
 
 ## 8. Dev mode and deployment
 
