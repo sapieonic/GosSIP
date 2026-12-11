@@ -48,11 +48,13 @@
 </form>{{end}}</td>
 <td class="auto-{{.AutoState}}" data-testid="run-auto">{{.Auto}}</td>
 <td data-testid="run-observed">{{.Observed}}</td>
-<td><form method="post" action="/checks/{{$row.Check.ID}}/result" data-testid="run-result-form">
+<td><form class="form" method="post" action="/checks/{{$row.Check.ID}}/result" data-testid="run-result-form">
 <input type="hidden" name="csrf" value="{{$.Layout.CSRF}}">
 <input type="hidden" name="run" value="{{.ID}}">
-<select name="verdict" data-testid="run-verdict"><option value="">(no verdict)</option>{{$v := .Verdict}}{{range $.Data.Verdicts}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
-<textarea name="notes" rows="2" maxlength="2000" data-testid="run-notes">{{.Notes}}</textarea>
+<label for="verdict-{{.ID}}">Verdict</label>
+<select id="verdict-{{.ID}}" name="verdict" data-testid="run-verdict"><option value="">(no verdict)</option>{{$v := .Verdict}}{{range $.Data.Verdicts}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+<label for="notes-{{.ID}}">Notes</label>
+<textarea id="notes-{{.ID}}" name="notes" rows="2" maxlength="2000" data-testid="run-notes">{{.Notes}}</textarea>
 <button type="submit" class="btn" data-testid="run-save">Save</button>
 </form></td>
 </tr>

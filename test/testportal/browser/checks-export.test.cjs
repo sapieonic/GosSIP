@@ -41,8 +41,9 @@ test('run busy, mark pass, export.md', async () => {
   const run = busy.locator('[data-testid=run]').filter({ hasText: id }).first();
   assert.ok(await run.isVisible(), 'the run is listed under the busy check');
   assert.equal(await run.getAttribute('data-auto'), 'match', 'the portal compares edge truth with the expected outcome');
-  await run.locator('[data-testid=run-verdict]').selectOption('pass');
-  await run.locator('[data-testid=run-notes]').fill('busy seen in the browser');
+  // The verdict and notes are labelled (found by their labels, as a screen reader would).
+  await run.getByLabel('Verdict').selectOption('pass');
+  await run.getByLabel('Notes').fill('busy seen in the browser');
   await submit(page, `[data-testid=run][data-run-id="${await run.getAttribute('data-run-id')}"] [data-testid=run-save]`);
   await shot(page, 'checks');
   await fitsPhone(page, '/checks with a run');
