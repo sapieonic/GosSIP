@@ -122,10 +122,14 @@ type CallView struct {
 	Recording                                        *RecordingInfo
 	CheckRunID                                       string
 	DroppedEvents                                    int
+	// EdgeGone: GET /v1/calls/{id} answered 404 not_found, so the edge no longer knows the
+	// call (it restarted). The call is no longer live and is not polled again, but no Final
+	// is invented: a late callback still fills it.
+	EdgeGone bool
 }
 
-// Live reports whether the call has no final event yet.
-func (c CallView) Live() bool { return c.Final == nil }
+// Live reports whether the call has no final event yet and the edge still knows it.
+func (c CallView) Live() bool { return c.Final == nil && !c.EdgeGone }
 
 // Clone returns a deep copy of c, so a copy handed out by a store shares no memory with it.
 func (c CallView) Clone() CallView {

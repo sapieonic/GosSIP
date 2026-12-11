@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/testportal/checks"
 	"github.com/sapieonic/gossip/internal/testportal/media"
 	"github.com/sapieonic/gossip/internal/testportal/model"
@@ -109,8 +110,22 @@ func (s *Server) refreshEdgeState(r *http.Request, calls []model.CallView) {
 		}
 		n++
 		ctx, cancel := context.WithTimeout(r.Context(), edgeStateTimeout)
-		call, _, err := s.d.Edge.GetCall(ctx, c.ID)
+		call, x, err := s.d.Edge.GetCall(ctx, c.ID)
 		cancel()
+		if err != nil && x.Status == http.StatusNotFound && x.Err != nil && x.Err.Error.Code == api.CommonErrorCodeNotFound {
+			// The edge's truth: it no longer knows the call (it restarted). Stop polling and
+			// stop counting it as live, without inventing a final outcome.
+			state := "not_found"
+			if b := x.BootID; b != "" {
+				state += " (boot id " + b + ")"
+			}
+			s.d.Store.UpdateCall(c.ID, func(v *model.CallView) {
+				if v.Final == nil {
+					v.EdgeState, v.EdgeStateAt, v.EdgeGone = state, s.d.Clock(), true
+				}
+			})
+			continue
+		}
 		if err != nil || call == nil {
 			continue
 		}

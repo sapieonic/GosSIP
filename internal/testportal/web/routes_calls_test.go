@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -333,3 +334,34 @@ type noSession struct{ media.Sessions }
 
 func (noSession) SendClear(string) error          { return media.ErrUnknownCall }
 func (noSession) SendMark(string) (string, error) { return "", media.ErrUnknownCall }
+
+// A call the edge no longer knows (404 not_found after a restart) stops being live: it
+// leaves the live list and the live count, is not polled again, and gets no invented final.
+func TestCallsEdgeNotFoundStopsLive(t *testing.T) {
+	d := fakeDeps()
+	clk := &stepClock{now: testNow}
+	d.Clock = clk.Now
+	e := d.Edge.(*edge.Fake)
+	e.GetCallFn = func(_ context.Context, id string) (*capi.Call, edge.Exchange, error) {
+		x := edge.Exchange{Method: http.MethodGet, Path: "/v1/calls/" + id, Status: 404, BootID: "boot-2"}
+		x.Err = &capi.Error{}
+		x.Err.Error.Code = capi.CommonErrorCodeNotFound
+		return nil, x, errors.New("404")
+	}
+	d.Store.UpdateCall("call_lost", func(c *model.CallView) { c.CreatedAt = testNow })
+	s := newTestServer(t, d)
+	do(t, s, http.MethodGet, "/calls", nil)
+	c, _, _ := d.Store.Call("call_lost")
+	if c.Live() || c.Final != nil || c.EdgeState != "not_found (boot id boot-2)" {
+		t.Fatalf("call after 404 = %+v", c)
+	}
+	if n := len(d.Store.Calls(true, 0)); n != 0 {
+		t.Fatalf("live calls = %d, want 0", n)
+	}
+	clk.Add(time.Minute)
+	do(t, s, http.MethodGet, "/calls", nil)
+	do(t, s, http.MethodGet, "/calls/call_lost", nil)
+	if n := len(e.Calls()); n != 1 {
+		t.Fatalf("edge asked %d times, want 1: %v", n, e.Calls())
+	}
+}
