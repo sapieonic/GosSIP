@@ -946,25 +946,32 @@ in the output (as `test/smoke` does for the edge).
 
 Rows in `scripts/mutation-guards.txt` (markers `// guard:M<n>` in non-test files; the
 script's coverage check then requires a row for each). That file is the authority: this
-table mirrors it, substitutions as written there (Perl, applied to the marker line or one
-of the three lines after it).
+table mirrors it, with the substitutions as written there (Perl, applied to the first line
+it changes from the marker line through the three lines after it).
 
-| id | File | Mutation | Must fail |
+| id | File | Perl substitution | Must fail |
 |---|---|---|---|
-| M10 | `internal/testportal/config/config.go` | `if v != "true" {` → `if false {` | `./internal/testportal/config` `^TestRefusesWithoutEnabled$`; `./cmd/gossip-testportal` `^TestExit2WithoutEnabled$` |
-| M11 | `internal/testportal/config/config.go` | `if len(pw) < MinPasswordLen {` → `if false {` | `./internal/testportal/config` `^TestRefusesShortPassword$` |
-| M11-cmp | `internal/testportal/auth/password.go` | `userOK & passOK` → `userOK\|1\|passOK` | `./internal/testportal/auth` `^(TestLoginWrongPassword\|TestLoginWrongUser)$` |
-| M12 | `internal/testportal/auth/session.go` | `if !now.Before(s.LastSeen.Add(m.idle)) \|\| !now.Before(s.Created.Add(m.max)) {` → `if false {` | `./internal/testportal/auth` `^(TestSessionIdleExpiry\|TestSessionAbsoluteExpiry)$` |
-| M13 | `internal/testportal/auth/csrf.go` | `if subtle.ConstantTimeCompare(got, want) != 1 {` → `if false {` | `./internal/testportal/auth` `^TestCSRFRequired$`; `./internal/testportal/web` `^TestEveryUnsafeRouteNeedsCSRF$` |
-| M14 | `internal/testportal/auth/session.go` | `if m.limit.lockedLocked(ip, now) {` → `if false {` | `./internal/testportal/auth` `^TestLoginLockout$` |
-| M15 | `internal/testportal/hooks/callbacks.go` | `if err != nil {` → `if false {` | `./internal/testportal/hooks` `^TestBadSignatureNotApplied$` |
-| M16 | `internal/testportal/hooks/media.go` | `if err != nil {` → `if false {` | `./internal/testportal/hooks` `^TestMediaUpgradeNeedsSignature$` |
-| M17 | `internal/testportal/web/routes_dial.go` | `if !allowedDestination(in.To, s.d.Cfg.AllowedDestinationPrefixes) {` → `if false {` | `./internal/testportal/web` `^(TestDialRefusesDestinationOutsidePrefixes\|TestCheckRunGuards)$` |
-| M18 | `internal/testportal/store/memory.go` | `e.Raw = model.Redact(e.Raw)` → `_ = e.Raw` | `./internal/testportal/store` `^TestRedactsPasswordAndStreamURL$` |
-| M20 | `internal/testportal/edge/client.go` | `return http.ErrUseLastResponse` → `return nil` | `./internal/testportal/edge` `^TestRedirectNotFollowed$` |
-| M21 | `internal/testportal/web/routes_recordings.go` | `return u.Scheme == "https" && u.Host != "" && u.User == nil` → `return u != nil` | `./internal/testportal/web` `^TestRecordingRedirectHTTPSOnly$` |
-| M22 | `internal/testportal/web/routes_admin.go` | `return s.d.Cfg.AllowDrain && s.d.Cfg.AdminToken != ""` → `return true` | `./internal/testportal/web` `^TestDrainNeedsFlagAndToken$` |
-| M23 | `internal/testportal/web/routes_dids.go` | `return ip != nil && ip.IsLoopback()` → `return ip != nil \|\| true` | `./internal/testportal/web` `^TestDevInboundLoopbackOnly$` |
+| M10 | `internal/testportal/config/config.go` | `s/if v != "true" \{/if false {/` | `./internal/testportal/config` `^TestRefusesWithoutEnabled$`; `./cmd/gossip-testportal` `^TestExit2WithoutEnabled$` |
+| M11 | `internal/testportal/config/config.go` | `s/if n < MinPasswordLen \{/if false {/` | `./internal/testportal/config` `^TestRefusesShortPassword$` |
+| M11-cmp | `internal/testportal/auth/password.go` | `s/userOK & passOK/userOK\|1\|passOK/` | `./internal/testportal/auth` `^(TestLoginWrongPassword\|TestLoginWrongUser)$` |
+| M12 | `internal/testportal/auth/session.go` | `s/if !now\.Before\(s\.LastSeen\.Add\(m\.idle\)\) \\|\\| !now\.Before\(s\.Created\.Add\(m\.max\)\) \{/if false {/` | `./internal/testportal/auth` `^(TestSessionIdleExpiry\|TestSessionAbsoluteExpiry)$` |
+| M13 | `internal/testportal/auth/csrf.go` | `s/if subtle\.ConstantTimeCompare\(got, want\) != 1 \{/if false {/` | `./internal/testportal/auth` `^TestCSRFRequired$`; `./internal/testportal/web` `^TestEveryUnsafeRouteNeedsCSRF$` |
+| M14 | `internal/testportal/auth/session.go` | `s/if m\.limit\.lockedLocked\(ip, now\) \{/if false {/` | `./internal/testportal/auth` `^TestLoginLockout$` |
+| M15 | `internal/testportal/hooks/callbacks.go` | `s/if err != nil \{/if false {/` | `./internal/testportal/hooks` `^TestBadSignatureNotApplied$` |
+| M16 | `internal/testportal/hooks/media.go` | `s/if err != nil \{/if false {/` | `./internal/testportal/hooks` `^TestMediaUpgradeNeedsSignature$` |
+| M17 | `internal/testportal/web/routes_dial.go` | `s/if !allowedDestination\(in\.To, s\.d\.Cfg\.AllowedDestinationPrefixes\) \{/if false {/` | `./internal/testportal/web` `^(TestDialRefusesDestinationOutsidePrefixes\|TestCheckRunGuards)$` |
+| M18 | `internal/testportal/store/memory.go` | `s/e\.Raw = model\.Redact\(e\.Raw\)/_ = e.Raw/` | `./internal/testportal/store` `^TestRedactsPasswordAndStreamURL$` |
+| M19 | `internal/testportal/hooks/offers.go` | `s/if err != nil \{/if false {/` | `./internal/testportal/hooks` `^TestOfferBadSignature$` |
+| M20 | `internal/testportal/edge/client.go` | `s/return http\.ErrUseLastResponse/return nil/` | `./internal/testportal/edge` `^TestRedirectNotFollowed$` |
+| M21 | `internal/testportal/web/routes_recordings.go` | `s/return u\.Scheme == "https" && u\.Host != "" && u\.User == nil/return u != nil/` | `./internal/testportal/web` `^TestRecordingRedirectHTTPSOnly$` |
+| M22 | `internal/testportal/web/routes_admin.go` | `s/return s\.d\.Cfg\.AllowDrain && s\.d\.Cfg\.AdminToken != ""/return true/` | `./internal/testportal/web` `^TestDrainNeedsFlagAndToken$` |
+| M23 | `internal/testportal/web/routes_dids.go` | `s/return ip != nil && ip\.IsLoopback\(\)/return ip != nil \\|\\| true/` | `./internal/testportal/web` `^TestDevInboundLoopbackOnly$` |
+| M24 | `internal/testportal/auth/csrf.go` | `s/bool \{ \/\/ guard:M24/bool { if public != "-" { return true } \/\/ guard:M24/` | `./internal/testportal/auth` `^(TestCSRFOriginAndFetchSite\|TestLoginPreSessionToken)$`; `./internal/testportal/web` `^TestEveryUnsafeRouteNeedsCSRF$` |
+| M25 | `internal/testportal/auth/csrf.go` | `s/subtle\.ConstantTimeCompare\(\[\]byte\(got\), \[\]byte\(m\.preToken\(c\.Value\)\)\) == 1/true/` | `./internal/testportal/auth` `^TestLoginPreSessionToken$` |
+| M26 | `internal/testportal/auth/session.go` | `s/if _, ok := m\.Session\(r\); ok \{/if true {/` | `./internal/testportal/auth` `^TestRequireSession$` |
+| M27 | `internal/testportal/auth/session.go` | `s/m\.limit\.failLocked\(ip, now\)/_ = ip/` | `./internal/testportal/auth` `^(TestLoginLockout\|TestLoginConcurrentGuessesBounded)$` |
+| M28 | `internal/testportal/web/server.go` | `s/rc\.SetReadDeadline\(time\.Now\(\)\.Add\(d\)\)/error(nil)/` | `./internal/testportal/web` `^(TestTrickledBodyNotHeld\|TestSlowBodyCut)$` |
+| M29 | `internal/testportal/web/routes_audio.go` | `s/; !ok \{/; !ok \&\& false {/` | `./internal/testportal/web` `^TestAudioClosedWhenSessionEnds$` |
 
 ## 8. Dev mode and deployment
 
