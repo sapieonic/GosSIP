@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,4 +272,79 @@ func TestClipsPages(t *testing.T) {
 	if got != "csrf.reject,clip.upload,clip.upload,clip.upload,clip.upload,clip.delete" {
 		t.Fatalf("audit %s", got)
 	}
+}
+
+// expiringAuth is the fake manager whose session can be ended.
+type expiringAuth struct {
+	auth.FakeManager
+	gone *atomic.Bool
+}
+
+func (m expiringAuth) Session(r *http.Request) (*auth.Session, bool) {
+	if m.gone.Load() {
+		return nil, false
+	}
+	return m.FakeManager.Session(r)
+}
+
+// openAudio dials the audio socket and sends a good hello; it returns once attached.
+func openAudio(t *testing.T, srv *httptest.Server, d Deps) *websocket.Conn {
+	t.Helper()
+	conn, _, err := dialAudio(t, srv, audioCall, d.Cfg.PublicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx5(t), websocket.MessageText, []byte(`{"type":"hello","csrf":"`+auth.FakeCSRF+`","talk":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "browser attached", func() bool { _, ok := d.Media.(*media.FakeSessions).Browser(audioCall); return ok })
+	return conn
+}
+
+// readUntilClosed reads (and drops state messages) until the socket closes.
+func readUntilClosed(t *testing.T, c *websocket.Conn) error {
+	t.Helper()
+	for {
+		if _, _, err := c.Read(ctx5(t)); err != nil {
+			return err
+		}
+	}
+}
+
+// TestAudioClosedWhenSessionEnds: a browser audio socket does not outlive its session: it
+// is closed with 1008 once the session expires, and at once when the user signs out.
+func TestAudioClosedWhenSessionEnds(t *testing.T) {
+	t.Run("expiry", func(t *testing.T) {
+		d := fakeDeps()
+		gone := &atomic.Bool{}
+		d.Auth = expiringAuth{gone: gone}
+		d.Store.UpdateCall(audioCall, func(c *model.CallView) { c.Mode = model.ModeBrowser })
+		s := newTestServer(t, d)
+		s.audioCheck = 20 * time.Millisecond
+		srv := httptest.NewServer(s)
+		t.Cleanup(srv.Close)
+		conn := openAudio(t, srv, d)
+		gone.Store(true)
+		if err := readUntilClosed(t, conn); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Fatalf("after expiry: %v, want close 1008", err)
+		}
+	})
+	t.Run("logout", func(t *testing.T) {
+		srv, d := audioServer(t)
+		conn := openAudio(t, srv, d)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/logout", strings.NewReader(auth.CSRFField+"="+auth.FakeCSRF))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("logout = %d", resp.StatusCode)
+		}
+		if err := readUntilClosed(t, conn); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+			t.Fatalf("after logout: %v, want close 1008", err)
+		}
+	})
 }

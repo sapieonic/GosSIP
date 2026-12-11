@@ -71,6 +71,9 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.d.Audit.Audit(r, "logout", slog.Int("result", http.StatusSeeOther))
+	if sess, ok := s.d.Auth.Session(r); ok {
+		s.audio.closeSession(sess.CSRF, "signed out")
+	}
 	s.d.Auth.Logout(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

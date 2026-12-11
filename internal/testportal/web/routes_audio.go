@@ -1,14 +1,83 @@
 package web
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/sapieonic/gossip/internal/testportal/auth"
 	"github.com/sapieonic/gossip/internal/testportal/media"
 )
+
+// AudioSessionCheck is how often an open browser audio socket checks that its session is
+// still valid; it is closed with 1008 once the session has expired. Signing out closes the
+// session's sockets at once.
+const AudioSessionCheck = 5 * time.Second
+
+// audioSockets are the open browser audio sockets of each session (by its CSRF token,
+// which is unique per session), so signing out can close them.
+type audioSockets struct {
+	mu        sync.Mutex
+	bySession map[string]map[*websocket.Conn]struct{}
+}
+
+func (a *audioSockets) add(session string, c *websocket.Conn) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.bySession == nil {
+		a.bySession = map[string]map[*websocket.Conn]struct{}{}
+	}
+	if a.bySession[session] == nil {
+		a.bySession[session] = map[*websocket.Conn]struct{}{}
+	}
+	a.bySession[session][c] = struct{}{}
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.bySession[session], c)
+		if len(a.bySession[session]) == 0 {
+			delete(a.bySession, session)
+		}
+	}
+}
+
+// closeSession closes every audio socket of session with 1008.
+func (a *audioSockets) closeSession(session, reason string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for c := range a.bySession[session] {
+		go func() { _ = c.Close(websocket.StatusPolicyViolation, reason) }()
+	}
+}
+
+// watchAudioSession closes conn with 1008 once the session of r is no longer valid. The
+// check is made as a poll, so an open socket does not keep the session alive.
+func (s *Server) watchAudioSession(ctx context.Context, r *http.Request, conn *websocket.Conn) {
+	every := s.audioCheck
+	if every <= 0 {
+		every = AudioSessionCheck
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		chk := r.Clone(ctx)
+		chk.URL.Path = auth.PollPrefix + "audio-session"
+		if _, ok := s.d.Auth.Session(chk); !ok { // guard:M29 the socket ends with its session
+			_ = conn.Close(websocket.StatusPolicyViolation, "session ended: sign in again")
+			return
+		}
+	}
+}
 
 // routesAudio registers the browser audio WebSocket GET /calls/{id}/audio (§4.8). Owned by WP3.
 //
@@ -54,6 +123,10 @@ func (s *Server) routesAudio() {
 			_ = conn.Close(websocket.StatusPolicyViolation, "missing or wrong CSRF token")
 			return
 		}
-		media.ServeBrowser(r.Context(), conn, s.d.Media, id, hello.Talk)
+		defer s.audio.add(sess.CSRF, conn)()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		go s.watchAudioSession(ctx, r, conn)
+		media.ServeBrowser(ctx, conn, s.d.Media, id, hello.Talk)
 	})
 }
