@@ -126,6 +126,9 @@ type CallView struct {
 	// call (it restarted). The call is no longer live and is not polled again, but no Final
 	// is invented: a late callback still fills it.
 	EdgeGone bool
+	// EdgeStateFinal: EdgeState was asked for once more after the final event, so it shows
+	// the edge's ended state rather than the last one seen while the call was live.
+	EdgeStateFinal bool
 }
 
 // Live reports whether the call has no final event yet and the edge still knows it.

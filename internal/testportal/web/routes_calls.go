@@ -138,6 +138,39 @@ func (s *Server) refreshEdgeState(r *http.Request, calls []model.CallView) {
 	}
 }
 
+// refreshAfterFinal asks the edge once for the state of an ended call (after its final
+// event), so the summary shows the edge's ended state, not the last live one.
+func (s *Server) refreshAfterFinal(r *http.Request, c model.CallView) {
+	if c.Final == nil || c.EdgeGone || c.EdgeStateFinal || c.ID == "" {
+		return
+	}
+	claimed := false
+	s.d.Store.UpdateCall(c.ID, func(v *model.CallView) {
+		if !v.EdgeStateFinal {
+			v.EdgeStateFinal, claimed = true, true
+		}
+	})
+	if !claimed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), edgeStateTimeout)
+	call, x, err := s.d.Edge.GetCall(ctx, c.ID)
+	cancel()
+	state := ""
+	switch {
+	case err == nil && call != nil:
+		state = string(call.State)
+	case x.Status == http.StatusNotFound && x.Err != nil && x.Err.Error.Code == api.CommonErrorCodeNotFound:
+		state = "not_found"
+		if x.BootID != "" {
+			state += " (boot id " + x.BootID + ")"
+		}
+	default:
+		return
+	}
+	s.d.Store.UpdateCall(c.ID, func(v *model.CallView) { v.EdgeState, v.EdgeStateAt = state, s.d.Clock() })
+}
+
 func (s *Server) callsData(r *http.Request) CallsPage {
 	s.refreshEdgeState(r, s.d.Store.Calls(true, edgeStatePerReq*4))
 	var p CallsPage
@@ -190,6 +223,7 @@ func sigLabel(e model.Event) string {
 type CallDetail struct {
 	ID          string
 	Live        bool
+	Ended       bool // the call has ended (or the edge no longer knows it): live-only actions are off
 	Summary     []KV
 	Final       []KV
 	WS          []KV
@@ -205,7 +239,7 @@ type CallDetail struct {
 }
 
 func (s *Server) callDetailData(id string, c model.CallView, events []model.Event) CallDetail {
-	d := CallDetail{ID: id, Live: c.Live(), Dropped: c.DroppedEvents, Modes: model.Modes, Mode: c.Mode, ClipID: c.ClipID,
+	d := CallDetail{ID: id, Live: c.Live(), Ended: !c.Live(), Dropped: c.DroppedEvents, Modes: model.Modes, Mode: c.Mode, ClipID: c.ClipID,
 		Clips: s.d.Clips.List()}
 	state := c.EdgeState
 	if state == "" {
@@ -278,25 +312,27 @@ func wantsJSON(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "application/json")
 }
 
-func (s *Server) loadCall(w http.ResponseWriter, r *http.Request) (string, model.CallView, []model.Event, bool) {
+func (s *Server) loadCall(w http.ResponseWriter, r *http.Request) (string, model.CallView, bool) {
 	id := r.PathValue("id")
-	c, evs, ok := s.d.Store.Call(id)
+	c, _, ok := s.d.Store.Call(id)
 	if !ok {
 		s.renderError(w, r, http.StatusNotFound, "The portal knows no call with this id.")
-		return "", model.CallView{}, nil, false
+		return "", model.CallView{}, false
 	}
-	return id, c, evs, true
+	return id, c, true
 }
 
 func (s *Server) callDetail(w http.ResponseWriter, r *http.Request) {
-	id, c, evs, ok := s.loadCall(w, r)
+	id, c, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
 	if c.Live() {
 		s.refreshEdgeState(r, []model.CallView{c})
-		c, evs, _ = s.d.Store.Call(id)
+	} else {
+		s.refreshAfterFinal(r, c)
 	}
+	c, evs, _ := s.d.Store.Call(id) // as refreshed
 	if wantsJSON(r) {
 		s.writeJSON(w, http.StatusOK, callJSON(c, evs, s.d.Store.Unverified(id)))
 		return
@@ -305,14 +341,16 @@ func (s *Server) callDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) callDetailPartial(w http.ResponseWriter, r *http.Request) {
-	id, c, evs, ok := s.loadCall(w, r)
+	id, c, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
 	if c.Live() {
 		s.refreshEdgeState(r, []model.CallView{c})
-		c, evs, _ = s.d.Store.Call(id)
+	} else {
+		s.refreshAfterFinal(r, c)
 	}
+	c, evs, _ := s.d.Store.Call(id) // as refreshed
 	s.renderPartial(w, r, "calls", "calldetail", s.callDetailData(id, c, evs))
 }
 
@@ -383,7 +421,7 @@ func controlRaw(ex edgeExchange) json.RawMessage {
 }
 
 func (s *Server) callHangup(w http.ResponseWriter, r *http.Request) {
-	id, _, _, ok := s.loadCall(w, r)
+	id, _, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
@@ -421,7 +459,7 @@ func statusText(ex edgeExchange, err error) string {
 }
 
 func (s *Server) callRecording(w http.ResponseWriter, r *http.Request) {
-	id, _, _, ok := s.loadCall(w, r)
+	id, _, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
@@ -449,7 +487,7 @@ func (s *Server) mediaFailed(w http.ResponseWriter, r *http.Request, action, id 
 }
 
 func (s *Server) callClear(w http.ResponseWriter, r *http.Request) {
-	id, _, _, ok := s.loadCall(w, r)
+	id, _, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
@@ -464,7 +502,7 @@ func (s *Server) callClear(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) callMark(w http.ResponseWriter, r *http.Request) {
-	id, _, _, ok := s.loadCall(w, r)
+	id, _, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}
@@ -481,7 +519,7 @@ func (s *Server) callMark(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) callMedia(w http.ResponseWriter, r *http.Request) {
-	id, _, _, ok := s.loadCall(w, r)
+	id, _, ok := s.loadCall(w, r)
 	if !ok {
 		return
 	}

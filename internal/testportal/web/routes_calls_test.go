@@ -101,7 +101,9 @@ func TestEndedCallStopsPolling(t *testing.T) {
 	d.Store.UpdateCall(callID, func(c *model.CallView) {
 		c.Final = &model.Final{Status: "completed", Reason: &reason, EndedBy: "system", Answered: true, TalkMS: 3000, DurationS: 3}
 	})
-	body := do(t, newTestServer(t, d), http.MethodGet, "/calls/"+callID, nil).Body.String()
+	s := newTestServer(t, d)
+	body := do(t, s, http.MethodGet, "/calls/"+callID, nil).Body.String()
+	do(t, s, http.MethodGet, "/calls/"+callID, nil)
 	if strings.Contains(body, `hx-get="/partials/calls/`) {
 		t.Fatal("ended call still polls")
 	}
@@ -110,8 +112,9 @@ func TestEndedCallStopsPolling(t *testing.T) {
 			t.Errorf("final lacks %s", want)
 		}
 	}
-	if slices.Contains(d.Edge.(*edge.Fake).Calls(), "GetCall "+callID) {
-		t.Fatal("asked the edge about an ended call")
+	// Asked once after the final (its ended state for the summary), never polled.
+	if n := len(d.Edge.(*edge.Fake).Calls()); n > 1 {
+		t.Fatalf("asked the edge %d times about an ended call", n)
 	}
 }
 
@@ -363,5 +366,32 @@ func TestCallsEdgeNotFoundStopsLive(t *testing.T) {
 	do(t, s, http.MethodGet, "/calls/call_lost", nil)
 	if n := len(e.Calls()); n != 1 {
 		t.Fatalf("edge asked %d times, want 1: %v", n, e.Calls())
+	}
+}
+
+// After the final event the detail page asks the edge once more, so the summary shows the
+// edge's ended state (not the last live one), and Ended is set for the template.
+func TestCallDetailRefreshesStateAfterFinal(t *testing.T) {
+	d := fakeDeps()
+	e := d.Edge.(*edge.Fake)
+	e.GetCallFn = func(_ context.Context, id string) (*capi.Call, edge.Exchange, error) {
+		return &capi.Call{Id: id, State: capi.CommonCallStateEnded}, edge.Exchange{Status: 200}, nil
+	}
+	d.Store.UpdateCall("call_end", func(c *model.CallView) {
+		c.EdgeState, c.EdgeStateAt = "answered", testNow
+		c.Final = &model.Final{Status: "completed", EndedBy: "remote", Answered: true}
+	})
+	s := newTestServer(t, d)
+	body := do(t, s, http.MethodGet, "/calls/call_end", nil).Body.String()
+	if !strings.Contains(body, "ended (as of") || strings.Contains(body, "answered (as of") {
+		t.Fatalf("edge state not refreshed after the final:\n%s", body)
+	}
+	do(t, s, http.MethodGet, "/partials/calls/call_end", nil)
+	if n := len(e.Calls()); n != 1 {
+		t.Fatalf("edge asked %d times, want once: %v", n, e.Calls())
+	}
+	c, evs, _ := d.Store.Call("call_end")
+	if dd := s.callDetailData("call_end", c, evs); !dd.Ended || dd.Live {
+		t.Fatalf("Ended = %v, Live = %v", dd.Ended, dd.Live)
 	}
 }
