@@ -335,9 +335,10 @@ hear yourself with a short delay. The timeline shows the control request and res
 (`valid`). Hang up from the portal. The final `hangup` shows `completed` / `local`.
 
 You can change the media mode during the call (echo, tone, silence, clip, browser), send
-`clear` and `mark`, and start or stop a recording. **Browser** mode, and listening in the
-browser, use the tester's microphone and speakers: use a headset. The browser asks for
-microphone permission once.
+`clear` and `mark`, and start a recording (it stops when the call ends; there is no stop
+action). These actions do not reload the page, so listening in the browser carries on.
+**Browser** mode, and listening in the browser, use the tester's microphone and speakers:
+use a headset. The browser asks for microphone permission once.
 
 The **Live calls** page (`/calls`) lists the calls the portal knows (there is no list in the
 edge API). Each event's raw JSON opens from the timeline.
