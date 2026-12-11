@@ -270,8 +270,8 @@ on any response):
 
 The **pusher** (`repush.Pusher`) is also what the trunk and DID pages call, so an edit and a
 re-push never interleave (one mutex). Desired state lives in the store (§4.10). Trunk
-passwords live in memory only, never in JSONL; after a portal restart, digest trunks are
-listed as "password needed" and are not re-pushed until the tester re-enters it.
+passwords live in memory only, never in JSONL, so desired trunks are not restored after a
+portal restart: the tester pushes them (and their DIDs) again.
 
 ### 4.5 Signed ingress (`hooks`)
 
@@ -639,7 +639,6 @@ type Store interface {
 type DesiredTrunk struct {
 	ID       string
 	Body     api.TrunkPutRequest // password held here, in memory only
-	NeedsPassword bool
 }
 
 type DesiredDID struct {
@@ -1175,7 +1174,7 @@ troubleshooting (401 on callbacks: secret or public URL mismatch; `422 url_not_a
 | WAV | `media` | 8 kHz A-law and PCM via `clips.Decode`; 48 kHz stereo PCM resampled (length and a 1 kHz tone survives, 3.9 kHz attenuated); truncated, oversized, odd chunk sizes refused; `FuzzDecodeWAV` (added to `scripts/fuzz-smoke.sh` automatically: it runs every `Fuzz*`) |
 | Browser relay | `media`, `web` | wrong Origin refused; missing or wrong CSRF in hello → 1008; PCM in → A-law media frames out; second attach replaces the first |
 | Edge client | `edge` | against an `httptest` edge built from the fixtures: boot-id callback, redirect not followed, error decoding, validation stops a bad trunk body, metrics parse of a recorded `/metrics` text |
-| Re-push | `repush` | new boot id → trunks then DIDs in that order; failure retried next tick; no re-push with an unchanged boot id; trunk with `NeedsPassword` skipped; edit and re-push serialised |
+| Re-push | `repush` | new boot id → trunks then DIDs in that order; failure retried next tick; no re-push with an unchanged boot id; edit and re-push serialised |
 | Store | `store` | bounds and eviction (live calls kept), redaction of password and stream URL, JSONL rotation and drop counting, check runs restored |
 | Results export | `checks` | golden Markdown for a fixed set of runs; header and 26 rows match `docs/spike-checklist.md` §5 (drift test); escaping of `|` and newlines; JSON export round trip; `Evaluate` table from `failure-mapping.json` rows |
 | Import rules | `app` | `go list -deps` check of §3 |

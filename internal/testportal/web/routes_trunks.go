@@ -31,10 +31,9 @@ func (s *Server) routesTrunks() {
 
 // trunkRow is one line of the trunk list: the edge's trunk and/or the portal's desired one.
 type trunkRow struct {
-	ID            string
-	Edge          *api.Trunk
-	Desired       bool
-	NeedsPassword bool // always false: desired trunks are never restored, so the password is held; kept until the template stops reading it
+	ID      string
+	Edge    *api.Trunk
+	Desired bool
 }
 
 type trunksPage struct {

@@ -317,8 +317,8 @@ The portal checks the body against the API schema before it sends it, then shows
 answer verbatim (including typed errors such as `422`). The trunk password is write-only: it
 is never shown again, and the edit form leaves it empty ("leave empty to keep"). After an
 edge restart the portal pushes its trunks and DIDs again by itself. After a **portal**
-restart, check the Trunks page: push again any trunk it no longer lists or that asks for its
-password.
+restart, the portal no longer holds its trunks (the passwords were in memory only): push
+again, from the Trunks page, every trunk the test still needs, then its DIDs.
 
 Then press the check action on the trunk (`POST /v1/trunks/{id}/check`: OPTIONS, or one
 REGISTER for registering trunks) and wait for the trunk to show `up` (and `registered`).
@@ -616,5 +616,5 @@ public listen address.
 
 **Trunks or DIDs are missing after a restart.** After an edge restart the portal re-pushes
 them a few seconds after it sees the new boot id (the Status page shows the last re-push and
-its result). After a portal restart, push again any trunk the Trunks page no longer lists or
-that asks for its password, then its DIDs.
+its result). After a portal restart the portal holds no trunks: push again the trunks the
+test needs (with their passwords), then their DIDs.

@@ -19,7 +19,7 @@
 <td>{{with .OptionsStatus.LastResult}}{{.}}{{else}}-{{end}}{{with .OptionsStatus.RttMs}} {{.}} ms{{end}}{{with .OptionsStatus.LastCheckedAt}} at {{utc .}}{{end}}</td>
 <td>{{.ActiveChannels}} / {{.MaxChannels}}</td><td>{{.Host}}:{{.Port}} {{.Transport}}</td><td>{{.Auth.Mode}}{{if .Auth.PasswordSet}} (password set){{end}}</td>
 {{else}}<td>no</td><td colspan="6">not on the edge</td>{{end}}
-<td>{{if .Desired}}desired{{if .NeedsPassword}}, <strong data-testid="password-needed">password needed</strong>{{end}}{{else}}-{{end}}</td>
+<td>{{if .Desired}}desired{{else}}-{{end}}</td>
 <td><div class="actions"><a class="btn btn-small btn-secondary" href="/trunks/{{pathEscape .ID}}/edit">edit</a>
 <form method="post" action="/trunks/{{pathEscape .ID}}/check"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn btn-small">check</button></form>
 <form method="post" action="/trunks/{{pathEscape .ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn btn-small btn-danger">delete</button></form></div></td></tr>
