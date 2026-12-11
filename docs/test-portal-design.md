@@ -971,7 +971,7 @@ of the three lines after it).
 
 | Portal | Effect | Allowed only if | Edge counterpart |
 |---|---|---|---|
-| `GOSSIP_TESTPORTAL_INSECURE_DEV=true` | `http://` public URL and `ws://` stream URLs; cookie without `Secure` and without `__Host-` | `PUBLIC_URL` host and `LISTEN_ADDR` are loopback; else exit 2 | `GOSSIP_ALLOW_INSECURE_URLS`, `GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS` (both need `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`) |
+| `GOSSIP_TESTPORTAL_INSECURE_DEV=true` | `http://` public URL and `ws://` stream URLs; cookie without `Secure` and without `__Host-` | `PUBLIC_URL` host is loopback, and `LISTEN_ADDR` is a loopback address or a unix socket (local only, like loopback); else exit 2 | `GOSSIP_ALLOW_INSECURE_URLS`, `GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS` (both need `GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP`) |
 | `GOSSIP_TESTPORTAL_DEV_SIMTRUNK_HOOK` | "place simulated inbound call" button | `INSECURE_DEV` and a loopback URL | the simulated trunk needs `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS` |
 
 Each enabled switch logs a `warn` at start-up and adds "(dev mode)" to the banner.
