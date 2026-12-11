@@ -1,5 +1,9 @@
 package model
 
+// Test doubles. This file is for tests only (this package's and other packages' handler
+// tests); the portal binary never uses it: app.go wires the real implementations. It is
+// not a _test.go file only so that tests in other packages can share it.
+
 import (
 	"cmp"
 	"errors"
@@ -7,8 +11,7 @@ import (
 	"sync"
 )
 
-// FakeStore is a small, unbounded, in-memory Store for tests and for the WP0 wiring until
-// store.Memory lands. It assigns sequence numbers and copies values in and out; it does not
+// FakeStore is a small, unbounded, in-memory Store for tests only. It assigns sequence numbers and copies values in and out; it does not
 // redact, bound or evict anything.
 type FakeStore struct {
 	mu         sync.RWMutex

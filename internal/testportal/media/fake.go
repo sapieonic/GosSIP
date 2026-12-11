@@ -1,5 +1,9 @@
 package media
 
+// Test doubles. This file is for tests only (this package's and other packages' handler
+// tests); the portal binary never uses it: app.go wires the real implementations. It is
+// not a _test.go file only so that tests in other packages can share it.
+
 import (
 	"context"
 	"fmt"
