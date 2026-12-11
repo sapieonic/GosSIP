@@ -716,8 +716,13 @@ type MetricsSnapshot struct {
 ```go
 // internal/testportal/repush/repush.go
 type Pusher interface {
-	PushTrunk(ctx context.Context, t model.DesiredTrunk) (edge.Exchange, error)
-	PushDID(ctx context.Context, d model.DesiredDID) (edge.Exchange, error)
+	// SaveTrunk and SaveDID PUT and, on 2xx, keep the item as desired, both under the push
+	// lock; a *KeepError means the PUT succeeded but the store refused it.
+	SaveTrunk(ctx context.Context, t model.DesiredTrunk) (edge.Exchange, error)
+	SaveDID(ctx context.Context, d model.DesiredDID) (edge.Exchange, error)
+	// DeleteTrunk and DeleteDID DELETE and, on 2xx or 404, forget the item, under the lock.
+	DeleteTrunk(ctx context.Context, id string) (edge.Exchange, error)
+	DeleteDID(ctx context.Context, number string) (edge.Exchange, error)
 	Trigger() // asks the loop to check /v1/health now
 	Status() Status
 }
