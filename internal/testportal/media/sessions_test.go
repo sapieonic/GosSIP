@@ -555,3 +555,18 @@ func TestCloseGoingAway(t *testing.T) {
 		t.Fatalf("close status %v", err)
 	}
 }
+
+// The stop frame may arrive after the hangup callback: its reason still reaches the final.
+func TestStopAfterHangupFillsFinalStopReason(t *testing.T) {
+	r := newRig(t)
+	_, sid := r.m.NewStream(model.ModeSilence, "")
+	e := r.dial(sid)
+	e.start(callA, "")
+	r.waitCall(callA, "start in summary", func(v model.CallView, _ []model.Event) bool { return v.WS.Sockets == 1 })
+	r.store.UpdateCall(callA, func(c *model.CallView) { c.Final = &model.Final{Status: "completed", EndedBy: "remote"} })
+	e.frame("stop", map[string]any{"reason": "remote_hangup"})
+	v := r.waitCall(callA, "stop in summary", func(v model.CallView, _ []model.Event) bool { return v.WS.StopReason != "" })
+	if v.Final == nil || v.Final.StopReason != "remote_hangup" {
+		t.Fatalf("final %+v", v.Final)
+	}
+}

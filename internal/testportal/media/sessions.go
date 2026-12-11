@@ -425,6 +425,9 @@ func (cs *callSession) flushLocked() {
 	cs.m.o.Store.UpdateCall(cs.callID, func(c *model.CallView) {
 		c.WS = ws
 		c.Mode, c.ClipID = mode, clip
+		if c.Final != nil && c.Final.StopReason == "" { // the stop frame came after the hangup callback
+			c.Final.StopReason = ws.StopReason
+		}
 	})
 }
 
