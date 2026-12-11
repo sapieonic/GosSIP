@@ -7,6 +7,10 @@
 // through for these forms only. An answer that is only the portal's error box (an expired
 // form, an unknown call) is shown in #call-messages as it is.
 //
+// When a poll of #call-detail brings the end of the call (data-live="false"), the actions
+// are disabled and the "call has ended" note shown, as the server renders them for an
+// ended call (audio.js does the same for Listen and Talk).
+//
 // No inline script, no eval (CSP script-src 'self').
 "use strict";
 
@@ -23,4 +27,16 @@
       e.detail.selectOverride = '[data-testid="error"]';
     }
   });
+
+  function syncEnded() {
+    const detail = document.getElementById("call-detail");
+    if (!detail || detail.dataset.live !== "false") return;
+    const actions = document.getElementById("call-actions");
+    if (!actions) return;
+    actions.querySelectorAll("button, select").forEach((el) => { el.disabled = true; });
+    const note = document.getElementById("call-ended-note");
+    if (note) note.hidden = false;
+  }
+  document.body.addEventListener("htmx:afterSettle", syncEnded);
+  syncEnded();
 })();

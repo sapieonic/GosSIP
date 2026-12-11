@@ -96,10 +96,16 @@ test('browser mode call: talk, hear the echo, mark, hang up', async () => {
 
   await page.click('[data-testid=hangup]');
   await waitFor('the hang-up request', () => timelineHas(page, 'control', 'DELETE /v1/calls/{id}'), 5000);
+  // A poll brings the end: the actions and the audio are switched off without a reload.
+  await waitFor('the actions to switch off', () => page.locator('[data-testid=hangup]').isDisabled(), 15000);
+  assert.ok(await page.locator('#audio-listen').isDisabled(), 'Listen is off after the end');
+  assert.ok(await page.locator('[data-testid=call-ended-note]').isVisible(), 'the "call has ended" note');
+  assert.equal(await page.evaluate(() => window.tpNoReload), true, 'no reload');
   await waitFinal(page);
   const final = (await page.innerText('[data-testid=call-final]')).replace(/\s+/g, ' ');
   assert.match(final, /status completed/, final);
   assert.match(final, /ended_by local/, final);
+  assert.ok(await page.locator('[data-testid=mark]').isDisabled(), 'an ended call renders its actions off');
   await shot(page, 'call-detail');
   await page.context().close();
 });

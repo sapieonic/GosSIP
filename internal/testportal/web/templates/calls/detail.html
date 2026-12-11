@@ -1,25 +1,29 @@
 {{define "title"}}Call {{.Data.ID}} · GosSIP test portal{{end}}
-{{define "content"}}{{$id := pathEscape .Data.ID}}<h1>Call <span data-testid="call-id">{{.Data.ID}}</span></h1>
+{{define "content"}}{{$id := pathEscape .Data.ID}}{{$ended := .Data.Final}}<h1>Call <span data-testid="call-id">{{.Data.ID}}</span></h1>
 <div id="call-messages" aria-live="polite">{{with .Data.ActionError}}<section class="error" data-testid="action-error"><p>{{.}}</p></section>{{end}}
 {{with .Data.Edge}}{{template "edgeerror" .}}{{end}}</div>
 {{/* The actions post with htmx: only #call-messages and #call-detail are replaced, so the
      audio below keeps playing. Without JavaScript they are ordinary forms. */}}
+{{/* A call has ended once its final outcome is known (.Data.Final); the actions and the
+     audio only work on a live call, so they are off. calls.js does the same when a poll
+     brings the end. */}}
 <section class="card" id="call-actions" data-testid="call-actions">
 <h2>Actions</h2>
+<p class="muted" id="call-ended-note" data-testid="call-ended-note"{{if not $ended}} hidden{{end}}>The call has ended: these actions and the audio are off.</p>
 <div class="actions">
-<form method="post" action="/calls/{{$id}}/hangup" hx-post="/calls/{{$id}}/hangup" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn btn-danger" data-testid="hangup">Hang up</button></form>
-<form method="post" action="/calls/{{$id}}/recording" hx-post="/calls/{{$id}}/recording" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="record">Start recording</button></form>
-<form method="post" action="/calls/{{$id}}/clear" hx-post="/calls/{{$id}}/clear" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="clear">Clear</button></form>
-<form method="post" action="/calls/{{$id}}/mark" hx-post="/calls/{{$id}}/mark" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="mark">Mark</button></form>
+<form method="post" action="/calls/{{$id}}/hangup" hx-post="/calls/{{$id}}/hangup" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn btn-danger" data-testid="hangup"{{if $ended}} disabled{{end}}>Hang up</button></form>
+<form method="post" action="/calls/{{$id}}/recording" hx-post="/calls/{{$id}}/recording" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="record"{{if $ended}} disabled{{end}}>Start recording</button></form>
+<form method="post" action="/calls/{{$id}}/clear" hx-post="/calls/{{$id}}/clear" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="clear"{{if $ended}} disabled{{end}}>Clear</button></form>
+<form method="post" action="/calls/{{$id}}/mark" hx-post="/calls/{{$id}}/mark" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}"><button type="submit" class="btn" data-testid="mark"{{if $ended}} disabled{{end}}>Mark</button></form>
 </div>
 <form class="form" method="post" action="/calls/{{$id}}/media" hx-post="/calls/{{$id}}/media" hx-target="#call-messages" hx-select="#call-messages > *" hx-swap="innerHTML" hx-select-oob="#call-detail" data-call-action><input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
-<div class="field"><label for="media-mode">Media mode</label><select id="media-mode" name="mode" data-testid="media-mode">{{range .Data.Modes}}<option value="{{.}}"{{if eq . $.Data.Mode}} selected{{end}}>{{.}}</option>{{end}}</select></div>
-<div class="field"><label for="media-clip">Clip</label><select id="media-clip" name="clip_id"><option value="">(none)</option>{{range .Data.Clips}}<option value="{{.ID}}"{{if eq .ID $.Data.ClipID}} selected{{end}}>{{.ID}}</option>{{end}}</select></div>
-<div class="actions"><button type="submit" class="btn" data-testid="media-change">Change mode (sends clear first)</button></div></form>
+<div class="field"><label for="media-mode">Media mode</label><select id="media-mode" name="mode" data-testid="media-mode"{{if $ended}} disabled{{end}}>{{range .Data.Modes}}<option value="{{.}}"{{if eq . $.Data.Mode}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+<div class="field"><label for="media-clip">Clip</label><select id="media-clip" name="clip_id"{{if $ended}} disabled{{end}}><option value="">(none)</option>{{range .Data.Clips}}<option value="{{.ID}}"{{if eq .ID $.Data.ClipID}} selected{{end}}>{{.ID}}</option>{{end}}</select></div>
+<div class="actions"><button type="submit" class="btn" data-testid="media-change"{{if $ended}} disabled{{end}}>Change mode (sends clear first)</button></div></form>
 </section>
 <div id="audio" class="card" data-call-id="{{.Data.ID}}" data-ws-url="/calls/{{pathEscape .Data.ID}}/audio">
-<button id="audio-listen" class="btn">Listen</button>
-<button id="audio-talk" class="btn">Talk</button>
+<button id="audio-listen" class="btn"{{if $ended}} disabled{{end}}>Listen</button>
+<button id="audio-talk" class="btn"{{if $ended}} disabled{{end}}>Talk</button>
 <span id="audio-status"></span>
 </div>
 <script src="{{static "js/audio.js"}}" data-worklet="{{static "js/worklet.js"}}" defer></script>

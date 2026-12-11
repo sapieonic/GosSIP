@@ -203,5 +203,18 @@
     if (st === "connecting" && wantTalk) return;
     if (st === "talking") stop(""); else start(true);
   });
+  // When the call has ended (#call-detail, rendered by the server and refreshed by htmx
+  // polls, says data-live="false"), the audio stops and both buttons are disabled.
+  function syncCall() {
+    const detail = document.getElementById("call-detail");
+    if (!detail || detail.dataset.live !== "false") return;
+    const st = box.dataset.state;
+    if (st !== "idle" && st !== "closed") stop("call ended");
+    listenBtn.disabled = true;
+    talkBtn.disabled = true;
+  }
+  document.body.addEventListener("htmx:afterSettle", syncCall);
+
   setState("idle");
+  syncCall();
 })();
