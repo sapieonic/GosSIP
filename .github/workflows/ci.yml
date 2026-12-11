@@ -207,8 +207,20 @@ jobs:
           npm install -g playwright@1.65.1
           # npx finds the global install first, so the browser matches the pinned version.
           npx --no playwright install --with-deps chromium
+      # TestBrowser saves a screenshot of each main page to GOSSIP_TESTPORTAL_SCREENSHOTS
+      # (absolute: go test runs in test/testportal); they are uploaded pass or fail.
       - name: portal e2e and browser tests
+        env:
+          GOSSIP_TESTPORTAL_SCREENSHOTS: ${{ github.workspace }}/testportal-screenshots
         run: GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 NODE_PATH="$(npm root -g)" make testportal-e2e
+      - name: upload the browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testportal-screenshots
+          path: ${{ github.workspace }}/testportal-screenshots
+          if-no-files-found: warn
+          retention-days: 14
 
   # Disables each security guard in a temporary copy of the tree and requires the tests in
   # scripts/mutation-guards.txt to fail (ADR 0007). Slower than the other jobs.
