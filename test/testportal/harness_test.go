@@ -62,20 +62,37 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, shared.st.logTails(80))
 		}
 		shared.st.close()
+		if r := shared.st.raceReports(); r != "" {
+			fmt.Fprintln(os.Stderr, "a process of the shared stack reported a data race:\n"+r)
+			code = 1
+		}
 	}
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
 }
 
 // buildBinaries builds the edge, the portal and the simulated trunk once per run.
+//
+// When this test binary is built with -race (go test -race), so are they: the race
+// detector then checks the portal, the edge and the trunk as they run the end-to-end
+// tests, not only the test code. A data race in a child process makes it exit 66 and
+// print a WARNING: DATA RACE report; TestMain and TestBrowser fail the run when a stack's
+// output holds one. -race needs cgo, so CGO_ENABLED=0 is only set without it.
 func buildBinaries(t testing.TB) {
 	t.Helper()
 	binOnce.Do(func() {
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version="+version, "-o", binDir+string(filepath.Separator),
+		args := []string{"build", "-trimpath", "-ldflags", "-X main.version=" + version, "-o", binDir + string(filepath.Separator)}
+		if raceEnabled {
+			args = append(args, "-race")
+		}
+		args = append(args,
 			"github.com/sapieonic/gossip/cmd/gossip",
 			"github.com/sapieonic/gossip/cmd/gossip-testportal",
 			"github.com/sapieonic/gossip/test/simtrunk/cmd/gossip-simtrunk")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		cmd := exec.Command("go", args...)
+		if !raceEnabled {
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		}
 		if b, err := cmd.CombinedOutput(); err != nil {
 			binErr = fmt.Errorf("go build: %w\n%s", err, b)
 		}
@@ -526,6 +543,17 @@ func (st *stack) output() string {
 		}
 	}
 	return b.String()
+}
+
+// raceReports returns the race detector's reports in the stack's output (empty if none).
+func (st *stack) raceReports() string {
+	const marker = "WARNING: DATA RACE"
+	out := st.output()
+	i := strings.Index(out, marker)
+	if i < 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d report(s); the first:\n%s", strings.Count(out, marker), tail(out[i:min(len(out), i+8<<10)], 200))
 }
 
 func (st *stack) logTails(lines int) string {

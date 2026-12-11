@@ -63,6 +63,9 @@ func TestBrowser(t *testing.T) {
 			t.Log(st.logTails(80))
 		}
 		st.close()
+		if r := st.raceReports(); r != "" {
+			t.Errorf("a process of the browser stack reported a data race:\n%s", r)
+		}
 	})
 
 	for i, s := range specs {
