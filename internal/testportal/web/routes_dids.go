@@ -19,6 +19,7 @@ import (
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/testportal/edge"
 	"github.com/sapieonic/gossip/internal/testportal/model"
+	"github.com/sapieonic/gossip/internal/testportal/repush"
 )
 
 // routesDIDs registers the DIDs pages and the dev inbound button (§2.3). WP2.
@@ -157,7 +158,11 @@ func (s *Server) didPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dd := model.DesiredDID{Number: n, Body: body}
-	x, err := s.d.Repush.PushDID(r.Context(), dd)
+	x, err := s.d.Repush.SaveDID(r.Context(), dd)
+	var keepErr *repush.KeepError
+	if errors.As(err, &keepErr) {
+		err = nil
+	}
 	s.auditEdge(r, "did.put", x, err, slog.String("did", n))
 	page := didsPage{Form: f, Errors: errs, Answer: answerOf(x)}
 	if err != nil {
@@ -168,8 +173,8 @@ func (s *Server) didPut(w http.ResponseWriter, r *http.Request) {
 		s.renderDIDs(w, r, status, page)
 		return
 	}
-	if err := s.d.Store.PutDesiredDID(dd); err != nil {
-		page.Errors.add("body", "pushed, but not kept for re-push: "+err.Error())
+	if keepErr != nil {
+		page.Errors.add("body", keepErr.Error())
 	} else {
 		page.Message = "DID " + n + " pushed."
 		page.Form = didForm{}
@@ -183,12 +188,9 @@ func (s *Server) didDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusNotFound, "not an E.164 number")
 		return
 	}
-	x, err := s.d.Edge.DeleteDID(r.Context(), n)
+	x, err := s.d.Repush.DeleteDID(r.Context(), n) // forgets the desired DID on 2xx or 404
 	s.auditEdge(r, "did.delete", x, err, slog.String("did", n))
 	status := http.StatusOK
-	if err == nil || x.Status == http.StatusNotFound {
-		s.d.Store.DeleteDesiredDID(n)
-	}
 	if err != nil {
 		status = http.StatusBadGateway
 		if x.Status >= 400 && x.Status < 500 {

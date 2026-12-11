@@ -3,6 +3,7 @@ package web
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/testportal/edge"
 	"github.com/sapieonic/gossip/internal/testportal/model"
+	"github.com/sapieonic/gossip/internal/testportal/repush"
 )
 
 // routesTrunks registers the Trunks pages (§2.3). WP2.
@@ -417,7 +419,11 @@ func (s *Server) trunkPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dt := model.DesiredTrunk{ID: id, Body: body}
-	x, err := s.d.Repush.PushTrunk(r.Context(), dt)
+	x, err := s.d.Repush.SaveTrunk(r.Context(), dt)
+	var keepErr *repush.KeepError
+	if errors.As(err, &keepErr) {
+		err = nil
+	}
 	s.auditEdge(r, "trunk.put", x, err, slog.String("trunk_id", id))
 	page := trunkFormPage{Form: f, Errors: errs, Answer: answerOf(x)}
 	if err != nil {
@@ -428,8 +434,8 @@ func (s *Server) trunkPut(w http.ResponseWriter, r *http.Request) {
 		s.renderTrunkForm(w, r, status, page)
 		return
 	}
-	if err := s.d.Store.PutDesiredTrunk(dt); err != nil {
-		page.Errors.add("body", "pushed, but not kept for re-push: "+err.Error())
+	if keepErr != nil {
+		page.Errors.add("body", keepErr.Error())
 	} else {
 		page.Saved = true
 	}
@@ -444,12 +450,9 @@ func (s *Server) trunkDelete(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusNotFound, "not a trunk id")
 		return
 	}
-	x, err := s.d.Edge.DeleteTrunk(r.Context(), id)
+	x, err := s.d.Repush.DeleteTrunk(r.Context(), id) // forgets the desired trunk on 2xx or 404
 	s.auditEdge(r, "trunk.delete", x, err, slog.String("trunk_id", id))
 	status := http.StatusOK
-	if err == nil || x.Status == http.StatusNotFound {
-		s.d.Store.DeleteDesiredTrunk(id)
-	}
 	if err != nil {
 		status = http.StatusBadGateway
 		if x.Status >= 400 && x.Status < 500 {

@@ -214,18 +214,34 @@ func result(x edge.Exchange, err error) string {
 	return "ok"
 }
 
-// PushTrunk PUTs one trunk under the push lock (the trunk pages call this).
-func (l *Loop) PushTrunk(ctx context.Context, t model.DesiredTrunk) (edge.Exchange, error) {
+// SaveTrunk PUTs one trunk and keeps it as desired, under the push lock (the trunk pages).
+func (l *Loop) SaveTrunk(ctx context.Context, t model.DesiredTrunk) (edge.Exchange, error) {
 	l.push.Lock()
 	defer l.push.Unlock()
 	_, x, err := l.o.Edge.PutTrunk(ctx, t.ID, t.Body)
-	return x, err
+	return save(x, err, func() error { return l.o.Store.PutDesiredTrunk(t) })
 }
 
-// PushDID PUTs one DID under the push lock (the DID pages call this).
-func (l *Loop) PushDID(ctx context.Context, d model.DesiredDID) (edge.Exchange, error) {
+// SaveDID PUTs one DID and keeps it as desired, under the push lock (the DID pages).
+func (l *Loop) SaveDID(ctx context.Context, d model.DesiredDID) (edge.Exchange, error) {
 	l.push.Lock()
 	defer l.push.Unlock()
 	_, x, err := l.o.Edge.PutDID(ctx, d.Number, d.Body)
-	return x, err
+	return save(x, err, func() error { return l.o.Store.PutDesiredDID(d) })
+}
+
+// DeleteTrunk DELETEs one trunk and forgets it as desired, under the push lock.
+func (l *Loop) DeleteTrunk(ctx context.Context, id string) (edge.Exchange, error) {
+	l.push.Lock()
+	defer l.push.Unlock()
+	x, err := l.o.Edge.DeleteTrunk(ctx, id)
+	return forget(x, err, func() { l.o.Store.DeleteDesiredTrunk(id) })
+}
+
+// DeleteDID DELETEs one DID and forgets it as desired, under the push lock.
+func (l *Loop) DeleteDID(ctx context.Context, number string) (edge.Exchange, error) {
+	l.push.Lock()
+	defer l.push.Unlock()
+	x, err := l.o.Edge.DeleteDID(ctx, number)
+	return forget(x, err, func() { l.o.Store.DeleteDesiredDID(number) })
 }

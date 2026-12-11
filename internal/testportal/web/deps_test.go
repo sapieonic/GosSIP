@@ -21,13 +21,14 @@ var testNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 func fakeDeps() Deps {
 	cfg := config.ForTest()
 	e := &edge.Fake{}
+	st := model.NewFakeStore()
 	return Deps{
 		Cfg:     cfg,
 		Auth:    auth.FakeManager{},
 		Audit:   &auth.FakeAuditor{},
 		Edge:    e,
-		Store:   model.NewFakeStore(),
-		Repush:  repush.NewFake(e),
+		Store:   st,
+		Repush:  repush.NewFake(e, st),
 		Media:   media.NewFakeSessions(cfg.MediaURLPrefix),
 		Clips:   &media.FakeClips{},
 		Checks:  &checks.Book{},

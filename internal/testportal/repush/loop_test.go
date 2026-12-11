@@ -249,12 +249,12 @@ func TestEditAndRepushSerialised(t *testing.T) {
 	wg.Go(func() { r.loop.Tick(context.Background()) })
 	<-entered // the re-push is inside its first PUT
 	wg.Go(func() {
-		if _, err := r.loop.PushTrunk(context.Background(), model.DesiredTrunk{ID: "edit"}); err != nil {
+		if _, err := r.loop.SaveTrunk(context.Background(), model.DesiredTrunk{ID: "edit"}); err != nil {
 			t.Error(err)
 		}
 	})
 	wg.Go(func() {
-		if _, err := r.loop.PushDID(context.Background(), model.DesiredDID{Number: "+918000000009"}); err != nil {
+		if _, err := r.loop.SaveDID(context.Background(), model.DesiredDID{Number: "+918000000009"}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -356,3 +356,45 @@ func TestDefaultAuditLogs(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A delete (or edit) that runs while a re-push is in flight is not undone by it: the edge
+// change and the change of the desired set happen together under the push lock, so the
+// re-push either pushed before the delete (which then removes it) or never sees the trunk.
+func TestDeleteNotUndoneByRepush(t *testing.T) {
+	r := newRig(t)
+	r.desire(t)
+	entered := make(chan struct{}, 10)
+	release := make(chan struct{})
+	r.fake.PutTrunkFn = func(_ context.Context, id string, _ api.TrunkPutRequest) (*api.Trunk, edge.Exchange, error) {
+		entered <- struct{}{}
+		<-release
+		return &api.Trunk{Id: id}, edge.Exchange{Status: 200}, nil
+	}
+	r.fake.PutDIDFn = func(_ context.Context, n string, _ api.DidPutRequest) (*api.Did, edge.Exchange, error) {
+		return &api.Did{Number: n}, edge.Exchange{Status: 200}, nil
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { r.loop.Tick(context.Background()) })
+	<-entered // the re-push is inside PUT alpha
+	deleted := make(chan struct{})
+	wg.Go(func() {
+		defer close(deleted)
+		if _, err := r.loop.DeleteTrunk(context.Background(), "zeta"); err != nil {
+			t.Error(err)
+		}
+	})
+	release <- struct{}{} // alpha
+	<-entered             // zeta: the re-push read the desired set before the delete
+	release <- struct{}{}
+	<-deleted
+	wg.Wait()
+	calls := r.edgeCalls()
+	if slices.Index(calls, "DeleteTrunk zeta") < slices.Index(calls, "PutTrunk zeta") {
+		t.Fatalf("delete before the re-push's PUT: %v", calls)
+	}
+	for _, tr := range r.store.DesiredTrunks() {
+		if tr.ID == "zeta" {
+			t.Fatal("deleted trunk still desired")
+		}
+	}
+}

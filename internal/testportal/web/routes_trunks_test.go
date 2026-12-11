@@ -7,11 +7,15 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/control/api"
+	"github.com/sapieonic/gossip/internal/testportal/auth"
 	"github.com/sapieonic/gossip/internal/testportal/edge"
 	"github.com/sapieonic/gossip/internal/testportal/model"
+	"github.com/sapieonic/gossip/internal/testportal/repush"
 )
 
 const trunkPassword = "trunk-secret-pw-0123456789"
@@ -340,5 +344,67 @@ func TestTrunkTransportError(t *testing.T) {
 	res := w.get(t, "/trunks")
 	if res.Code != 200 || !strings.Contains(res.Body.String(), `data-testid="transport-error">transport error: dial tcp: connection refused`) {
 		t.Fatalf("list = %d\n%s", res.Code, res.Body.String())
+	}
+}
+
+// A trunk deleted from the page while a re-push is in flight stays deleted: the DELETE and
+// forgetting the desired trunk wait for the push lock, so the re-push cannot PUT the trunk
+// again after the edge deleted it.
+func TestTrunkDeleteWaitsForRepush(t *testing.T) {
+	d := fakeDeps()
+	e := d.Edge.(*edge.Fake)
+	e.HealthFn = func(context.Context) (*api.Health, edge.Exchange, error) {
+		return edge.FakeHealth(), edge.Exchange{Status: 200}, nil
+	}
+	entered, release := make(chan string, 4), make(chan struct{})
+	e.PutTrunkFn = func(_ context.Context, id string, _ api.TrunkPutRequest) (*api.Trunk, edge.Exchange, error) {
+		entered <- id
+		<-release
+		return &api.Trunk{Id: id}, edge.Exchange{Status: 200}, nil
+	}
+	deleteCalled := make(chan struct{})
+	e.DeleteTrunkFn = func(context.Context, string) (edge.Exchange, error) {
+		close(deleteCalled)
+		return edge.Exchange{Status: 204}, nil
+	}
+	for _, id := range []string{"alpha", "zeta"} {
+		if err := d.Store.PutDesiredTrunk(model.DesiredTrunk{ID: id, Body: api.TrunkPutRequest{Auth: api.TrunkAuthInput{Mode: "ip"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loop, err := repush.New(repush.Options{Edge: e, Store: d.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Repush = loop
+	w := &wp2{d: d, edge: e, store: d.Store.(*model.FakeStore), audit: d.Audit.(*auth.FakeAuditor)}
+	w.s = newTestServer(t, d)
+	var wg sync.WaitGroup
+	wg.Go(func() { loop.Tick(context.Background()) })
+	if id := <-entered; id != "alpha" {
+		t.Fatalf("first PUT %s", id)
+	}
+	wg.Go(func() {
+		if res := w.post(t, "/trunks/zeta/delete", nil); res.Code != http.StatusOK {
+			t.Errorf("delete = %d", res.Code)
+		}
+	})
+	select {
+	case <-deleteCalled:
+		t.Error("DELETE reached the edge while the re-push held the push lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release <- struct{}{} // alpha
+	if id := <-entered; id != "zeta" {
+		t.Fatalf("second PUT %s", id)
+	}
+	release <- struct{}{} // zeta: then the delete runs
+	wg.Wait()
+	calls := e.Calls()
+	if slices.Index(calls, "DeleteTrunk zeta") < slices.Index(calls, "PutTrunk zeta") {
+		t.Fatalf("the re-push PUT the trunk after it was deleted: %v", calls)
+	}
+	if _, ok := w.s.desiredTrunk("zeta"); ok {
+		t.Fatal("deleted trunk still desired")
 	}
 }
