@@ -215,11 +215,11 @@ func TestDesiredBounds(t *testing.T) {
 	if err := m.PutDesiredTrunk(model.DesiredTrunk{ID: "extra"}); !errors.Is(err, ErrTooManyTrunks) {
 		t.Fatalf("51st trunk err = %v", err)
 	}
-	if err := m.PutDesiredTrunk(model.DesiredTrunk{ID: "t00", NeedsPassword: true}); err != nil {
+	if err := m.PutDesiredTrunk(model.DesiredTrunk{ID: "t00", Body: api.TrunkPutRequest{Host: "replaced.example"}}); err != nil {
 		t.Fatalf("replace at the bound: %v", err)
 	}
 	m.DeleteDesiredTrunk("t01")
-	if got := m.DesiredTrunks(); len(got) != MaxDesiredTrunks-1 || got[0].ID != "t00" || !got[0].NeedsPassword {
+	if got := m.DesiredTrunks(); len(got) != MaxDesiredTrunks-1 || got[0].ID != "t00" || got[0].Body.Host != "replaced.example" {
 		t.Fatalf("trunks = %d, first %+v", len(got), got[0])
 	}
 	if err := m.PutDesiredTrunk(model.DesiredTrunk{}); !errors.Is(err, ErrEmptyID) {

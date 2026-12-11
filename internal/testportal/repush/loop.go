@@ -171,7 +171,8 @@ func (l *Loop) Tick(ctx context.Context) {
 }
 
 // pushAll PUTs every desired trunk (by id), then every desired DID (by number), under the
-// push lock. Trunks that need their password re-entered are skipped (not a failure).
+// push lock. Desired trunks live in memory only, so each holds the password it was saved
+// with: none needs re-entering.
 func (l *Loop) pushAll(ctx context.Context, boot string) (bool, string) {
 	l.push.Lock()
 	defer l.push.Unlock()
@@ -185,11 +186,6 @@ func (l *Loop) pushAll(ctx context.Context, boot string) (bool, string) {
 	trunks := l.o.Store.DesiredTrunks()
 	slices.SortFunc(trunks, func(a, b model.DesiredTrunk) int { return cmp.Compare(a.ID, b.ID) })
 	for _, t := range trunks {
-		if t.NeedsPassword {
-			l.record("PUT /v1/trunks/"+t.ID, "skipped: password needed (re-enter it on the trunk form)", 0, nil)
-			l.o.Audit("trunk.put", slog.String("trunk_id", t.ID), slog.String("result", "skipped_password_needed"), slog.String("boot_id", boot))
-			continue
-		}
 		_, x, err := l.o.Edge.PutTrunk(ctx, t.ID, t.Body)
 		l.note("trunk", t.ID, boot, "trunk.put", "trunk_id", x, err)
 		if err != nil {

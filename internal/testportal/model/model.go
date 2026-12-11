@@ -213,9 +213,8 @@ type Store interface {
 
 // DesiredTrunk is a trunk the portal pushes to the edge (and re-pushes on a new boot id).
 type DesiredTrunk struct {
-	ID            string
-	Body          api.TrunkPutRequest // password held here, in memory only
-	NeedsPassword bool
+	ID   string
+	Body api.TrunkPutRequest // password held here, in memory only (never restored, so always at hand)
 }
 
 // DesiredDID is a DID the portal pushes to the edge.

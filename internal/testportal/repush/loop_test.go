@@ -211,28 +211,6 @@ func TestRepushRetryOnFailure(t *testing.T) {
 	}
 }
 
-func TestRepushSkipsNeedsPassword(t *testing.T) {
-	r := newRig(t)
-	if err := r.store.PutDesiredTrunk(model.DesiredTrunk{ID: "digest", NeedsPassword: true,
-		Body: api.TrunkPutRequest{Auth: api.TrunkAuthInput{Mode: "digest"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.store.PutDesiredTrunk(model.DesiredTrunk{ID: "ip", Body: api.TrunkPutRequest{Auth: api.TrunkAuthInput{Mode: "ip"}}}); err != nil {
-		t.Fatal(err)
-	}
-	r.loop.Tick(context.Background())
-	if got := r.edgeCalls(); !slices.Equal(got, []string{"PutTrunk ip"}) {
-		t.Fatalf("calls = %v", got)
-	}
-	if st := r.loop.Status(); st.LastSynced != "boot_A" {
-		t.Fatalf("a skipped trunk blocked the sync: %+v", st)
-	}
-	evs := r.store.Events()
-	if len(evs) != 2 || !strings.Contains(evs[0].Summary, "password needed") {
-		t.Fatalf("events = %+v", evs)
-	}
-}
-
 func TestEditAndRepushSerialised(t *testing.T) {
 	r := newRig(t)
 	r.desire(t)

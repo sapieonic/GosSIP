@@ -34,7 +34,7 @@ type trunkRow struct {
 	ID            string
 	Edge          *api.Trunk
 	Desired       bool
-	NeedsPassword bool
+	NeedsPassword bool // always false: desired trunks are never restored, so the password is held; kept until the template stops reading it
 }
 
 type trunksPage struct {
@@ -73,7 +73,7 @@ func (s *Server) renderTrunks(w http.ResponseWriter, r *http.Request, status int
 			row = &trunkRow{ID: t.ID}
 			byID[t.ID] = row
 		}
-		row.Desired, row.NeedsPassword = true, t.NeedsPassword
+		row.Desired = true
 	}
 	for _, row := range byID {
 		d.Rows = append(d.Rows, *row)
@@ -209,7 +209,7 @@ func (s *Server) trunkEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if t, ok := s.desiredTrunk(id); ok {
 		f := formOfBody(id, t.Body)
-		f.PasswordHeld = !t.NeedsPassword && t.Body.Auth.Password != nil && *t.Body.Auth.Password != ""
+		f.PasswordHeld = t.Body.Auth.Password != nil && *t.Body.Auth.Password != ""
 		s.renderTrunkForm(w, r, http.StatusOK, trunkFormPage{Form: f})
 		return
 	}
@@ -405,12 +405,12 @@ func (s *Server) trunkPut(w http.ResponseWriter, r *http.Request) {
 	if body.Auth.Mode == api.TrunkAuthInputModeDigest {
 		if pw := r.PostFormValue("auth_password"); pw != "" {
 			body.Auth.Password = &pw
-		} else if had && !prev.NeedsPassword && prev.Body.Auth.Password != nil && *prev.Body.Auth.Password != "" {
+		} else if had && prev.Body.Auth.Password != nil && *prev.Body.Auth.Password != "" {
 			kept := *prev.Body.Auth.Password
 			body.Auth.Password = &kept
 		}
 	}
-	f.PasswordHeld = had && !prev.NeedsPassword && prev.Body.Auth.Password != nil && *prev.Body.Auth.Password != ""
+	f.PasswordHeld = had && prev.Body.Auth.Password != nil && *prev.Body.Auth.Password != ""
 	if len(errs) == 0 && !f.SkipValidation {
 		errs.addAll(edge.ValidateTrunk(body))
 	}

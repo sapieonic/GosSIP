@@ -65,7 +65,7 @@ func TestTrunkPutOK(t *testing.T) {
 		t.Fatalf("not pushed through the pusher: %v", p)
 	}
 	dt, ok := w.s.desiredTrunk("vobiz-1")
-	if !ok || dt.NeedsPassword || *dt.Body.Auth.Password != trunkPassword {
+	if !ok || *dt.Body.Auth.Password != trunkPassword {
 		t.Fatalf("desired = %+v %v", dt, ok)
 	}
 	if strings.Contains(body, trunkPassword) {
@@ -252,19 +252,6 @@ func TestTrunkEditFromEdge(t *testing.T) {
 	list := w.get(t, "/trunks").Body.String()
 	if !strings.Contains(list, `data-testid="trunk-`+id+`"`) || !strings.Contains(list, string(l.Items[0].State)) {
 		t.Fatalf("list:\n%s", list)
-	}
-}
-
-func TestTrunkNeedsPasswordListed(t *testing.T) {
-	w := newWP2(t, nil)
-	if err := w.store.PutDesiredTrunk(model.DesiredTrunk{ID: "d1", NeedsPassword: true, Body: api.TrunkPutRequest{Auth: api.TrunkAuthInput{Mode: "digest"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if l := w.get(t, "/trunks").Body.String(); !strings.Contains(l, `data-testid="password-needed"`) {
-		t.Fatalf("list:\n%s", l)
-	}
-	if ed := w.get(t, "/trunks/d1/edit").Body.String(); strings.Contains(ed, "leave empty to keep") {
-		t.Fatal("offers to keep a password it does not have")
 	}
 }
 
