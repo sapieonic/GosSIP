@@ -110,7 +110,10 @@ func TestOfferHoldEndsOnShutdown(t *testing.T) {
 	f.store.SetDIDPolicy(offerDID, model.DIDPolicy{Action: model.PolicyNoAnswer})
 	done := make(chan *httptest.ResponseRecorder)
 	go func() { done <- serve(f.h.Offers, f.offer(t)) }()
-	for len(f.h.held) == 0 {
+	for deadline := time.Now().Add(5 * time.Second); len(f.h.held) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the offer was not held within 5 s")
+		}
 		runtime.Gosched()
 	}
 	f.h.Shutdown()
