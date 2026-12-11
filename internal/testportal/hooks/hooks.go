@@ -68,6 +68,15 @@ type Handler struct {
 	mu        sync.Mutex
 	seen      map[string]uint64 // event_id → seq of its first delivery
 	seenOrder []string
+
+	offers     map[string]offerAnswer // offer event_id → the decision of its first delivery
+	offerOrder []string
+}
+
+// offerAnswer is the decision given to an offer, reused for a retry of the same event.
+type offerAnswer struct {
+	d   model.OfferDecision
+	sid string // stream id in d.Body, redacted in the stored answer
 }
 
 // New returns a Handler.
@@ -90,9 +99,10 @@ func New(cfg Config) *Handler {
 			Nonces:   signing.NewMemoryNonceCache(cfg.Clock, NonceCacheSize),
 			Now:      cfg.Clock,
 		},
-		held: make(chan struct{}, MaxHeldOffers),
-		stop: make(chan struct{}),
-		seen: map[string]uint64{},
+		held:   make(chan struct{}, MaxHeldOffers),
+		stop:   make(chan struct{}),
+		seen:   map[string]uint64{},
+		offers: map[string]offerAnswer{},
 	}
 }
 
@@ -256,4 +266,27 @@ func (h *Handler) setSeq(eventID string, seq uint64) {
 	if _, ok := h.seen[eventID]; ok {
 		h.seen[eventID] = seq
 	}
+}
+
+// offerDecision returns the decision already given to the offer event eventID, or decides
+// with decide and remembers it (bounded): a retry of an offer (same X-Gossip-Event-Id after
+// a connection failure) gets the same answer, never a second media stream. retry is true
+// when the decision was reused.
+func (h *Handler) offerDecision(eventID string, decide func() offerAnswer) (a offerAnswer, retry bool) {
+	if eventID == "" {
+		return decide(), false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a, ok := h.offers[eventID]; ok {
+		return a, true
+	}
+	a = decide() // cheap: no I/O, so it may run under the lock
+	if len(h.offerOrder) >= maxSeenEvents {
+		delete(h.offers, h.offerOrder[0])
+		h.offerOrder = h.offerOrder[1:]
+	}
+	h.offers[eventID] = a
+	h.offerOrder = append(h.offerOrder, eventID)
+	return a, false
 }

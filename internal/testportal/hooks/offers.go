@@ -48,15 +48,28 @@ func (h *Handler) Offers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy, _ := h.cfg.Store.DIDPolicy(o.Did)
-	var sid string
-	d := offer.Decide(o, policy, now, func(mode model.MediaMode, clipID string) string {
-		if h.cfg.Media == nil {
-			return ""
-		}
-		var url string
-		url, sid = h.cfg.Media.NewStream(mode, clipID)
-		return url
+	a, retry := h.offerDecision(o.EventId, func() offerAnswer {
+		var sid string
+		d := offer.Decide(o, policy, now, func(mode model.MediaMode, clipID string) string {
+			if h.cfg.Media == nil {
+				return ""
+			}
+			var url string
+			url, sid = h.cfg.Media.NewStream(mode, clipID)
+			return url
+		})
+		return offerAnswer{d: d, sid: sid}
 	})
+	d, sid := a.d, a.sid
+	if retry {
+		h.cfg.Store.AppendEvent(model.Event{
+			At: now, CallID: o.CallId, Kind: model.EventOffer, Name: "inbound-offer",
+			Summary: "retry of offer " + o.EventId + " (attempt " + attemptOf(r) + "); same answer as the first delivery",
+			Sig:     model.SigValid, Trusted: true, Violations: viol, Raw: rawJSON(body),
+		})
+		h.answerOffer(w, r, o, d, sid, now)
+		return
+	}
 	h.cfg.Store.UpdateCall(o.CallId, func(c *model.CallView) {
 		if c.CreatedAt.IsZero() {
 			c.CreatedAt = now
@@ -83,6 +96,19 @@ func (h *Handler) Offers(w http.ResponseWriter, r *http.Request) {
 		Summary: "offer for " + o.Did + " from " + o.From + "; policy " + policyName,
 		Sig:     model.SigValid, Trusted: true, Violations: viol, Raw: rawJSON(body),
 	})
+	h.answerOffer(w, r, o, d, sid, now)
+}
+
+// attemptOf is the X-Gossip-Delivery-Attempt of r, or "?".
+func attemptOf(r *http.Request) string {
+	if n, err := strconv.Atoi(r.Header.Get("X-Gossip-Delivery-Attempt")); err == nil && n > 0 {
+		return strconv.Itoa(n)
+	}
+	return "?"
+}
+
+// answerOffer answers (or holds) with decision d and records the answer.
+func (h *Handler) answerOffer(w http.ResponseWriter, r *http.Request, o api.CallbackInboundOffer, d model.OfferDecision, sid string, now time.Time) {
 	if d.Hold {
 		h.hold(w, r, o, d, now)
 		return

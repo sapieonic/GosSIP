@@ -326,3 +326,27 @@ func TestMediaWithoutKnownStreams(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+// A retried offer (same event_id after a connection failure, consumer guide §6 step 5)
+// gets the same answer as the first delivery: the same stream URL, never a second stream.
+func TestOfferRetrySameAnswer(t *testing.T) {
+	f := newFixture(t)
+	f.store.SetDIDPolicy(offerDID, model.DIDPolicy{Action: model.PolicyStream, Mode: model.ModeEcho})
+	first := serve(f.h.Offers, f.offer(t))
+	retry := f.offer(t) // a new nonce, the same body and event_id
+	retry.Header.Set("X-Gossip-Delivery-Attempt", "2")
+	second := serve(f.h.Offers, retry)
+	if first.Code != http.StatusOK || second.Code != http.StatusOK || first.Body.String() != second.Body.String() {
+		t.Fatalf("first %d %s, retry %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	if f.media.n != 1 {
+		t.Fatalf("%d media streams made, want 1", f.media.n)
+	}
+	ev := events(f.store, offerCall)
+	if len(ev) != 4 || !strings.Contains(ev[2].Summary, "retry of offer") || !strings.Contains(ev[2].Summary, "attempt 2") {
+		t.Fatalf("events %+v", ev)
+	}
+	if strings.Contains(string(ev[3].Raw), strings.Repeat("b", 32)) {
+		t.Fatalf("stream URL not redacted in the retried answer: %s", ev[3].Raw)
+	}
+}
