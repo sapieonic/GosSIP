@@ -53,17 +53,6 @@ func headerField(s string) string {
 	return s
 }
 
-func observedCell(r Run) string {
-	s := r.Observed
-	if r.Notes != "" {
-		if s != "" {
-			s += "; "
-		}
-		s += "notes: " + r.Notes
-	}
-	return s
-}
-
 func evidenceCell(r Run) string {
 	var p []string
 	if r.CallID != "" {
@@ -112,9 +101,15 @@ func ExportMarkdown(m Meta, runs []Run) []byte {
 			if len(filling) > 1 {
 				prefix = c.Title + ": "
 			}
-			obs = append(obs, prefix+EscapeCell(observedCell(run)))
-			ev = append(ev, prefix+EscapeCell(evidenceCell(run)))
-			res = append(res, prefix+EscapeCell(resultCell(run)))
+			// The tester's notes go in the Result column only (with the verdict).
+			for _, cell := range []struct {
+				list *[]string
+				text string
+			}{{&obs, run.Observed}, {&ev, evidenceCell(run)}, {&res, resultCell(run)}} {
+				if cell.text != "" {
+					*cell.list = append(*cell.list, prefix+EscapeCell(cell.text))
+				}
+			}
 		}
 		cells := []string{r.Num, r.Check, r.Assumption, strings.Join(obs, "<br>"), strings.Join(ev, "<br>"), strings.Join(res, "<br>")}
 		b.WriteString("|")

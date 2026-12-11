@@ -82,8 +82,15 @@ func TestExportMarkdownRows(t *testing.T) {
 		t.Errorf("answer row does not use the latest run with a verdict: %s", answer)
 	}
 	inbound := table[23]
-	if !strings.Contains(inbound, "Inbound routed: DID came as 91…") && !strings.Contains(inbound, "Inbound routed: notes: DID came") {
+	if !strings.Contains(inbound, "Inbound routed: setting: DID came as 91…") {
 		t.Errorf("inbound row: %s", inbound)
+	}
+	// Notes are in the Result column only, not repeated under Observed.
+	for _, row := range []string{busy, inbound} {
+		cells := strings.Split(strings.ReplaceAll(row, `\|`, "¦"), " | ")
+		if len(cells) != 6 || strings.Contains(cells[3], "notes") || strings.Contains(cells[3], "as expected") || strings.Contains(cells[3], "DID came") {
+			t.Errorf("notes outside the Result column: %q", cells)
+		}
 	}
 	if !strings.Contains(inbound, "<br>Inbound offer timeout: ") || strings.Contains(inbound, "Inbound rejected:") {
 		t.Errorf("inbound row does not join the runs of its checks: %s", inbound)
