@@ -105,16 +105,16 @@ func (s *Server) routesAudio() {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if open.Add(1) > media.MaxBrowsers {
-			open.Add(-1)
-			http.Error(w, "too many browser audio sockets", http.StatusServiceUnavailable)
-			return
-		}
 		defer open.Add(-1)
+		over := open.Add(1) > media.MaxBrowsers
 		// The Origin was checked above against the public URL, which is stricter than the
 		// library's same-host check (the Host behind Caddy is not the public name in tests).
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
+			return
+		}
+		if over { // accepted and closed, so the browser sees 1013 (an HTTP 503 shows as 1006)
+			_ = conn.Close(websocket.StatusTryAgainLater, "too many browser audio sockets; try again later")
 			return
 		}
 		conn.SetReadLimit(media.BrowserReadLimit)

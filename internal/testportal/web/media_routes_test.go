@@ -348,3 +348,22 @@ func TestAudioClosedWhenSessionEnds(t *testing.T) {
 		}
 	})
 }
+
+// TestAudioOverLimitCloses1013: beyond media.MaxBrowsers sockets the upgrade is accepted
+// and closed with 1013 (try again later), which a browser can see (an HTTP 503 before the
+// upgrade reaches it only as 1006).
+func TestAudioOverLimitCloses1013(t *testing.T) {
+	srv, d := audioServer(t)
+	for range media.MaxBrowsers {
+		if _, _, err := dialAudio(t, srv, audioCall, d.Cfg.PublicURL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, _, err := dialAudio(t, srv, audioCall, d.Cfg.PublicURL)
+	if err != nil {
+		t.Fatalf("over the limit: upgrade refused: %v", err)
+	}
+	if _, _, err := conn.Read(ctx5(t)); websocket.CloseStatus(err) != websocket.StatusTryAgainLater {
+		t.Fatalf("over the limit: %v, want close 1013", err)
+	}
+}
