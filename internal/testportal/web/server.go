@@ -236,8 +236,6 @@ func (s *Server) registerAll() (err error) {
 }
 
 // public registers a route with no session and no CSRF check.
-//
-//nolint:unparam // opts: POST /login (WP1) sets BodyLimit(4 KiB).
 func (s *Server) public(pattern string, h http.HandlerFunc, opts ...Option) {
 	s.register(pattern, ClassPublic, h, opts)
 }
