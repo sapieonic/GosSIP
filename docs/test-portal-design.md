@@ -503,7 +503,9 @@ catalogue's row list or header differs from it (drift guard).
 ### 4.12 Web (`web`)
 
 `net/http.ServeMux` with method patterns. Templates in `web/templates/<area>/*.html`, parsed
-once at start-up from the embedded FS with a shared `layout.html` (banner, nav, CSRF meta).
+once at start-up from the embedded FS with a shared `layout.html` (banner, nav, and the CSRF
+token as `hx-headers='{"X-CSRF-Token":"…"}'` on `<body>`, which htmx sends with every request
+and `audio.js` reads for its hello message; forms also carry it as the `csrf` field).
 Static files under `web/static/` are embedded and served with a content-hash suffix and
 `Cache-Control: public, max-age=31536000, immutable`. htmx is vendored as
 `web/static/vendor/htmx-2.0.4.min.js` (licence beside it as `htmx-2.0.4.LICENSE`), its SHA-256
