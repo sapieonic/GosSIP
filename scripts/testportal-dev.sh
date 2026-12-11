@@ -89,11 +89,11 @@ secret callback_secrets
 secret portal_password
 
 # start NAME BIN ARGS...: runs BIN with only the variables in the array env_vars (plus
-# PATH and HOME), output to $dir/NAME.log, stdout also to $dir/NAME.out.
+# PATH and HOME), its output (stdout and stderr) to $dir/NAME.log.
 start() {
   local name=$1
   shift
-  env -i PATH="$PATH" HOME="$dir" "${env_vars[@]}" "$@" >"$dir/$name.out" 2>"$dir/$name.log" &
+  env -i PATH="$PATH" HOME="$dir" "${env_vars[@]}" "$@" >"$dir/$name.log" 2>&1 &
   pids+=("$!")
   names+=("$name")
 }
@@ -104,7 +104,7 @@ alive() {
   for i in "${!pids[@]}"; do
     if ! kill -0 "${pids[$i]}" 2>/dev/null; then
       echo "testportal-dev: ${names[$i]} exited; last lines of its output:" >&2
-      tail -n 20 "$dir/${names[$i]}.log" "$dir/${names[$i]}.out" >&2 || true
+      tail -n 20 "$dir/${names[$i]}.log" >&2 || true
       return 1
     fi
   done
@@ -129,10 +129,10 @@ env_vars=()
 start simtrunk "$simtrunk_bin" -ip "$trunk_ip" -port "$trunk_port" -hook "$hook_addr" -target "$sip_addr"
 for ((n = 0; n < 50; n++)); do
   alive || exit 1
-  [[ -s "$dir/simtrunk.out" ]] && break
+  [[ -s "$dir/simtrunk.log" ]] && break
   sleep 0.1
 done
-[[ -s "$dir/simtrunk.out" ]] || { echo "testportal-dev: gossip-simtrunk printed no addresses" >&2; exit 1; }
+[[ -s "$dir/simtrunk.log" ]] || { echo "testportal-dev: gossip-simtrunk printed no addresses" >&2; exit 1; }
 check_numbers="$("$simtrunk_bin" -check-numbers)"
 
 # ---- edge ------------------------------------------------------------------------------
@@ -206,7 +206,8 @@ cat <<EOF
 
   Simulated trunk: SIP $trunk_ip:$trunk_port (udp and tcp), hook http://$hook_addr
   Edge: SIP $sip_addr, control http://$control_addr, ops http://$ops_addr
-  Logs: $dir/{simtrunk,edge,portal}.log
+  Logs: $dir/simtrunk.log, edge.log and portal.log
+        (the directory is removed on exit; TESTPORTAL_DEV_KEEP=1 keeps it)
   Numbers: see test/simtrunk/plan (+919990000001 answers with echo).
 
   Ctrl-C stops all three.
