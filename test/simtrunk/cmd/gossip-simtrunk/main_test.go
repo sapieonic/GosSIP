@@ -164,6 +164,9 @@ func waitCall(t *testing.T, hook, id string, cond func(CallView) bool) CallView 
 	}
 }
 
+// echoDID is a number the edge stand-in answers and echoes on.
+const echoDID = "+918000000077"
+
 func TestProcessAndHook(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -176,6 +179,9 @@ func TestProcessAndHook(t *testing.T) {
 	t.Cleanup(func() { _ = edge.Close() })
 	edge.SetScript(plan.DIDRouted, simtrunk.Answer(50*time.Millisecond))
 	edge.SetScript(plan.DIDTimeout, simtrunk.RingForever())
+	echo := simtrunk.Answer(50 * time.Millisecond)
+	echo.Media = simtrunk.Media{Mode: simtrunk.MediaEcho}
+	edge.SetScript(echoDID, echo)
 
 	s, stop := start(t, edge.Addr("UDP"))
 	if !strings.HasPrefix(s.UDP, "127.0.0.2:") || !strings.HasPrefix(s.TCP, "127.0.0.2:") ||
@@ -252,6 +258,32 @@ func TestProcessAndHook(t *testing.T) {
 		}
 	})
 
+	t.Run("pattern and last audio", func(t *testing.T) {
+		code, b := do(t, http.MethodPost, s.Hook+"/dial", `{"to":"`+echoDID+`","media":"pattern","pattern":"a1b2c3d4"}`, nil)
+		if code != http.StatusOK {
+			t.Fatalf("POST /dial: %d %s", code, b)
+		}
+		var dr DialResponse
+		_ = json.Unmarshal(b, &dr)
+		// The edge stand-in echoes, so what the trunk receives back is its own pattern.
+		first := strings.Repeat("a1b2c3d4", 40)
+		waitCall(t, s.Hook, dr.Call, func(v CallView) bool { return v.RTP.LastAudio == first })
+		code, b = do(t, http.MethodPost, s.Hook+"/calls/"+url.PathEscape(dr.Call)+"/pattern", `{"pattern":"0f1e"}`, nil)
+		if code != http.StatusOK {
+			t.Fatalf("POST pattern: %d %s", code, b)
+		}
+		waitCall(t, s.Hook, dr.Call, func(v CallView) bool { return v.RTP.LastAudio == strings.Repeat("0f1e", 80) })
+		if code, b := do(t, http.MethodPost, s.Hook+"/calls/"+url.PathEscape(dr.Call)+"/pattern", `{"pattern":"zz"}`, nil); code != http.StatusBadRequest {
+			t.Errorf("bad pattern: %d %s", code, b)
+		}
+		if code, b := do(t, http.MethodPost, s.Hook+"/calls/"+url.PathEscape(dr.Call)+"/bye", "", nil); code != http.StatusOK {
+			t.Fatalf("bye: %d %s", code, b)
+		}
+		if code, b := do(t, http.MethodPost, s.Hook+"/calls/"+url.PathEscape(dr.Call)+"/pattern", `{"pattern":"0f"}`, nil); code != http.StatusConflict {
+			t.Errorf("pattern after the end: %d %s", code, b)
+		}
+	})
+
 	t.Run("dial and cancel", func(t *testing.T) {
 		code, b := do(t, http.MethodPost, s.Hook+"/dial", `{"to":"+918000000003","from":"+919800000001"}`, nil)
 		if code != http.StatusOK {
@@ -287,6 +319,11 @@ func TestProcessAndHook(t *testing.T) {
 			{"bad dtmf", http.MethodPost, "/dial", `{"to":"+918000000001","dtmf":"x"}`, nil, http.StatusBadRequest},
 			{"unknown field", http.MethodPost, "/dial", `{"to":"+918000000001","extra":1}`, nil, http.StatusBadRequest},
 			{"bad media", http.MethodPost, "/dial", `{"to":"+918000000001","media":"music"}`, nil, http.StatusBadRequest},
+			{"pattern without hex", http.MethodPost, "/dial", `{"to":"+918000000001","media":"pattern"}`, nil, http.StatusBadRequest},
+			{"pattern not hex", http.MethodPost, "/dial", `{"to":"+918000000001","media":"pattern","pattern":"xy"}`, nil, http.StatusBadRequest},
+			{"pattern too long", http.MethodPost, "/dial", `{"to":"+918000000001","media":"pattern","pattern":"` + strings.Repeat("00", 161) + `"}`, nil, http.StatusBadRequest},
+			{"pattern with tone", http.MethodPost, "/dial", `{"to":"+918000000001","media":"tone","pattern":"00"}`, nil, http.StatusBadRequest},
+			{"pattern unknown call", http.MethodPost, "/calls/nope/pattern", `{"pattern":"00"}`, nil, http.StatusNotFound},
 			{"bye after too long", http.MethodPost, "/dial", `{"to":"+918000000001","bye_after_s":99999}`, nil, http.StatusBadRequest},
 			{"too large", http.MethodPost, "/dial", `{"to":"` + strings.Repeat("1", 8<<10) + `"}`, nil, http.StatusBadRequest},
 			{"wrong method", http.MethodGet, "/dial", "", nil, http.StatusMethodNotAllowed},

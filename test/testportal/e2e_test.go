@@ -3,7 +3,9 @@
 package testportal
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -103,10 +105,54 @@ type simCall struct {
 	Ended     bool   `json:"ended"`
 	FinalCode int    `json:"final_code"`
 	RTP       struct {
-		PacketsSent int `json:"packets_sent"`
-		PacketsRecv int `json:"packets_recv"`
-		BytesRecv   int `json:"bytes_recv"`
+		PacketsSent int    `json:"packets_sent"`
+		PacketsRecv int    `json:"packets_recv"`
+		BytesRecv   int    `json:"bytes_recv"`
+		LastAudio   string `json:"last_audio"`
 	} `json:"rtp"`
+}
+
+// echoPattern is the A-law the simulated trunk sends in the echo tests: loud, varied
+// bytes, neither silence (0xD5) nor zeros, so that only a true echo of what the trunk sent
+// brings it back.
+var echoPattern = []byte{0xA1, 0xB2, 0xC3, 0x94, 0xE5, 0xF6, 0x87, 0x18}
+
+// isEcho reports whether lastAudio (hex, as GET /calls gives it) is echoPattern repeated,
+// starting anywhere in the cycle (the edge may frame the stream at another offset).
+func isEcho(lastAudio string) bool {
+	b, err := hex.DecodeString(lastAudio)
+	if err != nil || len(b) < 2*len(echoPattern) {
+		return false
+	}
+	off := bytes.IndexByte(echoPattern, b[0])
+	if off < 0 {
+		return false
+	}
+	for i, x := range b {
+		if x != echoPattern[(off+i)%len(echoPattern)] {
+			return false
+		}
+	}
+	return true
+}
+
+// waitSimCall polls the simulated trunk's GET /calls/{id} until cond holds.
+func (st *stack) waitSimCall(t *testing.T, id string, timeout time.Duration, what string, cond func(simCall) bool) simCall {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		var sc simCall
+		if err := st.hook(context.Background(), http.MethodGet, "/calls/"+url.PathEscape(id), nil, &sc); err != nil {
+			t.Fatal(err)
+		}
+		if cond(sc) {
+			return sc
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("simulated trunk call %s: no %s within %s: %s", id, what, timeout, dump(sc))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (st *stack) simCalls(t *testing.T) []simCall {
@@ -259,6 +305,13 @@ func TestOutboundEcho(t *testing.T) {
 	if sc.RTP.PacketsSent < 25 || sc.RTP.PacketsRecv < 25 || sc.RTP.BytesRecv < 25*160 {
 		t.Fatalf("simulated trunk RTP: %s", dump(sc.RTP))
 	}
+	// The trunk echoes, so nothing in the loop makes sound of its own: make the trunk send
+	// a known pattern and see the portal's echo bring exactly that back through the edge.
+	if err := st.hook(context.Background(), http.MethodPost, "/calls/"+url.PathEscape(sc.ID)+"/pattern",
+		map[string]string{"pattern": hex.EncodeToString(echoPattern)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.waitSimCall(t, sc.ID, 5*time.Second, "echo of the pattern", func(x simCall) bool { return isEcho(x.RTP.LastAudio) })
 
 	c.hangup(id)
 	j = c.waitFinal(id, 10*time.Second)
@@ -345,33 +398,42 @@ func (c *client) armDID(number string, policy url.Values) {
 // the portal's call id once the portal lists it.
 func (c *client) inboundCall(st *stack, did string, byeAfterS int) string {
 	c.t.Helper()
+	id, _ := c.inboundCallSIP(st, did, byeAfterS)
+	return id
+}
+
+// inboundCallSIP is inboundCall that also returns the simulated trunk's call id. The trunk
+// sends echoPattern once answered.
+func (c *client) inboundCallSIP(st *stack, did string, byeAfterS int) (portalID, sipID string) {
+	c.t.Helper()
 	before := map[string]bool{}
 	for _, r := range callRows(c.get("/calls").Doc()) {
 		before[r.ID] = true
 	}
 	var dr struct{ Call string }
 	if err := st.hook(context.Background(), http.MethodPost, "/dial",
-		map[string]any{"to": did, "from": plan.InboundCaller, "bye_after_s": byeAfterS, "media": "tone"}, &dr); err != nil {
+		map[string]any{"to": did, "from": plan.InboundCaller, "bye_after_s": byeAfterS,
+			"media": "pattern", "pattern": hex.EncodeToString(echoPattern)}, &dr); err != nil {
 		c.t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, r := range callRows(c.get("/calls").Doc()) {
 			if !before[r.ID] && slices.ContainsFunc(r.Cells, func(s string) bool { return strings.Contains(s, did) }) {
-				return r.ID
+				return r.ID, dr.Call
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	c.t.Fatalf("no portal call for the inbound call to %s (sip call %s)", did, dr.Call)
-	return ""
+	return "", ""
 }
 
 func TestInboundRouted(t *testing.T) {
 	t.Parallel()
 	st, c := session(t, "198.51.100.80")
 	c.armDID(plan.DIDRouted, url.Values{"action": {"stream"}, "mode": {"echo"}, "reject_status": {"486"}})
-	id := c.inboundCall(st, plan.DIDRouted, 3)
+	id, sipID := c.inboundCallSIP(st, plan.DIDRouted, 3)
 	j := c.waitFinal(id, 20*time.Second)
 	if j.Direction != "inbound" || j.DID != plan.DIDRouted {
 		t.Fatalf("inbound call: direction %q, did %q", j.Direction, j.DID)
@@ -393,6 +455,8 @@ func TestInboundRouted(t *testing.T) {
 		t.Fatalf("no valid inbound-status callback:\n%s", dump(j.Events))
 	}
 	wantFinal(t, j, "completed", "null", "remote")
+	// The trunk's pattern came back through the edge: the portal echoed it.
+	st.waitSimCall(t, sipID, 5*time.Second, "echo of the pattern", func(x simCall) bool { return isEcho(x.RTP.LastAudio) })
 }
 
 func TestInboundRejected(t *testing.T) {

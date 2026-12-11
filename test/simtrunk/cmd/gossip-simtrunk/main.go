@@ -18,8 +18,13 @@
 //	                         → {"call":"<sip call-id>"}
 //	POST /calls/{id}/bye     optional {"q850":16}
 //	POST /calls/{id}/cancel
+//	POST /calls/{id}/pattern {"pattern":"a1b2c3d4"}  send these G.711 bytes, cycled, from now on
 //	GET  /calls              every call the trunk knows, oldest first
 //	GET  /calls/{id}         one call
+//
+// POST /dial also takes "media" ("tone", "echo", "silence" or "pattern", with "pattern"
+// the hex of the bytes to cycle). Each call's "rtp" holds counters and "last_audio", the
+// hex of the last audio payload received, so a test can check what the edge sent back.
 //
 // Every POST needs Content-Type: application/json, and requests carrying a browser's
 // Origin or Sec-Fetch-Site header, or a Host other than the hook's address, are refused, so

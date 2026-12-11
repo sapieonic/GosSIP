@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ const (
 	maxBody      = 4 << 10
 	maxCallsList = 200
 	maxByeAfterS = 3600
+	maxPattern   = 160 // bytes, one 20 ms G.711 frame
 	sipTimeout   = 10 * time.Second
 )
 
@@ -47,8 +49,19 @@ type DialRequest struct {
 	DTMF string `json:"dtmf,omitempty"`
 	// Transport is "udp" (default) or "tcp".
 	Transport string `json:"transport,omitempty"`
-	// Media is what the trunk sends once answered: "tone" (default), "echo" or "silence".
+	// Media is what the trunk sends once answered: "tone" (default), "echo", "silence" or
+	// "pattern".
 	Media string `json:"media,omitempty"`
+	// Pattern is the hex of the G.711 bytes that media "pattern" sends, cycled (1 to 160
+	// bytes).
+	Pattern string `json:"pattern,omitempty"`
+}
+
+// PatternRequest is the body of POST /calls/{id}/pattern.
+type PatternRequest struct {
+	// Pattern is the hex of the G.711 bytes the call sends from now on, cycled (1 to 160
+	// bytes).
+	Pattern string `json:"pattern"`
 }
 
 // DialResponse is the answer to POST /dial.
@@ -67,6 +80,11 @@ type RTPView struct {
 	PacketsRecv int `json:"packets_recv"`
 	BytesRecv   int `json:"bytes_recv"`
 	DTMFSent    int `json:"dtmf_sent"`
+	// LastAudio is the hex of the payload of the last captured audio packet (static
+	// payload type) the trunk received, so a test can see what came back, not only how
+	// much. The trunk captures the first 500 packets of a call (about 10 s of audio), so
+	// it stops changing after that.
+	LastAudio string `json:"last_audio,omitempty"`
 }
 
 // CallView is one call in GET /calls.
@@ -104,6 +122,7 @@ func (h *hook) handler() http.Handler {
 	mux.HandleFunc("POST /dial", h.dial)
 	mux.HandleFunc("POST /calls/{id}/bye", h.bye)
 	mux.HandleFunc("POST /calls/{id}/cancel", h.cancel)
+	mux.HandleFunc("POST /calls/{id}/pattern", h.pattern)
 	mux.HandleFunc("GET /calls", h.calls)
 	mux.HandleFunc("GET /calls/{id}", h.call)
 	return h.guard(mux)
@@ -154,9 +173,19 @@ func (h *hook) dial(w http.ResponseWriter, r *http.Request) {
 		mode = simtrunk.MediaEcho
 	case "silence":
 		mode = simtrunk.MediaSilence
+	case "pattern":
+		mode = simtrunk.MediaPattern
 	default:
-		writeError(w, http.StatusBadRequest, "media must be tone, echo or silence")
+		writeError(w, http.StatusBadRequest, "media must be tone, echo, silence or pattern")
 		return
+	}
+	var pattern []byte
+	if mode == simtrunk.MediaPattern || req.Pattern != "" {
+		var err error
+		if pattern, err = parsePattern(req.Pattern); err != nil || mode != simtrunk.MediaPattern {
+			writeError(w, http.StatusBadRequest, "pattern goes with media pattern only, as 1 to 160 bytes of hex")
+			return
+		}
 	}
 	switch {
 	case !numberRe.MatchString(req.To):
@@ -177,7 +206,7 @@ func (h *hook) dial(w http.ResponseWriter, r *http.Request) {
 	}
 	script := simtrunk.Script{
 		Name:     "hook-dial",
-		Media:    simtrunk.Media{Mode: mode},
+		Media:    simtrunk.Media{Mode: mode, Pattern: pattern},
 		ByeAfter: time.Duration(req.ByeAfterS) * time.Second,
 		ByeQ850:  16,
 	}
@@ -245,6 +274,41 @@ func (h *hook) cancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view(c))
 }
 
+// pattern switches a live call's RTP to a cycled byte pattern (simtrunk Call.SetPattern).
+func (h *hook) pattern(w http.ResponseWriter, r *http.Request) {
+	c := h.find(w, r)
+	if c == nil {
+		return
+	}
+	var req PatternRequest
+	if err := decode(r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p, err := parsePattern(req.Pattern)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "pattern must be 1 to 160 bytes of hex")
+		return
+	}
+	if st := c.State(); st.Ended {
+		writeError(w, http.StatusConflict, "call has ended")
+		return
+	}
+	if err := c.SetPattern(p); err != nil {
+		writeError(w, http.StatusConflict, "pattern: "+err.Error())
+		return
+	}
+	h.log.Info("hook pattern", "call", c.ID, "bytes", len(p))
+	writeJSON(w, http.StatusOK, view(c))
+}
+
+func parsePattern(s string) ([]byte, error) {
+	if s == "" || len(s) > 2*maxPattern {
+		return nil, errors.New("pattern length")
+	}
+	return hex.DecodeString(s)
+}
+
 func (h *hook) calls(w http.ResponseWriter, _ *http.Request) {
 	all := h.trunk.Calls()
 	if len(all) > maxCallsList {
@@ -273,13 +337,20 @@ func (h *hook) find(w http.ResponseWriter, r *http.Request) *simtrunk.Call {
 
 func view(c *simtrunk.Call) CallView {
 	st := c.State()
-	rtp, _ := c.RTP()
+	rtp, captured := c.RTP()
 	v := CallView{
 		ID: st.ID, Script: st.Script, From: st.From, To: st.To, Transport: st.Transport,
 		Provisionals: st.Provisionals, FinalCode: st.FinalCode, Answered: st.Answered,
 		Canceled: st.Canceled, Ended: st.Ended, EndedBy: st.EndedBy, EndReason: st.EndReason,
 		ByeStatus: st.ByeStatus, Errors: st.Errors,
 		RTP: RTPView{PacketsSent: rtp.PacketsSent, PacketsRecv: rtp.PacketsRecv, BytesRecv: rtp.BytesRecv, DTMFSent: rtp.DTMFSent},
+	}
+	// Static payload types (below 96) are audio; RFC 4733 events use a dynamic one.
+	for i := len(captured) - 1; i >= 0; i-- {
+		if captured[i].Header.PayloadType < 96 {
+			v.RTP.LastAudio = hex.EncodeToString(captured[i].Payload)
+			break
+		}
 	}
 	if v.Provisionals == nil {
 		v.Provisionals = []int{}
