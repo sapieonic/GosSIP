@@ -395,3 +395,38 @@ func TestCallDetailRefreshesStateAfterFinal(t *testing.T) {
 		t.Fatalf("Ended = %v, Live = %v", dd.Ended, dd.Live)
 	}
 }
+
+// Stale and replayed deliveries are shown as such on the page and in the JSON view, never as
+// valid.
+func TestCallDetailShowsStaleAndReplayed(t *testing.T) {
+	d := fakeDeps()
+	d.Store.UpdateCall("call_sig", func(c *model.CallView) { c.CreatedAt = testNow })
+	d.Store.AppendUnverified(model.Event{At: testNow, CallID: "call_sig", Kind: model.EventCallback, Name: "hangup",
+		Sig: model.SigStale, SigDetail: "timestamp_out_of_window"})
+	d.Store.AppendUnverified(model.Event{At: testNow, CallID: "call_sig", Kind: model.EventCallback, Name: "answer",
+		Sig: model.SigReplayed, SigDetail: "nonce_replayed"})
+	s := newTestServer(t, d)
+	body := do(t, s, http.MethodGet, "/calls/call_sig", nil).Body.String()
+	for _, want := range []string{`<td data-testid="event-sig">stale</td>`, `<td data-testid="event-sig">replayed</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	if strings.Contains(body, `<td data-testid="event-sig">valid</td>`) {
+		t.Errorf("an unverified delivery shown as valid:\n%s", body)
+	}
+	var j CallJSON
+	if err := json.Unmarshal(do(t, s, http.MethodGet, "/calls/call_sig", map[string]string{"Accept": "application/json"}).Body.Bytes(), &j); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range j.Unverified {
+		got[e.Name] = e.Sig + "/" + e.SigLabel
+		if e.Trusted {
+			t.Errorf("%s trusted", e.Name)
+		}
+	}
+	if got["hangup"] != "stale/stale" || got["answer"] != "replayed/replayed" {
+		t.Fatalf("JSON sig = %v", got)
+	}
+}
