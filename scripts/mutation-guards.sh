@@ -24,8 +24,17 @@ if [[ "${MUTATION_KEEP:-}" == 1 ]]; then
 else
   trap 'rm -rf "$work"' EXIT
 fi
-# Copy the tree without .git (in a worktree .git is a file pointing elsewhere).
-(cd "$root" && tar --exclude=./.git --exclude=./bin -cf - .) | (cd "$work" && tar -xf -)
+# Copy the tree without .git (in a worktree .git is a file pointing elsewhere), bin, and
+# local dot-directories such as .claude (agent worktrees, each a whole copy of the
+# repository): only .github, which is tracked, is kept.
+excludes=(--exclude=./.git --exclude=./bin --exclude=.claude)
+for d in "$root"/.[!.]*/; do
+  [[ -d "$d" ]] || continue
+  d="$(basename "$d")"
+  [[ "$d" == .github || "$d" == .git ]] && continue
+  excludes+=("--exclude=./$d")
+done
+(cd "$root" && tar "${excludes[@]}" -cf - .) | (cd "$work" && tar -xf -)
 log="$work/.mutation-logs"
 mkdir -p "$log"
 
@@ -37,6 +46,25 @@ while IFS= read -r line; do
   [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
   rows+=("$line")
 done <"$table"
+
+# go_files lists the repository's Go files, relative to root: in a git checkout the tracked
+# ones plus untracked ones git does not ignore, leaving out any path with a dot-directory
+# (such as .claude/worktrees, whole copies of the repository); elsewhere every *.go file.
+go_files() {
+  if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$root" ls-files --cached --others --exclude-standard -- '*.go' | grep -vE '(^|/)\.' | sort -u
+  else
+    (cd "$root" && find . -name '*.go' -type f | sed 's|^\./||' | sort)
+  fi
+}
+
+# guard_markers prints file:line:text for every guard marker outside tests.
+guard_markers() {
+  local files=()
+  mapfile -t files < <(go_files | grep -v '_test\.go$')
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  (cd "$root" && grep -n -H -E '// guard:M[0-9]' -- "${files[@]}") || true
+}
 
 # Coverage: every guard marker line in the code must be the target of at least one row.
 status=0
@@ -52,7 +80,7 @@ while IFS= read -r hit; do
     echo "UNCOVERED guard marker: $file: $(trim "$text")" >&2
     status=1
   fi
-done < <(cd "$root" && grep -rn --include='*.go' --exclude='*_test.go' -E '// guard:M[0-9]' . | sed 's|^\./||')
+done < <(guard_markers)
 
 # apply FILE MARKER SUBST: mutate the copy; exit 2 if the marker is not unique or the
 # substitution changes nothing.
