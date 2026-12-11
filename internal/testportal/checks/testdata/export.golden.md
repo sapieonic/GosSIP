@@ -25,7 +25,7 @@ Trunk: vobiz-mumbai-1  Provider: VoBiz  Date: 2026-12-10  Tested by: Asha R  Gos
 | 2.14 | Congestion (if seen): code + Reason | `failed` / `carrier_congestion` | | | |
 | 2.14 | Far-end BYE: Reason | `completed` / `remote` | | | |
 | 2.15 | Max CPS, response when exceeded, Retry-After | `rate_limited` before 1xx | | | |
-| 2.16 | Inbound source IPs, DID format, caller headers, patience after 100 | DID matched, 4 s budget fits | Inbound offer timeout: no_answer / offer_timeout / 480 / - / system / false | Inbound routed: call_01IN 2026-12-10T10:15:00Z<br>Inbound offer timeout: call_01TO 2026-12-10T10:15:00Z | Inbound routed: setting: DID came as 91…<br>Inbound offer timeout: action |
+| 2.16 | Inbound source IPs, DID format, caller headers, patience after 100 | DID matched, 4 s budget fits | Inbound offer timeout: no_answer / offer_timeout / 480 / - / system / false | Inbound routed: call_01IN 2026-12-10T10:15:00Z<br>Inbound offer timeout: call_01TO 2026-12-10T10:15:00Z | Inbound routed: setting: DID came as 91… &lt;b&gt;not bold&lt;/b&gt; \[not a link\]\(https://evil.example\)<br>Inbound offer timeout: action |
 | 2.17 | TCP behaviour (if used) | | | | |
 | 2.18 | Kill test: how long the trunk keeps the leg, what it bills, refresh/481 behaviour | leg torn down within ~`GOSSIP_SESSION_EXPIRES` | | | |
 

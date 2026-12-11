@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // SettingsHeading introduces the settings JSON block of §5.
@@ -35,22 +36,60 @@ func pick(runs []Run, checkID string) (Run, bool) {
 	return Run{}, false
 }
 
-// EscapeCell makes text safe for one Markdown table cell: pipes become \| and line breaks
-// <br>.
+// EscapeCell makes text safe for one Markdown table cell: pipes become \|, line breaks
+// <br> (the only HTML in a cell is that <br>), and the text cannot add HTML, links or
+// emphasis (see escapeInline).
 func EscapeCell(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return strings.ReplaceAll(s, "\n", "<br>")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = escapeInline(l)
+	}
+	return strings.Join(lines, "<br>")
 }
 
-// headerField keeps a header value on one line.
+// escapeInline neutralises Markdown and HTML in text from testers and the edge (notes,
+// observed values, header fields): & < > become entities, so no tag or autolink survives;
+// \ | [ ] ( ) * ` are backslash-escaped, so no link, code span or emphasis starts; an
+// underscore is escaped unless it is inside a word (call_01…, no_answer stay readable),
+// where Markdown never takes it for emphasis.
+func escapeInline(s string) string {
+	var b strings.Builder
+	r := []rune(s)
+	word := func(i int) bool {
+		return i >= 0 && i < len(r) && (unicode.IsLetter(r[i]) || unicode.IsDigit(r[i]))
+	}
+	for i, c := range r {
+		switch c {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '\\', '|', '[', ']', '(', ')', '*', '`':
+			b.WriteByte('\\')
+			b.WriteRune(c)
+		case '_':
+			if !word(i-1) || !word(i+1) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(c)
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// headerField keeps a header value on one line, escaped like a cell.
 func headerField(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
 		return "______"
 	}
-	return s
+	return escapeInline(s)
 }
 
 func evidenceCell(r Run) string {

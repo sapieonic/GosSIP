@@ -25,7 +25,7 @@ func exportFixture() (Meta, []Run) {
 		{ID: "r3", CheckID: IDAnswer, CallID: "call_01NEW", StartedAt: exportT.Add(time.Hour), Verdict: VerdictPass, VerdictAt: exportT.Add(2 * time.Hour),
 			Observed: "completed / null / - / - / local / true"},
 		{ID: "r4", CheckID: IDAnswer, CallID: "call_01NOVERDICT", StartedAt: exportT.Add(3 * time.Hour)},
-		{ID: "r5", CheckID: IDInboundRouted, CallID: "call_01IN", StartedAt: exportT, Verdict: VerdictSetting, VerdictAt: exportT, Notes: "DID came as 91…"},
+		{ID: "r5", CheckID: IDInboundRouted, CallID: "call_01IN", StartedAt: exportT, Verdict: VerdictSetting, VerdictAt: exportT, Notes: "DID came as 91… <b>not bold</b> [not a link](https://evil.example)"},
 		{ID: "r6", CheckID: IDInboundTimeout, CallID: "call_01TO", StartedAt: exportT, Verdict: VerdictAction, VerdictAt: exportT, Observed: "no_answer / offer_timeout / 480 / - / system / false"},
 		{ID: "r7", CheckID: IDNoAnswer, Number: "+919990000003", StartedAt: exportT}, // not dialled yet: no call
 	}
@@ -109,14 +109,22 @@ func TestEscapeCell(t *testing.T) {
 		"a\nb":       "a<br>b",
 		"a\r\nb\rc":  "a<br>b<br>c",
 		"plain text": "plain text",
+		// No HTML, links, images, code spans or emphasis from tester or edge text.
+		`<img src=x onerror=alert(1)>`:  `&lt;img src=x onerror=alert\(1\)&gt;`,
+		"<https://evil.example>":        "&lt;https://evil.example&gt;",
+		"[click](https://evil.example)": `\[click\]\(https://evil.example\)`,
+		"![x](y)":                       `!\[x\]\(y\)`,
+		"*bold* `code` _em_ a\\b &amp;": "\\*bold\\* \\`code\\` \\_em\\_ a\\\\b &amp;amp;",
+		"call_01KBZ no_answer":          "call_01KBZ no_answer",
+		"line one\n<b>two</b>":          "line one<br>&lt;b&gt;two&lt;/b&gt;",
 	} {
 		if got := EscapeCell(in); got != want {
 			t.Errorf("EscapeCell(%q) = %q, want %q", in, got, want)
 		}
 	}
-	m := Meta{Trunk: "t1\n| x", SettingsJSON: "```\nevil"}
+	m := Meta{Trunk: "t1\n| x", Provider: "<script>x</script>", Tester: "[me](https://evil.example)", SettingsJSON: "```\nevil"}
 	out := string(ExportMarkdown(m, nil))
-	if !strings.HasPrefix(out, "Trunk: t1 | x  Provider: ______") {
+	if !strings.HasPrefix(out, `Trunk: t1 \| x  Provider: &lt;script&gt;x&lt;/script&gt;  Date: ______  Tested by: \[me\]\(https://evil.example\)  `) {
 		t.Fatalf("header not kept on one line: %q", strings.SplitN(out, "\n", 2)[0])
 	}
 	if strings.Count(out, "```") != 2 {
