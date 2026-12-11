@@ -167,7 +167,8 @@ env_vars=(
   "${consumer}CPS=1"
   "${consumer}MAX_TRUNKS=4"
   "${consumer}MAX_DIDS=10"
-  # No S3 here: recording uploads fail at once and recordings stay in the spool.
+  # No recording bucket here: a dial with record gets 400 invalid_request (problem
+  # no_recording_bucket) and Start recording 409 (reason no_recording_bucket).
   AWS_EC2_METADATA_DISABLED=true
 )
 start edge "$edge_bin"

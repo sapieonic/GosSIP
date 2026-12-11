@@ -190,6 +190,10 @@ GOSSIP_CONSUMER_TESTPORTAL_MAX_CHANNELS=4
 GOSSIP_CONSUMER_TESTPORTAL_CPS=1
 GOSSIP_CONSUMER_TESTPORTAL_MAX_TRUNKS=4
 GOSSIP_CONSUMER_TESTPORTAL_MAX_DIDS=10
+# Only to test recording (section 14): a bucket the edge's instance role may write to.
+# GOSSIP_CONSUMER_TESTPORTAL_RECORDING_BUCKET=gossip-test-recordings
+# GOSSIP_CONSUMER_TESTPORTAL_RECORDING_REGION=ap-south-1
+# GOSSIP_CONSUMER_TESTPORTAL_RECORDING_PREFIX=testportal/
 ```
 
 The three URLs must start with exactly the `GOSSIP_TESTPORTAL_PUBLIC_URL` you set in
@@ -411,9 +415,16 @@ it, a `recording` callback arrives; **Recordings** (`/recordings`) lists them wi
 duration, size and any failure reason. Opening one asks the edge for the recording; the edge
 answers with a short-lived presigned S3 link and the portal sends your browser straight to
 it (the portal never fetches or stores the audio). A `409` means the upload is still pending
-(try again after `retry_after_s`); a `404` means there is no recording. The consumer
-`testportal` needs a recording bucket on the edge like any consumer; without one, recordings
-stay in the edge's spool.
+(try again after `retry_after_s`); a `404` means there is no recording.
+
+Recording needs a bucket for the `testportal` consumer on the edge, like any consumer:
+`GOSSIP_CONSUMER_TESTPORTAL_RECORDING_BUCKET` and `GOSSIP_CONSUMER_TESTPORTAL_RECORDING_REGION`
+(required with the bucket), and optionally `GOSSIP_CONSUMER_TESTPORTAL_RECORDING_PREFIX`, in
+the consumer block of section 6. Without a bucket the edge refuses to record: a dial with
+**record** gets `400 invalid_request` (`details.problem` `no_recording_bucket`), **Start
+recording** gets `409 conflict` (`details.reason` `no_recording_bucket`), and a DID policy
+with record makes the portal's offer answer invalid, which the edge treats as no answer. The portal
+shows the edge's answer with a hint. The development stack has no bucket.
 
 ## 15. Teardown
 

@@ -91,6 +91,7 @@ test('browser mode call: talk, hear the echo, mark, hang up', async () => {
   await waitFor('the edge error', () => page.locator('#call-messages [data-testid=edge-error]').isVisible(), 5000);
   console.log(`record: ${(await page.innerText('#call-messages')).replace(/\s+/g, ' ').slice(0, 200)}`);
   assert.notEqual((await page.textContent('#call-messages [data-testid=edge-error-code]')).trim(), '', 'the edge error code');
+  assert.ok(await page.locator('#call-messages [data-testid=edge-error-hint]').isVisible(), 'the no_recording_bucket hint');
   await audioUp('Start recording');
   await fitsPhone(page, 'call detail with an edge error');
 
