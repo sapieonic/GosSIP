@@ -42,3 +42,18 @@ test('no main page is wider than a phone', async () => {
   }
   await page.context().close();
 });
+
+test('buttons on the trunk and DID pages are phone-sized tap targets', async () => {
+  const page = await newPage(browser, '192.0.2.73');
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const p of ['/trunks', '/trunks/new', '/dids']) {
+    await page.goto(env.url + p);
+    const small = await page.evaluate(() => [...document.querySelectorAll('main button, main .btn, main label.check')]
+      .filter((e) => e.offsetParent !== null && e.getBoundingClientRect().height < 43.5)
+      .map((e) => `${e.tagName} "${e.textContent.trim()}" ${e.getBoundingClientRect().height}px`));
+    assert.deepEqual(small, [], `${p}: tap targets under 44 px`);
+    await shot(page, `phone${p.replace(/\//g, '-')}`);
+  }
+  await page.context().close();
+});

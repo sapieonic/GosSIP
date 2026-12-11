@@ -11,39 +11,39 @@
 {{with .Edge}}<td>yes</td><td>{{.TrunkId}}</td><td>{{with .OfferUrl}}{{.}}{{else}}(consumer default){{end}}</td><td>{{with .FallbackClipId}}{{.}}{{else}}-{{end}}</td>{{else}}<td>no</td><td colspan="3">not on the edge</td>{{end}}
 <td>{{if .Desired}}desired{{else}}-{{end}}</td>
 <td data-testid="policy-{{.Number}}">{{if .HasPolicy}}{{.Policy.Action}}{{if eq .Policy.Action "stream"}} {{.Policy.Mode}}{{with .Policy.ClipID}} {{.}}{{end}}{{if .Policy.Record}}, record{{end}}{{with .Policy.MaxDurationS}}, max {{.}} s{{end}}{{end}}{{if eq .Policy.Action "reject"}} {{.Policy.RejectStatus}}{{end}}{{else}}none (offers get reject 480){{end}}
-<form method="post" action="/dids/{{pathEscape .Number}}/policy" class="policy">
+<form method="post" action="/dids/{{pathEscape .Number}}/policy" class="form policy">
 <input type="hidden" name="csrf" value="{{$csrf}}">
 <select name="action" aria-label="action">{{range $d.Actions}}<option{{if eq . $p.Action}} selected{{end}}>{{.}}</option>{{end}}</select>
 <select name="mode" aria-label="mode">{{range $d.Modes}}<option{{if eq . $p.Mode}} selected{{end}}>{{.}}</option>{{end}}</select>
 <input name="clip_id" value="{{$p.ClipID}}" placeholder="clip id" aria-label="clip id">
-<label><input type="checkbox" name="record"{{if $p.Record}} checked{{end}}> record</label>
+<label class="check"><input type="checkbox" name="record"{{if $p.Record}} checked{{end}}> record</label>
 <input name="max_duration_s" value="{{with $p.MaxDurationS}}{{.}}{{end}}" placeholder="max s" inputmode="numeric" aria-label="max duration in seconds">
 <select name="reject_status" aria-label="reject status">{{range $d.RejectStatuses}}<option{{if eq . (or $p.RejectStatus 486)}} selected{{end}}>{{.}}</option>{{end}}</select>
-<button type="submit">set policy</button></form></td>
-<td><form method="post" action="/dids/{{pathEscape .Number}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">delete</button></form></td></tr>
+<button type="submit" class="btn btn-small">set policy</button></form></td>
+<td><form method="post" action="/dids/{{pathEscape .Number}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn btn-small btn-danger">delete</button></form></td></tr>
 {{end}}</tbody></table></div>{{else}}<p>No DIDs yet.</p>{{end}}
 
 <h2>Add or change a DID</h2>
 <p>The offer URL is always <code data-testid="offer-url">{{$d.OfferURL}}</code>.</p>
-<form method="post" action="/dids" data-testid="did-form">
+<form class="form card" method="post" action="/dids" data-testid="did-form">
 <input type="hidden" name="csrf" value="{{$csrf}}">
-<label>number <input name="number" value="{{$d.Form.Number}}" placeholder="+918000000001"></label>{{template "fielderrors" index $d.Errors "number"}}
-<label>trunk_id <input name="trunk_id" value="{{$d.Form.TrunkID}}"></label>{{template "fielderrors" index $d.Errors "trunk_id"}}
-<label>fallback_clip_id <input name="fallback_clip_id" value="{{$d.Form.FallbackClipID}}"></label>{{template "fielderrors" index $d.Errors "fallback_clip_id"}}
-<small>An edge-side clip (the operator's GOSSIP_CLIPS_DIR), not a portal clip.</small>
-<label><input type="checkbox" name="skip_validation"{{if $d.Form.SkipValidation}} checked{{end}}> skip local validation</label>
-<button type="submit">Save and push</button>
+<div class="field"><label for="did-number">number</label><input id="did-number" name="number" value="{{$d.Form.Number}}" placeholder="+918000000001" inputmode="tel">{{template "fielderrors" index $d.Errors "number"}}</div>
+<div class="field"><label for="did-trunk_id">trunk_id</label><input id="did-trunk_id" name="trunk_id" value="{{$d.Form.TrunkID}}">{{template "fielderrors" index $d.Errors "trunk_id"}}</div>
+<div class="field"><label for="did-fallback_clip_id">fallback_clip_id</label><input id="did-fallback_clip_id" name="fallback_clip_id" value="{{$d.Form.FallbackClipID}}" aria-describedby="did-fallback-hint">
+<small class="hint" id="did-fallback-hint">An edge-side clip (the operator's GOSSIP_CLIPS_DIR), not a portal clip.</small>{{template "fielderrors" index $d.Errors "fallback_clip_id"}}</div>
+<div class="field"><label class="check"><input type="checkbox" name="skip_validation"{{if $d.Form.SkipValidation}} checked{{end}}> skip local validation</label></div>
+<div class="actions"><button type="submit" class="btn">Save and push</button></div>
 </form>
 
 {{if $d.DevInbound}}<h2>Place a simulated inbound call (dev only)</h2>
 {{with $d.DevError}}<p class="error" data-testid="dev-error">{{.}}</p>{{end}}
 {{with $d.DevResult}}<p class="ok">Simulated trunk answered: <code data-testid="dev-result">{{.}}</code></p>{{end}}
-<form method="post" action="/dev/inbound" data-testid="dev-inbound">
+<form class="form card" method="post" action="/dev/inbound" data-testid="dev-inbound">
 <input type="hidden" name="csrf" value="{{$csrf}}">
-<label>to (DID) <input name="to" value="{{$d.Dev.To}}" placeholder="+918000000001"></label>
-<label>from <input name="from" value="{{$d.Dev.From}}"></label>
-<label>bye_after_s <input name="bye_after_s" value="{{$d.Dev.ByeAfterS}}" inputmode="numeric"></label>
-<label>dtmf <input name="dtmf" value="{{$d.Dev.DTMF}}"></label>
-<button type="submit">Call the DID</button>
+<div class="field"><label for="dev-to">to (DID)</label><input id="dev-to" name="to" value="{{$d.Dev.To}}" placeholder="+918000000001" inputmode="tel"></div>
+<div class="field"><label for="dev-from">from</label><input id="dev-from" name="from" value="{{$d.Dev.From}}" inputmode="tel"></div>
+<div class="field"><label for="dev-bye_after_s">bye_after_s</label><input id="dev-bye_after_s" name="bye_after_s" value="{{$d.Dev.ByeAfterS}}" inputmode="numeric"></div>
+<div class="field"><label for="dev-dtmf">dtmf</label><input id="dev-dtmf" name="dtmf" value="{{$d.Dev.DTMF}}"></div>
+<div class="actions"><button type="submit" class="btn">Call the DID</button></div>
 </form>{{end}}
 {{end}}
