@@ -1,5 +1,5 @@
 # Caddy in front of the GosSIP test portal (ADR 0031, docs/test-portal.md). Test-only:
-# compose profile "testing". Every {$...} comes from testportal.env.
+# compose profile "testing". Every {$...} comes from testportal-caddy.env.
 #
 # Caddy gets and renews a Let's Encrypt certificate for GOSSIP_TESTPORTAL_DOMAIN by itself
 # (HTTP-01 on port 80), serves everything on one HTTPS origin and proxies to the portal over

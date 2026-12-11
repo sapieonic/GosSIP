@@ -106,7 +106,8 @@ services:
   # ---- Test portal (ADR 0031, docs/test-portal.md) ------------------------------------
   # Test-only, never started by a plain `docker compose up`: both services are in the
   # "testing" profile. Start with
-  #   cp deploy/testportal.env.example deploy/testportal.env   # then fill in real values
+  #   cp deploy/testportal.env.example deploy/testportal.env              # then fill in
+  #   cp deploy/testportal-caddy.env.example deploy/testportal-caddy.env  # real values
   #   export GOSSIP_TESTPORTAL_IMAGE=<registry>/gossip-testportal@sha256:<digest>
   #   docker compose -f deploy/docker-compose.yml --profile testing up -d
   # and tear down after the test with `--profile testing down` (runbook, "Teardown").
@@ -160,9 +161,11 @@ services:
     image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     # Binds 80 and 443 on the host; the edge reaches it on the EIP (design §8.5).
     network_mode: host
-    # GOSSIP_TESTPORTAL_DOMAIN, _ACME_EMAIL, _ACME_CA, _EDGE_SOURCE_CIDRS, _TESTER_CIDRS.
+    # GOSSIP_TESTPORTAL_DOMAIN, _ACME_EMAIL, _ACME_CA, _EDGE_SOURCE_CIDRS, _TESTER_CIDRS
+    # only: its own file, so nothing of the portal's configuration is in Caddy's
+    # environment.
     env_file:
-      - testportal.env
+      - testportal-caddy.env
     volumes:
       - ./Caddyfile.testportal:/etc/caddy/Caddyfile:ro
       # The portal's unix socket. Caddy runs as root without CAP_DAC_OVERRIDE, so it

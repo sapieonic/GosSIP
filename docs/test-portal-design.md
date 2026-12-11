@@ -1054,7 +1054,8 @@ plain `docker compose up`):
   `network_mode: host` (binds 80 and 443; the edge reaches it on the EIP), `cap_drop: [ALL]`,
   `cap_add: [NET_BIND_SERVICE]`, volumes `caddy-data`, `caddy-config`,
   `./Caddyfile.testportal:/etc/caddy/Caddyfile:ro`, `testportal-run:/run/gossip-testportal:ro`
-  (the portal's socket), env from `testportal.env`.
+  (the portal's socket), env from its own `testportal-caddy.env` (domain, ACME settings and
+  CIDR lists only: nothing of the portal's configuration is in Caddy's environment).
 
 `deploy/Caddyfile.testportal`:
 
@@ -1101,9 +1102,11 @@ runbook's check: `curl -sS https://<domain>/healthz` from the host. Fallback if 
 possible on a network: point the name at the private address for the edge only with
 `extra_hosts` on the edge service (private consumer addresses are allowed by the edge).
 
-`deploy/testportal.env.example` holds every `GOSSIP_TESTPORTAL_*` variable (no secrets, `_FILE`
-paths only), the Caddy variables, and a commented block to add to `gossip.env` for the
-`testportal` consumer:
+`deploy/testportal.env.example` holds every `GOSSIP_TESTPORTAL_*` variable of the portal (no
+secrets: `_FILE` paths only; the plain secret forms exist for development but are
+discouraged) and a commented block to add to `gossip.env` for the `testportal` consumer;
+`deploy/testportal-caddy.env.example` holds the Caddy variables (`DOMAIN`, `ACME_EMAIL`,
+`ACME_CA`, `EDGE_SOURCE_CIDRS`, `TESTER_CIDRS`):
 
 ```
 # GOSSIP_CONSUMERS=agency,voice-core,testportal
@@ -1209,8 +1212,8 @@ test/testportal/browser/`. It skips when `node` or `playwright` is missing, unle
 
 - `lint`: add `golangci-lint --build-tags testportal ./test/testportal/...`; add
   `docker compose -f deploy/docker-compose.yml config -q` with and without
-  `--profile testing` (with an empty `testportal.env` and empty secret files created in the
-  job), so the profile cannot break a plain `up`.
+  `--profile testing` (with `testportal.env` and `testportal-caddy.env` copied from the
+  examples in the job), so the profile cannot break a plain `up`.
 - `test`: unchanged; the unit tests run with `./...`.
 - `build`: also `make testportal` and `docker build -f deploy/Dockerfile --target testportal`;
   and check that the default target's image has no `gossip-testportal` file.

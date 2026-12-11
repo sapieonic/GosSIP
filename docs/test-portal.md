@@ -108,25 +108,35 @@ dig +short portal.example.com      # must print 203.0.113.10
 On the host, in the `deploy/` directory:
 
 ```sh
-cp testportal.env.example testportal.env
+cp testportal.env.example testportal.env               # the portal
+cp testportal-caddy.env.example testportal-caddy.env   # Caddy
 ```
 
-Edit `testportal.env` and set at least:
+The two services get separate files: Caddy's environment holds only the domain, the ACME
+settings and the address lists, never anything of the portal's.
+
+Edit `testportal.env` (the portal) and set at least:
 
 | Variable | Value |
 |---|---|
 | `GOSSIP_TESTPORTAL_PUBLIC_URL` | `https://portal.example.com` (no path, no trailing slash) |
-| `GOSSIP_TESTPORTAL_DOMAIN` | `portal.example.com` (the same host name) |
 | `GOSSIP_TESTPORTAL_USERNAME` | the login name, for example `tester` |
 | `GOSSIP_TESTPORTAL_EDGE_CONTROL_URL` | `http://10.0.1.20:8080` (the edge's `GOSSIP_CONTROL_ADDR`) |
 | `GOSSIP_TESTPORTAL_EDGE_OPS_URL` | `http://10.0.1.20:9090` (the edge's `GOSSIP_OPS_ADDR`) |
 | `GOSSIP_TESTPORTAL_ALLOWED_DESTINATION_PREFIXES` | as narrow as the test allows, for example `+91` |
+
+Edit `testportal-caddy.env` (Caddy) and set:
+
+| Variable | Value |
+|---|---|
+| `GOSSIP_TESTPORTAL_DOMAIN` | `portal.example.com`: exactly the host name of `GOSSIP_TESTPORTAL_PUBLIC_URL` (nothing checks this) |
 | `GOSSIP_TESTPORTAL_ACME_EMAIL` | an address that reads Let's Encrypt mail |
 | `GOSSIP_TESTPORTAL_EDGE_SOURCE_CIDRS` | `203.0.113.10/32 10.0.1.20/32` (EIP and private address, space-separated) |
 | `GOSSIP_TESTPORTAL_TESTER_CIDRS` | `198.51.100.7/32` (space-separated) |
 
 While you try the set-up for the first time, uncomment
-`GOSSIP_TESTPORTAL_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` to avoid
+`GOSSIP_TESTPORTAL_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` in
+`testportal-caddy.env` to avoid
 Let's Encrypt rate limits; see [Troubleshooting](#17-troubleshooting) before the real test.
 
 Write the secret files the same way as the edge's ([`operations.md`](operations.md#8-secrets)):
@@ -149,10 +159,17 @@ done
   the portal: they must be the same files.
 * The admin view (all trunks, optional drain) needs the edge's admin token: uncomment
   `GOSSIP_TESTPORTAL_ADMIN_TOKEN_FILE` in `testportal.env` and the `admin_token` secret of the
-  `testportal` service in `docker-compose.yml`. Leave it off unless you need it. Leave
-  `GOSSIP_TESTPORTAL_ALLOW_DRAIN` off on a shared staging edge.
+  `testportal` service in `docker-compose.yml`. **Leave it unset unless the test needs it.**
+  It puts the edge-wide admin token (drain, every consumer's health) on this
+  internet-facing host, and the Admin page then shows every consumer's trunks and their
+  health to anyone logged in to the portal. Leave `GOSSIP_TESTPORTAL_ALLOW_DRAIN` off on a
+  shared staging edge.
 
-Never put a secret in `testportal.env` or `gossip.env`, and never commit any of these files.
+Give every portal secret by its `_FILE` variable. The portal also reads the plain forms
+(`GOSSIP_TESTPORTAL_PASSWORD`, `_EDGE_TOKEN`, `_CALLBACK_SECRETS`, `_ADMIN_TOKEN`), but a
+value in an env file is in the container's environment and in `docker inspect`. Never put a
+secret in `testportal.env`, `testportal-caddy.env` or `gossip.env`, and never commit any of
+these files.
 
 ## 6. Add the `testportal` consumer to the edge
 
@@ -424,8 +441,8 @@ Do all of it on the day of the test.
 4. **Remove DNS**: delete the A record of the domain.
 5. **Remove the security-group rules** of section 3 (443 from the testers and the EIP, 80
    from anywhere).
-6. **Delete and rotate the secrets**: `sudo rm deploy/secrets/testportal_*` and
-   `deploy/testportal.env`. If the admin token was given to the portal, rotate it
+6. **Delete and rotate the secrets**: `sudo rm deploy/secrets/testportal_*`,
+   `deploy/testportal.env` and `deploy/testportal-caddy.env`. If the admin token was given to the portal, rotate it
    ([`operations.md`](operations.md#8-secrets)). Change any trunk password that was typed
    into the portal if the trunk will be used in production (ask the provider), since the
    test host and the browser had it.
@@ -452,6 +469,12 @@ This builds `bin/gossip`, `bin/gossip-simtrunk` and `bin/gossip-testportal`, the
   "(dev mode)"), with the check numbers filled in;
 * prints the URL, user and password. Ctrl-C stops all three. `TESTPORTAL_DEV_KEEP=1` keeps
   the temporary directory (logs and secrets) after exit.
+
+The dev portal listens on TCP `127.0.0.1:8088` and, with the default
+`GOSSIP_TESTPORTAL_TRUSTED_PROXIES` (loopback), believes `X-Forwarded-For` from any local
+process: anything on the machine can claim any client address (logins, lockouts, the audit
+log). That is fine on your own machine; on a shared host use the unix socket, as the
+deployment does.
 
 In the portal, push a trunk pointing at the simulated trunk: on Trunks, "from simtrunk-dev"
 (offered only in dev mode) fills in host `127.0.0.2`, port `5070`, `auth.mode` `ip`,
