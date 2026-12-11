@@ -1,7 +1,8 @@
 'use strict';
 // A live call in browser mode (§9.3): push the sim trunk, dial the answering number, Listen
-// and Talk with Chromium's fake microphone (a beep); the trunk echoes it back through the
-// edge and the portal, so the played audio's RMS (data-rx-rms) rises. Then a mark, whose
+// (a double click counts once) and Talk with Chromium's fake microphone (a beep); the trunk
+// echoes it back through the edge and the portal, so the played audio's RMS (data-rx-rms)
+// rises. Then a mark, whose
 // echo shows in the timeline, and hang up.
 const { test, before, after } = require('node:test');
 const { assert, env, launch, newPage, shot, login, pushTrunk, dial, submit, waitFor, timelineHas, waitFinal } = require('./helpers.cjs');
@@ -25,8 +26,17 @@ test('browser mode call: talk, hear the echo, mark, hang up', async () => {
     return (await timelineHas(page, 'callback', 'answer')) && (await timelineHas(page, 'ws', 'start'));
   });
 
-  await page.click('#audio-listen');
+  // A double click on Listen counts once: it ends listening, not "audio not available".
+  await page.dblclick('#audio-listen');
   await waitFor('listening', async () => (await page.getAttribute('#audio', 'data-state')) === 'listening', 10000);
+  await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('#audio', 'data-state'), 'listening', `after a double click: ${await page.textContent('#audio-status')}`);
+  // Talk then Listen in quick succession: the later click wins.
+  await page.click('#audio-talk');
+  await page.click('#audio-listen');
+  await waitFor('listening again', async () => (await page.getAttribute('#audio', 'data-state')) === 'listening', 10000);
+  await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('#audio', 'data-state'), 'listening', `after Talk then Listen: ${await page.textContent('#audio-status')}`);
   await page.click('#audio-talk');
   await waitFor('talking', async () => (await page.getAttribute('#audio', 'data-state')) === 'talking', 10000);
   const rms = await waitFor('the echoed beep (data-rx-rms > 0.01)', async () => {

@@ -17,7 +17,8 @@
 // message is read from the layout's <body hx-headers='{"X-CSRF-Token":"…"}'>.
 //
 // "Listen" plays the edge's audio in every media mode; "Talk" also sends the microphone, which
-// the server relays only in browser mode. Pressing the active button again stops. The
+// the server relays only in browser mode. Pressing the active button again stops; a double
+// click on a button that is still connecting counts once. The
 // WebSocket URL is built from location (wss: on https:). This script writes, on #audio:
 //   data-state      idle | connecting | listening | talking | closed
 //   data-rx-rms     RMS (0..1) of the audio played, about every 100 ms
@@ -75,9 +76,16 @@
     setStatus(parts.join(", "));
   }
 
+  // gen is bumped by every start and stop: a start whose generation is no longer current
+  // (the tester clicked again while it was connecting) cleans up after itself and leaves
+  // the newer one alone.
+  let gen = 0;
+  let wantTalk = false; // what the current (or connecting) start is for
+
   function stop(text) {
+    gen++;
     if (ws) {
-      ws.onclose = null;
+      ws.onopen = ws.onmessage = ws.onclose = null;
       try { ws.close(1000, "stopped"); } catch (e) { /* already closed */ }
     }
     ws = null;
@@ -95,7 +103,8 @@
 
   async function start(talk) {
     stop("");
-    talking = talk;
+    const my = ++gen;
+    wantTalk = talk;
     txFrames = 0;
     box.dataset.txFrames = "0";
     box.dataset.rxRms = "0";
@@ -103,55 +112,75 @@
     setState("connecting");
     setStatus("connecting…");
     (talk ? talkBtn : listenBtn).classList.add("active");
+    // The context, worklet node and microphone stay local until set-up is done, so that a
+    // stop (or a newer start) during the awaits cannot close what this start still uses.
+    let c = null;
+    let n = null;
+    let m = null;
+    const release = () => {
+      if (m) m.getTracks().forEach((t) => t.stop());
+      if (c) c.close();
+    };
     try {
-      ctx = new AudioContext();
-      await ctx.audioWorklet.addModule(workletURL);
-      node = new AudioWorkletNode(ctx, "tp-audio", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-      node.connect(ctx.destination);
+      c = new AudioContext();
+      await c.audioWorklet.addModule(workletURL);
+      if (my !== gen) { release(); return; }
+      n = new AudioWorkletNode(c, "tp-audio", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+      n.connect(c.destination);
       if (talk) {
-        mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-        ctx.createMediaStreamSource(mic).connect(node);
+        m = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        if (my !== gen) { release(); return; }
+        c.createMediaStreamSource(m).connect(n);
       }
     } catch (e) {
-      stop("audio not available: " + (e && e.message ? e.message : e));
+      release();
+      if (my === gen) stop("audio not available: " + (e && e.message ? e.message : e));
       return;
     }
+    ctx = c;
+    node = n;
+    mic = m;
+    talking = talk;
     node.port.onmessage = (e) => {
-      const m = e.data;
-      if (m.type === "capture") {
+      const msg = e.data;
+      if (msg.type === "capture") {
         if (talking && ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(m.pcm);
+          ws.send(msg.pcm);
           txFrames++;
           box.dataset.txFrames = String(txFrames);
         }
-      } else if (m.type === "levels") {
-        box.dataset.rxRms = m.rx.toFixed(4);
-        box.dataset.underruns = String(m.underruns);
+      } else if (msg.type === "levels") {
+        box.dataset.rxRms = msg.rx.toFixed(4);
+        box.dataset.underruns = String(msg.underruns);
       }
     };
-    ws = new WebSocket(wsURL());
-    ws.binaryType = "arraybuffer";
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "hello", csrf: csrfToken(), talk: talk }));
+    const sock = new WebSocket(wsURL());
+    ws = sock;
+    sock.binaryType = "arraybuffer";
+    sock.onopen = () => {
+      if (my !== gen) return;
+      sock.send(JSON.stringify({ type: "hello", csrf: csrfToken(), talk: talk }));
       setState(talk ? "talking" : "listening");
       describe();
     };
-    ws.onmessage = (e) => {
+    sock.onmessage = (e) => {
+      if (my !== gen) return;
       if (e.data instanceof ArrayBuffer) {
         if (node) node.port.postMessage({ type: "play", pcm: e.data }, [e.data]);
         return;
       }
-      let m;
-      try { m = JSON.parse(e.data); } catch (err) { return; }
-      if (m.type === "state") {
-        mode = m.mode || "";
-        wsState = m.ws || "";
+      let msg;
+      try { msg = JSON.parse(e.data); } catch (err) { return; }
+      if (msg.type === "state") {
+        mode = msg.mode || "";
+        wsState = msg.ws || "";
         describe();
-      } else if (m.type === "bye") {
+      } else if (msg.type === "bye") {
         stop("call ended");
       }
     };
-    ws.onclose = (e) => {
+    sock.onclose = (e) => {
+      if (my !== gen) return;
       const why = {
         1008: "refused: the page is out of date, reload it",
         1013: "refused: too many audio connections",
@@ -161,11 +190,18 @@
     };
   }
 
+  // A second click on the button that is still connecting (a double click) is ignored; a
+  // click on the other button while connecting switches to it; a click on the active
+  // button stops.
   listenBtn.addEventListener("click", () => {
-    if (ws && !talking) stop(""); else start(false);
+    const st = box.dataset.state;
+    if (st === "connecting" && !wantTalk) return;
+    if (st === "listening") stop(""); else start(false);
   });
   talkBtn.addEventListener("click", () => {
-    if (ws && talking) stop(""); else start(true);
+    const st = box.dataset.state;
+    if (st === "connecting" && wantTalk) return;
+    if (st === "talking") stop(""); else start(true);
   });
   setState("idle");
 })();
