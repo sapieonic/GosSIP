@@ -140,21 +140,26 @@ var catalogue = []entry{
 		Plan{How: "Dial the busy number.", Dial: true, Mode: model.ModeEcho}),
 	mk(IDNoAnswer, "No answer", out, "2.14", "No answer: code + Reason, trunk timer",
 		Expectation{
-			Text: "no_answer / null (trunk 480 or 408, Q.850 18, 19 or 20), or no_answer / ring_timeout / system",
+			Text: "no_answer / null (trunk 480 or 408, Q.850 18, 19 or 20), or no_answer / ring_timeout / system; or before any 1xx: 502 refused with details.call_status no_answer",
 			Outcomes: []Outcome{
 				{Status: "no_answer", Reasons: []string{ReasonNull}, EndedBy: "remote", Answered: no, SIPStatuses: []int{480, 408}},
 				{Status: "no_answer", Reasons: []string{ReasonNull}, EndedBy: "remote", Answered: no, Q850: []int{18, 19, 20}},
 				{Status: "no_answer", Reasons: []string{"ring_timeout"}, EndedBy: "system", Answered: no},
+				{RefusedHTTP: 502, RefusedDetails: map[string]string{"call_status": "no_answer"}},
 			},
 		},
 		[]string{"final_480", "final_408", "final_480_q18", "final_480_q19", "final_404_q20", "ring_timeout", "ring_timeout_no_487"},
 		Plan{How: "Dial the number that rings out and do not answer.", Dial: true, Mode: model.ModeEcho, RingTimeoutS: 60}),
 	mk(IDSwitchedOff, "Switched off", out, "2.14", "Switched off / unreachable: code + Reason",
 		Expectation{
-			Text:     "no_answer or failed (any reason); write down what the trunk sent",
-			Outcomes: []Outcome{{Status: "no_answer", Answered: no}, {Status: "failed", Answered: no}},
+			Text: "no_answer or failed (any reason), also as a 502 refused before any 1xx; write down what the trunk sent",
+			Outcomes: []Outcome{
+				{Status: "no_answer", Answered: no}, {Status: "failed", Answered: no},
+				{RefusedHTTP: 502, RefusedDetails: map[string]string{"call_status": "no_answer"}},
+				{RefusedHTTP: 502, RefusedDetails: map[string]string{"call_status": "failed"}},
+			},
 		},
-		[]string{"final_480_q18", "final_480_q19", "final_404_q20", "final_404"},
+		[]string{"final_480_q18", "final_480_q19", "final_404_q20", "final_404", "pre_404", "pre_404_q1"},
 		Plan{How: "Dial the switched-off number.", Dial: true, Mode: model.ModeEcho}),
 	mk(IDInvalidNumber, "Invalid number", out, "2.14", "Invalid number: code + Reason",
 		Expectation{
@@ -218,10 +223,10 @@ var catalogue = []entry{
 		Plan{How: "The DID is armed with reject. Call the DID from a phone.", Policy: model.PolicyReject, RejectStatus: 486}),
 	mk(IDInboundTimeout, "Inbound offer timeout", in, "2.16", "Inbound source IPs, DID format, caller headers, patience after 100",
 		Expectation{
-			Text: "no_answer / offer_timeout / system, sip_status 480; or with a fallback clip completed / fallback_played / system",
+			Text: "no_answer / offer_timeout / system, sip_status 480; or with a fallback clip completed / fallback_played (ended by system, or by the caller or a portal hang-up while the clip played)",
 			Outcomes: []Outcome{
 				{Status: "no_answer", Reasons: []string{"offer_timeout"}, EndedBy: "system", Answered: no, SIPStatuses: []int{480}},
-				{Status: "completed", Reasons: []string{"fallback_played"}, EndedBy: "system"},
+				{Status: "completed", Reasons: []string{"fallback_played"}, Answered: yes}, // ended_by system, remote or local (failure-mapping §3)
 			},
 		},
 		[]string{"in_offer_timeout", "in_offer_timeout_fallback"},

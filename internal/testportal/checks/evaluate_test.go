@@ -201,3 +201,39 @@ func TestObserve(t *testing.T) {
 		t.Fatalf("Observe(empty) = %q", got)
 	}
 }
+
+// Outcomes the failure mapping allows beyond its example rows: a no-answer or switched-off
+// number refused before any 1xx (502 with details.call_status), and a fallback clip ended
+// by the caller or by a portal hang-up (failure-mapping §3, §4).
+func TestEvaluateRefusalsAndFallbackEnds(t *testing.T) {
+	all := mappingRows(t)
+	check := func(id string) Check { c, _, _ := Lookup(id); return c }
+	refused := func(status string) mappingRow {
+		r := all["pre_404"]
+		r.ExpectCallStat, r.ExpectCallReasn = status, nil
+		return r
+	}
+	fallback := func(by string) mappingRow {
+		r := all["in_offer_timeout_fallback"]
+		r.ExpectEndedBy = by
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		c    Check
+		r    mappingRow
+	}{
+		{"no answer refused before 1xx", check(IDNoAnswer), refused("no_answer")},
+		{"switched off refused no_answer", check(IDSwitchedOff), refused("no_answer")},
+		{"switched off refused failed", check(IDSwitchedOff), refused("failed")},
+		{"fallback ended by the caller", check(IDInboundTimeout), fallback("remote")},
+		{"fallback ended by a portal hang-up", check(IDInboundTimeout), fallback("local")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, evs := fromRow(tc.r)
+			if got := Evaluate(tc.c, v, evs); got.State != AutoMatch {
+				t.Fatalf("Evaluate = %+v", got)
+			}
+		})
+	}
+}
