@@ -68,9 +68,12 @@ type Options struct {
 	Now func() time.Time
 	// Hooks for metrics.
 	Hooks Hooks
-	// TracerProvider makes a media_ws.connect client span per upgrade (ADR 0034); nil
-	// means no tracing.
+	// TracerProvider makes a media_ws.connect client span per upgrade (ADR 0034), a child
+	// of Dial's ctx; nil means no tracing. The upgrade request carries the span in its
+	// context, so an HTTPClient whose transport injects traceparent sends it.
 	TracerProvider trace.TracerProvider
+	// Reconnect marks a dial after the socket was lost (ADR 0027), for the span.
+	Reconnect bool
 
 	// Timings and sizes; zero means the default.
 	DialTimeout  time.Duration // whole upgrade, including connect (3 s)
@@ -121,7 +124,9 @@ func (o Options) withDefaults() Options {
 // URL's query, fragment or userinfo (they often hold tokens). ctx bounds only the
 // upgrade; the returned Conn lives until it is stopped or fails.
 func Dial(ctx context.Context, streamURL string, opts Options) (*Conn, error) {
+	ctx, span := startConnectSpan(ctx, streamURL, opts)
 	c, err := dial(ctx, streamURL, opts)
+	endConnectSpan(span, err)
 	if err != nil {
 		return nil, scrubError(err, streamURL)
 	}

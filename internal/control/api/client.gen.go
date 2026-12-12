@@ -2035,6 +2035,7 @@ type CreateCallResponse201Headers struct {
 	IdempotentReplayed *string
 	Location           *string
 	XGossipBootId      *CommonBootId
+	XGossipTraceId     *string
 }
 
 // CreateCallResponse401Headers the declared response headers of an HTTP 401 response for CreateCall
@@ -2187,7 +2188,8 @@ func (r CreateCallResponse) ContentType() string {
 
 // HangUpCallResponse202Headers the declared response headers of an HTTP 202 response for HangUpCall
 type HangUpCallResponse202Headers struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 // HangUpCallResponse401Headers the declared response headers of an HTTP 401 response for HangUpCall
@@ -2263,7 +2265,8 @@ func (r HangUpCallResponse) ContentType() string {
 
 // GetCallResponse200Headers the declared response headers of an HTTP 200 response for GetCall
 type GetCallResponse200Headers struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 // GetCallResponse401Headers the declared response headers of an HTTP 401 response for GetCall
@@ -2885,7 +2888,8 @@ func (r PutDidResponse) ContentType() string {
 
 // GetHealthResponse200Headers the declared response headers of an HTTP 200 response for GetHealth
 type GetHealthResponse200Headers struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 // GetHealthResponse401Headers the declared response headers of an HTTP 401 response for GetHealth
@@ -3948,6 +3952,13 @@ func ParseCreateCallResponse(rsp *http.Response) (*CreateCallResponse, error) {
 			}
 			headers.XGossipBootId = &value
 		}
+		if values := rsp.Header.Values("X-Gossip-Trace-Id"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Trace-Id", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XGossipTraceId = &value
+		}
 		response.Headers201 = &headers
 	case rsp.StatusCode == 401:
 		var headers CreateCallResponse401Headers
@@ -4048,6 +4059,13 @@ func ParseHangUpCallResponse(rsp *http.Response) (*HangUpCallResponse, error) {
 			}
 			headers.XGossipBootId = &value
 		}
+		if values := rsp.Header.Values("X-Gossip-Trace-Id"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Trace-Id", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XGossipTraceId = &value
+		}
 		response.Headers202 = &headers
 	case rsp.StatusCode == 401:
 		var headers HangUpCallResponse401Headers
@@ -4117,6 +4135,13 @@ func ParseGetCallResponse(rsp *http.Response) (*GetCallResponse, error) {
 				return nil, err
 			}
 			headers.XGossipBootId = &value
+		}
+		if values := rsp.Header.Values("X-Gossip-Trace-Id"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Trace-Id", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XGossipTraceId = &value
 		}
 		response.Headers200 = &headers
 	case rsp.StatusCode == 401:
@@ -4678,6 +4703,13 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 				return nil, err
 			}
 			headers.XGossipBootId = &value
+		}
+		if values := rsp.Header.Values("X-Gossip-Trace-Id"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Trace-Id", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XGossipTraceId = &value
 		}
 		response.Headers200 = &headers
 	case rsp.StatusCode == 401:

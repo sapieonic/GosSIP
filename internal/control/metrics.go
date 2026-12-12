@@ -8,12 +8,22 @@ import (
 	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
-// reqInfo collects what the metrics middleware needs from inner middlewares: the
-// authenticated consumer (auth) and the matched route pattern (route). Inner handlers get a
-// copy of the request, so they write into this shared holder instead.
+// reqInfo collects what the tracing and metrics middlewares need from inner middlewares:
+// the authenticated consumer (auth) and the matched route pattern (route). Inner handlers
+// get a copy of the request, so they write into this shared holder instead. The outermost
+// of the two middlewares creates it and the other reuses it.
 type reqInfo struct {
 	consumer string
 	route    string
+}
+
+// withReqInfo returns r's holder, creating one (and a request carrying it) when r has none.
+func withReqInfo(r *http.Request) (*reqInfo, *http.Request) {
+	if ri := reqInfoFrom(r.Context()); ri != nil {
+		return ri, r
+	}
+	ri := &reqInfo{}
+	return ri, r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri))
 }
 
 type reqInfoKey struct{}
@@ -23,10 +33,27 @@ func reqInfoFrom(ctx context.Context) *reqInfo {
 	return ri
 }
 
-// statusWriter remembers the status code written.
+// statusWriter remembers the status code written and the API error code of an error
+// response (noteErrorCode).
 type statusWriter struct {
 	http.ResponseWriter
-	code int
+	code    int
+	errCode string
+}
+
+// noteErrorCode tells every statusWriter in w's wrapping chain the API error code of the
+// response being written.
+func noteErrorCode(w http.ResponseWriter, code string) {
+	for w != nil {
+		if sw, ok := w.(*statusWriter); ok {
+			sw.errCode = code
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = u.Unwrap()
+	}
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -52,9 +79,9 @@ func metricsMiddleware(m *telemetry.Metrics, now func() time.Time) func(http.Han
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := now()
-			ri := &reqInfo{}
+			ri, r := withReqInfo(r)
 			sw := &statusWriter{ResponseWriter: w}
-			next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri)))
+			next.ServeHTTP(sw, r)
 			route := ri.route
 			if route == "" {
 				route = "unmatched"

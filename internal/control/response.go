@@ -15,6 +15,9 @@ type response struct {
 	status int
 	header http.Header // extra headers; Content-Type is added when body is set
 	body   []byte      // nil for 204 and 302
+	// errCode is the API error code of an error response ("" otherwise), reported to the
+	// tracing middleware as the span's error.type.
+	errCode string
 }
 
 // jsonResponse renders v as the JSON body of a response with the given status.
@@ -27,6 +30,9 @@ func jsonResponse(status int, v any) (*response, error) {
 }
 
 func (r *response) write(w http.ResponseWriter) error {
+	if r.errCode != "" {
+		noteErrorCode(w, r.errCode)
+	}
 	h := w.Header()
 	for k, vs := range r.header {
 		h[k] = append([]string(nil), vs...)
@@ -44,7 +50,7 @@ func (r *response) write(w http.ResponseWriter) error {
 
 // clone returns a deep copy, so a stored response is never shared with a writer.
 func (r *response) clone() *response {
-	return &response{status: r.status, header: r.header.Clone(), body: bytes.Clone(r.body)}
+	return &response{status: r.status, header: r.header.Clone(), body: bytes.Clone(r.body), errCode: r.errCode}
 }
 
 func (r *response) VisitCheckTrunkResponse(w http.ResponseWriter) error     { return r.write(w) }

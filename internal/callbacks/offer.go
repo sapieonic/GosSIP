@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/contract"
@@ -137,6 +138,7 @@ type HTTPOfferClient struct {
 	maxBody int64
 	log     *slog.Logger
 	ua      string
+	tracer  trace.Tracer // nil: no spans
 }
 
 // NewOfferClient returns an HTTPOfferClient.
@@ -147,7 +149,8 @@ func NewOfferClient(opts OfferClientOptions) *HTTPOfferClient {
 		client = &c
 	}
 	client.CheckRedirect = noRedirect
-	c := &HTTPOfferClient{client: client, now: opts.Now, maxBody: opts.MaxBody, log: opts.Logger, ua: opts.UserAgent}
+	c := &HTTPOfferClient{client: client, now: opts.Now, maxBody: opts.MaxBody, log: opts.Logger, ua: opts.UserAgent,
+		tracer: tracerOf(opts.TracerProvider)}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -169,7 +172,9 @@ func NewOfferClient(opts OfferClientOptions) *HTTPOfferClient {
 // deadline when zero. A connection failure (no response at all) is retried once, with
 // the same event_id and X-Gossip-Delivery-Attempt 2, if the deadline has not passed.
 // Any failure (transport, timeout, non-2xx, invalid or unknown-field answer, late
-// answer) returns an *OfferError; the stats are filled as far as they got.
+// answer) returns an *OfferError; the stats are filled as far as they got. Each attempt
+// is an inbound.offer CLIENT span, a child of ctx's span (the call's), and its request
+// context carries that span so the egress transport injects traceparent.
 func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url string, ev *InboundOffer) (OfferAnswer, OfferStats, error) {
 	var stats OfferStats
 	deadline, ok := ctx.Deadline()
@@ -198,9 +203,11 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 	}
 	var ans OfferAnswer
 	for attempt := 1; ; attempt++ {
+		actx, span := c.startAttempt(ctx, url, attempt)
 		var req *http.Request
-		req, err = c.request(ctx, url, h.EventID, body, attempt)
+		req, err = c.request(actx, url, h.EventID, body, attempt)
 		if err != nil {
+			endClientSpan(span, OfferOutcomeError, string(OfferBadRequest), 0, false)
 			return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
 		}
 		now := c.now()
@@ -209,6 +216,8 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		}
 		signing.SetHeaders(req.Header, consumer.secrets(), http.MethodPost, url, string(consumer.ID), now, body)
 		ans, err = c.roundTrip(ctx, req, &stats)
+		outcome, reason := offerOutcome(err)
+		endClientSpan(span, outcome, reason, stats.HTTPStatus, err == nil)
 		// A connection failure (no response at all) is retried once while the budget
 		// lasts; anything else, or a second failure, is final.
 		if attempt > 1 || !isConnectionFailure(err, &stats) || ctx.Err() != nil {
@@ -225,6 +234,40 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		return OfferAnswer{}, stats, err
 	}
 	return ans, stats, nil
+}
+
+// startAttempt starts the inbound.offer span of one attempt.
+func (c *HTTPOfferClient) startAttempt(ctx context.Context, url string, attempt int) (context.Context, trace.Span) {
+	if c.tracer == nil {
+		return ctx, trace.SpanFromContext(context.Background())
+	}
+	attrs := append([]attribute.KeyValue{
+		attribute.Int("attempt", attempt),
+		attribute.String("http.request.method", http.MethodPost),
+	}, serverAddressAttr(url)...)
+	return startClientSpan(c.tracer, ctx, trace.SpanContext{}, SpanInboundOffer, attrs...)
+}
+
+// offerOutcome maps an attempt's error to the span's outcome and reason: answered (a valid
+// answer, accept or reject), invalid (a 2xx without a valid answer), refused (a non-2xx),
+// timeout, or error (a connection failure or a request that could not be built).
+func offerOutcome(err error) (outcome, reason string) {
+	if err == nil {
+		return OfferOutcomeAnswered, ""
+	}
+	var oe *OfferError
+	if !errors.As(err, &oe) {
+		return OfferOutcomeError, ""
+	}
+	switch oe.Kind {
+	case OfferInvalidAnswer:
+		return OfferOutcomeInvalid, string(oe.Kind)
+	case OfferHTTPStatus:
+		return OfferOutcomeRefused, string(oe.Kind)
+	case OfferTimeout:
+		return OfferOutcomeTimeout, string(oe.Kind)
+	}
+	return OfferOutcomeError, string(oe.Kind)
 }
 
 // request builds one attempt of the offer; the caller signs it.

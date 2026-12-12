@@ -115,6 +115,14 @@ info:
     Every response carries `X-Gossip-Boot-Id`. When it changes, the edge has restarted and lost
     its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs.
 
+    ## Tracing
+    Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
+    signed; when the edge exports traces it continues that trace (a call placed by
+    `POST /v1/calls` joins it) and otherwise starts a new one. While tracing is on, every
+    response carries `X-Gossip-Trace-Id` (32 lower-case hex digits): quote it, with
+    `X-Request-Id`, when reporting a problem. Callbacks, inbound offers and the media
+    WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
+
     ## Callbacks
     See `webhooks`. All callbacks are signed (`api/signing.md`), carry the envelope in
     `schemas/callback-envelope.json`, and are retried with back-off on 408, 429, 5xx,
@@ -182,6 +190,8 @@ paths:
               $ref: '#/components/headers/IdempotentReplayed'
             X-Gossip-Boot-Id:
               $ref: '#/components/headers/BootId'
+            X-Gossip-Trace-Id:
+              $ref: '#/components/headers/TraceId'
           content:
             application/json:
               schema:
@@ -214,6 +224,7 @@ paths:
           description: The call.
           headers:
             X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+            X-Gossip-Trace-Id: { $ref: '#/components/headers/TraceId' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Call' }
@@ -238,6 +249,7 @@ paths:
           description: CANCEL or BYE sent.
           headers:
             X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+            X-Gossip-Trace-Id: { $ref: '#/components/headers/TraceId' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Call' }
@@ -578,6 +590,7 @@ paths:
           description: Health.
           headers:
             X-Gossip-Boot-Id: { $ref: '#/components/headers/BootId' }
+            X-Gossip-Trace-Id: { $ref: '#/components/headers/TraceId' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -789,6 +802,11 @@ components:
     BootId:
       description: Boot id of the edge process that answered. Present on every response.
       schema: { $ref: './schemas/common.json#/$defs/BootId' }
+    TraceId:
+      description: |
+        W3C trace id of the request's trace (the incoming `traceparent`'s, or a new one).
+        Present while the edge exports traces; absent otherwise.
+      schema: { type: string, pattern: '^[0-9a-f]{32}$' }
     IdempotentReplayed:
       description: '"true" when this response is a replay of a stored response for the same Idempotency-Key.'
       schema: { type: string, enum: ['true'] }

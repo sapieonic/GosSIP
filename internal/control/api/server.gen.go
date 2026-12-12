@@ -4034,6 +4034,7 @@ type CreateCall201ResponseHeaders struct {
 	IdempotentReplayed *string
 	Location           *string
 	XGossipBootId      *CommonBootId
+	XGossipTraceId     *string
 }
 
 type CreateCall201JSONResponse struct {
@@ -4073,6 +4074,15 @@ func (response CreateCall201JSONResponse) VisitCreateCallResponse(w http.Respons
 				return fmt.Errorf("error styling response header X-Gossip-Boot-Id: %w", err)
 			}
 			w.Header().Set("X-Gossip-Boot-Id", v)
+		}
+	}
+	if response.Headers.XGossipTraceId != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Gossip-Trace-Id", *response.Headers.XGossipTraceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Gossip-Trace-Id: %w", err)
+			}
+			w.Header().Set("X-Gossip-Trace-Id", v)
 		}
 	}
 	w.WriteHeader(201)
@@ -4283,7 +4293,8 @@ type HangUpCallResponseObject interface {
 }
 
 type HangUpCall202ResponseHeaders struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 type HangUpCall202JSONResponse struct {
@@ -4305,6 +4316,15 @@ func (response HangUpCall202JSONResponse) VisitHangUpCallResponse(w http.Respons
 				return fmt.Errorf("error styling response header X-Gossip-Boot-Id: %w", err)
 			}
 			w.Header().Set("X-Gossip-Boot-Id", v)
+		}
+	}
+	if response.Headers.XGossipTraceId != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Gossip-Trace-Id", *response.Headers.XGossipTraceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Gossip-Trace-Id: %w", err)
+			}
+			w.Header().Set("X-Gossip-Trace-Id", v)
 		}
 	}
 	w.WriteHeader(202)
@@ -4372,7 +4392,8 @@ type GetCallResponseObject interface {
 }
 
 type GetCall200ResponseHeaders struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 type GetCall200JSONResponse struct {
@@ -4394,6 +4415,15 @@ func (response GetCall200JSONResponse) VisitGetCallResponse(w http.ResponseWrite
 				return fmt.Errorf("error styling response header X-Gossip-Boot-Id: %w", err)
 			}
 			w.Header().Set("X-Gossip-Boot-Id", v)
+		}
+	}
+	if response.Headers.XGossipTraceId != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Gossip-Trace-Id", *response.Headers.XGossipTraceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Gossip-Trace-Id: %w", err)
+			}
+			w.Header().Set("X-Gossip-Trace-Id", v)
 		}
 	}
 	w.WriteHeader(200)
@@ -5107,7 +5137,8 @@ type GetHealthResponseObject interface {
 }
 
 type GetHealth200ResponseHeaders struct {
-	XGossipBootId *CommonBootId
+	XGossipBootId  *CommonBootId
+	XGossipTraceId *string
 }
 
 type GetHealth200JSONResponse struct {
@@ -5129,6 +5160,15 @@ func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseW
 				return fmt.Errorf("error styling response header X-Gossip-Boot-Id: %w", err)
 			}
 			w.Header().Set("X-Gossip-Boot-Id", v)
+		}
+	}
+	if response.Headers.XGossipTraceId != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Gossip-Trace-Id", *response.Headers.XGossipTraceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Gossip-Trace-Id: %w", err)
+			}
+			w.Header().Set("X-Gossip-Trace-Id", v)
 		}
 	}
 	w.WriteHeader(200)

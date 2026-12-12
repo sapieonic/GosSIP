@@ -70,6 +70,8 @@ type hit struct {
 	Status   int
 	SigErr   error
 	Body     []byte
+	// TraceParent is the request's traceparent header ("" when none).
+	TraceParent string
 }
 
 // receiver is a consumer endpoint that verifies signatures and answers with respond.
@@ -112,7 +114,7 @@ func (r *receiver) serve(w http.ResponseWriter, req *http.Request) {
 	h := hit{
 		Path: req.URL.Path, Event: env.Event, EventID: env.EventID, CallID: env.CallID,
 		Sequence: env.Sequence, Attempt: attempt, Nonce: req.Header.Get(signing.HeaderNonce),
-		SigErr: sigErr, Body: body,
+		SigErr: sigErr, Body: body, TraceParent: req.Header.Get("traceparent"),
 	}
 	if req.Header.Get(HeaderEvent) != env.Event || req.Header.Get(HeaderEventID) != env.EventID {
 		r.t.Errorf("X-Gossip-Event headers %q/%q do not match body %q/%q",
