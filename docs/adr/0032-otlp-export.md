@@ -55,7 +55,9 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
    now created in `cmd/gossip` before the logger and passed to `app.New`.
 4. **Exporters: OTLP/HTTP with protobuf only**, gzip, 10 s timeout per request, the exporter's
    retry limited to 15 s in total (1 s initial, 5 s maximum interval), the system roots, and an
-   HTTP client of its own (never the consumer egress client, whose policy refuses loopback).
+   HTTP client of its own (never the consumer egress client, whose policy refuses loopback)
+   that never follows a redirect, so the `Authorization` header cannot be re-sent to another
+   URL (an https to http redirect would send it in clear); a 3xx fails the export.
    gRPC is not supported: Grafana Cloud's gateway is HTTP only and the gRPC exporters pull in
    the whole gRPC tree (`docs/research/library-evaluation.md` §9).
 5. **Metrics.** A periodic OTLP reader is added to the *existing* meter provider: the same
