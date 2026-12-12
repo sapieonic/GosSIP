@@ -641,10 +641,9 @@ func (u *Uploader) startUploadSpan(ctx context.Context, it SpoolItem) (context.C
 // endUploadSpan ends an attempt's span with its outcome.
 func endUploadSpan(span trace.Span, err error, cancelled bool) {
 	if span.IsRecording() {
-		switch {
-		case err == nil:
+		if err == nil {
 			span.SetAttributes(attribute.String("outcome", "ok"))
-		default:
+		} else {
 			typ := "store_error"
 			switch {
 			case cancelled:

@@ -59,8 +59,8 @@ func TestRefusalSpans(t *testing.T) {
 			got := map[attribute.Key]attribute.Value{}
 			for _, kv := range s.Attributes() {
 				got[kv.Key] = kv.Value
-				if digits.MatchString(kv.Value.Emit()) {
-					t.Errorf("attribute %s = %q carries a number", kv.Key, kv.Value.Emit())
+				if digits.MatchString(kv.Value.String()) {
+					t.Errorf("attribute %s = %q carries a number", kv.Key, kv.Value.String())
 				}
 			}
 			if got["result"].AsString() != tt.result || got["sip_status"].AsInt64() != int64(tt.code) ||
