@@ -68,6 +68,11 @@ jobs:
         with:
           version: v2.15.0
           args: --build-tags soak ./test/e2e/...
+      - name: golangci-lint (otelbench build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags otelbench ./test/e2e/...
       - name: golangci-lint (testportal build tag)
         uses: golangci/golangci-lint-action@v9
         with:
