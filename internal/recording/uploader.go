@@ -546,7 +546,8 @@ func (u *Uploader) settle(r result) {
 // already uploaded.
 func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	s := u.o.Spool
-	log := u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key)
+	// The item's lines belong to the call's trace (ADR 0033), however late they come.
+	log := telemetry.LoggerWithSpan(u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key), callTrace(it))
 	if it.State == StateUploaded || it.State == StateFailed {
 		return u.emitCallback(it, callTrace(it))
 	}
