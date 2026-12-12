@@ -280,7 +280,12 @@ func TestClassifyExportFailures(t *testing.T) {
 			r.SetStatus(c.status)
 			r.SetBlackhole(c.blackhole)
 			opts := testOTelOptions(r)
-			opts.ExportTimeout = 300 * time.Millisecond
+			// The black hole needs a short timeout; a status case needs the first response
+			// (429 and 503 retry after about 1 s), which a loaded machine may delay.
+			opts.ExportTimeout = time.Second
+			if c.blackhole {
+				opts.ExportTimeout = 300 * time.Millisecond
+			}
 			o := newTestOTel(t, opts)
 			m, err := New(Options{Readers: []sdkmetric.Reader{o.MetricReader()}, Resource: o.Resource()})
 			if err != nil {
