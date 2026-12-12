@@ -189,10 +189,8 @@ const shutdownGrace = 50 * time.Millisecond
 
 // Shutdown stops intake, sends what is queued until ctx ends and counts the rest as
 // shutdown drops. Later calls return nil.
-func (b *batcher[T]) Shutdown(ctx context.Context) error {
-	first := false
+func (b *batcher[T]) Shutdown(ctx context.Context) (err error) {
 	b.stopOnce.Do(func() {
-		first = true
 		b.closed.Store(true)
 		if ctx.Err() != nil {
 			b.cancelRun() // no budget left: cut the export in flight short at once
@@ -209,11 +207,9 @@ func (b *batcher[T]) Shutdown(ctx context.Context) error {
 			}
 		}
 		b.cancelRun()
+		err = ctx.Err()
 	})
-	if !first {
-		return nil
-	}
-	return ctx.Err()
+	return err
 }
 
 // stopOnce runs a processor's shutdown once and remembers its error: OTel.Shutdown calls
@@ -229,11 +225,23 @@ func (s *stopOnce) do(f func() error) error {
 	return s.err
 }
 
+// batchProc is what spanProcessor and logProcessor share: a batcher, the exporter it
+// feeds and a once-only shutdown of both.
+type batchProc[T any] struct {
+	b    *batcher[T]
+	exp  interface{ Shutdown(context.Context) error }
+	stop stopOnce
+}
+
+func (p *batchProc[T]) ForceFlush(ctx context.Context) error { return p.b.ForceFlush(ctx) }
+
+func (p *batchProc[T]) Shutdown(ctx context.Context) error {
+	return p.stop.do(func() error { return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx)) })
+}
+
 // spanProcessor feeds sampled spans to a batcher.
 type spanProcessor struct {
-	b    *batcher[sdktrace.ReadOnlySpan]
-	exp  sdktrace.SpanExporter
-	stop stopOnce
+	batchProc[sdktrace.ReadOnlySpan]
 }
 
 func (p *spanProcessor) OnStart(context.Context, sdktrace.ReadWriteSpan) {}
@@ -244,17 +252,9 @@ func (p *spanProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 	}
 }
 
-func (p *spanProcessor) ForceFlush(ctx context.Context) error { return p.b.ForceFlush(ctx) }
-
-func (p *spanProcessor) Shutdown(ctx context.Context) error {
-	return p.stop.do(func() error { return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx)) })
-}
-
 // logProcessor feeds copies of log records to a batcher.
 type logProcessor struct {
-	b    *batcher[sdklog.Record]
-	exp  sdklog.Exporter
-	stop stopOnce
+	batchProc[sdklog.Record]
 }
 
 // Enabled is true: the slog level check runs before records reach the SDK.
@@ -265,10 +265,4 @@ func (p *logProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
 		p.b.enqueue(r.Clone())
 	}
 	return nil
-}
-
-func (p *logProcessor) ForceFlush(ctx context.Context) error { return p.b.ForceFlush(ctx) }
-
-func (p *logProcessor) Shutdown(ctx context.Context) error {
-	return p.stop.do(func() error { return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx)) })
 }

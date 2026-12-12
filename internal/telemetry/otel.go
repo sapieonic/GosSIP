@@ -186,37 +186,26 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 	}
 	ot := &OTel{res: res, signals: map[string]*signalState{}, secrets: headerSecrets(o.Headers)}
 
-	var spanExp sdktrace.SpanExporter
-	var logExp sdklog.Exporter
-	var metricExp sdkmetric.Exporter
-	if o.Traces {
-		if spanExp = o.SpanExporter; spanExp == nil {
-			if spanExp, err = newSpanExporter(ctx, o, client); err != nil {
-				return nil, ot.scrubErr(err)
-			}
-		}
-	}
-	if o.Logs {
-		if logExp = o.LogExporter; logExp == nil {
-			if logExp, err = newLogExporter(ctx, o, client); err != nil {
-				return nil, ot.scrubErr(err)
-			}
-		}
-	}
-	if o.Metrics {
-		if metricExp = o.MetricExporter; metricExp == nil {
-			if metricExp, err = newMetricExporter(ctx, o, client); err != nil {
-				return nil, ot.scrubErr(err)
-			}
-		}
+	// fail stops what the earlier signals started (batchers, the metric reader) and
+	// returns err scrubbed.
+	fail := func(err error) (*OTel, error) {
+		stopCtx, cancel := context.WithCancel(ctx)
+		cancel() // nothing was sent: stop at once
+		_ = ot.Shutdown(stopCtx)
+		return nil, ot.scrubErr(err)
 	}
 
-	if spanExp != nil {
-		st := &signalState{signal: SignalTraces, o: ot}
-		ot.signals[SignalTraces] = st
-		b := newBatcher(ot, st, batcherConfig{queue: o.SpanQueue, maxBatch: o.MaxBatch, interval: o.SpanInterval, timeout: o.ExportTimeout},
-			spanExp.ExportSpans)
-		ot.spanProc = &spanProcessor{b: b, exp: spanExp}
+	if o.Traces {
+		exp := o.SpanExporter
+		if exp == nil {
+			if exp, err = newSpanExporter(ctx, o, client); err != nil {
+				return fail(err)
+			}
+		}
+		b := newBatcher(ot, ot.newSignal(SignalTraces),
+			batcherConfig{queue: o.SpanQueue, maxBatch: o.MaxBatch, interval: o.SpanInterval, timeout: o.ExportTimeout},
+			exp.ExportSpans)
+		ot.spanProc = &spanProcessor{batchProc: batchProc[sdktrace.ReadOnlySpan]{b: b, exp: exp}}
 		ot.tp = sdktrace.NewTracerProvider(
 			sdktrace.WithResource(res),
 			sdktrace.WithSampler(sampler),
@@ -224,20 +213,29 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 			sdktrace.WithSpanProcessor(ot.spanProc),
 		)
 	}
-	if metricExp != nil {
-		st := &signalState{signal: SignalMetrics, o: ot}
-		ot.signals[SignalMetrics] = st
+	if o.Metrics {
+		exp := o.MetricExporter
+		if exp == nil {
+			if exp, err = newMetricExporter(ctx, o, client); err != nil {
+				return fail(err)
+			}
+		}
 		ot.metricTimeout = metricTimeoutFactor * o.ExportTimeout
-		ot.reader = sdkmetric.NewPeriodicReader(&countingMetricExporter{Exporter: metricExp, o: ot, st: st},
+		ot.reader = sdkmetric.NewPeriodicReader(&countingMetricExporter{Exporter: exp, o: ot, st: ot.newSignal(SignalMetrics)},
 			sdkmetric.WithInterval(o.MetricInterval),
 			sdkmetric.WithTimeout(ot.metricTimeout))
 	}
-	if logExp != nil {
-		st := &signalState{signal: SignalLogs, o: ot}
-		ot.signals[SignalLogs] = st
-		b := newBatcher(ot, st, batcherConfig{queue: o.LogQueue, maxBatch: o.MaxBatch, interval: o.LogInterval, timeout: o.ExportTimeout},
-			logExp.Export)
-		ot.logProc = &logProcessor{b: b, exp: logExp}
+	if o.Logs {
+		exp := o.LogExporter
+		if exp == nil {
+			if exp, err = newLogExporter(ctx, o, client); err != nil {
+				return fail(err)
+			}
+		}
+		b := newBatcher(ot, ot.newSignal(SignalLogs),
+			batcherConfig{queue: o.LogQueue, maxBatch: o.MaxBatch, interval: o.LogInterval, timeout: o.ExportTimeout},
+			exp.Export)
+		ot.logProc = &logProcessor{batchProc: batchProc[sdklog.Record]{b: b, exp: exp}}
 		ot.lp = sdklog.NewLoggerProvider(
 			sdklog.WithResource(res),
 			sdklog.WithAttributeCountLimit(sdkAttributeCountLimit),
@@ -246,6 +244,13 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 		)
 	}
 	return ot, nil
+}
+
+// newSignal registers the export-health state of an enabled signal.
+func (o *OTel) newSignal(name string) *signalState {
+	st := &signalState{signal: name, o: o}
+	o.signals[name] = st
+	return st
 }
 
 // sdkAttributeCountLimit is the SDK's default attribute count limit, given explicitly
