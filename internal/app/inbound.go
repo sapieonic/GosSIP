@@ -10,6 +10,7 @@ func (a *App) setupInbound() error {
 		Trunks: a.trunks, DIDs: a.dids, Calls: a.calls,
 		DrainRetryAfter: a.opts.DrainRetryAfter,
 		Metrics:         a.metrics, Logger: a.log,
+		TracerProvider: a.tracerProvider(),
 	})
 	if err != nil {
 		return err

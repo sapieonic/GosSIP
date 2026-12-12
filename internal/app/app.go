@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/clips"
@@ -226,10 +227,18 @@ func (a *App) undo() {
 	a.closers = nil
 }
 
+// buildMetrics builds the metric set, with the OTLP reader and the process resource
+// when OTLP metrics are on (ADR 0032 §5). A test that passes Options.Metrics brings its
+// own meter provider: the OTLP reader is not attached to it.
 func (a *App) buildMetrics() error {
 	a.metrics = a.opts.Metrics
 	if a.metrics == nil {
-		m, err := telemetry.New(telemetry.Options{RuntimeMetrics: true})
+		mo := telemetry.Options{RuntimeMetrics: true}
+		if a.opts.OTel.Enabled() {
+			mo.Readers = []sdkmetric.Reader{a.opts.OTel.MetricReader()}
+			mo.Resource = a.opts.OTel.Resource()
+		}
+		m, err := telemetry.New(mo)
 		if err != nil {
 			return err
 		}
@@ -309,7 +318,8 @@ func (a *App) ownAddrs() []netip.Addr {
 // buildEgress builds the HTTP client of every connection to a consumer service
 // (callbacks, inbound offers, media WebSocket upgrades): it checks each address it
 // connects to, after DNS resolution, against the egress policy, and trusts the system
-// roots plus GOSSIP_CONSUMER_CA_FILE. One client (and transport) is shared.
+// roots plus GOSSIP_CONSUMER_CA_FILE. One client (and transport) is shared. With OTLP on,
+// each request carries the traceparent of its context (ADR 0032 §9).
 func (a *App) buildEgress() error {
 	pool, err := config.ConsumerCAPool(a.cfg.ConsumerCAFile)
 	if err != nil {
@@ -322,7 +332,7 @@ func (a *App) buildEgress() error {
 	if pool != nil {
 		t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
-	a.egress = &http.Client{Transport: t}
+	a.egress = &http.Client{Transport: a.opts.OTel.Transport(t)}
 	return nil
 }
 
@@ -379,6 +389,7 @@ func (a *App) buildTrunks() error {
 		OnStateChange:              adapters.TrunkStateChange(a.metrics),
 		Jitter:                     a.opts.ProbeJitter,
 		AllowedDestinationPrefixes: cfg.AllowedDestinationPrefixes,
+		TracerProvider:             a.tracerProvider(),
 		OnPut:                      func(core.TrunkKey, bool) { kick() },
 		OnDelete: func(k core.TrunkKey) {
 			trunkDeleted(k)
@@ -420,7 +431,8 @@ func (a *App) buildTrunks() error {
 	disp, err := callbacks.NewDispatcher(callbacks.Options{
 		Consumers: cbs, Retry: a.opts.CallbackRetry, HTTPClient: a.egressClient(),
 		Observer: a.cbDrops, Logger: a.log, Store: a.opts.CallbackStore,
-		OnPanic: a.countPanic(core.ComponentCallbacks),
+		OnPanic:        a.countPanic(core.ComponentCallbacks),
+		TracerProvider: a.tracerProvider(),
 	})
 	if err != nil {
 		return err
@@ -452,6 +464,7 @@ func (a *App) buildRecording() error {
 		MaxSpoolAge:    a.cfg.RecordingMaxSpoolAge,
 		InitialBackoff: a.opts.UploadInitialBackoff, MaxBackoff: a.opts.UploadMaxBackoff,
 		Observer: obs, Logger: a.log,
+		TracerProvider: a.tracerProvider(),
 	})
 	if err != nil {
 		return err
@@ -489,11 +502,13 @@ func (a *App) buildCalls() error {
 		Sockets: session.WSDialer{}, Bridges: session.MediaBridges{}, Callbacks: a.callbacks,
 		Recorders: session.SpoolRecorders{Spool: a.spool}, Uploads: a.uploader,
 		Presigner: session.StorePresigner{Store: a.store, TTL: cfg.RecordingPresignTTL},
-		Offers:    callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log, HTTPClient: a.egressClient()}),
-		Clips:     a.clips,
-		URLs:      urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
-		Metrics:   a.metrics, Logger: a.log,
-		Journal: a.dialogJournal(),
+		Offers: callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log, HTTPClient: a.egressClient(),
+			TracerProvider: a.tracerProvider()}),
+		Clips:   a.clips,
+		URLs:    urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
+		Metrics: a.metrics, Logger: a.log,
+		Journal:        a.dialogJournal(),
+		TracerProvider: a.tracerProvider(),
 	})
 	if err != nil {
 		return err
@@ -515,6 +530,10 @@ func (a *App) buildControl() error {
 	opts.Drainer = sessionapi.Drainer{M: a.calls}
 	opts.Metrics = a.metrics
 	opts.Logger = a.log
+	if a.opts.OTel.Enabled() {
+		opts.TracerProvider = a.tracerProvider()
+		opts.Propagator = a.opts.OTel.Propagator()
+	}
 	srv, err := control.New(opts)
 	if err != nil {
 		return err
@@ -686,19 +705,24 @@ func (a *App) stop(ctx context.Context) error {
 	a.stopStack()
 	_ = a.stack.Close()
 
-	// 6. HTTP last, so health shows the drain until the end.
+	// 6. HTTP last, so health shows the drain until the end. Then, after the stopped line,
+	// the OTLP export (traces, a final metric collection, logs with that line) within what
+	// is left of the same deadline: telemetry never makes the stop longer (ADR 0032 §8).
 	httpCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HTTPShutdownTimeout)
+	defer cancel()
 	for _, s := range []*http.Server{a.controlSrv, a.opsSrv} {
 		if err := s.Shutdown(httpCtx); err != nil {
 			_ = s.Close()
 		}
 	}
-	cancel()
 	a.httpDone.Wait()
-	if a.ownMetric {
-		_ = a.metrics.Shutdown(context.WithoutCancel(ctx))
-	}
 	a.log.Info("stopped", "boot_id", a.bootID)
+	if err := a.opts.OTel.Shutdown(httpCtx); err != nil {
+		a.log.Debug("telemetry export shut down with an error", "error", err)
+	}
+	if a.ownMetric {
+		_ = a.metrics.Shutdown(httpCtx)
+	}
 	return errors.Join(errs...)
 }
 

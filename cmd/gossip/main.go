@@ -53,9 +53,23 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		_, _ = fmt.Fprintf(stderr, "gossip: invalid configuration:\n%v\n", err)
 		return exitConfig
 	}
+	// The boot id is the OTel resource's service.instance.id, so it exists before the
+	// exporters, the logger and the app (ADR 0032 §3).
+	bootID := app.NewBootID()
+	otl, err := telemetry.NewOTel(ctx, app.OTelOptions(cfg, version, bootID))
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "gossip: cannot set up OpenTelemetry export: %v\n", err)
+		return exitStart
+	}
+	telemetry.InstallErrorHandler(otl)
 	log := telemetry.NewLogger(stdout, cfg.LogLevel)
 	sip.SetLibraryLogger(log)
-	log.Info("starting",
+	var warnStderr io.Writer
+	if !cfg.LogStdout {
+		warnStderr = stderr // ADR 0033 §6: the OTLP log path may be the one failing
+	}
+	otl.SetWarnLogger(log, warnStderr)
+	log.Info("starting", append([]any{
 		"version", version,
 		"external_ip", cfg.ExternalIP,
 		"sip_udp_port", cfg.SIPPortUDP,
@@ -67,16 +81,18 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		"session_expires", cfg.SessionExpires,
 		"allowed_destination_prefixes", cfg.AllowedDestinationPrefixes,
 		"consumers", quotas(cfg),
-	)
+	}, otelFields(cfg)...)...)
 
-	a, err := app.New(cfg, app.Options{Logger: log, Version: version})
+	a, err := app.New(cfg, app.Options{Logger: log, Version: version, OTel: otl, BootID: bootID})
 	if err != nil {
 		log.Error("cannot build the service", "error", err)
+		shutdownOTel(otl)
 		return exitStart
 	}
 	if err := a.Start(ctx); err != nil {
 		log.Error("cannot start the service", "error", err)
 		_ = a.Stop(context.Background())
+		shutdownOTel(otl)
 		return exitStart
 	}
 	log.Info("ready", "boot_id", a.BootID(), "control_url", a.ControlURL(), "ops_url", a.OpsURL())
@@ -92,6 +108,32 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	}
 	// The app has logged "stopped" with the boot id.
 	return exitOK
+}
+
+// otelShutdownBudget bounds the OTLP flush when the service fails to build or start
+// (App.Stop does it otherwise, within its own last step).
+const otelShutdownBudget = 5 * time.Second
+
+func shutdownOTel(o *telemetry.OTel) {
+	ctx, cancel := context.WithTimeout(context.Background(), otelShutdownBudget)
+	defer cancel()
+	_ = o.Shutdown(ctx)
+}
+
+// otelFields describe the OTLP export in the starting line: never the headers, and of
+// the endpoint only its scheme and host.
+func otelFields(cfg config.Config) []any {
+	o := cfg.OTel
+	if !o.Enabled {
+		return []any{"otel_enabled", false}
+	}
+	return []any{
+		"otel_enabled", true,
+		"otel_endpoint_host", o.EndpointHost(),
+		"otel_service_name", o.ServiceName,
+		"otel_signals", o.Signals(),
+		"otel_sampler", fmt.Sprintf("%s(%g)", o.Sampler, o.SamplerArg),
+	}
 }
 
 // consumerQuota is one consumer's channel and CPS quota in the starting log line.
