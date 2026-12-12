@@ -610,7 +610,7 @@ func TestPrometheusPageUnchangedByOTLP(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet, "/metrics", nil)
 		rw := &bufferResponse{header: http.Header{}}
 		m.Handler().ServeHTTP(rw, req)
-		return rw.body.String()
+		return withoutRuntimeValues(rw.body.String())
 	}
 	res, err := buildResource(t.Context(), ResourceOptions{ServiceName: "gossip", ServiceVersion: "1", InstanceID: "boot_X"})
 	if err != nil {
@@ -624,6 +624,20 @@ func TestPrometheusPageUnchangedByOTLP(t *testing.T) {
 	if strings.Contains(with, "target_info") || strings.Contains(with, "boot_X") {
 		t.Error("resource shown on the Prometheus page")
 	}
+}
+
+// withoutRuntimeValues drops the values of the process and Go runtime gauges, which change
+// between two scrapes; their names and labels are still compared.
+func withoutRuntimeValues(page string) string {
+	lines := strings.Split(page, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "gossip_go_") || strings.HasPrefix(l, "gossip_process_") {
+			if j := strings.LastIndexByte(l, ' '); j > 0 {
+				lines[i] = l[:j]
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 type bufferResponse struct {
