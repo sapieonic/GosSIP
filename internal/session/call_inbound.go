@@ -98,7 +98,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	}
 	// reject sends a final response to the trunk and counts it (direction inbound).
 	reject := func(code int, extra ...siplib.Header) {
-		refusalSpan(m.tracer, string(c), r.DID.TrunkID, result, code, r.DID.Number)
+		RefusalSpan(m.tracer, string(c), r.DID.TrunkID, result, code, func() string { return r.DID.Number })
 		if err := d.Reject(code, sip.Reason{}, extra...); err == nil {
 			m.d.Metrics.FinalResponse(string(c), string(core.DirectionInbound), r.DID.TrunkID, code)
 		}

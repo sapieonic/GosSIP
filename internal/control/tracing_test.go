@@ -17,6 +17,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
@@ -73,8 +74,8 @@ func TestTracingCreateCallContinuesTraceparent(t *testing.T) {
 	if got := s.Parent().SpanID().String(); got != incomingParent || !s.Parent().IsRemote() {
 		t.Errorf("parent %s (remote %v), want the incoming span %s", got, s.Parent().IsRemote(), incomingParent)
 	}
-	if got := r.header.Get(TraceIDHeader); got != incomingTraceID {
-		t.Errorf("%s = %q, want %s", TraceIDHeader, got, incomingTraceID)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != incomingTraceID {
+		t.Errorf("%s = %q, want %s", telemetry.HeaderTraceID, got, incomingTraceID)
 	}
 	if inHandler.SpanID() != s.SpanContext().SpanID() {
 		t.Errorf("the handler's context carries span %s, want the server span %s", inHandler.SpanID(), s.SpanContext().SpanID())
@@ -150,8 +151,8 @@ func TestTracingUnsampledParent(t *testing.T) {
 	if n := len(rec.Ended()) + len(rec.Started()); n != 0 {
 		t.Errorf("%d spans recorded under an unsampled parent", n)
 	}
-	if got := r.header.Get(TraceIDHeader); got != incomingTraceID {
-		t.Errorf("%s = %q, want the incoming %s", TraceIDHeader, got, incomingTraceID)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != incomingTraceID {
+		t.Errorf("%s = %q, want the incoming %s", telemetry.HeaderTraceID, got, incomingTraceID)
 	}
 	if inHandler.TraceID().String() != incomingTraceID || inHandler.IsSampled() || inHandler.TraceState().String() != "vendor=x" {
 		t.Errorf("handler span context %v (sampled %v, tracestate %q)", inHandler, inHandler.IsSampled(), inHandler.TraceState())
@@ -218,8 +219,8 @@ func TestTracingNewTraceAndErrorType(t *testing.T) {
 	if s.Parent().IsValid() {
 		t.Errorf("parent %v, want a root span", s.Parent())
 	}
-	if got := r.header.Get(TraceIDHeader); got != s.SpanContext().TraceID().String() || len(got) != 32 {
-		t.Errorf("%s = %q, want the span's trace id %s", TraceIDHeader, got, s.SpanContext().TraceID())
+	if got := r.header.Get(telemetry.HeaderTraceID); got != s.SpanContext().TraceID().String() || len(got) != 32 {
+		t.Errorf("%s = %q, want the span's trace id %s", telemetry.HeaderTraceID, got, s.SpanContext().TraceID())
 	}
 	if got := spanAttrs(s)["error.type"].AsString(); got != string(core.ErrDraining) {
 		t.Errorf("error.type %q, want draining", got)
@@ -281,12 +282,12 @@ func TestTracingHealthNotTraced(t *testing.T) {
 	if n := len(rec.Ended()) + len(rec.Started()); n != 0 {
 		t.Errorf("%d spans for /v1/health, want none", n)
 	}
-	if got := r.header.Get(TraceIDHeader); got != incomingTraceID {
-		t.Errorf("%s = %q on health, want the incoming %s", TraceIDHeader, got, incomingTraceID)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != incomingTraceID {
+		t.Errorf("%s = %q on health, want the incoming %s", telemetry.HeaderTraceID, got, incomingTraceID)
 	}
 	r = h.do("", http.MethodGet, healthPath, nil)
-	if got := r.header.Get(TraceIDHeader); got != "" {
-		t.Errorf("%s = %q on health without traceparent, want none", TraceIDHeader, got)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != "" {
+		t.Errorf("%s = %q on health without traceparent, want none", telemetry.HeaderTraceID, got)
 	}
 }
 
@@ -297,8 +298,8 @@ func TestTracingNilPropagatorStartsNewTrace(t *testing.T) {
 	if s.SpanContext().TraceID().String() == incomingTraceID || s.Parent().IsValid() {
 		t.Error("the traceparent was extracted without a propagator")
 	}
-	if r.header.Get(TraceIDHeader) != s.SpanContext().TraceID().String() {
-		t.Errorf("%s = %q", TraceIDHeader, r.header.Get(TraceIDHeader))
+	if r.header.Get(telemetry.HeaderTraceID) != s.SpanContext().TraceID().String() {
+		t.Errorf("%s = %q", telemetry.HeaderTraceID, r.header.Get(telemetry.HeaderTraceID))
 	}
 }
 
@@ -310,14 +311,14 @@ func TestTracingOffWithoutProvider(t *testing.T) {
 		return api.Call{}, false, nil
 	}
 	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", incomingTP)
-	if got := r.header.Get(TraceIDHeader); got != "" {
-		t.Errorf("%s = %q without a tracer provider", TraceIDHeader, got)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != "" {
+		t.Errorf("%s = %q without a tracer provider", telemetry.HeaderTraceID, got)
 	}
 	if inHandler.IsValid() {
 		t.Errorf("handler context carries %v without a tracer provider", inHandler)
 	}
 	r = h.do("", http.MethodGet, healthPath, nil, "traceparent", incomingTP)
-	if got := r.header.Get(TraceIDHeader); got != "" {
-		t.Errorf("%s = %q on health without a tracer provider", TraceIDHeader, got)
+	if got := r.header.Get(telemetry.HeaderTraceID); got != "" {
+		t.Errorf("%s = %q on health without a tracer provider", telemetry.HeaderTraceID, got)
 	}
 }

@@ -21,7 +21,6 @@
 package inbound
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -31,7 +30,6 @@ import (
 	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -87,10 +85,11 @@ type Config struct {
 
 // Router routes inbound INVITEs to the owning consumer's call.
 type Router struct {
-	cfg    Config
-	log    *slog.Logger
-	tracer trace.Tracer
-	spans  spanBucket // refusal root spans (ADR 0034)
+	cfg     Config
+	log     *slog.Logger
+	tracer  trace.Tracer
+	tracing bool       // a TracerProvider is set
+	spans   spanBucket // refusal root spans (ADR 0034)
 }
 
 // Refusal spans are root spans a sender chooses to cause: a scanner's flood of INVITEs
@@ -141,7 +140,7 @@ func New(cfg Config) (*Router, error) {
 	}
 	return &Router{
 		cfg: cfg, log: cfg.Logger.With("component", "inbound"), tracer: telemetry.Tracer(cfg.TracerProvider),
-		spans: spanBucket{now: time.Now},
+		tracing: cfg.TracerProvider != nil, spans: spanBucket{now: time.Now},
 	}, nil
 }
 
@@ -245,15 +244,16 @@ func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (route s
 // (E.164 when it can be), for the masked number of a refusal span. It is evaluated only
 // when that span records.
 func (r *Router) calledNumber(info dialog.IncomingCall, cands []core.TrunkKey) func() string {
+	idx, to := r.cfg.Trunks, info.ToUser
 	return func() string {
 		for _, key := range cands {
-			if tgt, ok := r.cfg.Trunks.Target(key); ok {
-				if n, ok := sip.ParseNumber(info.ToUser, tgt.NumberFormat, tgt.CountryCode); ok {
+			if tgt, ok := idx.Target(key); ok {
+				if n, ok := sip.ParseNumber(to, tgt.NumberFormat, tgt.CountryCode); ok {
 					return n
 				}
 			}
 		}
-		return info.ToUser
+		return to
 	}
 }
 
@@ -272,24 +272,14 @@ func (r *Router) refuse(d session.InboundDialog, called func() string, consumer,
 	r.cfg.Metrics.FinalResponse(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, code)
 }
 
-// refusalSpan records a refused INVITE as a short root sip.invite SERVER span (ADR 0034):
-// no call exists, so this is all the trace there is. The called number is masked (ADR 0036)
-// and worked out only for a span that records. Refusal spans are rate-limited (spanBucket).
+// refusalSpan records a refused INVITE as a short root sip.invite SERVER span
+// (session.RefusalSpan): no call exists, so this is all the trace there is. Refusal spans
+// are rate-limited (spanBucket); with no TracerProvider the bucket is not touched.
 func (r *Router) refusalSpan(called func() string, consumer, result string, code int) {
-	if !r.spans.take() {
+	if !r.tracing || !r.spans.take() {
 		return
 	}
-	_, s := r.tracer.Start(context.Background(), "sip.invite", trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot())
-	if s.IsRecording() {
-		s.SetAttributes(
-			attribute.String("consumer", consumer),
-			attribute.String("trunk_id", telemetry.TrunkNone),
-			attribute.String("result", result),
-			attribute.Int("sip_status", code),
-			attribute.String("did_masked", telemetry.MaskE164(called())), // guard:M32 — only masked
-		)
-	}
-	s.End()
+	session.RefusalSpan(r.tracer, consumer, telemetry.TrunkNone, result, code, called)
 }
 
 var (

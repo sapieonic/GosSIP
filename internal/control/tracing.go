@@ -14,10 +14,6 @@ import (
 	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
-// TraceIDHeader carries the request's trace id (32 lower-case hex digits) on the response,
-// next to X-Request-Id, while tracing is on (ADR 0034 §6).
-const TraceIDHeader = telemetry.HeaderTraceID
-
 // spanUnmatched names the span of a request that matched no operation.
 const spanUnmatched = "unmatched"
 
@@ -45,17 +41,18 @@ func tracingMiddleware(tp trace.TracerProvider, prop propagation.TextMapPropagat
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			ctx, span := tracer.Start(ctx, spanUnmatched, trace.WithSpanKind(trace.SpanKindServer),
-				trace.WithAttributes(
+			ctx, span := tracer.Start(ctx, spanUnmatched, trace.WithSpanKind(trace.SpanKindServer))
+			defer span.End()
+			if span.IsRecording() { // the request id of an unrecorded span is not worked out
+				span.SetAttributes(
 					attribute.String("http.request.method", spanMethod(r.Method)),
 					attribute.String("request_id", spanRequestID(ctx)),
-				))
-			defer span.End()
+				)
+			}
 			setTraceIDHeader(w, span.SpanContext())
-			ri, r := withReqInfo(r.WithContext(ctx))
-			sw := &statusWriter{ResponseWriter: w}
-			next.ServeHTTP(sw, r)
-			finishServerSpan(span, ri, sw)
+			ri, w, r := withReqInfo(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r)
+			finishServerSpan(span, ri)
 		})
 	}
 }
@@ -145,14 +142,12 @@ func isULID(s string) bool {
 }
 
 // finishServerSpan names the span after the matched route and records the outcome.
-func finishServerSpan(span trace.Span, ri *reqInfo, sw *statusWriter) {
+func finishServerSpan(span trace.Span, ri *reqInfo) {
 	if !span.IsRecording() {
 		return
 	}
-	code := sw.code
-	if code == 0 {
-		code = http.StatusOK
-	}
+	sw := ri.sw
+	code := sw.status()
 	attrs := make([]attribute.KeyValue, 0, 4)
 	if ri.route != "" {
 		span.SetName(ri.route)
@@ -177,10 +172,11 @@ func finishServerSpan(span trace.Span, ri *reqInfo, sw *statusWriter) {
 	}
 }
 
-// setTraceIDHeader puts sc's trace id in X-Gossip-Trace-Id when sc is valid.
+// setTraceIDHeader puts sc's trace id (32 lower-case hex digits) in X-Gossip-Trace-Id,
+// next to X-Request-Id, when sc is valid (ADR 0034 §6).
 func setTraceIDHeader(w http.ResponseWriter, sc trace.SpanContext) {
 	if sc.IsValid() {
-		w.Header().Set(TraceIDHeader, sc.TraceID().String())
+		w.Header().Set(telemetry.HeaderTraceID, sc.TraceID().String())
 	}
 }
 

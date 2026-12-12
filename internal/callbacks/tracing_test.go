@@ -313,20 +313,6 @@ func TestCallbackNoTracerNoTraceparent(t *testing.T) {
 	}
 }
 
-func TestServerAddress(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://user:pw@Hooks.Example.com:8443/cb?token=x": "hooks.example.com",
-		"wss://media.example.org/ws":                        "media.example.org",
-		"https://10.0.0.1/cb":                               "",
-		"http://[::1]:8080/cb":                              "",
-		"::not a url":                                       "",
-	} {
-		if got := serverAddress(raw); got != want {
-			t.Errorf("serverAddress(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}
-
 func TestOfferSpans(t *testing.T) {
 	stream := fixture(t, "inbound-offer-response-stream.json")
 	tests := []struct {
@@ -338,9 +324,9 @@ func TestOfferSpans(t *testing.T) {
 		errStat  bool
 		wantCode int64
 	}{
-		{"answered", 200, stream, OfferOutcomeAnswered, "", false, 200},
-		{"refused", 500, nil, OfferOutcomeRefused, string(OfferHTTPStatus), true, 500},
-		{"invalid", 200, []byte(`{"action":"maybe"}`), OfferOutcomeInvalid, string(OfferInvalidAnswer), true, 200},
+		{"answered", 200, stream, telemetry.OfferAnswered, "", false, 200},
+		{"refused", 500, nil, telemetry.OfferRefused, string(OfferHTTPStatus), true, 500},
+		{"invalid", 200, []byte(`{"action":"maybe"}`), telemetry.OfferInvalid, string(OfferInvalidAnswer), true, 200},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -389,7 +375,7 @@ func TestOfferSpansConnectionFailureAndTimeout(t *testing.T) {
 	}
 	for i, s := range spans {
 		a := attrsOf(s)
-		if a["outcome"].AsString() != OfferOutcomeError || a["attempt"].AsInt64() != int64(i+1) ||
+		if a["outcome"].AsString() != telemetry.OfferError || a["attempt"].AsInt64() != int64(i+1) ||
 			a["server.address"].AsString() != "offers.example.com" {
 			t.Errorf("span %d %v", i, s.Attributes())
 		}
@@ -404,7 +390,7 @@ func TestOfferSpansConnectionFailureAndTimeout(t *testing.T) {
 	defer cancel()
 	_, _, _ = NewOfferClient(OfferClientOptions{TracerProvider: tp}).Offer(ctx, voiceCore, srv.URL+"/offer", testOffer())
 	spans = spansNamed(rec, SpanInboundOffer)
-	if len(spans) != 1 || attrsOf(spans[0])["outcome"].AsString() != OfferOutcomeTimeout {
+	if len(spans) != 1 || attrsOf(spans[0])["outcome"].AsString() != telemetry.OfferTimeout {
 		t.Fatalf("timeout spans %v", spans)
 	}
 }

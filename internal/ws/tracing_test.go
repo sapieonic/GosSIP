@@ -117,9 +117,6 @@ func TestDialSpanFailures(t *testing.T) {
 			}
 		})
 	}
-	if got := serverAddress("wss://Media.Example.com:443/x?token=1"); got != "media.example.com" {
-		t.Errorf("serverAddress = %q", got)
-	}
 }
 
 func TestDialWithoutTracerPassesCallerContext(t *testing.T) {

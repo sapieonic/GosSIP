@@ -272,7 +272,9 @@ func (c *call) firstFrameHook() func(direction string) {
 // onSocketLost counts a media socket lost mid-call (media_ws.lost).
 func (c *call) onSocketLost(err error) {
 	c.wsLosses++
-	c.event("media_ws.lost", attribute.String(attrReason, lossReason(err)))
+	if c.spanRec {
+		c.event("media_ws.lost", attribute.String(attrReason, lossReason(err)))
+	}
 }
 
 // lossReason is a bounded name for why a media socket was lost.
@@ -300,26 +302,14 @@ func (c *call) recordSocketDial(r socketResult) {
 	c.m.d.Metrics.MediaWSConnect(c.spanCtx, string(c.cons.ID), r.err == nil, max(c.now().Sub(c.socketDialAt), 0))
 }
 
-// offerOutcome is the outcome label of an offer result.
+// offerOutcome is the outcome label of an offer result: callbacks.OfferOutcome, and a
+// context deadline that ended the offer without an *OfferError is a timeout.
 func offerOutcome(err error) string {
-	if err == nil {
-		return telemetry.OfferAnswered
-	}
-	var oe *callbacks.OfferError
-	if errors.As(err, &oe) {
-		switch oe.Kind {
-		case callbacks.OfferTimeout:
-			return telemetry.OfferTimeout
-		case callbacks.OfferHTTPStatus:
-			return telemetry.OfferRefused
-		case callbacks.OfferInvalidAnswer:
-			return telemetry.OfferInvalid
-		}
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	o, _ := callbacks.OfferOutcome(err)
+	if o == telemetry.OfferError && errors.Is(err, context.DeadlineExceeded) {
 		return telemetry.OfferTimeout
 	}
-	return telemetry.OfferError
+	return o
 }
 
 // mediaSummary is the call's media quality from the RTP stream's final counters.
@@ -359,14 +349,14 @@ func (c *call) endFields(ms telemetry.CallMediaSummary) []slog.Attr {
 }
 
 // endTrace ends the call span with the outcome (docs/telemetry-design.md §2.3) and ends
-// a sip.invite span still open. fields are the call's measurements (endFields).
-func (c *call) endTrace(fields []slog.Attr) {
+// a sip.invite span still open. v is the call's final view (publishFinal) and fields its
+// measurements (endFields).
+func (c *call) endTrace(v CallView, fields []slog.Attr) {
 	c.endInvite(c.sipFinal, c.q850, "")
 	if c.spanRec {
 		res := c.result
 		c.span.AddEvent("call.ended", trace.WithAttributes(
 			attribute.String(attrStatus, string(res.Status)), attribute.String(attrReason, string(res.Reason))))
-		v := c.snapshot()
 		ring, _ := v.RingMS()
 		talk, _ := v.TalkMS()
 		attrs := make([]attribute.KeyValue, 0, 24)
@@ -440,9 +430,11 @@ func slogToAttr(a slog.Attr) attribute.KeyValue {
 	return attribute.String(a.Key, v.String())
 }
 
-// refusalSpan records an inbound INVITE refused before a call exists: a short root
-// sip.invite SERVER span with the refusal (ADR 0034 item 3).
-func refusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did string) {
+// RefusalSpan records an inbound INVITE refused before a call exists: a short root
+// sip.invite SERVER span with the refusal (ADR 0034 item 3). The router (internal/inbound)
+// and the call manager both use it; the router rate-limits its calls. did gives the called
+// number, masked on the span (ADR 0036) and worked out only for a span that records.
+func RefusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did func() string) {
 	_, s := tr.Start(context.Background(), spanInvite, trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot())
 	if s.IsRecording() {
 		s.SetAttributes(
@@ -450,7 +442,7 @@ func refusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did 
 			attribute.String(attrTrunkID, trunk),
 			attribute.String(attrResult, result),
 			attribute.Int(attrSIPStatus, code),
-			attribute.String(attrDIDMasked, telemetry.MaskE164(did)),
+			attribute.String(attrDIDMasked, telemetry.MaskE164(did())), // guard:M32 — only masked
 		)
 	}
 	s.End()

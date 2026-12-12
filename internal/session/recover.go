@@ -175,9 +175,7 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 // when the entry stored it (so that trace gets its ending), else of ctx's, linked to the
 // recovery's span.
 func (m *Manager) startRecoverSpan(ctx context.Context, e journal.Entry, link trace.SpanContext) trace.Span {
-	if sc, ok := telemetry.ParseTraceParent(e.TraceParent); ok {
-		ctx = trace.ContextWithRemoteSpanContext(ctx, sc)
-	}
+	ctx, _ = telemetry.ContextWithTraceParent(ctx, e.TraceParent)
 	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindInternal)}
 	if link.IsValid() {
 		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: link}))
