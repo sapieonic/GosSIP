@@ -574,3 +574,42 @@ func TestOTelCollectorDown(t *testing.T) {
 		})
 	}
 }
+
+// TestOTelDisabledSendsNothing: with every OTLP option set but the switch off, NewOTel
+// builds nothing, and an edge that places a call and stops sends nothing to the endpoint
+// (mutation guard M30 end to end).
+func TestOTelDisabledSendsNothing(t *testing.T) {
+	t.Parallel()
+	r := otlptest.NewReceiver(t)
+	otl, err := telemetry.NewOTel(context.Background(), telemetry.OTelOptions{
+		Enabled: false, Endpoint: r.URL(), Traces: true, Metrics: true, Logs: true,
+		Resource:       telemetry.ResourceOptions{ServiceName: "gossip-e2e", InstanceID: "boot_off"},
+		MetricInterval: 100 * time.Millisecond, SpanInterval: 100 * time.Millisecond, LogInterval: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otl != nil {
+		t.Error("NewOTel built an exporter with the switch off")
+	}
+	log := telemetry.NewLogger(telemetry.LogOptions{Stdout: io.Discard, OTel: otl})
+	e := newEdge(t, edgeConfig{otel: otl, logger: log})
+	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.75"})
+	e.putTrunk(e.agencyCtl, "otel", trunkSpec(tr, "udp"))
+	const n = "+919820000075"
+	tr.SetScript(n, answered(50*time.Millisecond, 500*time.Millisecond))
+	c, hdr := dialTraced(t, e.agencyCtl, dialReq(e.agency, "otel", n, n))
+	if got := hdr.Get(telemetry.HeaderTraceID); got != "" {
+		t.Errorf("%s %q with OTLP off", telemetry.HeaderTraceID, got)
+	}
+	hangup(t, e.agency, c.Id, "completed", "", "remote")
+	for _, ev := range e.agency.Events(c.Id) {
+		if tp := ev.Header.Get("traceparent"); tp != "" {
+			t.Errorf("callback %s carries traceparent %q with OTLP off", ev.Event, tp)
+		}
+	}
+	e.stop()
+	if n := len(r.Raw()); n != 0 {
+		t.Errorf("the endpoint got %d requests with OTLP off", n)
+	}
+}

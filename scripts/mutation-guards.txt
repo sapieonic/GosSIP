@@ -65,6 +65,7 @@ M27     | internal/testportal/auth/session.go | // guard:M27 | s/m\.limit\.failL
 # -- P1: export switch, batcher, endpoint (M30, M34, M35)
 M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/telemetry | ^TestNewOTelDisabledBuildsNothing$
 M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/app | ^TestOTelSwitchOffBuildsNothing$
+M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./test/e2e | ^TestOTelDisabledSendsNothing$
 M34     | internal/telemetry/otel_batch.go | // guard:M34 | s/default:/case <-make(chan struct{}):/ | ./internal/telemetry | ^TestBatcherNeverBlocks$
 M35     | internal/config/otel.go | // guard:M35 | s/!isLoopbackHost\(u\.Hostname\(\)\)/false/ | ./internal/config | ^TestOTelEndpoint$
 
@@ -75,6 +76,7 @@ M31     | internal/telemetry/loghandler.go | guard:M31 — map keys | s/if hasRa
 # -- P4: number masking (M32)
 M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./internal/telemetry | ^TestMaskE164$
 M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./internal/session | ^TestNoPhoneNumberInSpans$
+M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./test/e2e | ^TestOTelEndToEnd$
 
 # -- P5: bounded labels (M33)
 M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$
