@@ -3,9 +3,6 @@ package ws
 import (
 	"context"
 	"errors"
-	"net/netip"
-	"net/url"
-	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -26,20 +23,21 @@ const (
 )
 
 // startConnectSpan starts the media_ws.connect CLIENT span under ctx's span. With no
-// TracerProvider it returns ctx and a no-op span.
-func startConnectSpan(ctx context.Context, streamURL string, opts Options) (context.Context, trace.Span) {
-	if opts.TracerProvider == nil {
-		return ctx, trace.SpanFromContext(context.Background())
+// TracerProvider (a nil tracer) it returns ctx and a no-op span.
+func startConnectSpan(ctx context.Context, tr trace.Tracer, streamURL string, opts Options) (context.Context, trace.Span) {
+	ctx, span := telemetry.StartClientSpan(tr, ctx, trace.SpanContext{}, SpanConnect)
+	if span.IsRecording() {
+		attrs := make([]attribute.KeyValue, 1, 3)
+		attrs[0] = attribute.Bool("reconnect", opts.Reconnect)
+		if opts.CallID != "" {
+			attrs = append(attrs, attribute.String("call_id", opts.CallID))
+		}
+		if kv, ok := telemetry.ServerAddressAttr(streamURL); ok {
+			attrs = append(attrs, kv)
+		}
+		span.SetAttributes(attrs...)
 	}
-	attrs := []attribute.KeyValue{attribute.Bool("reconnect", opts.Reconnect)}
-	if opts.CallID != "" {
-		attrs = append(attrs, attribute.String("call_id", opts.CallID))
-	}
-	if h := serverAddress(streamURL); h != "" {
-		attrs = append(attrs, attribute.String("server.address", h))
-	}
-	return telemetry.Tracer(opts.TracerProvider).Start(ctx, SpanConnect,
-		trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+	return ctx, span
 }
 
 // endConnectSpan records the upgrade's outcome (and the status of a refused upgrade) and
@@ -65,18 +63,4 @@ func endConnectSpan(span trace.Span, err error) {
 		}
 	}
 	span.End()
-}
-
-// serverAddress is the host name of raw, or "" when raw does not parse or its host is an
-// IP literal (ADR 0034 §5). Nothing else of the URL is recorded.
-func serverAddress(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	h := strings.ToLower(u.Hostname())
-	if _, err := netip.ParseAddr(h); h == "" || err == nil {
-		return ""
-	}
-	return h
 }

@@ -521,27 +521,27 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 			ao.Attempted(info, v == verdictDelivered, d.clock.Now().Sub(sent))
 		}
 		if err != nil && d.ctx.Err() != nil {
-			endClientSpan(span, OutcomeDropped, string(DropShutdown), status, false)
+			telemetry.EndClientSpan(span, OutcomeDropped, string(DropShutdown), status, false)
 			return d.dropped(info, DropShutdown, err)
 		}
 		switch v {
 		case verdictDelivered:
-			endClientSpan(span, OutcomeDelivered, "", status, true)
+			telemetry.EndClientSpan(span, OutcomeDelivered, "", status, true)
 			d.stats.delivered.Add(1)
 			if d.obs != nil {
 				d.obs.Delivered(info)
 			}
 			return Result{Delivery: info, Delivered: true}
 		case verdictDrop:
-			endClientSpan(span, OutcomeDropped, reason, status, false)
+			telemetry.EndClientSpan(span, OutcomeDropped, reason, status, false)
 			return d.dropped(info, DropReason(reason), err)
 		}
 		delay := d.retry.Delay(attempt, d.rnd())
 		if d.clock.Now().Add(delay).After(deadline) {
-			endClientSpan(span, OutcomeDropped, string(DropExpired), status, false)
+			telemetry.EndClientSpan(span, OutcomeDropped, string(DropExpired), status, false)
 			return d.dropped(info, DropExpired, err)
 		}
-		endClientSpan(span, OutcomeRetry, reason, status, false)
+		telemetry.EndClientSpan(span, OutcomeRetry, reason, status, false)
 		d.stats.retried.Add(1)
 		if d.obs != nil {
 			d.obs.Retried(info, reason)
@@ -560,17 +560,20 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 // span context, and returns a context under d.ctx that carries it (the egress transport
 // injects traceparent from it).
 func (d *Dispatcher) startAttempt(it *item, attempt int) (context.Context, trace.Span) {
-	if d.tracer == nil {
-		return startClientSpan(nil, d.ctx, it.trace, SpanCallbackDeliver)
+	ctx, span := telemetry.StartClientSpan(d.tracer, d.ctx, it.trace, SpanCallbackDeliver)
+	if span.IsRecording() {
+		attrs := make([]attribute.KeyValue, 5, 6)
+		attrs[0] = attribute.String("event", string(it.event))
+		attrs[1] = attribute.String("call_id", it.callID)
+		attrs[2] = attribute.String("consumer", string(it.consumer))
+		attrs[3] = attribute.Int("attempt", attempt)
+		attrs[4] = attribute.String("http.request.method", http.MethodPost)
+		if kv, ok := telemetry.ServerAddressAttr(it.url); ok {
+			attrs = append(attrs, kv)
+		}
+		span.SetAttributes(attrs...)
 	}
-	attrs := append([]attribute.KeyValue{
-		attribute.String("event", string(it.event)),
-		attribute.String("call_id", it.callID),
-		attribute.String("consumer", string(it.consumer)),
-		attribute.Int("attempt", attempt),
-		attribute.String("http.request.method", http.MethodPost),
-	}, serverAddressAttr(it.url)...)
-	return startClientSpan(d.tracer, d.ctx, it.trace, SpanCallbackDeliver, attrs...)
+	return ctx, span
 }
 
 // send makes one signed attempt and returns the HTTP status. parent carries the attempt's

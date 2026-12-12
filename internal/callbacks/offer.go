@@ -208,7 +208,7 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		var req *http.Request
 		req, err = c.request(actx, url, h.EventID, body, attempt)
 		if err != nil {
-			endClientSpan(span, telemetry.OfferError, string(OfferBadRequest), 0, false)
+			telemetry.EndClientSpan(span, telemetry.OfferError, string(OfferBadRequest), 0, false)
 			return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
 		}
 		now := c.now()
@@ -218,7 +218,7 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		signing.SetHeaders(req.Header, consumer.secrets(), http.MethodPost, url, string(consumer.ID), now, body)
 		ans, err = c.roundTrip(ctx, req, &stats)
 		outcome, reason := OfferOutcome(err)
-		endClientSpan(span, outcome, reason, stats.HTTPStatus, err == nil)
+		telemetry.EndClientSpan(span, outcome, reason, stats.HTTPStatus, err == nil)
 		// A connection failure (no response at all) is retried once while the budget
 		// lasts; anything else, or a second failure, is final.
 		if attempt > 1 || !isConnectionFailure(err, &stats) || ctx.Err() != nil {
@@ -239,14 +239,17 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 
 // startAttempt starts the inbound.offer span of one attempt.
 func (c *HTTPOfferClient) startAttempt(ctx context.Context, url string, attempt int) (context.Context, trace.Span) {
-	if c.tracer == nil {
-		return ctx, trace.SpanFromContext(context.Background())
+	ctx, span := telemetry.StartClientSpan(c.tracer, ctx, trace.SpanContext{}, SpanInboundOffer)
+	if span.IsRecording() {
+		attrs := make([]attribute.KeyValue, 2, 3)
+		attrs[0] = attribute.Int("attempt", attempt)
+		attrs[1] = attribute.String("http.request.method", http.MethodPost)
+		if kv, ok := telemetry.ServerAddressAttr(url); ok {
+			attrs = append(attrs, kv)
+		}
+		span.SetAttributes(attrs...)
 	}
-	attrs := append([]attribute.KeyValue{
-		attribute.Int("attempt", attempt),
-		attribute.String("http.request.method", http.MethodPost),
-	}, serverAddressAttr(url)...)
-	return startClientSpan(c.tracer, ctx, trace.SpanContext{}, SpanInboundOffer, attrs...)
+	return ctx, span
 }
 
 // OfferOutcome maps an offer attempt's error to its outcome (telemetry.Offer*) and reason:

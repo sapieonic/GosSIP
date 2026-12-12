@@ -313,20 +313,6 @@ func TestCallbackNoTracerNoTraceparent(t *testing.T) {
 	}
 }
 
-func TestServerAddress(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://user:pw@Hooks.Example.com:8443/cb?token=x": "hooks.example.com",
-		"wss://media.example.org/ws":                        "media.example.org",
-		"https://10.0.0.1/cb":                               "",
-		"http://[::1]:8080/cb":                              "",
-		"::not a url":                                       "",
-	} {
-		if got := serverAddress(raw); got != want {
-			t.Errorf("serverAddress(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}
-
 func TestOfferSpans(t *testing.T) {
 	stream := fixture(t, "inbound-offer-response-stream.json")
 	tests := []struct {
