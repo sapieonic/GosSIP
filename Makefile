@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean testportal testportal-dev testportal-e2e
+.PHONY: all build generate test race e2e smoke scenario chaos soak load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check check docker clean testportal testportal-dev testportal-e2e
 
 all: check build
 
@@ -95,6 +95,14 @@ fuzz-smoke:
 # the tests named in scripts/mutation-guards.txt to fail (ADR 0007). Slow; not part of check.
 mutation:
 	./scripts/mutation-guards.sh
+
+# Grafana Cloud as code (grafana/README.md): terraform fmt and validate (no backend, no
+# credentials; needs terraform 1.10+ on PATH) and the rules and dashboard tests. Never applies.
+grafana-check:
+	terraform fmt -check -recursive grafana/terraform
+	terraform -chdir=grafana/terraform init -backend=false -input=false
+	terraform -chdir=grafana/terraform validate
+	$(GO) test -count=1 ./grafana
 
 check: vet lint race fuzz-smoke vuln
 

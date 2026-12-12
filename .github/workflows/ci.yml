@@ -150,6 +150,35 @@ jobs:
       # Same pinned version as `make vuln`.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
+  # Grafana Cloud as code (grafana/, docs/telemetry-design.md §6): Terraform formatting and
+  # validation without a backend or credentials, and the Grafana rules rendered as a Prometheus
+  # rule file for promtool. Nothing is applied from CI. `make grafana-check` runs the same.
+  grafana:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.x
+          terraform_wrapper: false
+      - name: terraform fmt
+        run: terraform fmt -check -recursive grafana/terraform
+      - name: terraform init (no backend)
+        run: terraform -chdir=grafana/terraform init -backend=false -input=false
+      - name: terraform validate
+        run: terraform -chdir=grafana/terraform validate
+      - name: Grafana rules and dashboard tests
+        run: go test -count=1 ./grafana
+      - name: Grafana rules are valid PromQL
+        run: |
+          go test -count=1 ./grafana -run '^TestRenderPromtool$' -args -out="$RUNNER_TEMP/grafana-rules.yml"
+          docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
+            prom/prometheus:v3.5.0 check rules /r/grafana-rules.yml
+
   build:
     runs-on: ubuntu-latest
     needs: [lint, test]
