@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/netguard"
 )
 
 // OTel is the OpenTelemetry export configuration (ADR 0032), read from the standard
@@ -171,15 +171,6 @@ func (o OTel) otelWarning() string {
 		varOTelEnabled, strings.Join(o.setWhileDisabled, ", "), map[bool]string{true: "is", false: "are"}[len(o.setWhileDisabled) == 1])
 }
 
-// isLoopbackHost reports whether host (from url.Hostname) is localhost or a loopback IP.
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	a, err := netip.ParseAddr(host)
-	return err == nil && a.Unmap().IsLoopback()
-}
-
 // parseOTelEndpoint accepts an https URL, or an http URL to a loopback host. Problems
 // echo at most scheme://host: the rest of a bad URL may hold a credential.
 func parseOTelEndpoint(v string) (string, error) {
@@ -198,10 +189,31 @@ func parseOTelEndpoint(v string) (string, error) {
 	case u.Scheme != "https" && u.Scheme != "http":
 		return "", fmt.Errorf("%s: scheme must be https (or http to a loopback host)", origin)
 	}
-	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) { // guard:M35
+	if u.Scheme == "http" && !netguard.IsLoopbackHost(u.Hostname()) { // guard:M35
 		return "", fmt.Errorf("%s: plain http is only allowed to a loopback host (127.0.0.1, ::1, localhost); use https", origin)
 	}
 	return v, nil
+}
+
+// forEachEntry calls f, until it fails, with each non-blank entry of a comma-separated
+// "k=v,…" list: its 1-based position, its key (trimmed) and its raw value. An entry with
+// no "=" or an empty key is refused as "entry n is not <word>=value".
+func forEachEntry(v, word string, f func(n int, key, raw string) error) error {
+	for i, entry := range strings.Split(v, ",") {
+		n := i + 1
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		key, raw, ok := strings.Cut(entry, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return fmt.Errorf("entry %d is not %s=value", n, word)
+		}
+		if err := f(n, key, raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // headerName is an RFC 9110 token.
@@ -212,36 +224,31 @@ var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 func parseOTelHeaders(v string) ([]OTelHeader, error) {
 	var out []OTelHeader
 	seen := map[string]bool{}
-	for i, entry := range strings.Split(v, ",") {
-		n := i + 1
-		if strings.TrimSpace(entry) == "" {
-			continue
-		}
-		name, raw, ok := strings.Cut(entry, "=")
-		name = strings.TrimSpace(name)
-		if !ok || name == "" {
-			return nil, fmt.Errorf("entry %d is not name=value", n)
-		}
+	err := forEachEntry(v, "name", func(n int, name, raw string) error {
 		if !headerName.MatchString(name) {
-			return nil, fmt.Errorf("entry %d: the name is not a valid header name", n)
+			return fmt.Errorf("entry %d: the name is not a valid header name", n)
 		}
 		val, err := url.PathUnescape(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("entry %d: the value is not valid percent-encoding", n)
+			return fmt.Errorf("entry %d: the value is not valid percent-encoding", n)
 		}
 		val = strings.TrimSpace(val)
 		if val == "" {
-			return nil, fmt.Errorf("entry %d: the value is empty", n)
+			return fmt.Errorf("entry %d: the value is empty", n)
 		}
 		if strings.ContainsAny(val, "\r\n\x00") {
-			return nil, fmt.Errorf("entry %d: the value holds a control character", n)
+			return fmt.Errorf("entry %d: the value holds a control character", n)
 		}
 		key := strings.ToLower(name)
 		if seen[key] {
-			return nil, fmt.Errorf("entry %d repeats an earlier header name", n)
+			return fmt.Errorf("entry %d repeats an earlier header name", n)
 		}
 		seen[key] = true
 		out = append(out, OTelHeader{Name: name, Value: core.Secret(val)})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(out) == 0 {
 		return nil, errors.New("lists no header")
@@ -277,30 +284,25 @@ var reservedResourceKeys = []string{"service.name", "service.version", "service.
 // parseResourceAttributes parses key=value,… with percent-encoded values.
 func parseResourceAttributes(v string) (map[string]string, error) {
 	out := map[string]string{}
-	for i, entry := range strings.Split(v, ",") {
-		n := i + 1
-		if strings.TrimSpace(entry) == "" {
-			continue
-		}
-		key, raw, ok := strings.Cut(entry, "=")
-		key = strings.TrimSpace(key)
-		if !ok || key == "" {
-			return nil, fmt.Errorf("entry %d is not key=value", n)
-		}
+	err := forEachEntry(v, "key", func(n int, key, raw string) error {
 		if slices.Contains(reservedResourceKeys, key) {
 			if key == "service.name" {
-				return nil, fmt.Errorf("entry %d sets service.name; use %s", n, varOTelServiceName)
+				return fmt.Errorf("entry %d sets service.name; use %s", n, varOTelServiceName)
 			}
-			return nil, fmt.Errorf("entry %d sets %s, which GosSIP sets itself", n, key)
+			return fmt.Errorf("entry %d sets %s, which GosSIP sets itself", n, key)
 		}
 		val, err := url.PathUnescape(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("entry %d (%s): the value is not valid percent-encoding", n, key)
+			return fmt.Errorf("entry %d (%s): the value is not valid percent-encoding", n, key)
 		}
 		if _, dup := out[key]; dup {
-			return nil, fmt.Errorf("entry %d repeats %s", n, key)
+			return fmt.Errorf("entry %d repeats %s", n, key)
 		}
 		out[key] = val
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
