@@ -125,7 +125,17 @@ type Options struct {
 	RegisterStartSpread time.Duration
 	// Dialog tunes the SIP dialog layer (its Logger is always replaced).
 	Dialog dialog.Config
+
+	// OTel is the OTLP export of this process (ADR 0032); nil (the disabled state) exports
+	// nothing and traces nothing.
+	OTel *telemetry.OTel
+	// BootID is this instance's boot id ("boot_" + ULID, NewBootID); "" makes a new one.
+	// cmd/gossip creates it before the logger so the OTel resource carries it.
+	BootID string
 }
+
+// NewBootID returns a new boot id: "boot_" followed by a ULID (ADR 0003).
+func NewBootID() string { return "boot_" + ulid.Make().String() }
 
 // App is the whole edge. Build it with New, then Start and Stop it once each.
 type App struct {
@@ -185,9 +195,13 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	bootID := opts.BootID
+	if bootID == "" {
+		bootID = NewBootID()
+	}
 	a := &App{
 		cfg: cfg, opts: opts, log: log,
-		bootID:        "boot_" + ulid.Make().String(),
+		bootID:        bootID,
 		startedAt:     time.Now(),
 		stoppedSignal: make(chan struct{}),
 	}
