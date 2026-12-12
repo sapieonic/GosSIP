@@ -795,3 +795,79 @@ func (f *fakeSockets) lastCtxSpan() trace.SpanContext {
 	}
 	return trace.SpanContextFromContext(f.ctxs[len(f.ctxs)-1])
 }
+
+// TestInboundOfferParentedOnCallSpan: the offer POST runs under the inbound call span (its
+// inbound.offer span is a child of it) and the call's callbacks are parented on it.
+func TestInboundOfferParentedOnCallSpan(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	r := newInRig(t, withTracing(rec))
+	d, oc := r.arrive(testDID(""))
+	offerSC := trace.SpanContextFromContext(oc.ctx)
+	r.stream(d, oc, streamAnswer())
+	d.push(dialog.RemoteBye{})
+	id := oc.ev.CallID
+	ct := spansOf(t, rec, id, r.waitEnded(id), trace.SpanContext{})
+	cs := ct.call.SpanContext()
+	if !offerSC.IsValid() || offerSC.SpanID() != cs.SpanID() || offerSC.TraceID() != cs.TraceID() {
+		t.Errorf("offer ctx span %v, want the call span %v", offerSC, cs)
+	}
+	if got := r.cbs.config(id).Trace; !got.Equal(cs) {
+		t.Errorf("inbound callbacks parented on %v, want the call span %v", got, cs)
+	}
+	if sc := r.socks.lastCtxSpan(); sc.SpanID() != cs.SpanID() {
+		t.Errorf("socket dial ctx span %v, want the call span", sc)
+	}
+}
+
+// TestTraceStateAndUnsampledParent: the consumer's tracestate reaches the call span's
+// parent and the callbacks' span context (the dispatcher sends it on, callbacks
+// TestCallbackTraceState); with an unsampled parent nothing is recorded, the call keeps the
+// consumer's trace id and its callbacks carry the unsampled decision.
+func TestTraceStateAndUnsampledParent(t *testing.T) {
+	tid, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	sid, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
+	ts, err := trace.ParseTraceState("vendor=x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sampled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "sampled", false: "unsampled"}[sampled], func(t *testing.T) {
+			rec := tracetest.NewSpanRecorder()
+			r := newRig(t, withTracing(rec))
+			flags := trace.TraceFlags(0)
+			if sampled {
+				flags = trace.FlagsSampled
+			}
+			parent := trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid, TraceFlags: flags, TraceState: ts, Remote: true})
+			out := make(chan dialOutcome, 1)
+			go func() {
+				v, err := r.m.Dial(trace.ContextWithRemoteSpanContext(context.Background(), parent), agency, baseReq())
+				out <- dialOutcome{v, err}
+			}()
+			d := <-r.uac.dlgs
+			d.push(dialog.Provisional{Code: 180})
+			o := waitOutcome(t, out)
+			if o.err != nil {
+				t.Fatal(o.err)
+			}
+			id := o.view.ID
+			d.push(dialog.Failed{Code: 486})
+			v := r.waitEnded(id)
+
+			cb := r.cbs.config(id).Trace
+			if cb.TraceID() != tid || cb.IsSampled() != sampled || cb.TraceState().String() != "vendor=x" {
+				t.Errorf("callback span context %v (sampled %v, tracestate %q)", cb, cb.IsSampled(), cb.TraceState())
+			}
+			if !sampled {
+				if n := len(rec.Ended()); n != 0 {
+					t.Errorf("%d spans recorded under an unsampled parent", n)
+				}
+				return
+			}
+			ct := spansOf(t, rec, id, v, parent)
+			if got := ct.call.Parent().TraceState().String(); got != "vendor=x" {
+				t.Errorf("call span parent tracestate %q", got)
+			}
+		})
+	}
+}

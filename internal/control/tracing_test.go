@@ -135,6 +135,29 @@ func TestTracingTraceStateBounded(t *testing.T) {
 	}
 }
 
+// TestTracingUnsampledParent: a traceparent with flags 00 is followed: no span is
+// recorded, the handler (and so the call) gets an unsampled span context in the incoming
+// trace, with its tracestate, and the response still names the incoming trace id.
+func TestTracingUnsampledParent(t *testing.T) {
+	h, rec := tracedHarness(t, propagation.TraceContext{})
+	var inHandler trace.SpanContext
+	h.calls.dialHook = func(ctx context.Context, _ core.ConsumerID, _ api.CallCreateRequest) (api.Call, bool, error) {
+		inHandler = trace.SpanContextFromContext(ctx)
+		return api.Call{}, false, nil
+	}
+	tp := "00-" + incomingTraceID + "-" + incomingParent + "-00"
+	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", tp, "tracestate", "vendor=x")
+	if n := len(rec.Ended()) + len(rec.Started()); n != 0 {
+		t.Errorf("%d spans recorded under an unsampled parent", n)
+	}
+	if got := r.header.Get(TraceIDHeader); got != incomingTraceID {
+		t.Errorf("%s = %q, want the incoming %s", TraceIDHeader, got, incomingTraceID)
+	}
+	if inHandler.TraceID().String() != incomingTraceID || inHandler.IsSampled() || inHandler.TraceState().String() != "vendor=x" {
+		t.Errorf("handler span context %v (sampled %v, tracestate %q)", inHandler, inHandler.IsSampled(), inHandler.TraceState())
+	}
+}
+
 // TestTracingRequestIDOnSpan: the span's request_id is the server's id, or a client id
 // shaped like one (hex, UUID, ULID, at most 64 characters); any other client value, which
 // the response and logs still echo, is replaced on the span by a fresh server id.
