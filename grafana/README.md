@@ -62,11 +62,12 @@ naming it `gossip` makes it production. The dashboard's `service_name` variable 
 regex as its All value; `TestDashboard` keeps the two equal.
 
 Mimir promotes `service_name` and `deployment_environment` to labels and sets `instance` to the
-boot id (a new one at every restart). So the rules group by `service_name`, never by `instance`.
+boot id (a new one at every restart). The team's stack is confirmed to promote both (2026-12-12). So the rules group by `service_name`, never by `instance`.
 
 ## Routing
 
-`manage_routing` is **false by default**. The notification policy is a Grafana singleton: applying
+`manage_routing` is **false by default**, and stays false on the team's shared stack (product
+owner decision, 2026-12-12). The notification policy is a Grafana singleton: applying
 one replaces the stack's whole routing tree. On a stack shared with the consumer (magick-agency),
 whose module owns the policy, GosSIP's alerts carry the same labels as the consumer's, so its
 policy routes them unchanged (by `deployment` and `severity`, to its Slack channel); add a route

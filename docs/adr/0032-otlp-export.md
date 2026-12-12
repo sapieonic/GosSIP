@@ -123,8 +123,10 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
   exported over OTLP; the few the rules need are added as table gauges (`gossip_process_*`,
   `docs/telemetry-design.md` §3).
 - New dependencies: the OTel trace and log SDKs, three OTLP/HTTP exporters, the slog bridge
-  (all on otel v1.48.0, no gRPC). govulncheck covers them in CI.
+  (all on otel v1.48.0; no gRPC exporter, though the trace exporter brings in
+  `google.golang.org/grpc` indirectly through `go.opentelemetry.io/proto/otlp`). govulncheck covers them in CI.
 - A unit annotation change on four gauges (metadata only; the Prometheus page shows no units).
+  Accepted by the product owner on 2026-12-12.
 - Telemetry can be lost (queue full, collector down, shutdown budget spent), and every loss is
   counted; it can never stall a call or a restart. With the collector black-holed, each signal
   has at most a third of the last stop step for its final export, so a slow but working

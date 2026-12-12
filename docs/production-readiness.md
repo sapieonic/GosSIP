@@ -64,6 +64,7 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 | Callbacks not persisted across restarts (`NopStore` ships) | open: ADR 0028; a durable store is not implemented |
 | Panics in a call goroutine kill the process | **fixed**: each per-call goroutine (the SIP dialog's state machine, transaction readers and sender included) recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
+| Any client can send a `traceparent` before it is authenticated (the control API span starts before auth), forcing `sampled=01` or joining a known trace id | **to do**: harmless at the default sampler ratio of 1 (every call is sampled anyway). Before lowering `OTEL_TRACES_SAMPLER_ARG`, strip `traceparent`/`tracestate` at the gateway, or start a new root with a span link for unauthenticated requests. ADR 0035 item 6 |
 
 ## Go-live checklist
 
