@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Export-health bookkeeping (ADR 0032 §6–7, docs/telemetry-design.md §4).
@@ -23,8 +25,8 @@ var (
 	failureReasons = []string{FailureTimeout, FailureRejected, FailureUnavailable, FailureOther}
 )
 
-// warnEvery is the shortest interval between two "telemetry export failing" lines of
-// one signal.
+// warnEvery is the shortest interval between two warnings ("telemetry export failing"
+// or "telemetry dropping") of one signal.
 const warnEvery = time.Minute
 
 // signalState holds one signal's cumulative counters and its warning state.
@@ -34,19 +36,40 @@ type signalState struct {
 	dropped  [3]atomic.Uint64 // by dropReasons index
 	failures [4]atomic.Uint64 // by failureReasons index
 	queued   func() int       // nil: no queue (metrics)
+	o        *OTel            // nil: drops raise no warning (tests)
 
 	failing atomic.Bool
 	mu      sync.Mutex
-	// Since the last "failing" line.
+	// Since the last warning.
 	lastWarn                    time.Time
+	lastWarnNano                atomic.Int64 // lastWarn, read without mu on the drop path
 	failuresAtWarn, dropsAtWarn uint64
 }
 
+// drop counts n items lost for reason and warns "telemetry dropping" (rate limited with
+// the export-failure line). An export_failed drop is followed by exportFailed, whose line
+// reports it.
 func (s *signalState) drop(reason string, n int) {
 	if n <= 0 {
 		return
 	}
 	s.dropped[slices.Index(dropReasons, reason)].Add(uint64(n))
+	if s.o != nil && reason != DropExportFailed {
+		s.o.dropped(s, reason)
+	}
+}
+
+// claimWarn reports whether a warning of s may be logged at now and, if so, records it
+// and returns the failures and drops since the previous one. Callers hold s.mu.
+func (s *signalState) claimWarn(now time.Time) (failures, drops uint64, ok bool) {
+	if !s.lastWarn.IsZero() && now.Sub(s.lastWarn) < warnEvery {
+		return 0, 0, false
+	}
+	f, d := s.totalFailures(), s.totalDropped()
+	failures, drops = f-s.failuresAtWarn, d-s.dropsAtWarn
+	s.lastWarn, s.failuresAtWarn, s.dropsAtWarn = now, f, d
+	s.lastWarnNano.Store(now.UnixNano())
+	return failures, drops, true
 }
 
 func (s *signalState) totalDropped() uint64 {
@@ -108,18 +131,33 @@ func (o *OTel) exportFailed(s *signalState, err error) {
 	s.failures[slices.Index(failureReasons, reason)].Add(1)
 	s.mu.Lock()
 	s.failing.Store(true)
-	now := o.clock()
-	if !s.lastWarn.IsZero() && now.Sub(s.lastWarn) < warnEvery {
-		s.mu.Unlock()
+	sinceF, sinceD, ok := s.claimWarn(o.clock())
+	s.mu.Unlock()
+	if !ok {
 		return
 	}
-	failures, drops := s.totalFailures(), s.totalDropped()
-	sinceF, sinceD := failures-s.failuresAtWarn, drops-s.dropsAtWarn
-	s.lastWarn, s.failuresAtWarn, s.dropsAtWarn = now, failures, drops
-	s.mu.Unlock()
 	o.warnf(slog.LevelWarn, "telemetry export failing",
 		"component", s.signal, "reason", reason, "failures", sinceF, "dropped", sinceD,
-		"error", o.scrub(errText(err)))
+		"error", o.redact(errText(err)))
+}
+
+// dropped logs "telemetry dropping" for a drop of s at most once per warnEvery (shared
+// with "telemetry export failing"), with the drops since the last warning. The check
+// before the lock is lock free, so a full queue costs the caller no contention; the
+// warning is claimed before it is logged, so a drop caused by the line itself (the log
+// queue full or closed) does not log again.
+func (o *OTel) dropped(s *signalState, reason string) {
+	now := o.clock()
+	if last := s.lastWarnNano.Load(); last != 0 && now.UnixNano()-last < int64(warnEvery) {
+		return
+	}
+	s.mu.Lock()
+	_, sinceD, ok := s.claimWarn(now)
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	o.warnf(slog.LevelWarn, "telemetry dropping", "component", s.signal, "reason", reason, "dropped", sinceD)
 }
 
 func errText(err error) string {
@@ -167,8 +205,9 @@ func (o *OTel) SetWarnLogger(l *slog.Logger, stderr io.Writer) {
 }
 
 // headerSecrets returns the strings to scrub from error texts: every header value, and
-// each word of it from 6 characters on (the credential of "Basic <credential>"), longest
-// first.
+// each word of it from 6 characters on (the credential of "Basic <credential>"); for a
+// Basic credential also its decoded "id:token", the id and the token (from 4 characters
+// on); longest first.
 func headerSecrets(h map[string]string) []string {
 	var out []string
 	for _, v := range h {
@@ -176,20 +215,85 @@ func headerSecrets(h map[string]string) []string {
 			continue
 		}
 		out = append(out, v, url.QueryEscape(v), url.PathEscape(v))
-		for f := range strings.FieldsSeq(v) {
+		fields := strings.Fields(v)
+		for _, f := range fields {
 			if len(f) >= 6 {
 				out = append(out, f)
 			}
+		}
+		if len(fields) == 2 && strings.EqualFold(fields[0], "Basic") {
+			out = append(out, basicParts(fields[1])...)
 		}
 	}
 	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
 	return slices.Compact(out)
 }
 
+// minBasicPart is the shortest id or token of a Basic credential that is scrubbed on its
+// own; shorter ones would turn common words and numbers into [REDACTED].
+const minBasicPart = 4
+
+// basicParts decodes a Basic credential and returns "id:token", the id and the token
+// (each when long enough), or nothing when it is not base64.
+func basicParts(cred string) []string {
+	var dec []byte
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(cred); err == nil {
+			dec = b
+			break
+		}
+	}
+	if len(dec) == 0 || !utf8.Valid(dec) {
+		return nil
+	}
+	pair := string(dec)
+	out := []string{pair, url.QueryEscape(pair)}
+	if id, token, ok := strings.Cut(pair, ":"); ok {
+		for _, p := range []string{id, token} {
+			if len(p) >= minBasicPart {
+				out = append(out, p, url.QueryEscape(p))
+			}
+		}
+	}
+	return out
+}
+
 // scrub removes header values from s.
 func (o *OTel) scrub(s string) string {
 	for _, secret := range o.secrets {
 		s = strings.ReplaceAll(s, secret, "[REDACTED]")
+	}
+	return s
+}
+
+// maxBodyExcerpt bounds the collector's answer quoted in an export-failure line.
+const maxBodyExcerpt = 200
+
+// urlInText finds absolute URLs in an error text (up to a space, a quote or a bracket).
+var urlInText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'()<>]+`)
+
+// redact makes an export error fit for a log line: header values scrubbed (first, so
+// that a cut cannot leave part of one), every URL reduced to its scheme and host (the
+// path may carry a tenant or a token), and the collector's answer cut to
+// maxBodyExcerpt bytes.
+func (o *OTel) redact(s string) string {
+	s = o.scrub(s)
+	s = urlInText.ReplaceAllStringFunc(s, func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" {
+			return "[URL]"
+		}
+		return u.Scheme + "://" + u.Host
+	})
+	if i := strings.Index(s, "body: "); i >= 0 {
+		start := i + len("body: ")
+		if len(s)-start > maxBodyExcerpt {
+			end := start + maxBodyExcerpt
+			for end > start && !utf8.RuneStart(s[end]) {
+				end--
+			}
+			s = s[:end] + "…"
+		}
 	}
 	return s
 }

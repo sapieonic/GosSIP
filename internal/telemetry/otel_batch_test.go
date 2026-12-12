@@ -3,9 +3,14 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
 // stuckExport blocks every export until its ctx ends; started is closed at the first.
@@ -200,4 +205,70 @@ func TestBatcherFlushWithinDeadline(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("ForceFlush took %s", d)
 	}
+}
+
+// With the log queue full, OnEmit counts the drop without copying the record (a record
+// with attributes beyond its inline ones allocates when cloned).
+func TestLogProcessorDropsWithoutCloning(t *testing.T) {
+	o := &OTel{signals: map[string]*signalState{}}
+	st := &signalState{signal: SignalLogs}
+	o.signals[SignalLogs] = st
+	stuck := make(chan struct{})
+	started := make(chan struct{}, 1)
+	b := newBatcher(o, st, batcherConfig{queue: 1, maxBatch: 1, interval: time.Hour, timeout: time.Hour},
+		func(ctx context.Context, _ []sdklog.Record) error {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-ctx.Done():
+			case <-stuck:
+			}
+			return ctx.Err()
+		})
+	t.Cleanup(func() {
+		close(stuck)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_ = b.Shutdown(ctx)
+	})
+	p := &logProcessor{b: b}
+	rec := recordWithAttributes(t, 20)
+	_ = p.OnEmit(t.Context(), &rec) // taken by the stuck export
+	<-started
+	_ = p.OnEmit(t.Context(), &rec) // fills the queue
+	if allocs := testing.AllocsPerRun(100, func() { _ = p.OnEmit(t.Context(), &rec) }); allocs != 0 {
+		t.Errorf("OnEmit with a full queue: %.1f allocations, want 0", allocs)
+	}
+	if got := st.stats().Dropped[DropQueueFull]; got != 101 {
+		t.Errorf("queue_full = %d, want 101", got)
+	}
+}
+
+// captureProcessor keeps a copy of the last record emitted.
+type captureProcessor struct{ rec sdklog.Record }
+
+func (c *captureProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
+	c.rec = r.Clone()
+	return nil
+}
+func (c *captureProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+func (c *captureProcessor) Shutdown(context.Context) error                         { return nil }
+func (c *captureProcessor) ForceFlush(context.Context) error                       { return nil }
+
+// recordWithAttributes returns an SDK record with n attributes, made by a real provider.
+func recordWithAttributes(t *testing.T, n int) sdklog.Record {
+	t.Helper()
+	c := &captureProcessor{}
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(c))
+	var r otellog.Record
+	for i := range n {
+		r.AddAttributes(attribute.Int(fmt.Sprintf("k%d", i), i))
+	}
+	lp.Logger("test").Emit(t.Context(), r)
+	if c.rec.AttributesLen() != n {
+		t.Fatalf("record has %d attributes, want %d", c.rec.AttributesLen(), n)
+	}
+	return c.rec
 }

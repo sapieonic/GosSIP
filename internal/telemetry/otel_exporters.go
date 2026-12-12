@@ -41,12 +41,19 @@ func signalURL(endpoint, signal string) (string, error) {
 
 // newExportClient is the HTTP client of the OTLP exporters: its own transport (never the
 // consumer egress client, whose policy refuses loopback), TLS 1.2 or later with the
-// system roots, and the proxy of the environment.
+// system roots, and the proxy of the environment. It never follows a redirect: the
+// request carries the Authorization header, which a redirect (https to http, or to
+// another host on the same name) would re-send elsewhere; a 3xx is an export failure.
 func newExportClient() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = http.ProxyFromEnvironment
 	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	return &http.Client{Transport: t}
+	return &http.Client{
+		Transport: t,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // Every exporter option is given explicitly, so the SDK's own OTEL_EXPORTER_OTLP_*

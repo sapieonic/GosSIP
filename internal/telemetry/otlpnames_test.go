@@ -1,10 +1,14 @@
 package telemetry
 
 import (
+	"os"
+	"regexp"
 	"slices"
 	"testing"
 
 	"github.com/prometheus/otlptranslator"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // The Mimir name of every metric equals its Prometheus name (design §5), so dashboards,
@@ -74,4 +78,86 @@ func TestOTLPSeries(t *testing.T) {
 	if _, ok := s["process_open_fds"]; ok {
 		t.Error("the Prometheus process collector does not reach OTLP")
 	}
+}
+
+// docOTLPNames reads the Name and OTLP name columns of the metric table of
+// docs/metrics.md.
+func docOTLPNames(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile("(?m)^\\| `([^`]+)` \\| `([^`]+)` \\| (?:counter|gauge|histogram) \\|")
+	out := map[string]string{}
+	for _, m := range row.FindAllStringSubmatch(string(b), -1) {
+		out[m[1]] = m[2]
+	}
+	if len(out) == 0 {
+		t.Fatal("no metric rows in docs/metrics.md")
+	}
+	return out
+}
+
+// What the SDK actually exports, not the table: every metric collected by an OTLP-side
+// reader on the real Metrics is translated from its exported name, unit and data type
+// (monotonic sum, non-monotonic sum, gauge, histogram) as Mimir translates OTLP, and
+// the result must be the OTLP name in docs/metrics.md and the Prometheus name.
+func TestExportedMetricsTranslateToDocumentedNames(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	m := newMetrics(t, Options{Readers: []sdkmetric.Reader{reader}})
+	touchAll(m)
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	docs := docOTLPNames(t)
+	namer := otlptranslator.NewMetricNamer("", otlptranslator.UnderscoreEscapingWithSuffixes)
+	seen := map[string]bool{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, mt := range sm.Metrics {
+			var typ otlptranslator.MetricType
+			switch d := mt.Data.(type) {
+			case metricdata.Sum[int64]:
+				typ = sumType(d.IsMonotonic)
+			case metricdata.Sum[float64]:
+				typ = sumType(d.IsMonotonic)
+			case metricdata.Gauge[int64], metricdata.Gauge[float64]:
+				typ = otlptranslator.MetricTypeGauge
+			case metricdata.Histogram[int64], metricdata.Histogram[float64]:
+				typ = otlptranslator.MetricTypeHistogram
+			default:
+				t.Errorf("%s: exported as %T", mt.Name, mt.Data)
+				continue
+			}
+			got, err := namer.Build(otlptranslator.Metric{Name: mt.Name, Unit: mt.Unit, Type: typ})
+			if err != nil {
+				t.Errorf("%s: %v", mt.Name, err)
+				continue
+			}
+			seen[mt.Name] = true
+			doc, ok := docs[mt.Name]
+			switch {
+			case !ok:
+				t.Errorf("%s: exported but not in docs/metrics.md", mt.Name)
+			case got != doc:
+				t.Errorf("%s (unit %q, %v): Mimir names it %s, docs/metrics.md says %s", mt.Name, mt.Unit, typ, got, doc)
+			}
+			if got != mt.Name {
+				t.Errorf("%s: Mimir name %s differs from the Prometheus name", mt.Name, got)
+			}
+		}
+	}
+	for name := range docs {
+		if !seen[name] {
+			t.Errorf("%s: in docs/metrics.md but not exported over OTLP", name)
+		}
+	}
+}
+
+func sumType(monotonic bool) otlptranslator.MetricType {
+	if monotonic {
+		return otlptranslator.MetricTypeMonotonicCounter
+	}
+	return otlptranslator.MetricTypeNonMonotonicCounter
 }

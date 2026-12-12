@@ -62,6 +62,22 @@ func newBatcher[T any](o *OTel, st *signalState, c batcherConfig, export func(co
 // the export in flight.
 func (b *batcher[T]) queued() int { return len(b.q) + int(b.held.Load()) }
 
+// admit reports whether an item may be enqueued now; when not (stopped, or the queue
+// full), it counts the drop. A caller that must copy an item before enqueueing it checks
+// first, so a full queue costs no copy. enqueue still drops when the queue fills between
+// the two.
+func (b *batcher[T]) admit() bool {
+	if b.closed.Load() {
+		b.st.drop(DropShutdown, 1)
+		return false
+	}
+	if len(b.q) == cap(b.q) {
+		b.st.drop(DropQueueFull, 1)
+		return false
+	}
+	return true
+}
+
 // enqueue hands it to the batcher without ever blocking: with the queue full it is
 // dropped and counted.
 func (b *batcher[T]) enqueue(it T) {
@@ -178,6 +194,9 @@ func (b *batcher[T]) Shutdown(ctx context.Context) error {
 	b.stopOnce.Do(func() {
 		first = true
 		b.closed.Store(true)
+		if ctx.Err() != nil {
+			b.cancelRun() // no budget left: cut the export in flight short at once
+		}
 		stop := context.AfterFunc(ctx, b.cancelRun)
 		defer stop()
 		close(b.stopping)
@@ -197,10 +216,24 @@ func (b *batcher[T]) Shutdown(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// stopOnce runs a processor's shutdown once and remembers its error: OTel.Shutdown calls
+// it directly after the SDK provider's Shutdown, which skips its processors when its ctx
+// has ended.
+type stopOnce struct {
+	once sync.Once
+	err  error
+}
+
+func (s *stopOnce) do(f func() error) error {
+	s.once.Do(func() { s.err = f() })
+	return s.err
+}
+
 // spanProcessor feeds sampled spans to a batcher.
 type spanProcessor struct {
-	b   *batcher[sdktrace.ReadOnlySpan]
-	exp sdktrace.SpanExporter
+	b    *batcher[sdktrace.ReadOnlySpan]
+	exp  sdktrace.SpanExporter
+	stop stopOnce
 }
 
 func (p *spanProcessor) OnStart(context.Context, sdktrace.ReadWriteSpan) {}
@@ -214,20 +247,21 @@ func (p *spanProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 func (p *spanProcessor) ForceFlush(ctx context.Context) error { return p.b.ForceFlush(ctx) }
 
 func (p *spanProcessor) Shutdown(ctx context.Context) error {
-	return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx))
+	return p.stop.do(func() error { return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx)) })
 }
 
 // logProcessor feeds copies of log records to a batcher.
 type logProcessor struct {
-	b   *batcher[sdklog.Record]
-	exp sdklog.Exporter
+	b    *batcher[sdklog.Record]
+	exp  sdklog.Exporter
+	stop stopOnce
 }
 
 // Enabled is true: the slog level check runs before records reach the SDK.
 func (p *logProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
 
 func (p *logProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
-	if r != nil {
+	if r != nil && p.b.admit() {
 		p.b.enqueue(r.Clone())
 	}
 	return nil
@@ -236,5 +270,5 @@ func (p *logProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
 func (p *logProcessor) ForceFlush(ctx context.Context) error { return p.b.ForceFlush(ctx) }
 
 func (p *logProcessor) Shutdown(ctx context.Context) error {
-	return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx))
+	return p.stop.do(func() error { return errors.Join(p.b.Shutdown(ctx), p.exp.Shutdown(ctx)) })
 }

@@ -379,33 +379,48 @@ func TestSecretNeverInOTLP(t *testing.T) {
 	}
 }
 
-// TestLoggerNeverBlocksOnExport logs through a batch processor whose exporter's
-// collector never answers.
+// TestLoggerNeverBlocksOnExport logs through GosSIP's own pipeline (NewOTel, its log
+// batcher and the OTLP/HTTP exporter) to a collector that never answers: logging never
+// waits, and every record that cannot be queued is counted as a drop. Export warnings go
+// to the same logger, as in cmd/gossip.
 func TestLoggerNeverBlocksOnExport(t *testing.T) {
 	r := otlptest.NewReceiver(t)
 	r.SetBlackhole(true)
-	exp, err := otlploghttp.New(t.Context(),
-		otlploghttp.WithEndpointURL(r.URL()+"/v1/logs"),
-		otlploghttp.WithHTTPClient(r.HTTPClient()),
-		otlploghttp.WithTimeout(time.Minute), otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(exp,
-		sdklog.WithMaxQueueSize(64), sdklog.WithExportMaxBatchSize(16), sdklog.WithExportInterval(time.Millisecond))))
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		_ = lp.Shutdown(ctx)
-	})
-	log := NewLogger(LogOptions{Stdout: io.Discard, Level: slog.LevelInfo, OTel: &OTel{lp: lp}})
+	opts := testOTelOptions(r)
+	opts.Traces, opts.Metrics = false, false
+	opts.LogQueue, opts.MaxBatch, opts.LogInterval = 64, 16, time.Millisecond
+	opts.ExportTimeout = time.Minute
+	o := newTestOTel(t, opts)
+	log := NewLogger(LogOptions{Stdout: io.Discard, Level: slog.LevelInfo, OTel: o})
+	o.SetWarnLogger(log, nil)
+	const lines = 20000
 	start := time.Now()
-	for i := range 20000 {
+	for i := range lines {
 		log.Info("line", "i", i)
 	}
 	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("20000 lines took %v with a stuck collector", d)
+		t.Fatalf("%d lines took %v with a stuck collector", lines, d)
 	}
+	s := o.Stats()[0]
+	if s.Signal != SignalLogs {
+		t.Fatalf("stats %+v", s)
+	}
+	if s.Dropped[DropQueueFull] < lines-64-16 {
+		t.Errorf("queue_full = %d, want at least %d", s.Dropped[DropQueueFull], lines-64-16)
+	}
+	// Every record is accounted for: dropped, waiting or in the stuck export (the
+	// "telemetry dropping" warning is one more record).
+	var total uint64
+	for _, n := range s.Dropped {
+		total += n
+	}
+	total += s.Exported + uint64(s.Queued)
+	if total != lines+1 {
+		t.Errorf("accounted %d records, want %d: %+v", total, lines+1, s)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_ = o.Shutdown(ctx)
 }
 
 func BenchmarkLoggerFanout(b *testing.B) {

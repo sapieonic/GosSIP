@@ -157,6 +157,25 @@ func TestOTelExportsAndFlushesOnStop(t *testing.T) {
 	if len(r.Metrics()) == 0 {
 		t.Fatal("no metrics after Stop")
 	}
+	// The app's boot id (on its lines and /healthz) is the exported service.instance.id,
+	// so Mimir's instance label and a trace lead back to the same process.
+	if a.BootID() != bootID {
+		t.Errorf("BootID() = %q, want %q", a.BootID(), bootID)
+	}
+	for _, rs := range r.ResourceSpans() {
+		id := ""
+		for _, kv := range rs.GetResource().GetAttributes() {
+			if kv.GetKey() == "service.instance.id" {
+				id = kv.GetValue().GetStringValue()
+			}
+		}
+		if id != a.BootID() {
+			t.Errorf("span resource service.instance.id = %q, BootID() = %q", id, a.BootID())
+		}
+	}
+	if !strings.Contains(logs.String(), `"boot_id":"`+a.BootID()+`"`) {
+		t.Errorf("no line with boot_id %s:\n%s", a.BootID(), logs.String())
+	}
 	names := map[string]bool{}
 	for _, rm := range r.Metrics() {
 		attrs := map[string]string{}
