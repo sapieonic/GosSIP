@@ -5,9 +5,11 @@
 package adapters
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
@@ -19,13 +21,16 @@ import (
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
-// Callbacks returns a callbacks.Observer that records delivery outcomes.
+// Callbacks returns a callbacks.Observer that records delivery outcomes, the
+// attempts of each callback at its final outcome, and (as an AttemptObserver)
+// the duration of each attempt.
 func Callbacks(m *telemetry.Metrics) callbacks.Observer { return callbackObserver{m} }
 
 type callbackObserver struct{ m *telemetry.Metrics }
 
 func (o callbackObserver) Delivered(d callbacks.Delivery) {
 	o.m.CallbackDelivered(string(d.Consumer), string(d.Event), d.Elapsed.Seconds())
+	o.m.CallbackSettled(string(d.Consumer), string(d.Event), true, d.Attempt)
 }
 
 func (o callbackObserver) Retried(d callbacks.Delivery, reason string) {
@@ -34,6 +39,13 @@ func (o callbackObserver) Retried(d callbacks.Delivery, reason string) {
 
 func (o callbackObserver) Dropped(d callbacks.Delivery, reason callbacks.DropReason) {
 	o.m.CallbackDropped(string(d.Consumer), string(d.Event), string(reason))
+	o.m.CallbackSettled(string(d.Consumer), string(d.Event), false, d.Attempt)
+}
+
+// Attempted records one delivery attempt (the optional callbacks
+// AttemptObserver): ok is a 2xx, elapsed the attempt's duration.
+func (o callbackObserver) Attempted(d callbacks.Delivery, ok bool, elapsed time.Duration) {
+	o.m.CallbackAttempt(context.Background(), string(d.Consumer), string(d.Event), ok, elapsed)
 }
 
 // WSHooks returns the media WebSocket hooks for one consumer's socket.
@@ -74,6 +86,19 @@ func TrunkStateChange(m *telemetry.Metrics) func(core.TrunkKey, trunks.StateChan
 // sip_trunk_up series. Chain it with other OnDelete work (limits.ForgetTrunk).
 func TrunkDeleted(m *telemetry.Metrics) func(core.TrunkKey) {
 	return func(k core.TrunkKey) { m.TrunkForget(string(k.Consumer), k.ID) }
+}
+
+// TrunkProbe returns a trunks.ProbeObserver that records each OPTIONS probe,
+// scheduled or manual, in sip_trunk_probes_total and, when answered ok, its
+// round trip in sip_trunk_probe_seconds. REGISTER probes are not counted here
+// (failures are in sip_register_failures_total).
+func TrunkProbe(m *telemetry.Metrics) trunks.ProbeObserver {
+	return func(k core.TrunkKey, kind trunks.ProbeKind, out trunks.Outcome) {
+		if kind != trunks.KindOptions {
+			return
+		}
+		m.TrunkProbe(string(k.Consumer), k.ID, string(out.Result), out.RTT)
+	}
 }
 
 // RegisterFailure counts a failed REGISTER for the trunk, labelled with the

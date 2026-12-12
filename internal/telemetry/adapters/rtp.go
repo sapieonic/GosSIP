@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"sync"
+	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/rtp"
@@ -16,8 +17,9 @@ type RTPReporter struct {
 	consumer string
 	trunk    string
 
-	mu   sync.Mutex
-	last rtp.Stats
+	mu        sync.Mutex
+	last      rtp.Stats
+	maxJitter time.Duration
 }
 
 // NewRTPReporter returns a reporter for one stream of consumer on trunk (the
@@ -33,6 +35,9 @@ func (r *RTPReporter) Report(s rtp.Stats) {
 	r.mu.Lock()
 	prev := r.last
 	r.last = s
+	if s.PacketsIn > prev.PacketsIn {
+		r.maxJitter = max(r.maxJitter, s.Jitter)
+	}
 	r.mu.Unlock()
 
 	c, t := r.consumer, r.trunk
@@ -53,4 +58,12 @@ func udelta(now, before uint64) int64 {
 		return 0
 	}
 	return int64(now - before)
+}
+
+// MaxJitter returns the largest jitter of the samples recorded so far (0 with
+// none), for the call's media summary (sip_call_rtp_max_jitter_seconds).
+func (r *RTPReporter) MaxJitter() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maxJitter
 }
