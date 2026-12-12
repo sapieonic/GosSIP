@@ -34,14 +34,17 @@ func (m *Metrics) ObserveProcess() {
 		samples[i].Name = name
 	}
 	m.set(mProcessStartTime, float64(processStart.UnixNano())/1e9, ConsumerNone)
+	// Each series has the one label consumer=none: build the sets once, not per collection.
+	openSet, maxSet := attrs(mProcessOpenFDs, []string{ConsumerNone}), attrs(mProcessMaxFDs, []string{ConsumerNone})
+	goroutineSet, heapSet := attrs(mGoGoroutines, []string{ConsumerNone}), attrs(mGoMemoryHeap, []string{ConsumerNone})
 	m.OnCollect(func() {
 		if n, ok := openFDs(); ok {
-			m.set(mProcessOpenFDs, float64(n), ConsumerNone)
+			m.gauges[mProcessOpenFDs].set(openSet, float64(n))
 		}
 		if n, ok := maxFDs(); ok {
-			m.set(mProcessMaxFDs, float64(n), ConsumerNone)
+			m.gauges[mProcessMaxFDs].set(maxSet, float64(n))
 		}
-		m.set(mGoGoroutines, float64(runtime.NumGoroutine()), ConsumerNone)
+		m.gauges[mGoGoroutines].set(goroutineSet, float64(runtime.NumGoroutine()))
 		metrics.Read(samples)
 		var heap uint64
 		for _, s := range samples {
@@ -49,7 +52,7 @@ func (m *Metrics) ObserveProcess() {
 				heap += s.Value.Uint64()
 			}
 		}
-		m.set(mGoMemoryHeap, float64(heap), ConsumerNone)
+		m.gauges[mGoMemoryHeap].set(heapSet, float64(heap))
 	})
 }
 
