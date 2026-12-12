@@ -60,7 +60,7 @@ func attrsOf(s sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 func noURLInAttrs(t *testing.T, s sdktrace.ReadOnlySpan, bad ...string) {
 	t.Helper()
 	for _, kv := range s.Attributes() {
-		v := kv.Value.Emit()
+		v := kv.Value.String()
 		for _, b := range append([]string{"127.0.0.1", "://", "?"}, bad...) {
 			if strings.Contains(v, b) {
 				t.Errorf("%s: attribute %s = %q contains %q", s.Name(), kv.Key, v, b)

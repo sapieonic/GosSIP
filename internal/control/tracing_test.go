@@ -137,7 +137,7 @@ func TestTracingUnmatchedAndNoPathInAttributes(t *testing.T) {
 		t.Errorf("span %q, want PUT /v1/dids/{number}", s.Name())
 	}
 	for _, kv := range s.Attributes() {
-		v := kv.Value.Emit()
+		v := kv.Value.String()
 		if strings.Contains(v, "918047112233") || strings.Contains(v, "/v1/dids/+") || strings.Contains(v, "127.0.0.1") ||
 			strings.Contains(v, tokVoice) {
 			t.Errorf("attribute %s = %q carries a number, path, address or token", kv.Key, v)

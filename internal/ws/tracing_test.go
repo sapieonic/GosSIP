@@ -42,7 +42,7 @@ func connectSpan(t *testing.T, rec *tracetest.SpanRecorder) (sdktrace.ReadOnlySp
 	m := map[attribute.Key]attribute.Value{}
 	for _, kv := range ended[0].Attributes() {
 		m[kv.Key] = kv.Value
-		if v := kv.Value.Emit(); strings.Contains(v, "127.0.0.1") || strings.Contains(v, "token") || strings.Contains(v, "/media") {
+		if v := kv.Value.String(); strings.Contains(v, "127.0.0.1") || strings.Contains(v, "token") || strings.Contains(v, "/media") {
 			t.Errorf("attribute %s = %q carries the URL", kv.Key, v)
 		}
 	}
