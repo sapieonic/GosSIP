@@ -60,3 +60,13 @@ M24     | internal/testportal/auth/csrf.go | // guard:M24 | s/bool \{ \/\/ guard
 M25     | internal/testportal/auth/csrf.go | // guard:M25 | s/subtle\.ConstantTimeCompare\(\[\]byte\(got\), \[\]byte\(m\.preToken\(c\.Value\)\)\) == 1/true/ | ./internal/testportal/auth | ^TestLoginPreSessionToken$
 M26     | internal/testportal/auth/session.go | // guard:M26 | s/if _, ok := m\.Session\(r\); ok \{/if true {/ | ./internal/testportal/auth | ^TestRequireSession$
 M27     | internal/testportal/auth/session.go | // guard:M27 | s/m\.limit\.failLocked\(ip, now\)/_ = ip/ | ./internal/testportal/auth | ^(TestLoginLockout|TestLoginConcurrentGuessesBounded)$
+
+# OpenTelemetry (ADRs 0032–0036). Ids M30–M39.
+# -- P1: export switch, batcher, endpoint (M30, M34, M35)
+M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/telemetry | ^TestNewOTelDisabledBuildsNothing$
+
+# -- P2: log redaction (M31)
+
+# -- P4: number masking (M32)
+
+# -- P5: bounded labels (M33)

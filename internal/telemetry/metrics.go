@@ -18,8 +18,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
-// meterName is the instrumentation scope of every GosSIP instrument.
-const meterName = "github.com/sapieonic/gossip"
+// meterName is the instrumentation scope of every GosSIP instrument (an alias of ScopeName).
+const meterName = ScopeName
 
 // Metrics holds the instruments built from the metric table and the
 // Prometheus registry they are exported through. Its recording methods are
