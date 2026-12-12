@@ -390,7 +390,7 @@ func (o *OTel) Shutdown(ctx context.Context) error {
 				return nil
 			})
 		}
-		var errs []error
+		errs := make([]error, 0, len(steps))
 		for i, step := range steps {
 			sctx, cancel := shareOf(ctx, len(steps)-i)
 			errs = append(errs, step(sctx))

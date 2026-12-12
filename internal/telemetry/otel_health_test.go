@@ -27,7 +27,7 @@ func TestExportFailureLogRedactsEndpointBodyAndBasicParts(t *testing.T) {
 
 	body := "invalid credentials for " + id + ":" + token + " (instance " + id + ", token " + token + ") " + strings.Repeat("x", 400)
 	fails := []error{
-		errors.New("failed to send logs to https://otlp.example.net/otlp/tenant-path/v1/logs?q=1: 401 Unauthorized (body: " + body + ")"),
+		errors.New("failed to send logs to https://otlp.example.net/otlp/tenant-path/v1/logs?q=1: 403 Forbidden (body: " + body + ")"),
 		&url.Error{Op: "Post", URL: "https://otlp.example.net/otlp/tenant-path/v1/logs", Err: errors.New("dial tcp: connection refused")},
 		fmt.Errorf("retry-able request failure: body: %s", body),
 	}
