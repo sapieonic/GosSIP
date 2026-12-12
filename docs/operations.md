@@ -1061,7 +1061,53 @@ paste its `call_id` (or a `trace_id` from a log line or the test portal) into th
 
 ### 13.6 Triage: trace, then logs, then sngrep
 
-<!-- owner: P7 -->
+When a consumer reports a call, or an alert points at calls, work from the widest view to the
+narrowest: the trace says what happened and where the time went, the log lines say why, and
+`sngrep` shows the SIP exactly as it crossed the wire. The dashboard's **Find a call** row
+(section 13.5) does steps 1 and 2 from one `call_id` or `trace_id`.
+
+1. **Trace, in Tempo.** Ask the consumer for the call's `call_id` and, for an outbound call,
+   the `X-Gossip-Trace-Id` of its `POST /v1/calls` response (a consumer that sends
+   `traceparent` already has it: it is its own trace id). Open the trace by id, or search
+   TraceQL `{ span.call_id = "call_…" }` (an inbound call has no consumer trace: search by
+   `call_id`, or by `{ span.sip_call_id = "…" }` from the carrier's records). Read the `call`
+   span first: its end attributes give the outcome (`status`, `reason`, `ended_by`,
+   `sip_status`, `q850`) and the measurements (`pdd_ms`, `answer_delay_ms`, `first_audio_ms`,
+   `rtp_loss_ratio`, `rtp_max_jitter_ms`, `media_ws_losses`); its events give the timeline
+   (`sip.ringing` → `sip.answered` → `sip.ack` → `media_ws.open` → `rtp.first_in` → …
+   → `call.ended`). Then the child that failed or took the time:
+
+   | Symptom | Look at |
+   |---|---|
+   | dial refused or slow to ring | `sip.invite`: `sip.provisional`, `sip.challenge` and `sip.final` events, `sip_status`, `q850`, `transport` |
+   | answered but silent | `call` events `rtp.first_out` / `rtp.first_in` / `media.first_consumer_audio` (which one is missing), `rtp_packets_in` / `_out` |
+   | stream dropped | `media_ws.connect` (`outcome`, `reconnect`, status), `call` events `media_ws.lost` / `media_ws.resumed` |
+   | callback missing or late | `callback.deliver` per attempt (`outcome`, `reason`, status, `attempt`) |
+   | inbound not offered or declined | `inbound.offer` (`outcome`); a refused INVITE is a lone root `sip.invite` with `result` |
+   | recording missing | `recording.finalise` (`bytes`, `truncated`), `recording.upload` per attempt (`error.type`) |
+
+   No trace? Calls may be sampled out (`OTEL_TRACES_SAMPLER_ARG` below 1, ADR 0035) or the
+   spans dropped while the collector was down (`gossip_otel_dropped_total`, section 13.7);
+   the `call` span also arrives only when the call ends. Go to step 2 by `call_id`: every log
+   line of a call carries its `call_id`, and its `trace_id` whether or not it was sampled.
+
+2. **Logs by `trace_id`, in Loki.** From a span, *Logs for this span* (the Tempo datasource's
+   trace-to-logs link), or in Explore:
+   `{service_name="gossip"} | trace_id="<trace id>"` (OTLP logs keep it as structured
+   metadata; for standard output shipped by an agent, add `| json` before the filter), or
+   `| call_id="call_…"`. Look for `warn` and `error` lines (`severity_number >= 13`), the
+   `call ended` line (section 7: the same outcome and measurements as the span), and take the
+   `sip_call_id` (on every call line once known, and on `inbound call routed`).
+
+3. **SIP, with `sngrep` on the edge host, by `sip_call_id`.** It matches the `Call-ID`
+   header. Live: `sngrep -d any -c '<sip_call_id>' port 5060` (the match expression filters on
+   the message text; `-c` shows only dialogs). From a capture:
+   `sngrep -I /var/tmp/gossip.pcap '<sip_call_id>'`. Compare the INVITE, its responses and the
+   BYE with what the trace recorded: Via, Contact and `c=` must show the EIP (section 3), a
+   `q850` comes from the `Reason` header, and a 401/407 followed by a second INVITE is the
+   digest challenge (`sip.challenge`). Media problems that SIP does not explain need a pcap of
+   the RTP ports (`tcpdump -i any -w rtp.pcap udp portrange 10000-19999`, the `GOSSIP_RTP_PORTS` range) for the
+   duration of a test call.
 
 ### 13.7 Export health and when the collector is down
 
