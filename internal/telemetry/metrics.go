@@ -98,6 +98,8 @@ func (m *Metrics) build(meter metric.Meter) error {
 				gaugeInsts[i] = g
 				observables = append(observables, g)
 			}
+		case ObservedCounter:
+			// Built with its stats source (ObserveExport); until then no instrument.
 		default:
 			err = errors.New("unknown kind")
 		}
