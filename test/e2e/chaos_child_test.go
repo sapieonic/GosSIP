@@ -87,6 +87,9 @@ type childStats struct {
 	CPU time.Duration
 	// Allocs and AllocBytes are the cumulative heap allocations (runtime/metrics).
 	Allocs, AllocBytes uint64
+	// OTelQueued and OTelDropped are the OTLP items waiting and lost so far (all signals).
+	OTelQueued  int
+	OTelDropped uint64
 }
 
 // childReady is the line the child prints on stdout once serving.
@@ -222,12 +225,20 @@ func runChildEdge() int {
 				if ents, err := os.ReadDir("/proc/self/fd"); err == nil {
 					fds = len(ents)
 				}
+				queued, dropped := 0, uint64(0)
+				for _, st := range otl.Stats() {
+					queued += max(st.Queued, 0)
+					for _, n := range st.Dropped {
+						dropped += n
+					}
+				}
 				allocs := []metrics.Sample{{Name: "/gc/heap/allocs:objects"}, {Name: "/gc/heap/allocs:bytes"}}
 				metrics.Read(allocs)
 				_ = json.NewEncoder(w).Encode(childStats{
 					Goroutines: runtime.NumGoroutine(), HeapAlloc: ms.HeapAlloc, HeapSys: ms.HeapSys,
 					FDs: fds, RTPFree: free, RTPSize: size, Active: a.Calls().Active(),
 					CPU: processCPU(), Allocs: allocs[0].Value.Uint64(), AllocBytes: allocs[1].Value.Uint64(),
+					OTelQueued: queued, OTelDropped: dropped,
 				})
 			}))
 		}()
@@ -435,7 +446,7 @@ func freePort(t *testing.T) int {
 // endings counts the call-ending callbacks of a call (hangup or inbound-status). Retries of
 // one event_id are recorded once by the fake consumer, so more than one is a contract
 // violation (two different endings).
-func endings(fc *fakeconsumer.Consumer, callID string) int {
+func endings(fc *fakeconsumer.Consumer, callID string) int { //nolint:unused // the chaos and soak builds use it, the otelbench build does not
 	n := 0
 	for _, ev := range fc.Events(callID) {
 		if ev.Event == "hangup" || ev.Event == "inbound-status" {

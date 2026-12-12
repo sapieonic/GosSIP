@@ -74,7 +74,7 @@ soak:
 # OTLP overhead benchmark (test/e2e/otel_bench_test.go, tag otelbench; ADR 0032 §8): an edge
 # process under 200 live outbound calls with media, telemetry off, on to an in-process OTLP
 # receiver, and on to a black-holing or refusing collector; CPU per call-second, allocations
-# and heap after GC. About 7 minutes; run on an otherwise idle machine. GOSSIP_OTELBENCH_CALLS,
+# and heap after GC. About 10 minutes; run on an otherwise idle machine. GOSSIP_OTELBENCH_CALLS,
 # _DURATION (window, default 60s), _ROUNDS, _MODES and _OUT (a Markdown table) tune it.
 otel-bench:
 	$(GO) test -tags otelbench -count=1 -timeout 1h -v -run 'TestOTelBench' ./test/e2e/

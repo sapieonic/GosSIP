@@ -24,7 +24,7 @@ import (
 type otelBenchKnobs struct {
 	concurrent int           // GOSSIP_OTELBENCH_CALLS (default 200): steady-state live calls
 	hold       time.Duration // GOSSIP_OTELBENCH_HOLD (default 20s): each call's talk time
-	warmup     time.Duration // GOSSIP_OTELBENCH_WARMUP (default 30s): ramp to steady state
+	warmup     time.Duration // GOSSIP_OTELBENCH_WARMUP (default 60s): steady state, OTLP queues full when down
 	window     time.Duration // GOSSIP_OTELBENCH_DURATION (default 60s): the measured window
 	rounds     int           // GOSSIP_OTELBENCH_ROUNDS (default 1): every mode once per round
 	modes      []string      // GOSSIP_OTELBENCH_MODES (default off,on,blackhole,refused)
@@ -33,7 +33,7 @@ type otelBenchKnobs struct {
 
 func loadOTelBenchKnobs(t *testing.T) otelBenchKnobs {
 	t.Helper()
-	k := otelBenchKnobs{concurrent: 200, hold: 20 * time.Second, warmup: 30 * time.Second, window: 60 * time.Second,
+	k := otelBenchKnobs{concurrent: 200, hold: 20 * time.Second, warmup: 60 * time.Second, window: 60 * time.Second,
 		rounds: 1, modes: []string{"off", "on", "blackhole", "refused"}}
 	dur := func(name string, v *time.Duration) {
 		if s := os.Getenv(name); s != "" {
@@ -73,9 +73,12 @@ type otelBenchResult struct {
 	calls       int64         // calls started in the window
 	allocs      uint64        // heap allocations (objects) in the window
 	allocBytes  uint64
-	heapStart   uint64 // heap after GC at the window's start and end
+	heapStart   uint64 // heap after GC at the window's start and end, and the largest sample
 	heapEnd     uint64
-	failed      int64 // calls that did not complete
+	heapMax     uint64
+	queued      int    // OTLP items waiting at the end
+	dropped     uint64 // OTLP items lost in the window
+	failed      int64  // calls that did not complete
 	avgLive     float64
 }
 
@@ -174,12 +177,18 @@ func runOTelBenchMode(t *testing.T, k otelBenchKnobs, mode string, ip int) otelB
 	res := otelBenchResult{mode: mode, heapStart: first.HeapAlloc}
 	last := time.Now()
 	end := last.Add(k.window)
-	for time.Now().Before(end) {
+	res.heapMax = first.HeapAlloc
+	for i := 1; time.Now().Before(end); i++ {
 		time.Sleep(time.Second)
-		q, err := getStats(ch.ready.Stats + "?quick")
+		url := ch.ready.Stats + "?quick"
+		if i%15 == 0 { // a heap sample (with a GC) every 15 s, the same in every mode
+			url = ch.ready.Stats
+		}
+		q, err := getStats(url)
 		if err != nil {
 			t.Fatal(err)
 		}
+		res.heapMax = max(res.heapMax, q.HeapAlloc)
 		now := time.Now()
 		res.callSeconds += float64(q.Active) * now.Sub(last).Seconds()
 		last = now
@@ -192,6 +201,8 @@ func runOTelBenchMode(t *testing.T, k otelBenchKnobs, mode string, ip int) otelB
 	res.calls = started.Load() - calls0
 	res.allocs, res.allocBytes = final.Allocs-first.Allocs, final.AllocBytes-first.AllocBytes
 	res.heapEnd = final.HeapAlloc
+	res.heapMax = max(res.heapMax, final.HeapAlloc)
+	res.queued, res.dropped = final.OTelQueued, final.OTelDropped-first.OTelDropped
 	res.avgLive = res.callSeconds / k.window.Seconds()
 	close(stop)
 	<-loadDone
@@ -218,10 +229,10 @@ func TestOTelBench(t *testing.T) {
 			ip++
 			var r otelBenchResult
 			t.Run(fmt.Sprintf("%s_%d", mode, round+1), func(t *testing.T) { r = runOTelBenchMode(t, k, mode, ip) })
-			t.Logf("%-9s live %.0f, calls %d, CPU %s, %.1f µs CPU per call-second, %.0f allocs/call, %.1f KB/call, heap %.1f → %.1f MB",
+			t.Logf("%-9s live %.0f, calls %d, CPU %s, %.1f µs CPU per call-second, %.0f allocs/call, %.1f KB/call, heap %.1f → %.1f MB (max %.1f), OTLP queued %d, dropped %d",
 				mode, r.avgLive, r.calls, r.cpu.Round(time.Millisecond), r.cpuPerCallSecond(),
 				float64(r.allocs)/float64(r.calls), float64(r.allocBytes)/float64(r.calls)/1024,
-				float64(r.heapStart)/(1<<20), float64(r.heapEnd)/(1<<20))
+				float64(r.heapStart)/(1<<20), float64(r.heapEnd)/(1<<20), float64(r.heapMax)/(1<<20), r.queued, r.dropped)
 			results[mode] = append(results[mode], r)
 		}
 	}
@@ -235,8 +246,8 @@ func TestOTelBench(t *testing.T) {
 	}
 	cpu := func(r otelBenchResult) float64 { return r.cpuPerCallSecond() }
 	var b strings.Builder
-	fmt.Fprintf(&b, "| Mode | Live calls | CPU per call-second | vs off | Allocs per call | KB allocated per call | Heap after GC, start → end |\n")
-	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|\n")
+	fmt.Fprintf(&b, "| Mode | Live calls | CPU per call-second | vs off | Allocs per call | KB allocated per call | Heap after GC, start → end (max) | OTLP dropped in window |\n")
+	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|\n")
 	off := results["off"]
 	for _, mode := range k.modes {
 		rs := results[mode]
@@ -247,12 +258,14 @@ func TestOTelBench(t *testing.T) {
 		if len(off) > 0 && mode != "off" {
 			rel = fmt.Sprintf("%+.1f %%", (mean(rs, cpu)/mean(off, cpu)-1)*100)
 		}
-		fmt.Fprintf(&b, "| %s | %.0f | %.1f µs | %s | %.0f | %.1f | %.1f → %.1f MB |\n", mode,
+		fmt.Fprintf(&b, "| %s | %.0f | %.1f µs | %s | %.0f | %.1f | %.1f → %.1f MB (%.1f) | %.0f |\n", mode,
 			mean(rs, func(r otelBenchResult) float64 { return r.avgLive }), mean(rs, cpu), rel,
 			mean(rs, func(r otelBenchResult) float64 { return float64(r.allocs) / float64(r.calls) }),
 			mean(rs, func(r otelBenchResult) float64 { return float64(r.allocBytes) / float64(r.calls) / 1024 }),
 			mean(rs, func(r otelBenchResult) float64 { return float64(r.heapStart) / (1 << 20) }),
-			mean(rs, func(r otelBenchResult) float64 { return float64(r.heapEnd) / (1 << 20) }))
+			mean(rs, func(r otelBenchResult) float64 { return float64(r.heapEnd) / (1 << 20) }),
+			mean(rs, func(r otelBenchResult) float64 { return float64(r.heapMax) / (1 << 20) }),
+			mean(rs, func(r otelBenchResult) float64 { return float64(r.dropped) }))
 	}
 	t.Logf("results (%d round(s), %v window, %d target live calls):\n%s", k.rounds, k.window, k.concurrent, b.String())
 	if out := os.Getenv("GOSSIP_OTELBENCH_OUT"); out != "" {
