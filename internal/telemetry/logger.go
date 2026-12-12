@@ -12,18 +12,57 @@ import (
 	"log/slog"
 )
 
-// NewLogger returns a JSON slog logger writing to w at the given minimum
-// level. Values of type core.Secret are redacted by their LogValue method,
-// so this handler needs no special filtering.
-func NewLogger(w io.Writer, level slog.Leveler) *slog.Logger { //nolint:misspell // stdlib identifier
-	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: readableDurations}))
+// LogOptions configure NewLogger.
+type LogOptions struct {
+	// Stdout receives the JSON lines; nil: no stdout sink (GOSSIP_LOG_STDOUT=false).
+	Stdout io.Writer
+	// Level is the minimum level of both sinks; nil: info.
+	Level slog.Leveler //nolint:misspell // stdlib identifier
+	// OTel supplies its LoggerProvider when LogsEnabled(); nil: no OTLP sink.
+	OTel *OTel
+}
+
+// NewLogger returns the process logger (ADR 0033): one level check, then a fan-out of the
+// stdout JSON handler (today's lines, plus trace_id and span_id inside a span) and the
+// OTLP handler (the otelslog bridge, after converting values so that core.Secret stays
+// redacted). With neither sink it discards.
+func NewLogger(o LogOptions) *slog.Logger {
+	var stdout slog.Handler
+	if o.Stdout != nil {
+		stdout = newJSONHandler(o.Stdout, o.Level)
+	}
+	otlp := newOTLPHandler(o.OTel)
+	if stdout == nil && otlp == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return slog.New(newFanoutHandler(o.Level, stdout, otlp))
+}
+
+// NewJSONLogger returns a JSON slog logger writing to w at the given minimum level, the
+// stdout sink of NewLogger alone. For tests and tools.
+func NewJSONLogger(w io.Writer, level slog.Leveler) *slog.Logger { //nolint:misspell // stdlib identifier
+	return NewLogger(LogOptions{Stdout: w, Level: level})
+}
+
+// newJSONHandler is the stdout sink. Values of type core.Secret are redacted by their
+// LogValue, MarshalJSON and Format methods, so this handler needs no special filtering.
+func newJSONHandler(w io.Writer, level slog.Leveler) slog.Handler { //nolint:misspell // stdlib identifier
+	return slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: readableDurations})
 }
 
 // readableDurations writes time.Duration values as Go duration strings ("10m0s") rather
-// than integer nanoseconds, which operators cannot read at a glance.
+// than integer nanoseconds, which operators cannot read at a glance. It also redacts a
+// value holding a map keyed by a secret type, whose keys encoding/json would write raw
+// (hasRawSecretKeys).
 func readableDurations(_ []string, a slog.Attr) slog.Attr {
-	if a.Value.Kind() == slog.KindDuration {
+	switch a.Value.Kind() {
+	case slog.KindDuration:
 		return slog.String(a.Key, a.Value.Duration().String())
+	case slog.KindAny:
+		if hasRawSecretKeys(a.Value.Any()) {
+			return slog.String(a.Key, redacted)
+		}
+	default:
 	}
 	return a
 }
