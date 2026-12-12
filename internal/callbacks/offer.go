@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/signing"
 )
@@ -123,6 +125,9 @@ type OfferClientOptions struct {
 	MaxBody   int64
 	Logger    *slog.Logger
 	UserAgent string
+	// TracerProvider makes an inbound.offer client span per attempt (ADR 0034); nil means
+	// no tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // HTTPOfferClient is the OfferClient over HTTP.

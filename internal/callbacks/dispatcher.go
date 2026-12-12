@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/signing"
 )
@@ -85,6 +87,9 @@ type Options struct {
 	// (sip_panics_total{component="callbacks"}); the event is dropped with
 	// DropInternalError and the call's later events are still delivered. Optional.
 	OnPanic func(consumer core.ConsumerID)
+	// TracerProvider makes a callback.deliver client span per attempt (ADR 0034); nil
+	// means no tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // CallConfig is the per-call routing state.
@@ -95,6 +100,9 @@ type CallConfig struct {
 	// this value. Used for inbound calls after the offer (2) and for recording callbacks
 	// produced from the spool after a restart (the stored next sequence).
 	NextSequence int64
+	// Trace is the call's span context, the parent of the call's callback.deliver spans;
+	// the zero value makes them roots.
+	Trace trace.SpanContext
 }
 
 // Dispatcher delivers callbacks with one ordered queue per call and at most one request

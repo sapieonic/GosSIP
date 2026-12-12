@@ -29,6 +29,9 @@ type Pending struct {
 	Body []byte `json:"body"`
 	// QueuedAt is when the event was first queued, before any restart.
 	QueuedAt time.Time `json:"queued_at"`
+	// TraceParent is the W3C traceparent of the call's span, so a restored event continues
+	// the call's trace (telemetry.FormatTraceParent); empty: a root.
+	TraceParent string `json:"traceparent,omitempty"`
 }
 
 // Store is the dispatcher's outbox for callbacks whose producer does not persist them

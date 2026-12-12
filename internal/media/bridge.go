@@ -113,6 +113,11 @@ type BridgeConfig struct {
 	Logger *slog.Logger
 	// Hooks for metrics.
 	Hooks Hooks
+	// OnFirstFrame, if set, is called at most once per direction, from the bridge's
+	// goroutine, with the first media frame forwarded in that direction:
+	// telemetry.DirectionToConsumer (trunk audio) or telemetry.DirectionToTrunk (consumer
+	// audio). It must not block.
+	OnFirstFrame func(direction string)
 }
 
 // Stats is a snapshot of a bridge's counters.

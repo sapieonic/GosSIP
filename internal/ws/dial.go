@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/signing"
@@ -67,6 +68,9 @@ type Options struct {
 	Now func() time.Time
 	// Hooks for metrics.
 	Hooks Hooks
+	// TracerProvider makes a media_ws.connect client span per upgrade (ADR 0034); nil
+	// means no tracing.
+	TracerProvider trace.TracerProvider
 
 	// Timings and sizes; zero means the default.
 	DialTimeout  time.Duration // whole upgrade, including connect (3 s)

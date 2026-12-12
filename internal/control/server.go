@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/control/api"
@@ -49,6 +52,11 @@ type Options struct {
 	Logger *slog.Logger
 	// Metrics records control API metrics (none when nil).
 	Metrics *telemetry.Metrics
+	// TracerProvider makes the server spans of the control API (ADR 0034); nil means no
+	// tracing.
+	TracerProvider trace.TracerProvider
+	// Propagator extracts traceparent and tracestate from requests; nil extracts nothing.
+	Propagator propagation.TextMapPropagator
 }
 
 // OptionsFromConfig fills the configuration-derived fields of Options from cfg.

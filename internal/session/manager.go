@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
@@ -157,6 +158,8 @@ type Deps struct {
 
 	// Metrics may be nil.
 	Metrics *telemetry.Metrics
+	// TracerProvider makes the call spans (ADR 0034); nil means no tracing.
+	TracerProvider trace.TracerProvider
 	// Clock defaults to SystemClock().
 	Clock Clock
 	// Logger defaults to a discarding logger.

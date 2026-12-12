@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/callbacks"
 )
 
@@ -61,6 +63,9 @@ type UploaderOptions struct {
 	Rand     func() float64
 	Observer Observer
 	Logger   *slog.Logger
+	// TracerProvider makes a recording.upload client span per attempt (ADR 0034); nil
+	// means no tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // Uploader moves closed recordings from the spool to the object store and queues their

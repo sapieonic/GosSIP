@@ -29,6 +29,7 @@ import (
 	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/dids"
@@ -76,6 +77,9 @@ type Config struct {
 	DrainRetryAfter time.Duration
 	Metrics         *telemetry.Metrics
 	Logger          *slog.Logger
+	// TracerProvider makes the sip.invite span of a refused INVITE (ADR 0034); nil means
+	// no tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // Router routes inbound INVITEs to the owning consumer's call.

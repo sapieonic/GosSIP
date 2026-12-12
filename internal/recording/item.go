@@ -98,6 +98,9 @@ type SpoolItem struct {
 	// FailureReason and FailedAt are set when the item is given up (state failed).
 	FailureReason callbacks.RecordingFailureReason `json:"failure_reason,omitempty"`
 	FailedAt      time.Time                        `json:"failed_at,omitzero"`
+	// TraceParent is the W3C traceparent of the call's span, so uploads and the recording
+	// callback continue the call's trace (telemetry.FormatTraceParent); empty: a root.
+	TraceParent string `json:"traceparent,omitempty"`
 
 	// givenUp: this process gave the item up (markFailed), so the Observer is told once.
 	givenUp bool

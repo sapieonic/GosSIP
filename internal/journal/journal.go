@@ -80,6 +80,9 @@ type Entry struct {
 	SavedAt time.Time `json:"saved_at"`
 	// Dialog is what ByeFromRecord needs.
 	Dialog dialog.Record `json:"dialog"`
+	// TraceParent is the W3C traceparent of the call's span, so call.recover continues
+	// the crashed call's trace (telemetry.FormatTraceParent); empty: a root.
+	TraceParent string `json:"traceparent,omitempty"`
 }
 
 // callIDPattern is common.json#/$defs/CallId: file names are built from call ids only.
