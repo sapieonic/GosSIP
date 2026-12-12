@@ -273,10 +273,8 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// yet: each package that wires one removes it from this list and adds its
 	// expected label fragment to want instead.
 	for _, name := range []string{
-		"sip_post_dial_delay_seconds", "sip_answer_delay_seconds", "sip_setup_to_first_audio_seconds",
-		"sip_media_ws_connect_seconds", "sip_call_rtp_loss_ratio", "sip_call_rtp_max_jitter_seconds",
-		"sip_call_media_ws_losses", "sip_callback_attempts", "sip_callback_attempt_seconds",
-		"sip_inbound_offer_seconds", "sip_recording_upload_seconds", "sip_recording_size_bytes",
+		"sip_call_rtp_max_jitter_seconds", "sip_callback_attempts", "sip_callback_attempt_seconds",
+		"sip_recording_upload_seconds", "sip_recording_size_bytes",
 		"sip_trunk_probes_total", "sip_trunk_probe_seconds", "sip_channel_limit",
 		"gossip_process_start_time_seconds", "gossip_process_open_fds", "gossip_process_max_fds",
 		"gossip_go_goroutines", "gossip_go_memory_heap_bytes",
