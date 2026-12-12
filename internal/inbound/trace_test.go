@@ -2,16 +2,20 @@ package inbound
 
 import (
 	"net/netip"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
+	"github.com/sapieonic/gossip/internal/trunks"
 )
 
 // TestRefusalSpans: every INVITE the router refuses gets one short root sip.invite SERVER
@@ -65,5 +69,80 @@ func TestRefusalSpans(t *testing.T) {
 				t.Fatalf("attributes %v", s.Attributes())
 			}
 		})
+	}
+}
+
+// TestRefusalSpansRateLimited: refusal root spans are limited to 5 a second with bursts of
+// 20, so a scanner's flood cannot push call spans out of the export queue; every refusal is
+// still answered and counted.
+func TestRefusalSpansRateLimited(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	r := newTestRouter(t, &fakeCalls{})
+	r.tracer = tp.Tracer("test")
+	now := time.Unix(1_700_000_000, 0)
+	r.spans.now = func() time.Time { return now }
+	flood := func(n int) {
+		for range n {
+			d := &fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(srcX, 5060), ToUser: "+918000000001"}}
+			r.Route(d)
+			if len(d.rejects) != 1 || d.rejects[0] != 403 {
+				t.Fatalf("rejects %v", d.rejects)
+			}
+		}
+	}
+	flood(100)
+	if n := len(rec.Ended()); n != refusalSpanBurst {
+		t.Fatalf("%d spans for a burst of 100, want %d", n, refusalSpanBurst)
+	}
+	now = now.Add(time.Second)
+	flood(100)
+	if n := len(rec.Ended()); n != refusalSpanBurst+refusalSpanRate {
+		t.Fatalf("%d spans after one more second, want %d", n, refusalSpanBurst+refusalSpanRate)
+	}
+	now = now.Add(time.Hour) // refills to the burst, not beyond
+	flood(100)
+	if n := len(rec.Ended()); n != 2*refusalSpanBurst+refusalSpanRate {
+		t.Fatalf("%d spans after an idle hour, want %d", n, 2*refusalSpanBurst+refusalSpanRate)
+	}
+}
+
+// countingTrunks counts Target lookups.
+type countingTrunks struct {
+	TrunkIndex
+	targets atomic.Int64
+}
+
+func (c *countingTrunks) Target(k core.TrunkKey) (trunks.Target, bool) {
+	c.targets.Add(1)
+	return c.TrunkIndex.Target(k)
+}
+
+// TestRefusalCalledNumberOnlyWhenRecording: the called number of a refusal span (a parse
+// per candidate trunk) is worked out only when the span records.
+func TestRefusalCalledNumberOnlyWhenRecording(t *testing.T) {
+	for _, sampled := range []bool{false, true} {
+		sampler := sdktrace.NeverSample()
+		if sampled {
+			sampler = sdktrace.AlwaysSample()
+		}
+		rec := tracetest.NewSpanRecorder()
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(rec))
+		r := newTestRouter(t, &fakeCalls{})
+		ct := &countingTrunks{TrunkIndex: r.cfg.Trunks}
+		r.cfg.Trunks = ct
+		r.tracer = tp.Tracer("test")
+		r.Route(&fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(srcA, 5060), ToUser: "08000000099"}})
+		// match looks the candidate trunk up once; calledNumber once more.
+		want := int64(1)
+		if sampled {
+			want = 2
+		}
+		if got := ct.targets.Load(); got != want {
+			t.Errorf("sampled %v: %d trunk lookups, want %d", sampled, got, want)
+		}
+		if sampled && len(rec.Ended()) != 1 {
+			t.Errorf("%d spans", len(rec.Ended()))
+		}
 	}
 }

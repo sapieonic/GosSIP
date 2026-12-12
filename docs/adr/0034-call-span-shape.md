@@ -56,7 +56,12 @@ Facts that shape the spans:
    ```
 
    An INVITE refused by the router before a call exists (no DID, draining, a limit) gets only a
-   short root `sip.invite` SERVER span with the refusal as attributes.
+   short root `sip.invite` SERVER span with the refusal as attributes. These are roots a sender
+   chooses to cause, so the router rate-limits them with a token bucket (5 a second, bursts of
+   20): a scanner's flood of INVITEs cannot fill the span queue and push out call spans. Every
+   refusal is still answered, logged and counted in `sip_invites_total{result}`; the spans
+   left out are not counted separately (the counter already shows the flood). The masked called
+   number (a parse per candidate trunk) is worked out only for a span that records.
 4. **Events.** On `call`: `sip.invite.sent`, `sip.ringing`, `sip.answered`, `sip.ack`,
    `media_ws.open`, `media_ws.lost`, `media_ws.resumed`, `rtp.first_out`, `rtp.first_in`,
    `recording.started`, `sip.cancel.sent`, `sip.cancel.received`, `sip.bye.sent`,
