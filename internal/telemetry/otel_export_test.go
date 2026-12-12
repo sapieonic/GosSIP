@@ -441,7 +441,7 @@ func TestHandleError(t *testing.T) {
 	o.handleError(countedError{errors.New("failed to send metrics to x: 503 Service Unavailable")})
 	o.handleError(fmt.Errorf("collect: %w", sdkmetric.ErrReaderNotRegistered))
 	o.handleError(nil)
-	if s := o.signals[SignalMetrics].totalFailures() + o.signals[SignalTraces].totalFailures(); s != 0 {
+	if s := sum(o.signals[SignalMetrics].failures[:]) + sum(o.signals[SignalTraces].failures[:]); s != 0 {
 		t.Fatalf("%d failures counted", s)
 	}
 	o.handleError(errors.New("metric export: boom"))
@@ -450,7 +450,7 @@ func TestHandleError(t *testing.T) {
 	if got := o.signals[SignalMetrics].failures[3].Load(); got != 1 {
 		t.Errorf("metrics other failures %d", got)
 	}
-	if got := o.signals[SignalTraces].totalFailures(); got != 2 {
+	if got := sum(o.signals[SignalTraces].failures[:]); got != 2 {
 		t.Errorf("traces failures %d", got)
 	}
 	var nilO *OTel

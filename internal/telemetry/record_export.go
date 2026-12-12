@@ -12,12 +12,7 @@ func (m *Metrics) ObserveExport(stats func() []SignalStats) {
 	if m == nil || stats == nil {
 		return
 	}
-	first := false
-	m.exportOnce.Do(func() { first = true })
-	if !first {
-		return
-	}
-	m.OnCollect(func() { m.setExportStats(stats()) })
+	m.exportOnce.Do(func() { m.OnCollect(func() { m.setExportStats(stats()) }) })
 }
 
 // exportKey names one export-health series: a signal and, for the by-reason families, a

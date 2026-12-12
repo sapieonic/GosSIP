@@ -41,8 +41,7 @@ type signalState struct {
 	failing atomic.Bool
 	mu      sync.Mutex
 	// Since the last warning.
-	lastWarn                    time.Time
-	lastWarnNano                atomic.Int64 // lastWarn, read without mu on the drop path
+	lastWarnNano                atomic.Int64 // UnixNano of the last warning, 0: none; read without mu on the drop path
 	failuresAtWarn, dropsAtWarn uint64
 }
 
@@ -62,28 +61,27 @@ func (s *signalState) drop(reason string, n int) {
 // claimWarn reports whether a warning of s may be logged at now and, if so, records it
 // and returns the failures and drops since the previous one. Callers hold s.mu.
 func (s *signalState) claimWarn(now time.Time) (failures, drops uint64, ok bool) {
-	if !s.lastWarn.IsZero() && now.Sub(s.lastWarn) < warnEvery {
+	if s.recentlyWarned(now) {
 		return 0, 0, false
 	}
-	f, d := s.totalFailures(), s.totalDropped()
+	f, d := sum(s.failures[:]), sum(s.dropped[:])
 	failures, drops = f-s.failuresAtWarn, d-s.dropsAtWarn
-	s.lastWarn, s.failuresAtWarn, s.dropsAtWarn = now, f, d
+	s.failuresAtWarn, s.dropsAtWarn = f, d
 	s.lastWarnNano.Store(now.UnixNano())
 	return failures, drops, true
 }
 
-func (s *signalState) totalDropped() uint64 {
-	var t uint64
-	for i := range s.dropped {
-		t += s.dropped[i].Load()
-	}
-	return t
+// recentlyWarned reports whether s warned less than warnEvery before now.
+func (s *signalState) recentlyWarned(now time.Time) bool {
+	last := s.lastWarnNano.Load()
+	return last != 0 && now.UnixNano()-last < int64(warnEvery)
 }
 
-func (s *signalState) totalFailures() uint64 {
+// sum adds up counters.
+func sum(counters []atomic.Uint64) uint64 {
 	var t uint64
-	for i := range s.failures {
-		t += s.failures[i].Load()
+	for i := range counters {
+		t += counters[i].Load()
 	}
 	return t
 }
@@ -138,7 +136,7 @@ func (o *OTel) exportFailed(s *signalState, err error) {
 	}
 	o.warnf(slog.LevelWarn, "telemetry export failing",
 		"component", s.signal, "reason", reason, "failures", sinceF, "dropped", sinceD,
-		"error", o.redact(errText(err)))
+		"error", o.redact(err.Error()))
 }
 
 // dropped logs "telemetry dropping" for a drop of s at most once per warnEvery (shared
@@ -148,7 +146,7 @@ func (o *OTel) exportFailed(s *signalState, err error) {
 // queue full or closed) does not log again.
 func (o *OTel) dropped(s *signalState, reason string) {
 	now := o.clock()
-	if last := s.lastWarnNano.Load(); last != 0 && now.UnixNano()-last < int64(warnEvery) {
+	if s.recentlyWarned(now) {
 		return
 	}
 	s.mu.Lock()
@@ -158,13 +156,6 @@ func (o *OTel) dropped(s *signalState, reason string) {
 		return
 	}
 	o.warnf(slog.LevelWarn, "telemetry dropping", "component", s.signal, "reason", reason, "dropped", sinceD)
-}
-
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func (o *OTel) clock() time.Time {

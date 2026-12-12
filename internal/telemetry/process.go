@@ -24,11 +24,10 @@ func (m *Metrics) ObserveProcess() {
 	if m == nil {
 		return
 	}
-	first := false
-	m.processOnce.Do(func() { first = true })
-	if !first {
-		return
-	}
+	m.processOnce.Do(m.observeProcess)
+}
+
+func (m *Metrics) observeProcess() {
 	samples := make([]metrics.Sample, len(heapSamples))
 	for i, name := range heapSamples {
 		samples[i].Name = name

@@ -32,7 +32,7 @@ func TestExportFailureLogRedactsEndpointBodyAndBasicParts(t *testing.T) {
 		fmt.Errorf("retry-able request failure: body: %s", body),
 	}
 	for _, err := range fails {
-		st.lastWarn = time.Time{}
+		st.lastWarnNano.Store(0)
 		o.exportFailed(st, err)
 	}
 	lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
