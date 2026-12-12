@@ -74,12 +74,11 @@ type rule struct {
 
 func loadRules(t *testing.T) []rule {
 	t.Helper()
-	f, err := os.Open(rulesPath)
+	raw, err := os.ReadFile(rulesPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	dec := yaml.NewDecoder(f)
+	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	dec.KnownFields(true)
 	var doc struct {
 		Rules []rule `yaml:"rules"`
