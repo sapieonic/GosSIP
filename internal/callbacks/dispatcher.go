@@ -14,10 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/signing"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Callback request headers that are not part of the signature (api/signing.md §2).
@@ -123,6 +125,7 @@ type Dispatcher struct {
 	store     Store // nil: no outbox
 	storeTO   time.Duration
 	onPanic   func(core.ConsumerID)
+	tracer    trace.Tracer // nil: no spans
 
 	ctx    context.Context // cancelled to abort in-flight work at the end of Close
 	cancel context.CancelFunc
@@ -139,6 +142,7 @@ type Dispatcher struct {
 type callQueue struct {
 	nextSeq int64
 	urls    CallbackURLs
+	trace   trace.SpanContext // the call's span: parent of its callback.deliver spans
 	items   []*item
 	running bool
 	ended   bool
@@ -153,6 +157,7 @@ type item struct {
 	url      string
 	body     []byte
 	queuedAt time.Time
+	trace    trace.SpanContext // parent of the attempt spans; zero: roots
 	done     func(Result)
 	// persist: the event goes through the outbox Store; saved: Save was attempted (or
 	// the event was restored from the Store). Both are used by the call's goroutine only
@@ -164,6 +169,7 @@ func (it *item) pending() Pending {
 	return Pending{
 		EventID: it.eventID, Consumer: it.consumer, CallID: it.callID, Event: it.event,
 		Sequence: it.seq, URL: it.url, Body: it.body, QueuedAt: it.queuedAt,
+		TraceParent: telemetry.FormatTraceParent(it.trace),
 	}
 }
 
@@ -198,6 +204,7 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 		store:     opts.Store,
 		storeTO:   opts.StoreTimeout,
 		onPanic:   opts.OnPanic,
+		tracer:    tracerOf(opts.TracerProvider),
 		calls:     map[string]*callQueue{},
 		pendingBy: map[core.ConsumerID]int{},
 	}
@@ -236,13 +243,18 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // BeginCall sets (or updates) a call's routing. It may be called before the first Emit,
 // or again later (for example when an inbound offer answer brings callback URLs). Emit on
-// a call that was never begun uses no per-call URLs and starts at sequence 1.
+// a call that was never begun uses no per-call URLs and starts at sequence 1. A valid
+// cfg.Trace becomes the parent of the call's callback.deliver spans; a zero one keeps
+// the span context set earlier.
 func (d *Dispatcher) BeginCall(callID string, cfg CallConfig) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	q := d.queueLocked(callID)
 	q.urls = cfg.URLs
 	q.ended = false
+	if cfg.Trace.IsValid() {
+		q.trace = cfg.Trace
+	}
 	if cfg.NextSequence > q.nextSeq {
 		q.nextSeq = cfg.NextSequence
 	}
@@ -351,7 +363,7 @@ func (d *Dispatcher) enqueue(ev Event, done func(Result)) (o Result, dropped boo
 	}
 	it := &item{
 		consumer: h.Consumer, event: ev.Name(), callID: h.CallID, eventID: h.EventID,
-		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(), done: done,
+		seq: h.Sequence, url: target, body: body, queuedAt: d.clock.Now(), trace: q.trace, done: done,
 		persist: persist,
 	}
 	if d.closed {
@@ -500,26 +512,36 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 		if !ok {
 			return d.dropped(info, DropUnknownConsumer, nil)
 		}
-		status, err := d.send(it, c, attempt)
+		ctx, span := d.startAttempt(it, attempt)
+		sent := d.clock.Now()
+		status, err := d.send(ctx, it, c, attempt)
 		info.Attempt, info.HTTPStatus, info.Elapsed = attempt, status, d.clock.Now().Sub(it.queuedAt)
+		v, reason := classify(status, err)
+		if ao, ok := d.obs.(AttemptObserver); ok {
+			ao.Attempted(info, v == verdictDelivered, d.clock.Now().Sub(sent))
+		}
 		if err != nil && d.ctx.Err() != nil {
+			endClientSpan(span, OutcomeDropped, string(DropShutdown), status, false)
 			return d.dropped(info, DropShutdown, err)
 		}
-		v, reason := classify(status, err)
 		switch v {
 		case verdictDelivered:
+			endClientSpan(span, OutcomeDelivered, "", status, true)
 			d.stats.delivered.Add(1)
 			if d.obs != nil {
 				d.obs.Delivered(info)
 			}
 			return Result{Delivery: info, Delivered: true}
 		case verdictDrop:
+			endClientSpan(span, OutcomeDropped, reason, status, false)
 			return d.dropped(info, DropReason(reason), err)
 		}
 		delay := d.retry.Delay(attempt, d.rnd())
 		if d.clock.Now().Add(delay).After(deadline) {
+			endClientSpan(span, OutcomeDropped, string(DropExpired), status, false)
 			return d.dropped(info, DropExpired, err)
 		}
+		endClientSpan(span, OutcomeRetry, reason, status, false)
 		d.stats.retried.Add(1)
 		if d.obs != nil {
 			d.obs.Retried(info, reason)
@@ -534,9 +556,27 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 	}
 }
 
-// send makes one signed attempt and returns the HTTP status.
-func (d *Dispatcher) send(it *item, c Consumer, attempt int) (int, error) {
-	ctx, cancel := context.WithTimeout(d.ctx, d.timeout)
+// startAttempt starts the callback.deliver span of one attempt, a child of the call's
+// span context, and returns a context under d.ctx that carries it (the egress transport
+// injects traceparent from it).
+func (d *Dispatcher) startAttempt(it *item, attempt int) (context.Context, trace.Span) {
+	if d.tracer == nil {
+		return startClientSpan(nil, d.ctx, it.trace, SpanCallbackDeliver)
+	}
+	attrs := append([]attribute.KeyValue{
+		attribute.String("event", string(it.event)),
+		attribute.String("call_id", it.callID),
+		attribute.String("consumer", string(it.consumer)),
+		attribute.Int("attempt", attempt),
+		attribute.String("http.request.method", http.MethodPost),
+	}, serverAddressAttr(it.url)...)
+	return startClientSpan(d.tracer, d.ctx, it.trace, SpanCallbackDeliver, attrs...)
+}
+
+// send makes one signed attempt and returns the HTTP status. parent carries the attempt's
+// span; its cancellation is d.ctx's.
+func (d *Dispatcher) send(parent context.Context, it *item, c Consumer, attempt int) (int, error) {
+	ctx, cancel := context.WithTimeout(parent, d.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, it.url, bytes.NewReader(it.body))
 	if err != nil {
