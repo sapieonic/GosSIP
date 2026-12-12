@@ -20,6 +20,7 @@ cache, not from a test.
 | OpenAPI | Author `api/openapi.yaml` as **3.1**. Generate models and a strict `net/http` server with **oapi-codegen v2.9.0**, which handles 3.1. Validate requests at run time, and every request and response in tests, with **libopenapi-validator v0.16.5**. Validate callback and WS frame fixtures with **santhosh-tekuri/jsonschema/v6 v6.0.3** (draft 2020-12). Follow the spec-writing rules in §6.3. |
 | govulncheck | v1.10.0 installs. In this container it cannot type-check the go1.27 standard library, and the proxy blocks `vuln.go.dev`. Run it in CI (§7). |
 | SIPp | Installable: `apt-get update && apt-get install -y sip-tester` gives SIPp v3.7.2. A uac→uas smoke test passed. |
+| OpenTelemetry export | OTel Go SDK v1.48.0 for traces and logs (metrics already on it), OTLP/HTTP exporters only (no gRPC), `contrib/bridges/otelslog` v0.21.1 for logs, no `otelhttp`; our own bounded batch processor (§9). |
 
 ### Pinned versions
 
@@ -653,3 +654,58 @@ generated code that compiled with go1.27.4:
 - Do trunks send `Require: 100rel` (needs our PRACK and the ACK CSeq fix)?
 - Who is the session-timer refresher, and is it UPDATE or re-INVITE?
 - Reason header formats (Q.850 cause in BYE and in 4xx/5xx).
+
+## 9. OpenTelemetry Go (added 2026-12-12)
+
+GosSIP already builds every metric on `go.opentelemetry.io/otel` v1.48.0 with the SDK meter
+provider and the Prometheus exporter v0.70.0 (`internal/telemetry`). OTLP export (ADR 0032)
+adds the trace and log SDKs, the OTLP/HTTP exporters and the slog bridge. Versions were
+checked with `go list -m -versions` and `go mod download -json` on 2026-12-12; every module
+below requires exactly `go.opentelemetry.io/otel` v1.48.0 and go ≥ 1.26, so they combine with
+what `go.mod` already pins without moving anything.
+
+| Module | Version | Use |
+|---|---|---|
+| go.opentelemetry.io/otel/sdk | v1.48.0 | tracer provider, resource, samplers (already indirect) |
+| go.opentelemetry.io/otel/trace | v1.48.0 | tracing API (already indirect) |
+| go.opentelemetry.io/otel/log | v1.48.0 | logs API (already indirect) |
+| go.opentelemetry.io/otel/sdk/log | v1.48.0 | logger provider |
+| go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp | v1.48.0 | spans over OTLP/HTTP (protobuf) |
+| go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp | v1.48.0 | metrics over OTLP/HTTP |
+| go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp | v0.24.0 | logs over OTLP/HTTP (the log exporters are still versioned 0.x, built against sdk/log v1.48.0) |
+| go.opentelemetry.io/contrib/bridges/otelslog | v0.21.1 | `slog.Handler` that emits OTel log records |
+| go.opentelemetry.io/proto/otlp | v1.12.0 | protobuf types, for the in-process test receiver only (already pulled in by the exporters) |
+
+Findings **(source)**, from reading the modules in the cache:
+
+- **gRPC is not taken.** The `…grpc` exporters (v1.48.0 / v0.24.0) pull in
+  `google.golang.org/grpc` v1.85.0 and its tree. Grafana Cloud's OTLP gateway is HTTP only,
+  and a local collector or Alloy accepts OTLP/HTTP on 4318, so only `http/protobuf` is
+  supported (ADR 0032).
+- **`otelhttp` (contrib v0.73.0) is not taken.** It names server spans from the method and
+  pattern of a `ServeMux` it wraps, records `url.full` and peer addresses, and has its own
+  metrics. The control API routes through its own middleware chain (`reqInfo.route`), its
+  paths carry phone numbers (`/v1/dids/{number}`), and its metrics already exist. A
+  hand-written middleware (about 60 lines) and a propagating `RoundTripper` do the job.
+- **The SDK batch processors do not count drops in a stable way.** `sdktrace`'s batch span
+  processor counts dropped spans in an unexported field and reports them only through the
+  experimental self-observability metrics (`OTEL_GO_X_OBSERVABILITY`, which also needs the
+  global meter provider); `sdk/log`'s batch processor drops the *oldest* records when full and
+  reports it only as a warning through the global internal logger. GosSIP therefore uses its
+  own bounded batch processor in front of the exporters (ADR 0032), which counts every drop.
+- **The SDK reads `OTEL_*` variables itself** for any option not given in code (endpoints,
+  headers, timeouts, samplers, batch sizes, resource). GosSIP passes every option explicitly so
+  that only `internal/config` decides what a variable means.
+- **`otelslog` converts `slog.KindAny` values by reflection.** A struct is printed with
+  `%+v` (so `core.Secret.Format` redacts it), but a `[]core.Secret` or a
+  `map[string]core.Secret` is walked element by element and a string-kinded element is copied
+  out **unredacted**: `core.Secret`'s `LogValue`, `MarshalJSON` and `String` are not called.
+  The stdout JSON handler is not affected (it uses `encoding/json`). The log bridge must
+  convert `KindAny` values itself before `otelslog` sees them (ADR 0033).
+- **`prometheus/otlptranslator` v1.0.0** (already a dependency) is the code Mimir runs on OTLP
+  ingestion. With `UnderscoreEscapingWithSuffixes` (Mimir's default) a monotonic sum gets
+  `_total` exactly once (an existing `total` token is removed first), unit `s` adds `seconds`
+  and `By` adds `bytes` unless the name already holds that token, a unit in braces
+  (`{call}`) adds nothing, and a **gauge** with unit `1` gains `_ratio`. Non-monotonic sums
+  (up-down counters) get no suffix. Resource attribute names are escaped the same way
+  (`service.name` → `service_name`).
