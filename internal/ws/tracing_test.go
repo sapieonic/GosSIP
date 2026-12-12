@@ -16,6 +16,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 func tracedOptions(t *testing.T) (Options, *tracetest.SpanRecorder, trace.SpanContext) {
@@ -23,6 +24,7 @@ func tracedOptions(t *testing.T) (Options, *tracetest.SpanRecorder, trace.SpanCo
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { spancheck.NoPersonalData(t, rec.Ended(), "call_id") }) // ADR 0036
 	_, call := tp.Tracer("test").Start(context.Background(), "call")
 	call.End()
 	rec.Reset()

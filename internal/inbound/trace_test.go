@@ -2,7 +2,6 @@ package inbound
 
 import (
 	"net/netip"
-	"regexp"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 // TestRefusalSpans: every INVITE the router refuses gets one short root sip.invite SERVER
@@ -31,7 +31,6 @@ func TestRefusalSpans(t *testing.T) {
 		{"draining", ResultDraining, "***", srcA, "08000000001", true, 503},
 		{"routed", "", "", srcA, "08000000001", false, 0},
 	}
-	digits := regexp.MustCompile(`[0-9]{7,}`)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := tracetest.NewSpanRecorder()
@@ -52,6 +51,7 @@ func TestRefusalSpans(t *testing.T) {
 			if len(spans) != 1 {
 				t.Fatalf("%d spans, want 1", len(spans))
 			}
+			spancheck.NoPersonalData(t, spans) // ADR 0036
 			s := spans[0]
 			if s.Name() != "sip.invite" || s.SpanKind() != trace.SpanKindServer || s.Parent().IsValid() {
 				t.Fatalf("span %s kind %s parent %v", s.Name(), s.SpanKind(), s.Parent())
@@ -59,9 +59,6 @@ func TestRefusalSpans(t *testing.T) {
 			got := map[attribute.Key]attribute.Value{}
 			for _, kv := range s.Attributes() {
 				got[kv.Key] = kv.Value
-				if digits.MatchString(kv.Value.String()) {
-					t.Errorf("attribute %s = %q carries a number", kv.Key, kv.Value.String())
-				}
 			}
 			if got["result"].AsString() != tt.result || got["sip_status"].AsInt64() != int64(tt.code) ||
 				got["did_masked"].AsString() != tt.did || got["trunk_id"].AsString() != "none" {

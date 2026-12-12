@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -22,6 +23,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 // ---- tracing helpers ----
@@ -128,7 +130,7 @@ func spansOf(t *testing.T, rec *tracetest.SpanRecorder, id string, v CallView, p
 	if a[attrStatus].AsString() != string(v.Status) || a[attrReason].AsString() != string(v.Reason) ||
 		a["ended_by"].AsString() != string(v.EndedBy) || a["answered"].AsBool() != v.Answered ||
 		a[attrConsumer].AsString() != string(agency) || a[attrTrunkID].AsString() != trunkID ||
-		a[attrDirection].AsString() != string(v.Direction) || a[attrSIPCallID].AsString() != v.SIPCallID {
+		a[attrDirection].AsString() != string(v.Direction) || a[attrSIPCallID].AsString() != spanCallID(v.SIPCallID) {
 		t.Errorf("call attributes %v, view %+v", ct.call.Attributes(), v)
 	}
 	if a[attrToMasked].AsString() != telemetry.MaskE164(v.To) || a[attrFromMasked].AsString() != telemetry.MaskE164(v.From) {
@@ -151,44 +153,14 @@ func spansOf(t *testing.T, rec *tracetest.SpanRecorder, id string, v CallView, p
 	return ct
 }
 
-// digitRun is a telephone number: 7 or more digits in a row.
-var digitRun = regexp.MustCompile(`[0-9]{7,}`)
-
 // idKeys hold ids whose ULID or hex may contain digit runs.
-var idKeys = map[attribute.Key]bool{attrCallID: true, attrSIPCallID: true, attrStreamID: true}
+var idKeys = []attribute.Key{attrCallID, attrSIPCallID, attrStreamID}
 
-// checkNoNumbers fails if any string attribute of a span or of its events holds a run of
-// 7 or more digits outside an id (ADR 0036; mutation guard M32).
-func checkNoNumbers(t *testing.T, spans []sdktrace.ReadOnlySpan) {
+// checkNoPersonalData fails if a span name, attribute or event attribute holds a
+// telephone number or an IP address (ADR 0036; spancheck.NoPersonalData).
+func checkNoPersonalData(t *testing.T, spans []sdktrace.ReadOnlySpan) {
 	t.Helper()
-	check := func(span, where string, kvs []attribute.KeyValue) {
-		for _, kv := range kvs {
-			if idKeys[kv.Key] {
-				continue
-			}
-			var vals []string
-			switch kv.Value.Type() {
-			case attribute.STRING:
-				vals = []string{kv.Value.AsString()}
-			case attribute.STRINGSLICE:
-				vals = kv.Value.AsStringSlice()
-			}
-			for _, s := range vals {
-				if digitRun.MatchString(s) {
-					t.Errorf("%s %s: %s = %q holds a number", span, where, kv.Key, s)
-				}
-			}
-		}
-	}
-	for _, s := range spans {
-		if digitRun.MatchString(s.Name()) {
-			t.Errorf("span name %q holds a number", s.Name())
-		}
-		check(s.Name(), "attribute", s.Attributes())
-		for _, e := range s.Events() {
-			check(s.Name(), "event "+e.Name, e.Attributes)
-		}
-	}
+	spancheck.NoPersonalData(t, spans, idKeys...)
 }
 
 // dialParent is the span of the control API request in these tests.
@@ -212,7 +184,7 @@ func TestCallSpansEveryOutcome(t *testing.T) {
 			id, _, _ := sc(r, 486, 17)
 			v := r.waitEnded(id)
 			spansOf(t, rec, id, v, trace.SpanContext{})
-			checkNoNumbers(t, rec.Ended())
+			checkNoPersonalData(t, rec.Ended())
 		})
 	}
 	for e, sc := range inScenarios {
@@ -228,7 +200,7 @@ func TestCallSpansEveryOutcome(t *testing.T) {
 			if attrsOf(ct.call.Attributes())[attrDIDMasked].AsString() != "+91***01" {
 				t.Errorf("did_masked %v", attrsOf(ct.call.Attributes())[attrDIDMasked])
 			}
-			checkNoNumbers(t, rec.Ended())
+			checkNoPersonalData(t, rec.Ended())
 		})
 	}
 }
@@ -263,13 +235,59 @@ func TestNoPhoneNumberInSpans(t *testing.T) {
 	if names[spanCall] != 2 || names[spanInvite] != 3 {
 		t.Fatalf("spans %v", names)
 	}
-	checkNoNumbers(t, spans)
+	checkNoPersonalData(t, spans)
 	for _, s := range spans {
 		for _, kv := range s.Attributes() {
 			if kv.Key == attrToMasked && kv.Value.AsString() != "+91***78" && kv.Value.AsString() != "+91***01" {
 				t.Errorf("to_masked %q", kv.Value.AsString())
 			}
 		}
+	}
+}
+
+// TestSpanCallID: span attributes get the Call-ID's local part only, bounded and printable;
+// log lines and the call view keep the full value.
+func TestSpanCallID(t *testing.T) {
+	long := strings.Repeat("a", 100)
+	for in, want := range map[string]string{
+		"01jf3kq8zv9x2m4n@198.51.100.7": "01jf3kq8zv9x2m4n",
+		"a84b4c76e66710@pc33.atlanta":   "a84b4c76e66710",
+		"no-host-part":                  "no-host-part",
+		"@203.0.113.9":                  "",
+		long + "@203.0.113.9":           long[:64],
+		"bad\x00\xff\nid@[2001:db8::1]": "bad???id",
+		strings.Repeat("é", 40):         strings.Repeat("é", 32),
+	} {
+		got := spanCallID(in)
+		if got != want || len(got) > 64 || !utf8.ValidString(got) {
+			t.Errorf("spanCallID(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	rec := tracetest.NewSpanRecorder()
+	var mu sync.Mutex
+	var logged string
+	r := newInRig(t, withTracing(rec))
+	r.m.log = slog.New(attrCapture{f: func(msg string, attrs map[string]slog.Value) {
+		if msg == "call ended" {
+			mu.Lock()
+			logged = attrs["sip_call_id"].String()
+			mu.Unlock()
+		}
+	}})
+	d, oc := r.arrive(testDID(""))
+	d.push(dialog.Canceled{Code: 487, ByCaller: true})
+	v := r.waitEnded(oc.ev.CallID)
+	ct := spansOf(t, rec, oc.ev.CallID, v, trace.SpanContext{})
+	for _, s := range []sdktrace.ReadOnlySpan{ct.call, ct.invite} {
+		if got := attrsOf(s.Attributes())[attrSIPCallID].AsString(); got != "in-call-1" {
+			t.Errorf("%s sip_call_id %q, want in-call-1", s.Name(), got)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if logged != "in-call-1@203.0.113.9" || v.SIPCallID != logged {
+		t.Errorf("logged sip_call_id %q, view %q: want the full Call-ID", logged, v.SIPCallID)
 	}
 }
 
@@ -739,7 +757,7 @@ func TestRecoverSpans(t *testing.T) {
 	if cfg := r.cbs.config(a.CallID); cfg.Trace.SpanID() != sa.SpanContext().SpanID() {
 		t.Errorf("recovered callback parented on %v", cfg.Trace)
 	}
-	checkNoNumbers(t, rec.Ended())
+	checkNoPersonalData(t, rec.Ended())
 }
 
 // TestFirstFrameHookConcurrent: the bridge hook runs on another goroutine while the actor

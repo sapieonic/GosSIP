@@ -15,6 +15,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 const (
@@ -29,6 +30,7 @@ func tracedHarness(t *testing.T, prop propagation.TextMapPropagator) (*harness, 
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	h := newHarness(t, func(o *Options) { o.TracerProvider, o.Propagator = tp, prop })
+	t.Cleanup(func() { spancheck.NoPersonalData(t, rec.Ended(), "request_id") }) // ADR 0036
 	return h, rec
 }
 
@@ -46,6 +48,7 @@ func onlySpan(t *testing.T, rec *tracetest.SpanRecorder) sdktrace.ReadOnlySpan {
 	if len(ended) != 1 {
 		t.Fatalf("%d spans ended, want 1", len(ended))
 	}
+	spancheck.NoPersonalData(t, ended, "request_id") // ADR 0036
 	rec.Reset()
 	return ended[0]
 }

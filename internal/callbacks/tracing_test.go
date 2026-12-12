@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 // tracing returns a tracer provider that records every span, and the parent span context
@@ -27,6 +28,7 @@ func tracing(t *testing.T) (*sdktrace.TracerProvider, *tracetest.SpanRecorder, t
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { spancheck.NoPersonalData(t, rec.Ended(), "call_id", "event_id") }) // ADR 0036
 	_, call := tp.Tracer("test").Start(context.Background(), "call")
 	call.End()
 	return tp, rec, call.SpanContext()

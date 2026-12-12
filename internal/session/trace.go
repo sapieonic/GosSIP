@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -94,6 +97,29 @@ func (c *call) startTrace(ctx context.Context) {
 	c.log = telemetry.LoggerWithSpan(c.log, c.span.SpanContext())
 }
 
+// maxSpanCallID bounds the sip_call_id span attribute, in bytes.
+const maxSpanCallID = 64
+
+// spanCallID is the sip_call_id of a span (ADR 0036): the SIP Call-ID up to its first '@',
+// at most 64 bytes of valid, printable UTF-8 (anything else becomes '?'). The host part
+// names an address (ours, outbound: ulid@<external IP>; the trunk's, inbound) and an
+// inbound Call-ID is the trunk's, untrusted and unbounded. Log lines keep the full value;
+// sngrep filters on the local part as well (docs/operations.md §13.3).
+func spanCallID(id string) string {
+	local, _, _ := strings.Cut(id, "@")
+	var b strings.Builder
+	for _, r := range local {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			r = '?'
+		}
+		if b.Len()+utf8.RuneLen(r) > maxSpanCallID {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // event adds a milestone to the call span.
 func (c *call) event(name string, attrs ...attribute.KeyValue) {
 	if c.spanRec {
@@ -117,7 +143,7 @@ func (c *call) startInvite(kind trace.SpanKind) {
 	_, s := c.m.tracer.Start(c.spanCtx, spanInvite, trace.WithSpanKind(kind))
 	c.inviteSpan = s
 	if s.IsRecording() {
-		s.SetAttributes(attribute.String(attrSIPCallID, c.sipCallID), attribute.String(attrTransport, string(c.target.Transport)))
+		s.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID), attribute.String(attrTransport, string(c.target.Transport)))
 	}
 }
 

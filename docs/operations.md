@@ -987,7 +987,10 @@ milestones (`sip.ringing`, `sip.answered`, `sip.ack`, `rtp.first_out`, `media_ws
 `pdd_ms`, `answer_delay_ms`, `first_audio_ms`, `rtp_loss_ratio`, `rtp_max_jitter_ms`,
 `media_ws_losses`, ...). Find a call with TraceQL `{ span.call_id = "call_…" }`. Numbers appear
 only masked (`to_masked`, `from_masked`, `did_masked`: country code and last two digits, ADR
-0036). An INVITE refused before a call exists (no DID, draining, a limit) is a lone root
+0036), and no IP address: span `sip_call_id` is the Call-ID's local part (before the `@`,
+at most 64 bytes), while log lines keep the full Call-ID. To go from a trace to the packets,
+filter `sngrep` by Call-ID on that local part (its filters match a substring), or take the
+full value from the call's log lines by `trace_id`. An INVITE refused before a call exists (no DID, draining, a limit) is a lone root
 `sip.invite` span with `result`. The traceparent is stored with the journal entry, the
 recording spool item and the callback outbox, so an upload or recording callback after a
 restart, and the `call.recover` span of a crash recovery (linked to the start-up's
