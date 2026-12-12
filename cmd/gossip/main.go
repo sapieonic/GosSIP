@@ -63,15 +63,13 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	}
 	telemetry.InstallErrorHandler(otl)
 	logOut := stdout
+	var warnStderr io.Writer
 	if !cfg.LogStdout {
-		logOut = nil // ADR 0033: OTLP only, a host agent does not read standard output
+		logOut = nil        // ADR 0033: OTLP only, a host agent does not read standard output
+		warnStderr = stderr // ADR 0033 §6: the OTLP log path may be the one failing
 	}
 	log := telemetry.NewLogger(telemetry.LogOptions{Stdout: logOut, Level: cfg.LogLevel, OTel: otl})
 	sip.SetLibraryLogger(log)
-	var warnStderr io.Writer
-	if !cfg.LogStdout {
-		warnStderr = stderr // ADR 0033 §6: the OTLP log path may be the one failing
-	}
 	otl.SetWarnLogger(log, warnStderr)
 	log.Info("starting", append([]any{
 		"version", version,
