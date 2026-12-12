@@ -171,6 +171,8 @@ type Registry struct {
 	sweeping  bool   // a retire sweep loop runs
 
 	sources atomic.Pointer[sourceIndex]
+
+	onProbe atomic.Pointer[ProbeObserver] // SetProbeObserver
 }
 
 // record is one trunk. Fields are guarded by Registry.mu.

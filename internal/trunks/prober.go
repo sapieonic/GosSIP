@@ -5,8 +5,29 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
+
+// ProbeObserver receives the outcome of every OPTIONS and REGISTER probe of a
+// trunk, scheduled or manual (Check), for metrics. Probes cut short because the
+// trunk was replaced or deleted, or the registry closed, are not reported. It
+// is called from the probe's goroutine and must not block.
+type ProbeObserver func(key core.TrunkKey, kind ProbeKind, out Outcome)
+
+// SetProbeObserver sets (or, with nil, removes) the ProbeObserver. Set it before
+// trunks are put so that no probe is missed.
+func (r *Registry) SetProbeObserver(f ProbeObserver) {
+	if f == nil {
+		r.onProbe.Store(nil)
+		return
+	}
+	r.onProbe.Store(&f)
+}
 
 // flight is one probe in progress. Everyone who wants a probe of the same
 // kind on the same trunk while it runs waits for it instead of sending
@@ -115,7 +136,8 @@ func (r *Registry) fly(rec *record, target Target, f *flight) {
 
 	r.mu.Lock()
 	from := rec.health.State
-	if rec.ctx.Err() == nil && r.trunks[rec.key] == rec {
+	current := rec.ctx.Err() == nil && r.trunks[rec.key] == rec
+	if current {
 		rec.health = rec.health.apply(out, at)
 	}
 	to := rec.health.State
@@ -123,6 +145,9 @@ func (r *Registry) fly(rec *record, target Target, f *flight) {
 	delete(rec.flights, f.kind)
 	r.mu.Unlock()
 	close(f.done)
+	if obs := r.onProbe.Load(); obs != nil && current {
+		(*obs)(rec.key, f.kind, out)
+	}
 
 	log := r.log.With("consumer", rec.key.Consumer, "trunk", rec.key.ID, "kind", f.kind,
 		"result", out.Result, "sip_status", out.SIPStatus, "rtt", out.RTT)
@@ -144,6 +169,9 @@ func (r *Registry) fly(rec *record, target Target, f *flight) {
 // and returns it. A probe of that kind already in progress is waited for
 // instead. The outcome updates the trunk's state like a scheduled probe.
 // Errors: ErrNotFound, or the context's error when ctx ends first.
+//
+// The probe is traced as a trunk.check span, a child of ctx's span (the
+// request's), with trunk_id, kind and result (design §2.1).
 func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (CheckResult, error) {
 	key := core.TrunkKey{Consumer: c, ID: id}
 	r.mu.Lock()
@@ -163,7 +191,11 @@ func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (Che
 	state := rec.health.State
 	r.mu.Unlock()
 
+	_, span := telemetry.Tracer(r.cfg.TracerProvider).Start(ctx, "trunk.check",
+		trace.WithAttributes(attribute.String("trunk_id", id), attribute.String("kind", string(kind))))
+	defer span.End()
 	if f == nil {
+		span.SetAttributes(attribute.String("result", string(ResultError)))
 		return CheckResult{
 			TrunkID: id, Kind: kind, Result: ResultError,
 			CheckedAt: Timestamp(r.now()), TrunkState: state,
@@ -171,8 +203,13 @@ func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (Che
 	}
 	select {
 	case <-ctx.Done():
+		span.SetStatus(codes.Error, "caller gone")
 		return CheckResult{}, ctx.Err()
 	case <-f.done:
+	}
+	span.SetAttributes(attribute.String("result", string(f.out.Result)))
+	if f.out.SIPStatus != 0 {
+		span.SetAttributes(attribute.Int("sip_status", f.out.SIPStatus))
 	}
 	res := CheckResult{
 		TrunkID:    id,
