@@ -66,9 +66,10 @@ func (h *fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
 	if h.stdout != nil {
 		err = h.handleStdout(ctx, r)
 	}
-	if h.otlp != nil && h.otlp.Enabled(ctx, r.Level) {
-		// The OTLP side never blocks: the SDK's batch processor enqueues and drops when
-		// full (ADR 0032). Its error, if any, is not the caller's concern.
+	// Without a stdout sink, Enabled has already asked the OTLP side.
+	if h.otlp != nil && (h.stdout == nil || h.otlp.Enabled(ctx, r.Level)) {
+		// The OTLP side never blocks: GosSIP's own batcher (otel_batch.go) enqueues and
+		// drops when full (ADR 0032). Its error, if any, is not the caller's concern.
 		_ = h.otlp.Handle(ctx, otlpRecord(r))
 	}
 	return err
@@ -149,14 +150,41 @@ func newOTLPHandler(o *OTel) slog.Handler {
 	return otelslog.NewHandler(ScopeName, otelslog.WithLoggerProvider(o.LoggerProvider()))
 }
 
-// otlpRecord is r with every attribute converted by otlpValue.
+// otlpRecord is r with every attribute converted by safeValue (ADR 0033 §5), or r itself
+// when no attribute needs converting.
 func otlpRecord(r slog.Record) slog.Record {
+	plain := true
+	r.Attrs(func(a slog.Attr) bool {
+		plain = !needsConversion(a.Value)
+		return plain
+	})
+	if plain {
+		return r
+	}
 	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(otlpAttr(a))
 		return true
 	})
 	return out
+}
+
+// needsConversion reports whether safeValue would change v: a LogValuer, a duration or a
+// KindAny value, at the top level or inside a group.
+func needsConversion(v slog.Value) bool {
+	switch v.Kind() {
+	case slog.KindAny, slog.KindDuration, slog.KindLogValuer:
+		return true
+	case slog.KindGroup:
+		for _, a := range v.Group() {
+			if needsConversion(a.Value) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func otlpAttrs(attrs []slog.Attr) []slog.Attr {
@@ -167,18 +195,13 @@ func otlpAttrs(attrs []slog.Attr) []slog.Attr {
 	return out
 }
 
-func otlpAttr(a slog.Attr) slog.Attr {
-	a.Value = otlpValue(a.Value)
-	return a
-}
-
-// otlpValue converts a value before it reaches otelslog (ADR 0033 §5). otelslog converts
+// otlpAttr converts a's value before it reaches otelslog (ADR 0033 §5). otelslog converts
 // slog.KindAny values by reflection and copies the string-kinded elements of slices,
 // maps and pointers out raw, so a []core.Secret would reach the OTLP payload unredacted.
 // Every value must pass through safeValue.
-func otlpValue(v slog.Value) slog.Value {
-	// guard:M31 — a core.Secret never reaches the OTLP payload
-	return safeValue(v)
+func otlpAttr(a slog.Attr) slog.Attr {
+	a.Value = safeValue(a.Value) // guard:M31 — a core.Secret never reaches the OTLP payload
+	return a
 }
 
 // safeValue resolves LogValuers, recurses into groups, writes durations as the stdout sink
