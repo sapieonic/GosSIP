@@ -53,7 +53,7 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		_, _ = fmt.Fprintf(stderr, "gossip: invalid configuration:\n%v\n", err)
 		return exitConfig
 	}
-	log := telemetry.NewLogger(stdout, cfg.LogLevel)
+	log := telemetry.NewLogger(telemetry.LogOptions{Stdout: stdout, Level: cfg.LogLevel})
 	sip.SetLibraryLogger(log)
 	log.Info("starting",
 		"version", version,

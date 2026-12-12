@@ -24,7 +24,7 @@ func TestNewLoggerJSONAndLevel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var buf bytes.Buffer
-		log := NewLogger(&buf, tt.level)
+		log := NewJSONLogger(&buf, tt.level)
 		log.Debug("debug")
 		log.Info("info")
 		log.Warn("warn")
@@ -54,7 +54,7 @@ func TestNewLoggerJSONAndLevel(t *testing.T) {
 func TestNewLoggerRedactsSecrets(t *testing.T) {
 	const val = "never-print-this-secret-value-0123456789"
 	var buf bytes.Buffer
-	log := NewLogger(&buf, slog.LevelDebug)
+	log := NewJSONLogger(&buf, slog.LevelDebug)
 	s := core.Secret(val)
 	log.Info("x", "token", s, "list", []core.Secret{s}, "nested", struct{ T core.Secret }{s})
 	if strings.Contains(buf.String(), val) {
@@ -64,7 +64,7 @@ func TestNewLoggerRedactsSecrets(t *testing.T) {
 
 func TestCallScopedLoggers(t *testing.T) {
 	var buf bytes.Buffer
-	base := NewLogger(&buf, slog.LevelInfo)
+	base := NewJSONLogger(&buf, slog.LevelInfo)
 	tests := []struct {
 		name string
 		log  *slog.Logger
@@ -96,7 +96,7 @@ func TestCallScopedLoggers(t *testing.T) {
 
 func TestLoggerWritesReadableDurations(t *testing.T) {
 	var buf bytes.Buffer
-	NewLogger(&buf, slog.LevelInfo).Info("x", "drain_deadline", 10*time.Minute)
+	NewJSONLogger(&buf, slog.LevelInfo).Info("x", "drain_deadline", 10*time.Minute)
 	if !strings.Contains(buf.String(), `"drain_deadline":"10m0s"`) {
 		t.Fatalf("duration not readable: %s", buf.String())
 	}
