@@ -7,7 +7,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
@@ -191,11 +190,16 @@ func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (Che
 	state := rec.health.State
 	r.mu.Unlock()
 
-	_, span := telemetry.Tracer(r.cfg.TracerProvider).Start(ctx, "trunk.check",
-		trace.WithAttributes(attribute.String("trunk_id", id), attribute.String("kind", string(kind))))
+	_, span := telemetry.Tracer(r.cfg.TracerProvider).Start(ctx, "trunk.check")
 	defer span.End()
+	traced := span.IsRecording()
+	if traced {
+		span.SetAttributes(attribute.String("trunk_id", id), attribute.String("kind", string(kind)))
+	}
 	if f == nil {
-		span.SetAttributes(attribute.String("result", string(ResultError)))
+		if traced {
+			span.SetAttributes(attribute.String("result", string(ResultError)))
+		}
 		return CheckResult{
 			TrunkID: id, Kind: kind, Result: ResultError,
 			CheckedAt: Timestamp(r.now()), TrunkState: state,
@@ -207,9 +211,11 @@ func (r *Registry) Check(ctx context.Context, c core.ConsumerID, id string) (Che
 		return CheckResult{}, ctx.Err()
 	case <-f.done:
 	}
-	span.SetAttributes(attribute.String("result", string(f.out.Result)))
-	if f.out.SIPStatus != 0 {
-		span.SetAttributes(attribute.Int("sip_status", f.out.SIPStatus))
+	if traced {
+		span.SetAttributes(attribute.String("result", string(f.out.Result)))
+		if f.out.SIPStatus != 0 {
+			span.SetAttributes(attribute.Int("sip_status", f.out.SIPStatus))
+		}
 	}
 	res := CheckResult{
 		TrunkID:    id,
