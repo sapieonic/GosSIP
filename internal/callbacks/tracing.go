@@ -21,12 +21,6 @@ const (
 	OutcomeDelivered = "delivered"
 	OutcomeRetry     = "retry"
 	OutcomeDropped   = "dropped"
-
-	OfferOutcomeAnswered = "answered"
-	OfferOutcomeInvalid  = "invalid"
-	OfferOutcomeRefused  = "refused"
-	OfferOutcomeTimeout  = "timeout"
-	OfferOutcomeError    = "error"
 )
 
 // tracerOf returns tp's tracer, or nil when tp is nil (no spans, no work).

@@ -17,6 +17,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/signing"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Offer defaults.
@@ -207,7 +208,7 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		var req *http.Request
 		req, err = c.request(actx, url, h.EventID, body, attempt)
 		if err != nil {
-			endClientSpan(span, OfferOutcomeError, string(OfferBadRequest), 0, false)
+			endClientSpan(span, telemetry.OfferError, string(OfferBadRequest), 0, false)
 			return OfferAnswer{}, stats, &OfferError{Kind: OfferBadRequest, Err: err}
 		}
 		now := c.now()
@@ -216,7 +217,7 @@ func (c *HTTPOfferClient) Offer(ctx context.Context, consumer Consumer, url stri
 		}
 		signing.SetHeaders(req.Header, consumer.secrets(), http.MethodPost, url, string(consumer.ID), now, body)
 		ans, err = c.roundTrip(ctx, req, &stats)
-		outcome, reason := offerOutcome(err)
+		outcome, reason := OfferOutcome(err)
 		endClientSpan(span, outcome, reason, stats.HTTPStatus, err == nil)
 		// A connection failure (no response at all) is retried once while the budget
 		// lasts; anything else, or a second failure, is final.
@@ -248,26 +249,27 @@ func (c *HTTPOfferClient) startAttempt(ctx context.Context, url string, attempt 
 	return startClientSpan(c.tracer, ctx, trace.SpanContext{}, SpanInboundOffer, attrs...)
 }
 
-// offerOutcome maps an attempt's error to the span's outcome and reason: answered (a valid
-// answer, accept or reject), invalid (a 2xx without a valid answer), refused (a non-2xx),
-// timeout, or error (a connection failure or a request that could not be built).
-func offerOutcome(err error) (outcome, reason string) {
+// OfferOutcome maps an offer attempt's error to its outcome (telemetry.Offer*) and reason:
+// answered (a valid answer, accept or reject), invalid (a 2xx without a valid answer),
+// refused (a non-2xx), timeout, or error (a connection failure or a request that could not
+// be built). The reason is the *OfferError's kind ("" for nil or another error).
+func OfferOutcome(err error) (outcome, reason string) {
 	if err == nil {
-		return OfferOutcomeAnswered, ""
+		return telemetry.OfferAnswered, ""
 	}
 	var oe *OfferError
 	if !errors.As(err, &oe) {
-		return OfferOutcomeError, ""
+		return telemetry.OfferError, ""
 	}
 	switch oe.Kind {
 	case OfferInvalidAnswer:
-		return OfferOutcomeInvalid, string(oe.Kind)
+		return telemetry.OfferInvalid, string(oe.Kind)
 	case OfferHTTPStatus:
-		return OfferOutcomeRefused, string(oe.Kind)
+		return telemetry.OfferRefused, string(oe.Kind)
 	case OfferTimeout:
-		return OfferOutcomeTimeout, string(oe.Kind)
+		return telemetry.OfferTimeout, string(oe.Kind)
 	}
-	return OfferOutcomeError, string(oe.Kind)
+	return telemetry.OfferError, string(oe.Kind)
 }
 
 // request builds one attempt of the offer; the caller signs it.

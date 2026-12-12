@@ -300,26 +300,14 @@ func (c *call) recordSocketDial(r socketResult) {
 	c.m.d.Metrics.MediaWSConnect(c.spanCtx, string(c.cons.ID), r.err == nil, max(c.now().Sub(c.socketDialAt), 0))
 }
 
-// offerOutcome is the outcome label of an offer result.
+// offerOutcome is the outcome label of an offer result: callbacks.OfferOutcome, and a
+// context deadline that ended the offer without an *OfferError is a timeout.
 func offerOutcome(err error) string {
-	if err == nil {
-		return telemetry.OfferAnswered
-	}
-	var oe *callbacks.OfferError
-	if errors.As(err, &oe) {
-		switch oe.Kind {
-		case callbacks.OfferTimeout:
-			return telemetry.OfferTimeout
-		case callbacks.OfferHTTPStatus:
-			return telemetry.OfferRefused
-		case callbacks.OfferInvalidAnswer:
-			return telemetry.OfferInvalid
-		}
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	o, _ := callbacks.OfferOutcome(err)
+	if o == telemetry.OfferError && errors.Is(err, context.DeadlineExceeded) {
 		return telemetry.OfferTimeout
 	}
-	return telemetry.OfferError
+	return o
 }
 
 // mediaSummary is the call's media quality from the RTP stream's final counters.
