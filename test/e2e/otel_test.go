@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
@@ -25,6 +28,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/otlptest"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 	"github.com/sapieonic/gossip/test/fakeconsumer"
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
@@ -308,7 +312,7 @@ func TestOTelEndToEnd(t *testing.T) {
 		requireChild(t, "callback.deliver recording", spanWith(spans, "callback.deliver", "event", "recording"),
 			spanWith(spans, "recording.upload", "outcome", "ok"))
 		requireEvents(t, call, "sip.invite.sent", "sip.ringing", "sip.answered", "sip.ack", "media_ws.open",
-			"rtp.first_out", "rtp.first_in", "media.first_consumer_audio", "recording.started", "sip.bye.received", "call.ended")
+			"rtp.started", "rtp.first_in", "rtp.first_out", "recording.started", "sip.bye.received", "call.ended")
 		requireEvents(t, spanWith(spans, "sip.invite", "", ""), "sip.provisional", "sip.final")
 		for _, k := range []string{"status", "answered", "talk_ms", "rtp_packets_in", "to_masked"} {
 			if _, ok := attrString(call.GetAttributes(), k); !ok {
@@ -453,6 +457,37 @@ func TestOTelEndToEnd(t *testing.T) {
 		}
 	}
 	requireNotInPayloads(t, r, "secret", secrets...)
+	spancheck.NoPersonalData(t, readOnlySpans(r.Spans()), "call_id", "sip_call_id", "stream_id", "request_id", "event_id") // ADR 0036
+}
+
+// readOnlySpans converts received spans for spancheck: names, string attributes and events.
+func readOnlySpans(in []*tracepb.Span) []sdktrace.ReadOnlySpan {
+	attrs := func(kvs []*commonpb.KeyValue) []attribute.KeyValue {
+		var out []attribute.KeyValue
+		for _, kv := range kvs {
+			v := kv.GetValue()
+			switch {
+			case v.GetArrayValue() != nil:
+				var ss []string
+				for _, e := range v.GetArrayValue().GetValues() {
+					ss = append(ss, e.GetStringValue())
+				}
+				out = append(out, attribute.StringSlice(kv.GetKey(), ss))
+			case v.GetStringValue() != "":
+				out = append(out, attribute.String(kv.GetKey(), v.GetStringValue()))
+			}
+		}
+		return out
+	}
+	stubs := make(tracetest.SpanStubs, 0, len(in))
+	for _, s := range in {
+		st := tracetest.SpanStub{Name: s.GetName(), Attributes: attrs(s.GetAttributes())}
+		for _, e := range s.GetEvents() {
+			st.Events = append(st.Events, sdktrace.Event{Name: e.GetName(), Attributes: attrs(e.GetAttributes())})
+		}
+		stubs = append(stubs, st)
+	}
+	return stubs.Snapshots()
 }
 
 // sumMetric sums every series of name on the Prometheus page whose labels contain every
