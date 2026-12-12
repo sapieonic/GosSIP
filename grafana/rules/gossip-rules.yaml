@@ -1,0 +1,683 @@
+# GosSIP's Grafana-managed alert rules, as data.
+#
+# Read by Terraform (../terraform/alerting.tf: yamldecode, one grafana_rule_group per `group`) and
+# by the Go tests (../grafana_test.go). Each rule is the Grafana counterpart of one alert of
+# deploy/prometheus/gossip-alerts.yml (`source`), on the names the metrics have in Mimir after
+# OTLP ingestion (docs/telemetry-design.md §5, §6.1). The tests keep the two files in step:
+# every Prometheus alert has exactly one rule here, with the same `for`, the same threshold and
+# the severity mapped page → critical, warn and info → warning.
+#
+# Fields: uid (gossip-…, at most 40 characters), name (the alertname: the Prometheus alert's
+# name, so both systems page with one name), group, source, expr, op (gt | lt), threshold, for,
+# severity, no_data_state, summary, description, runbook (a path under the repository), and
+# host: true for the node_exporter rules (created only with var.host_rules_enabled).
+#
+# Tokens Terraform replaces:
+#   __SEL__   service_name=~"<var.gossip_service_name_regex>", on every GosSIP selector.
+#   __NODE__  var.node_selector, on every node_exporter selector (host rules only).
+#
+# How the translation works:
+#   * `instance` is the boot id over OTLP (a new one at every restart), so every grouping by
+#     instance becomes a grouping by service_name, and no rule groups by instance.
+#   * The rule's expression (refId A) is the Prometheus expression without its last comparison,
+#     which becomes the threshold (refId B). `== 0` on a 0/1 gauge is `lt 1`, `== 1` is `gt 0`.
+#     An expression whose comparisons sit inside it (and, unless) keeps them, with `gt 0`.
+#   * The new-series guard. An OTLP counter series exists from its first export, which already
+#     holds its first events, and increase() never counts a series' first sample. Every
+#     increase() of a rule that fires on one event is therefore paired with
+#       ((X unless X offset W) and on (service_name) group by (service_name)
+#        (gossip_build_info offset W)) or increase(X[W])
+#     so a series born inside the window counts with its whole value, provided the deployment
+#     was already reporting W ago. The Go SDK counts from process start, so after a restart the
+#     new boot id's series count exactly the events since the restart.
+#   * The rule label `component` is the group. Metrics with their own `component` label
+#     (sip_panics_total, gossip_otel_*) have it copied to panic_component or signal first,
+#     because a rule label would override it.
+rules:
+  # ── availability ────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-not-reporting
+    name: GossipNotReporting
+    group: availability
+    source: GossipDown
+    # There is no scrape and no `up` over OTLP: "reported in the last 7 days, not in the last
+    # 10 minutes", on the one metric every process exports from start-up.
+    expr: >-
+      group by (service_name) (max_over_time(gossip_build_info{__SEL__}[7d]))
+      unless on (service_name)
+      group by (service_name) (max_over_time(gossip_build_info{__SEL__}[10m]))
+    op: gt
+    threshold: 0
+    for: 1m
+    severity: critical
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} has sent no metrics for 10 minutes; consumers may not be able to dial.'
+    description: >-
+      {{ $labels.service_name }} exported gossip_build_info in the last 7 days and nothing for
+      10 minutes: the process is down or crash-looping, or it cannot reach the OTLP endpoint
+      (OTEL_* settings, the collector, the Grafana Cloud token). Check the container and
+      the host first (consumers cannot dial while it is down); if logs still reach Loki, only
+      the metrics export is failing. A deployment stopped on purpose fires until 7 days after
+      its last export: silence it by service_name.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-unplanned-restart
+    name: GossipUnplannedRestart
+    group: availability
+    source: GossipUnplannedRestart
+    # More than one boot id (instance) for the same service_name and version in 30 minutes: a
+    # restart without a deploy (a deploy changes the version label).
+    expr: >-
+      count by (service_name, version) (count_over_time(gossip_build_info{__SEL__}[30m]))
+    op: gt
+    threshold: 1
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} {{ $labels.version }} restarted without a deploy (crash, OOM, host restart); live calls were lost.'
+    description: >-
+      Two boot ids reported the same version within 30 minutes: a crash, an OOM kill or a host
+      reboot (a planned restart of the same version also matches; ignore it inside a deploy
+      window). Live calls were lost and consumers got no hangup. Check docker inspect (exit
+      code, OOMKilled), the last log lines before the restart and dmesg. Consumers must re-push
+      trunks and DIDs (new boot id).
+    runbook: docs/operations.md#edge-crash-unplanned-restart-crash-panic-oom-kill-sigkill-host-failure
+
+  - uid: gossip-draining-too-long
+    name: GossipDrainingTooLong
+    group: availability
+    source: GossipDrainingTooLong
+    expr: max by (service_name) (sip_drain_state{__SEL__})
+    op: gt
+    threshold: 0
+    for: 20m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} has been draining for 20 minutes; new calls are refused.'
+    description: >-
+      A drain normally ends when the last call does (or at the drain deadline). Check GET
+      /v1/health and whether a deploy got stuck; new calls get 503 draining meanwhile.
+    runbook: docs/operations.md#5-drain-and-restart
+
+  - uid: gossip-file-descriptors-near-limit
+    name: GossipFileDescriptorsNearLimit
+    group: availability
+    source: GossipFileDescriptorsNearLimit
+    expr: gossip_process_open_fds{__SEL__} / gossip_process_max_fds{__SEL__}
+    op: gt
+    threshold: 0.8
+    for: 5m
+    severity: critical
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} uses over 80 % of its file descriptor limit; new sockets will fail.'
+    description: >-
+      Each call uses RTP sockets and a media WebSocket. Look for a leak (fds growing with no
+      calls), or raise ulimit -n in the compose file.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-panics
+    name: GossipPanics
+    group: availability
+    source: GossipPanics
+    expr: >-
+      sum without (component) (label_replace(
+      sum by (service_name, consumer, component) (((sip_panics_total{__SEL__} unless sip_panics_total{__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_panics_total{__SEL__}[15m])),
+      "panic_component", "$1", "component", "(.*)"))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: critical
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} recovered from a panic in {{ $labels.panic_component }} ({{ $labels.consumer }}); see the logs for the stack.'
+    description: >-
+      A bug: a per-call goroutine panicked and was recovered; the process and every other call
+      carried on. Find the "panic in ..." log line in Loki (level error, with call_id, component
+      and the stack; its trace_id opens the call's trace) and report it with the stack. A burst
+      on one component after a deploy calls for a rollback.
+    runbook: docs/operations.md#recovered-panics-decision-record
+
+  # ── trunks ──────────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-trunk-down
+    name: GossipTrunkDown
+    group: trunks
+    source: GossipTrunkDown
+    expr: sip_trunk_up{__SEL__}
+    op: lt
+    threshold: 1
+    for: 2m
+    severity: critical
+    no_data_state: OK
+    summary: 'Trunk {{ $labels.trunk }} of {{ $labels.consumer }} failed its OPTIONS probes; dials get 503 trunk_down.'
+    description: >-
+      Three OPTIONS probes failed; dials to it get 503 trunk_down. Check the trunk's status
+      page, the security group and sngrep for OPTIONS replies. Page only if the consumer has no
+      other trunk.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-consumer-has-no-trunks
+    name: GossipConsumerHasNoTrunks
+    group: trunks
+    source: GossipConsumerHasNoTrunks
+    expr: sum by (service_name, consumer) (sip_trunks{__SEL__})
+    op: lt
+    threshold: 1
+    for: 5m
+    severity: critical
+    no_data_state: OK
+    summary: '{{ $labels.consumer }} has no trunks on {{ $labels.service_name }} (not re-pushed after a restart?).'
+    description: >-
+      sip_trunks has series for every configured consumer from start-up, so this catches what
+      sip_trunk_up cannot: trunks never (re-)pushed after a restart. Ask the consumer to re-push
+      (it should on a new boot id).
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-trunk-count-dropped
+    name: GossipTrunkCountDropped
+    group: trunks
+    source: GossipTrunkCountDropped
+    # The Prometheus rule compares two vectors (now < an hour ago); the difference keeps a drop
+    # to 0 trunks visible to the threshold.
+    expr: >-
+      sum by (service_name, consumer) (sip_trunks{__SEL__} offset 1h)
+      - sum by (service_name, consumer) (sip_trunks{__SEL__})
+    op: gt
+    threshold: 0
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.consumer }} has fewer trunks than an hour ago; silence if the deletion was intended.'
+    description: >-
+      Fewer trunks than an hour ago: a consumer deleted trunks, or re-pushed only some after a
+      restart. Silence it if the deletion was intended.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-trunk-health-unknown
+    name: GossipTrunkHealthUnknown
+    group: trunks
+    source: GossipTrunkHealthUnknown
+    expr: sum by (service_name, consumer) (sip_trunks{state="unknown",__SEL__})
+    op: gt
+    threshold: 0
+    for: 15m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.consumer }} has trunks whose health is unknown (OPTIONS disabled or not answered yet).'
+    description: >-
+      Trunks with OPTIONS disabled (or not answered yet) have no sip_trunk_up series, so
+      GossipTrunkDown cannot fire for them. Enable OPTIONS on every production trunk.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-register-failures
+    name: GossipRegisterFailures
+    group: trunks
+    source: GossipRegisterFailures
+    expr: >-
+      sum by (service_name, consumer, trunk, reason) (((sip_register_failures_total{__SEL__} unless sip_register_failures_total{__SEL__} offset 30m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 30m)) or increase(sip_register_failures_total{__SEL__}[30m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: 'REGISTER for trunk {{ $labels.trunk }} of {{ $labels.consumer }} failed ({{ $labels.reason }}).'
+    description: >-
+      Wrong credentials or realm (reason auth, retried only every 10 min), or the registrar is
+      down or refusing (timeout, rejected, error). One failure in 30 min is enough: retries are
+      too sparse for a higher threshold.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-not-registered
+    name: GossipNotRegistered
+    group: trunks
+    source: GossipNotRegistered
+    expr: sip_registration_state{__SEL__}
+    op: lt
+    threshold: 2
+    for: 10m
+    severity: critical
+    no_data_state: OK
+    summary: 'Trunk {{ $labels.trunk }} of {{ $labels.consumer }} is not registered (0 failed, 1 registering): inbound calls on it stop.'
+    description: >-
+      sip_registration_state is 0 (failed) or stuck at 1 (registering): the trunk will not
+      route inbound calls to us once its binding expires. See GossipRegisterFailures for the
+      reason and GET /v1/trunks/{id} for last_sip_status and last_error.
+    runbook: docs/operations.md#6-alerts
+
+  # ── calls ───────────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-calls-refused-by-limits
+    name: GossipCallsRefusedByLimits
+    group: calls
+    source: GossipCallsRefusedByLimits
+    expr: sum by (service_name, consumer, limit) (rate(sip_limit_refusals_total{__SEL__}[5m]))
+    op: gt
+    threshold: 0
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: 'Calls of {{ $labels.consumer }} refused by {{ $labels.limit }}.'
+    description: >-
+      Calls keep being refused by limit: consumer_channels or consumer_cps (the consumer's
+      quota), trunk_channels or trunk_cps (the trunk's), global_channels (the host's ceiling),
+      rtp_ports or system_resources (the host ran out), or trunk_down. Raise the limit, or the
+      consumer must slow down.
+    runbook: docs/operations.md#channel-quotas
+
+  - uid: gossip-out-of-rtp-ports-or-fds
+    name: GossipOutOfRTPPortsOrFileDescriptors
+    group: calls
+    source: GossipOutOfRTPPortsOrFileDescriptors
+    expr: >-
+      sum by (service_name, consumer, limit) (((sip_limit_refusals_total{limit=~"rtp_ports|system_resources",__SEL__} unless sip_limit_refusals_total{limit=~"rtp_ports|system_resources",__SEL__} offset 5m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 5m)) or increase(sip_limit_refusals_total{limit=~"rtp_ports|system_resources",__SEL__}[5m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: critical
+    no_data_state: OK
+    summary: 'Calls of {{ $labels.consumer }} refused 503 capacity_exceeded: the edge is out of {{ $labels.limit }}.'
+    description: >-
+      Calls are refused 503 capacity_exceeded because the host ran out of RTP ports or file
+      descriptors. Check active calls against the RTP port range and the fd limit
+      (GossipFileDescriptorsNearLimit), and look for leaked sockets.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-dials-refused
+    name: GossipDialsRefused
+    group: calls
+    source: GossipDialsRefused
+    expr: sum by (service_name, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429|503",__SEL__}[5m]))
+    op: gt
+    threshold: 0
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: 'POST /v1/calls of {{ $labels.consumer }} answered {{ $labels.code }} (quota, capacity, draining or trunk down).'
+    description: >-
+      What consumers see: POST /v1/calls answered 429 (quota, CPS) or 503 (capacity, draining,
+      trunk down). GossipCallsRefusedByLimits names the limit.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-carrier-failures
+    name: GossipCarrierFailures
+    group: calls
+    source: GossipCarrierFailures
+    expr: >-
+      (
+      sum by (service_name, consumer, trunk) (rate(sip_final_responses_total{direction="outbound",code=~"5..",__SEL__}[10m]))
+      /
+      sum by (service_name, consumer, trunk) (rate(sip_invites_total{direction="outbound",__SEL__}[10m]))
+      ) > 0.2
+      and
+      sum by (service_name, consumer, trunk) (rate(sip_invites_total{direction="outbound",__SEL__}[10m])) > 0.05
+    op: gt
+    threshold: 0
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: 'Over 20 % of INVITEs on trunk {{ $labels.trunk }} of {{ $labels.consumer }} get a 5xx.'
+    description: >-
+      Over 20 % of our INVITEs on a trunk get a 5xx from it (congestion, or the trunk refusing
+      calls), with at least one call every 20 s so a few failures do not fire.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-inbound-offer-timeouts
+    name: GossipInboundOfferTimeouts
+    group: calls
+    source: GossipInboundOfferTimeouts
+    expr: >-
+      sum by (service_name, consumer) (((sip_inbound_offer_timeouts_total{__SEL__} unless sip_inbound_offer_timeouts_total{__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_inbound_offer_timeouts_total{__SEL__}[15m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.consumer }} did not answer inbound offers in time: callers got the fallback clip or 480.'
+    description: >-
+      The consumer's inbound offer endpoint did not answer within GOSSIP_OFFER_BUDGET. Check the
+      consumer's offer service and its latency (dashboard, Callbacks and offers row).
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-codec-rejections
+    name: GossipCodecRejections
+    group: calls
+    source: GossipCodecRejections
+    expr: >-
+      sum by (service_name, consumer, direction) (((sip_codec_rejections_total{__SEL__} unless sip_codec_rejections_total{__SEL__} offset 1h) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 1h)) or increase(sip_codec_rejections_total{__SEL__}[1h]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: A trunk offered or accepted no G.711.
+    description: >-
+      A trunk of {{ $labels.consumer }} offered ({{ $labels.direction }}) or accepted no G.711, and
+      the call was refused with 488.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-control-auth-failures
+    name: GossipControlAuthFailures
+    group: calls
+    source: GossipControlAuthFailures
+    expr: sum by (service_name, consumer, reason) (rate(sip_control_auth_failures_total{__SEL__}[5m]))
+    op: gt
+    threshold: 0.1
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: 'Control API requests refused ({{ $labels.reason }}): a consumer with a stale token or secret, or probing.'
+    description: >-
+      A consumer is using a stale token or callback secret after a rotation, or someone is
+      probing the control API (consumer none or unknown).
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-unknown-source-drop-spike
+    name: GossipUnknownSourceDropSpike
+    group: calls
+    source: GossipUnknownSourceDropSpike
+    expr: >-
+      sum by (service_name) (rate(sip_unknown_source_drops_total{__SEL__}[5m])) > 20
+      and
+      sum by (service_name) (rate(sip_unknown_source_drops_total{__SEL__}[5m])) > 5 * sum by (service_name) (rate(sip_unknown_source_drops_total{__SEL__}[1d]))
+    op: gt
+    threshold: 0
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: SIP from unknown sources is far above normal (scan, flood, or a trunk on an unpushed address).
+    description: >-
+      A scan or flood, or a trunk sending from an address nobody pushed. Compare source IPs in
+      sngrep or tcpdump with the trunk's real IPs.
+    runbook: docs/operations.md#6-alerts
+
+  # ── media ───────────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-rtp-loss
+    name: GossipRTPLoss
+    group: media
+    source: GossipRTPLoss
+    expr: >-
+      sum by (service_name, consumer, trunk) (rate(sip_rtp_packets_lost_total{__SEL__}[5m]))
+      /
+      (
+      sum by (service_name, consumer, trunk) (rate(sip_rtp_packets_lost_total{__SEL__}[5m]))
+      + sum by (service_name, consumer, trunk) (rate(sip_rtp_packets_received_total{__SEL__}[5m]))
+      )
+    op: gt
+    threshold: 0.02
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: 'Over 2 % RTP loss from trunk {{ $labels.trunk }} of {{ $labels.consumer }}.'
+    description: >-
+      Over 2 % of the packets a trunk should have sent were lost. Check host UDP drops
+      (GossipUDPReceiveBufferErrors), the network path, then the trunk. RTP counters are
+      reported when a call ends, so long calls show up late.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-rtp-jitter
+    name: GossipRTPJitter
+    group: media
+    source: GossipRTPJitter
+    expr: histogram_quantile(0.95, sum by (service_name, consumer, trunk, le) (rate(sip_rtp_jitter_seconds_bucket{__SEL__}[5m])))
+    op: gt
+    threshold: 0.06
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: 'p95 jitter from trunk {{ $labels.trunk }} of {{ $labels.consumer }} is above 60 ms.'
+    description: >-
+      Jitter above the 60 ms jitter buffer: audio breaks up. Usually the trunk's network. One
+      sample per call, taken at the call's end.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-media-ws-drops
+    name: GossipMediaWebSocketDrops
+    group: media
+    source: GossipMediaWebSocketDrops
+    expr: sum by (service_name, consumer, direction) (rate(sip_media_ws_dropped_frames_total{__SEL__}[5m]))
+    op: gt
+    threshold: 5
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: 'Media frames dropped {{ $labels.direction }} for {{ $labels.consumer }}.'
+    description: >-
+      to_consumer: the consumer reads its socket too slowly, or sockets drop and calls bridge on
+      without one while reconnecting. to_trunk: the consumer sends more than 2 s ahead of real
+      time.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-media-ws-reconnects-failing
+    name: GossipMediaWebSocketReconnectsFailing
+    group: media
+    source: GossipMediaWebSocketReconnectsFailing
+    expr: >-
+      sum by (service_name, consumer) (((sip_media_ws_reconnects_total{result="failed",__SEL__} unless sip_media_ws_reconnects_total{result="failed",__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_media_ws_reconnects_total{result="failed",__SEL__}[15m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.consumer }} did not accept a media socket within the reconnect window: calls ended stream_lost.'
+    description: >-
+      A media socket dropped mid-call and the consumer did not accept a new one within
+      GOSSIP_STREAM_RECONNECT_WINDOW: the call ended stream_lost. A high result ok rate means
+      the consumer's sockets are unstable (restarts, load balancer idle timeouts).
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-foreign-rtp
+    name: GossipForeignRTP
+    group: media
+    source: GossipForeignRTP
+    expr: sum by (service_name) (rate(sip_rtp_foreign_drops_total{__SEL__}[5m]))
+    op: gt
+    threshold: 10
+    for: 10m
+    severity: warning
+    no_data_state: OK
+    summary: RTP from unlatched sources (a trunk moving media without a re-INVITE, or RTP bleed).
+    description: >-
+      RTP from unlatched sources on {{ $labels.service_name }}: a trunk moving media without a
+      re-INVITE, or RTP bleed attempts.
+    runbook: docs/operations.md#6-alerts
+
+  # ── callbacks ───────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-callbacks-retrying
+    name: GossipCallbacksRetrying
+    group: callbacks
+    source: GossipCallbacksRetrying
+    expr: sum by (service_name, consumer) (rate(sip_callbacks_retried_total{__SEL__}[5m]))
+    op: gt
+    threshold: 0.2
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: 'Callbacks to {{ $labels.consumer }} keep failing and are retried; they are dropped after 10 minutes.'
+    description: >-
+      Callbacks to the consumer fail and are being retried: its endpoint is down or answers 5xx.
+      Catches the outage before callbacks are dropped (after 10 minutes of retries).
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-callbacks-dropped
+    name: GossipCallbacksDropped
+    group: callbacks
+    source: GossipCallbacksDropped
+    expr: >-
+      sum by (service_name, consumer, reason) (((sip_callbacks_dropped_total{__SEL__} unless sip_callbacks_dropped_total{__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_callbacks_dropped_total{__SEL__}[15m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: 'Callbacks to {{ $labels.consumer }} were dropped ({{ $labels.reason }}).'
+    description: >-
+      A single drop fires (a lost hangup matters). http_4xx usually means a signing secret
+      mismatch (the consumer answers 401); retries_exhausted or expired that the consumer was
+      down for over 10 minutes.
+    runbook: docs/operations.md#6-alerts
+
+  # ── recording ───────────────────────────────────────────────────────────────────────────────
+  - uid: gossip-recording-upload-failures
+    name: GossipRecordingUploadFailures
+    group: recording
+    source: GossipRecordingUploadFailures
+    expr: >-
+      sum by (service_name, consumer) (((sip_recording_upload_failures_total{__SEL__} unless sip_recording_upload_failures_total{__SEL__} offset 30m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 30m)) or increase(sip_recording_upload_failures_total{__SEL__}[30m]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: Recording uploads are failing; they retry from the spool.
+    description: >-
+      Recording uploads of {{ $labels.consumer }} fail: S3 permissions (IAM role, bucket policy,
+      KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until
+      GOSSIP_RECORDING_MAX_SPOOL_AGE.
+    runbook: docs/operations.md#recording-spool-and-failed
+
+  - uid: gossip-recordings-given-up
+    name: GossipRecordingsGivenUp
+    group: recording
+    source: GossipRecordingsGivenUp
+    expr: >-
+      sum by (service_name, consumer) (((sip_recording_give_ups_total{__SEL__} unless sip_recording_give_ups_total{__SEL__} offset 1h) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 1h)) or increase(sip_recording_give_ups_total{__SEL__}[1h]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: critical
+    no_data_state: OK
+    summary: 'A recording of {{ $labels.consumer }} was given up; the consumer got status failed.'
+    description: >-
+      A recording was abandoned: its upload failed for GOSSIP_RECORDING_MAX_SPOOL_AGE, or its
+      audio was lost. The consumer got a recording callback with status failed. Fix the cause,
+      then follow the failed/ runbook.
+    runbook: docs/operations.md#recording-spool-and-failed
+
+  - uid: gossip-spool-backlog
+    name: GossipSpoolBacklog
+    group: recording
+    source: GossipSpoolBacklog
+    expr: sum by (service_name) (sip_recording_spool_bytes{__SEL__})
+    op: gt
+    threshold: 5000000000
+    for: 30m
+    severity: warning
+    no_data_state: OK
+    summary: Over 5 GB of recordings wait for upload (set to about a quarter of the spool volume).
+    description: >-
+      Recordings are waiting for upload on {{ $labels.service_name }} (files in
+      sip_recording_spool_files). Usually the upload failures; otherwise S3 is slow or the
+      uplink is saturated.
+    runbook: docs/operations.md#recording-spool-and-failed
+
+  - uid: gossip-recordings-truncated
+    name: GossipRecordingsTruncated
+    group: recording
+    source: GossipRecordingsTruncated
+    expr: >-
+      sum by (service_name, consumer) (((sip_recording_truncated_total{__SEL__} unless sip_recording_truncated_total{__SEL__} offset 1h) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 1h)) or increase(sip_recording_truncated_total{__SEL__}[1h]))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: 'Recordings of {{ $labels.consumer }} were uploaded truncated after a spool write error (disk full?).'
+    description: >-
+      A spool write failed mid-call (disk full or I/O error), or the process stopped mid-call
+      and the start-up scan repaired the file: the consumer got truncated true. Free the spool
+      disk and check the kernel log for I/O errors.
+    runbook: docs/operations.md#recording-spool-and-failed
+
+  # ── telemetry (new in both files: docs/telemetry-design.md §4) ──────────────────────────────
+  - uid: gossip-telemetry-export-failing
+    name: GossipTelemetryExportFailing
+    group: telemetry
+    source: GossipTelemetryExportFailing
+    expr: >-
+      sum without (component) (label_replace(
+      sum by (service_name, component, reason) (rate(gossip_otel_export_failures_total{__SEL__}[5m])),
+      "signal", "$1", "component", "(.*)"))
+    op: gt
+    threshold: 0
+    for: 15m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} has failed to export {{ $labels.signal }} over OTLP for 15 minutes ({{ $labels.reason }}).'
+    description: >-
+      OTLP export requests of {{ $labels.signal }} keep failing after the exporter's retries; the
+      items of each failed batch are dropped. The "telemetry export failing" log line on stdout
+      names the reason (timeout, rejected: a 4xx such as a bad token, unavailable: 429, 5xx or no
+      connection). Calls are not affected. When the metrics export itself fails this rule cannot
+      see it: GossipNotReporting fires instead.
+    runbook: docs/operations.md#137-export-health-and-when-the-collector-is-down
+
+  - uid: gossip-telemetry-dropping
+    name: GossipTelemetryDropping
+    group: telemetry
+    source: GossipTelemetryDropping
+    expr: >-
+      sum without (component) (label_replace(
+      sum by (service_name, component, reason) (((gossip_otel_dropped_total{__SEL__} unless gossip_otel_dropped_total{__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(gossip_otel_dropped_total{__SEL__}[15m])),
+      "signal", "$1", "component", "(.*)"))
+    op: gt
+    threshold: 0
+    for: 0m
+    severity: warning
+    no_data_state: OK
+    summary: '{{ $labels.service_name }} dropped {{ $labels.signal }} before export ({{ $labels.reason }}).'
+    description: >-
+      Telemetry items were lost: queue_full (the batcher's queue overflowed: the endpoint is slow
+      or the volume too high), export_failed (see GossipTelemetryExportFailing) or shutdown
+      (items still queued at exit). Traces and logs of some calls are incomplete; calls are not
+      affected.
+    runbook: docs/operations.md#137-export-health-and-when-the-collector-is-down
+
+  # ── host (node_exporter through a host agent; only with var.host_rules_enabled) ──────────────
+  - uid: gossip-udp-receive-buffer-errors
+    name: GossipUDPReceiveBufferErrors
+    group: host
+    source: GossipUDPReceiveBufferErrors
+    host: true
+    expr: rate(node_netstat_Udp_RcvbufErrors{__NODE__}[5m])
+    op: gt
+    threshold: 0
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: The host drops UDP (SIP/RTP) for lack of socket buffer; raise net.core.rmem_* (§4).
+    description: >-
+      The kernel of {{ $labels.instance }} dropped UDP datagrams (SIP or RTP) because a socket
+      buffer was full: one-way or choppy audio. Check the sysctls in §4 and CPU.
+    runbook: docs/operations.md#4-host-tuning
+
+  - uid: gossip-clock-offset
+    name: GossipClockOffset
+    group: host
+    source: GossipClockOffset
+    host: true
+    expr: abs(node_timex_offset_seconds{__NODE__})
+    op: gt
+    threshold: 1
+    for: 5m
+    severity: warning
+    no_data_state: OK
+    summary: The host clock is off by over 1 s; check chrony.
+    description: >-
+      The clock of {{ $labels.instance }} drifts: callbacks and offer answers are signed with a
+      ±300 s window. Check chrony and the Amazon Time Sync source.
+    runbook: docs/operations.md#6-alerts
+
+  - uid: gossip-spool-disk-filling
+    name: GossipSpoolDiskFilling
+    group: host
+    source: GossipSpoolDiskFilling
+    host: true
+    expr: >-
+      node_filesystem_avail_bytes{mountpoint="/var/lib/docker",__NODE__}
+      / node_filesystem_size_bytes{mountpoint="/var/lib/docker",__NODE__}
+    op: lt
+    threshold: 0.2
+    for: 15m
+    severity: critical
+    no_data_state: OK
+    summary: The spool volume has less than 20 % free.
+    description: >-
+      The spool volume of {{ $labels.instance }} has less than 20 % free. Uploads are failing or
+      the disk is too small. Never delete .wav files by hand without their .json.
+    runbook: docs/operations.md#recording-spool-and-failed
