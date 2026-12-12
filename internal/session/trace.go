@@ -272,7 +272,9 @@ func (c *call) firstFrameHook() func(direction string) {
 // onSocketLost counts a media socket lost mid-call (media_ws.lost).
 func (c *call) onSocketLost(err error) {
 	c.wsLosses++
-	c.event("media_ws.lost", attribute.String(attrReason, lossReason(err)))
+	if c.spanRec {
+		c.event("media_ws.lost", attribute.String(attrReason, lossReason(err)))
+	}
 }
 
 // lossReason is a bounded name for why a media socket was lost.
@@ -347,14 +349,14 @@ func (c *call) endFields(ms telemetry.CallMediaSummary) []slog.Attr {
 }
 
 // endTrace ends the call span with the outcome (docs/telemetry-design.md §2.3) and ends
-// a sip.invite span still open. fields are the call's measurements (endFields).
-func (c *call) endTrace(fields []slog.Attr) {
+// a sip.invite span still open. v is the call's final view (publishFinal) and fields its
+// measurements (endFields).
+func (c *call) endTrace(v CallView, fields []slog.Attr) {
 	c.endInvite(c.sipFinal, c.q850, "")
 	if c.spanRec {
 		res := c.result
 		c.span.AddEvent("call.ended", trace.WithAttributes(
 			attribute.String(attrStatus, string(res.Status)), attribute.String(attrReason, string(res.Reason))))
-		v := c.snapshot()
 		ring, _ := v.RingMS()
 		talk, _ := v.TalkMS()
 		attrs := make([]attribute.KeyValue, 0, 24)

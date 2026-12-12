@@ -33,13 +33,17 @@ func (c *call) endPre1xx(p Pre1xx) {
 		"q850", c.q850, "status", string(r.Call.Status), "reason", string(r.Call.Reason), "transport", string(p.Transport))
 	c.finishResources()
 	c.state = core.StateEnded
-	c.publishFinal()
+	v := c.publishFinal()
 	failure := ""
 	if p.Transport != TransportResponse {
 		failure = string(p.Transport)
 	}
 	c.endInvite(c.sipFinal, c.q850, failure)
-	c.endTrace(c.endFields(c.mediaSummary()))
+	var fields []slog.Attr // logged by finish only, so needed only for a span that records
+	if c.spanRec {
+		fields = c.endFields(c.mediaSummary())
+	}
+	c.endTrace(v, fields)
 	c.replied = true
 	c.dialReply <- dialResult{err: &Pre1xxFailure{CallID: c.e.id, Pre1xx: p}}
 	c.retire()
@@ -107,7 +111,7 @@ func (c *call) finish() {
 		slog.Int("sip_status", c.sipFinal), slog.Int("q850", c.q850), slog.Int64("ring_ms", ring), slog.Int64("talk_ms", talk))
 	attrs = append(attrs, fields...)
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "call ended", attrs...)
-	c.endTrace(fields)
+	c.endTrace(v, fields)
 	c.retire()
 }
 
