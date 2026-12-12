@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 
@@ -50,11 +51,19 @@ func (o *lateRecordingObserver) UploadFailed(it recording.SpoolItem, err error) 
 func (o *lateRecordingObserver) GaveUp(it recording.SpoolItem, err error) { o.get().GaveUp(it, err) }
 func (o *lateRecordingObserver) SpoolSize(items int, bytes int64)         { o.get().SpoolSize(items, bytes) }
 
+// UploadAttempt implements the uploader's optional per-attempt observer
+// (recording.UploadAttemptObserver): every attempt goes straight to the metrics,
+// since the call manager's observer has nothing to do with it.
+func (o *lateRecordingObserver) UploadAttempt(it recording.SpoolItem, ok bool, d time.Duration) {
+	recordingMetrics{o.metrics}.UploadAttempt(it, ok, d)
+}
+
 // recordingMetrics records upload outcomes and the spool size.
 type recordingMetrics struct{ m *telemetry.Metrics }
 
 func (r recordingMetrics) Uploaded(it recording.SpoolItem, _ int, _ time.Duration) {
 	r.m.RecordingUpload(string(it.Consumer))
+	r.m.RecordingSize(string(it.Consumer), it.SizeBytes)
 	if it.Truncated {
 		r.m.RecordingTruncated(string(it.Consumer))
 	}
@@ -65,6 +74,12 @@ func (r recordingMetrics) UploadFailed(it recording.SpoolItem, _ error) {
 func (r recordingMetrics) GaveUp(it recording.SpoolItem, _ error) {
 	r.m.RecordingGiveUp(string(it.Consumer))
 }
+
+// UploadAttempt records the duration of one upload attempt.
+func (r recordingMetrics) UploadAttempt(it recording.SpoolItem, ok bool, d time.Duration) {
+	r.m.RecordingUploadAttempt(context.Background(), string(it.Consumer), ok, d)
+}
+
 func (r recordingMetrics) SpoolSize(items int, bytes int64) {
 	r.m.RecordingSpool(telemetry.ConsumerNone, int64(items), bytes)
 }

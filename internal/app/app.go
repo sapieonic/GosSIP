@@ -208,6 +208,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	for _, build := range []func() error{
 		a.buildMetrics, a.buildEgress, a.buildSIP, a.buildTrunks, a.buildRecording, a.buildCalls,
 		a.buildControl, a.setupInbound,
+		a.buildMetricExtras,
 	} {
 		if err := build(); err != nil {
 			a.undo()
