@@ -33,6 +33,9 @@ func TestNilOTelIsSafeAndNoop(t *testing.T) {
 	if o.MetricReader() != nil {
 		t.Fatal("nil OTel has a metric reader")
 	}
+	if o.Traces() != nil {
+		t.Fatal("nil OTel has a tracer provider")
+	}
 	if o.Resource() == nil || o.Resource().Len() != 0 {
 		t.Fatal("nil OTel resource is not empty")
 	}

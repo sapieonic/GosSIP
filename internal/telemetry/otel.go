@@ -285,6 +285,15 @@ func (o *OTel) TracerProvider() trace.TracerProvider {
 	return o.tp
 }
 
+// Traces returns the SDK tracer provider, or nil (not a no-op provider) when o is nil or
+// traces are off: the zero value components take for "no tracing".
+func (o *OTel) Traces() trace.TracerProvider {
+	if o == nil || o.tp == nil {
+		return nil
+	}
+	return o.tp
+}
+
 // LoggerProvider returns the OTel logger provider, or a no-op provider when o is nil or
 // logs are off.
 func (o *OTel) LoggerProvider() log.LoggerProvider {

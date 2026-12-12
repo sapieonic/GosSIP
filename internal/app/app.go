@@ -531,10 +531,9 @@ func (a *App) buildControl() error {
 	opts.Drainer = sessionapi.Drainer{M: a.calls}
 	opts.Metrics = a.metrics
 	opts.Logger = a.log
-	if a.opts.OTel.Enabled() {
-		opts.TracerProvider = a.tracerProvider()
-		opts.Propagator = a.opts.OTel.Propagator()
-	}
+	// With traces off the provider is nil and the tracing middleware does nothing.
+	opts.TracerProvider = a.tracerProvider()
+	opts.Propagator = a.opts.OTel.Propagator()
 	srv, err := control.New(opts)
 	if err != nil {
 		return err

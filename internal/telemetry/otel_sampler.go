@@ -9,12 +9,12 @@ import (
 
 // Sampler names (OTEL_TRACES_SAMPLER, ADR 0035; internal/config validates them).
 const (
-	samplerAlwaysOn                = "always_on"
-	samplerAlwaysOff               = "always_off"
-	samplerTraceIDRatio            = "traceidratio"
-	samplerParentBasedAlwaysOn     = "parentbased_always_on"
-	samplerParentBasedAlwaysOff    = "parentbased_always_off"
-	samplerParentBasedTraceIDRatio = "parentbased_traceidratio"
+	SamplerAlwaysOn                = "always_on"
+	SamplerAlwaysOff               = "always_off"
+	SamplerTraceIDRatio            = "traceidratio"
+	SamplerParentBasedAlwaysOn     = "parentbased_always_on"
+	SamplerParentBasedAlwaysOff    = "parentbased_always_off"
+	SamplerParentBasedTraceIDRatio = "parentbased_traceidratio"
 )
 
 // newSampler maps o to an SDK sampler. Only roots are decided by ratio under the
@@ -30,17 +30,17 @@ func newSampler(o SamplerOptions) (sdktrace.Sampler, error) {
 		return nil, fmt.Errorf("telemetry: sampler ratio %g is not within 0 to 1", ratio)
 	}
 	switch o.Name {
-	case samplerAlwaysOn:
+	case SamplerAlwaysOn:
 		return sdktrace.AlwaysSample(), nil
-	case samplerAlwaysOff:
+	case SamplerAlwaysOff:
 		return sdktrace.NeverSample(), nil
-	case samplerTraceIDRatio:
+	case SamplerTraceIDRatio:
 		return sdktrace.TraceIDRatioBased(ratio), nil
-	case samplerParentBasedAlwaysOn:
+	case SamplerParentBasedAlwaysOn:
 		return sdktrace.ParentBased(sdktrace.AlwaysSample()), nil
-	case samplerParentBasedAlwaysOff:
+	case SamplerParentBasedAlwaysOff:
 		return sdktrace.ParentBased(sdktrace.NeverSample()), nil
-	case samplerParentBasedTraceIDRatio, "":
+	case SamplerParentBasedTraceIDRatio, "":
 		return sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio)), nil
 	default:
 		return nil, fmt.Errorf("telemetry: unknown sampler %q", o.Name)
