@@ -65,6 +65,7 @@ M27     | internal/testportal/auth/session.go | // guard:M27 | s/m\.limit\.failL
 # -- P1: export switch, batcher, endpoint (M30, M34, M35)
 M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/telemetry | ^TestNewOTelDisabledBuildsNothing$
 M34     | internal/telemetry/otel_batch.go | // guard:M34 | s/default:/case <-make(chan struct{}):/ | ./internal/telemetry | ^TestBatcherNeverBlocks$
+M35     | internal/config/otel.go | // guard:M35 | s/!isLoopbackHost\(u\.Hostname\(\)\)/false/ | ./internal/config | ^TestOTelEndpoint$
 
 # -- P2: log redaction (M31)
 

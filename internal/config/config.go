@@ -106,6 +106,11 @@ type Config struct {
 	ClipsDir string
 	// LogLevel is the minimum slog level.
 	LogLevel slog.Level
+	// LogStdout writes JSON log lines to stdout (GOSSIP_LOG_STDOUT, ADR 0033). Load sets
+	// it, true by default; the zero Config has it off.
+	LogStdout bool
+	// OTel is the OpenTelemetry export (ADR 0032); off unless OTEL_ENABLED=true.
+	OTel OTel
 	// AllowInsecureURLs permits ws:// and http:// consumer URLs (local development only;
 	// Load refuses it without AllowPrivateExternalIP).
 	AllowInsecureURLs bool

@@ -198,11 +198,24 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
 | `GOSSIP_LOG_LEVEL` | `info` | no | Minimum log level: debug, info, warn or error. |
+| `GOSSIP_LOG_STDOUT` | `true` | no | Write JSON log lines to stdout; false (only with OTEL_ENABLED=true and OTEL_LOGS_EXPORTER=otlp) sends logs over OTLP only, for a host whose agent would otherwise ship them twice (ADR 0033). |
 | `GOSSIP_SESSION_EXPIRES` | `600s` | no | Session-Expires we ask for on outbound INVITEs (RFC 4028, refresher=uas), 90s to 7200s in whole seconds; it bounds how long a trunk that honours session timers keeps a leg up after the edge dies (see docs/operations.md, "Edge crash"). |
 | `GOSSIP_ALLOWED_DESTINATION_PREFIXES` | — | no | Comma-separated E.164 prefixes (for example +91) every outbound call must match, on top of each trunk's allowed_prefixes (403 destination_not_allowed, nothing sent); empty allows any destination and logs a warning at start-up. |
 | `GOSSIP_CONSUMER_CA_FILE` | — | no | PEM file of extra CA certificates trusted, on top of the system roots, for https:// and wss:// consumer URLs (callbacks, offers, media); empty uses the system roots only. |
 | `GOSSIP_ALLOW_INSECURE_URLS` | `false` | no | Development only: allow ws:// and http:// consumer URLs (a warning is logged at start-up); refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is also set. |
 | `GOSSIP_CONSUMERS` | — | **yes** | Comma-separated consumer ids (pattern ^[a-z][a-z0-9-]{1,31}$), e.g. agency,voice-core. |
+| `OTEL_ENABLED` | `false` | no | Export traces, metrics and logs over OTLP/HTTP (ADR 0032); nothing is exported unless true. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | no | OTLP/HTTP base URL; /v1/traces, /v1/metrics and /v1/logs are appended to its path (Grafana Cloud: https://otlp-gateway-<zone>.grafana.net/otlp). https://, or http:// only to a loopback host (a local collector); no credentials, query or fragment. Required when OTEL_ENABLED=true. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | — | no | Headers of every export request, name=value pairs separated by commas, values percent-decoded (Grafana Cloud: Authorization=Basic%20<base64 instance-id:token>). The values are secrets: never logged. May instead be read from the file named by OTEL_EXPORTER_OTLP_HEADERS_FILE (surrounding white space trimmed); setting both is an error. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | no | OTLP protocol; only http/protobuf is supported (grpc and http/json are refused). |
+| `OTEL_SERVICE_NAME` | — | no | service.name of every signal: gossip (production), gossip-Staging or gossip-Dedicated; any other name is a development deployment. Required when OTEL_ENABLED=true. |
+| `OTEL_RESOURCE_ATTRIBUTES` | — | no | Extra resource attributes, key=value pairs separated by commas, values percent-decoded (for example deployment.environment.name=staging); service.name, service.version and service.instance.id are refused. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | no | Interval of OTLP metric exports, in milliseconds (or a duration such as 60s), 5s to 10m. |
+| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | no | Trace sampler (ADR 0035): always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off or parentbased_traceidratio. |
+| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | no | Ratio of traces sampled by the two ratio samplers, 0 to 1. |
+| `OTEL_TRACES_EXPORTER` | `otlp` | no | Traces exporter: otlp or none. |
+| `OTEL_METRICS_EXPORTER` | `otlp` | no | Metrics exporter: otlp or none (the Prometheus page on GOSSIP_OPS_ADDR stays either way). |
+| `OTEL_LOGS_EXPORTER` | `otlp` | no | Logs exporter: otlp or none (ADR 0033; turn one path off when a host agent also ships stdout). |
 | `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |

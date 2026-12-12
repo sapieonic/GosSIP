@@ -77,6 +77,7 @@ func Load(env func(string) (string, bool)) (Config, error) {
 		}
 		l.read(g.Name, g.Var, fileVariant(g.Name), func(v string) error { return g.parse(v, &cfg) })
 	}
+	l.readOTel(&cfg)
 	ids := l.consumerIDs()
 	for _, id := range ids {
 		cfg.Consumers[id] = l.consumer(id, &cfg)
@@ -163,6 +164,7 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 	if cfg.ControlAddr.IsValid() && cfg.ControlAddr == cfg.OpsAddr {
 		l.addf(Prefix+"OPS_ADDR", "must differ from GOSSIP_CONTROL_ADDR")
 	}
+	l.validateOTel(cfg)
 
 	sumReserved := 0
 	tokens := map[string]string{} // token value → variable that holds it

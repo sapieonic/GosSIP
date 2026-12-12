@@ -31,6 +31,9 @@ func TestEveryDefaultEqualsUnset(t *testing.T) {
 			if err != nil {
 				t.Fatalf("default %q refused: %v", v.Default, err)
 			}
+			// An OTEL_* variable set while OTEL_ENABLED is off draws a start-up warning,
+			// whatever its value; the configuration is otherwise the same.
+			got.OTel.setWhileDisabled = nil
 			if !reflect.DeepEqual(got, base) {
 				t.Errorf("explicit default %q differs from unset", v.Default)
 			}
