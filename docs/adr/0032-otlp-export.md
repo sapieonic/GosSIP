@@ -88,10 +88,15 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
    the last one), then `telemetry export recovered`. SDK errors routed to the global
    `otel.ErrorHandler` are counted and logged the same way.
 8. **Shutdown inside the existing budget.** `App.Stop` logs `stopped`, then shuts down the
-   providers (traces, metrics with a final collection, logs last) with the deadline of its last
-   step (`HTTPShutdownTimeout`, 5 s), which it shares with the HTTP servers. `StopTimeout` and the
-   compose `stop_grace_period` do not change. Whatever cannot be sent by then is dropped and
-   counted.
+   signals (logs first, so that line has the best chance; then traces; metrics last, with a
+   final collection that carries the others' drops) with the deadline of its last step
+   (`HTTPShutdownTimeout`, 5 s), which it shares with the HTTP servers. Each signal gets an
+   equal share of what is left when its turn comes (time unused passes on), and each export
+   request is bounded by that share, so a black-holed collector cannot let one signal spend
+   the others' budget. GosSIP's batchers are stopped directly, even when the SDK provider
+   returns early on an ended deadline: intake closes, the export in flight is cancelled and
+   what is still queued is counted as `shutdown`, so no goroutine or request outlives the
+   stop. `StopTimeout` and the compose `stop_grace_period` do not change.
 9. **Propagation.** W3C Trace Context only (`traceparent`, `tracestate`); no baggage, which
    could carry a consumer's personal data. Extracted on the control API (ADR 0034), injected on
    every request to a consumer service (callbacks, inbound offers, media WebSocket upgrades) by
@@ -115,7 +120,10 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
   (all on otel v1.48.0, no gRPC). govulncheck covers them in CI.
 - A unit annotation change on four gauges (metadata only; the Prometheus page shows no units).
 - Telemetry can be lost (queue full, collector down, shutdown budget spent), and every loss is
-  counted; it can never stall a call or a restart.
+  counted; it can never stall a call or a restart. With the collector black-holed, each signal
+  has at most a third of the last stop step for its final export, so a slow but working
+  collector may lose the tail of a busy signal at shutdown that a whole budget would have
+  sent.
 
 ## Alternatives considered
 

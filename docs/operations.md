@@ -1101,6 +1101,8 @@ since the OTLP log path may be the one failing (ADR 0033). What to do:
   spans or 2000 log records a second); lower the sampling ratio (section 13.3) or raise
   `GOSSIP_LOG_LEVEL`.
 
-On SIGTERM the edge logs `stopped`, then flushes spans, a final metric collection and the
-logs within what is left of the stop's last step (`HTTPShutdownTimeout`, 5 s); the restart is
-never longer because of telemetry, and what cannot be sent by then is counted as `shutdown`.
+On SIGTERM the edge logs `stopped`, then flushes the logs, the spans and a final metric
+collection, in that order, within what is left of the stop's last step (`HTTPShutdownTimeout`,
+5 s), each signal with an equal share of it; the restart is never longer because of telemetry,
+and what cannot be sent by then is counted as `shutdown` (the final metric collection, sent
+last, carries the drops of the logs and spans).

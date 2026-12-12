@@ -707,8 +707,8 @@ func (a *App) stop(ctx context.Context) error {
 	_ = a.stack.Close()
 
 	// 6. HTTP last, so health shows the drain until the end. Then, after the stopped line,
-	// the OTLP export (traces, a final metric collection, logs with that line) within what
-	// is left of the same deadline: telemetry never makes the stop longer (ADR 0032 §8).
+	// the OTLP export (logs with that line, traces, then a final metric collection) within
+	// what is left of the same deadline: telemetry never makes the stop longer (ADR 0032 §8).
 	httpCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), HTTPShutdownTimeout)
 	defer cancel()
 	for _, s := range []*http.Server{a.controlSrv, a.opsSrv} {
