@@ -53,13 +53,14 @@ func newJSONHandler(w io.Writer, level slog.Leveler) slog.Handler { //nolint:mis
 // readableDurations writes time.Duration values as Go duration strings ("10m0s") rather
 // than integer nanoseconds, which operators cannot read at a glance. It also redacts a
 // value holding a map keyed by a secret type, whose keys encoding/json would write raw
-// (hasRawSecretKeys).
+// (hasRawSecretKeys); an error the handler writes as its Error() text is not walked.
 func readableDurations(_ []string, a slog.Attr) slog.Attr {
 	switch a.Value.Kind() {
 	case slog.KindDuration:
 		return slog.String(a.Key, a.Value.Duration().String())
 	case slog.KindAny:
-		if hasRawSecretKeys(a.Value.Any()) {
+		x := a.Value.Any()
+		if !isPlainError(x) && hasRawSecretKeys(x) {
 			return slog.String(a.Key, redacted)
 		}
 	default:

@@ -234,10 +234,8 @@ func anyToAttribute(x any) attribute.Value {
 	if x == nil {
 		return attribute.Value{}
 	}
-	if err, ok := x.(error); ok {
-		if _, jm := x.(json.Marshaler); !jm {
-			return attribute.StringValue(err.Error())
-		}
+	if isPlainError(x) {
+		return attribute.StringValue(x.(error).Error())
 	}
 	// guard:M31 — map keys encoding/json would write raw
 	if hasRawSecretKeys(x) {
@@ -256,6 +254,14 @@ func anyToAttribute(x any) attribute.Value {
 		return attribute.StringValue("!ERROR:" + err.Error())
 	}
 	return jsonToAttribute(decoded)
+}
+
+// isPlainError reports whether x is an error that is not a json.Marshaler, which
+// slog.JSONHandler writes as its Error() text instead of encoding it.
+func isPlainError(x any) bool {
+	_, isErr := x.(error)
+	_, jm := x.(json.Marshaler)
+	return isErr && !jm
 }
 
 // jsonToAttribute converts a value decoded by encoding/json (with UseNumber).
