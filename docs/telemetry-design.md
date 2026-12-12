@@ -180,9 +180,11 @@ existing folding (`codeLabel`, `methodLabel`, trunk ids bounded by `MAX_TRUNKS`,
 They are read from `(*telemetry.OTel).Stats()` at collection time (a new table kind,
 `ObservedCounter`, shown as a Prometheus counter), so the exporters never call into `Metrics`;
 they exist only while OTLP is on. Warning lines: `telemetry export failing` (`component`,
-`reason`, `failures`, `dropped` since the last line, `error` without header values), at most
-once a minute per component, and `telemetry export recovered` after the first success that
-follows. Alert rules: `GossipTelemetryExportFailing` (failures for 15 minutes) and
+`reason`, `failures`, `dropped` since the last line, `error` without header values, with the
+endpoint as scheme and host and at most 200 bytes of the collector's answer) and `telemetry
+dropping` (`component`, `reason`, `dropped`; for `queue_full` and `shutdown` drops), together
+at most once a minute per component, and `telemetry export recovered` after the first success
+that follows. Alert rules: `GossipTelemetryExportFailing` (failures for 15 minutes) and
 `GossipTelemetryDropping` (any drop in 15 minutes), in both the Prometheus file and Grafana.
 
 ## 5. Mimir names
