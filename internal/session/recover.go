@@ -6,11 +6,15 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/journal"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // journalDialog saves the call in the crash-recovery journal (ADR 0030) once its dialog
@@ -32,7 +36,7 @@ func (c *call) journalDialog(r dialog.Record) {
 		To: c.req.To, From: c.req.From, SIPCallID: c.sipCallID, Codec: c.codec, ClientRef: c.req.ClientRef,
 		CallbackURLs: c.req.CallbackURLs, NextSequence: c.emitted + 1,
 		CreatedAt: c.createdAt, RingingAt: c.ringingAt, AnsweredAt: answeredAt, SavedAt: c.now(),
-		Dialog: r,
+		Dialog: r, TraceParent: c.traceParent(),
 	}
 	if c.in2 != nil {
 		s := c.in2.stats.Summary(c.in2.ans)
@@ -78,6 +82,10 @@ type RecoverOptions struct {
 	// Done, if set, is called for each entry once its BYE was attempted and its callback
 	// queued (the journal removes the entry there).
 	Done func(callID string)
+	// Link is the span covering the whole recovery (journal.recover): each entry's
+	// call.recover span, a child of the crashed call's span (Entry.TraceParent), links to
+	// it. An entry without a stored traceparent gets a child of ctx's span instead.
+	Link trace.SpanContext
 }
 
 // RecoverReport counts what RecoverDialogs did.
@@ -131,8 +139,13 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 		wg.Add(1)
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			bye := m.recoverBye(ctx, e, o)
-			pending := m.recoverCallback(e, restart, o.Recordings)
+			span := m.startRecoverSpan(ctx, e, o.Link)
+			bye := m.recoverBye(ctx, e, o, span.SpanContext())
+			pending := m.recoverCallback(e, restart, o.Recordings, span.SpanContext())
+			if span.IsRecording() {
+				span.SetAttributes(attribute.String("bye", bye.String()), attribute.Bool("recording_pending", pending))
+			}
+			span.End()
 			mu.Lock()
 			rep.Calls++
 			switch bye {
@@ -158,6 +171,27 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 	return rep
 }
 
+// startRecoverSpan starts an entry's call.recover span: a child of the crashed call's span
+// when the entry stored it (so that trace gets its ending), else of ctx's, linked to the
+// recovery's span.
+func (m *Manager) startRecoverSpan(ctx context.Context, e journal.Entry, link trace.SpanContext) trace.Span {
+	if sc, ok := telemetry.ParseTraceParent(e.TraceParent); ok {
+		ctx = trace.ContextWithRemoteSpanContext(ctx, sc)
+	}
+	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindInternal)}
+	if link.IsValid() {
+		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: link}))
+	}
+	_, span := m.tracer.Start(ctx, spanRecover, opts...)
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.String(attrCallID, e.CallID),
+			attribute.String(attrConsumer, string(e.Consumer)),
+			attribute.String(attrDirection, string(e.Direction)))
+	}
+	return span
+}
+
 type byeOutcome int
 
 const (
@@ -167,11 +201,24 @@ const (
 	byeChallenged
 )
 
-func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions) byeOutcome {
+// String is the bye attribute of call.recover.
+func (b byeOutcome) String() string {
+	switch b {
+	case byeOK:
+		return "ok"
+	case byeRefused:
+		return "refused"
+	case byeChallenged:
+		return "challenged"
+	}
+	return "failed"
+}
+
+func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions, sc trace.SpanContext) byeOutcome {
 	if o.Byer == nil {
 		return byeFailed
 	}
-	log := m.log.With("call_id", e.CallID, "consumer", string(e.Consumer), "sip_call_id", e.Dialog.CallID)
+	log := telemetry.LoggerWithSpan(m.log, sc).With("call_id", e.CallID, "consumer", string(e.Consumer), "sip_call_id", e.Dialog.CallID)
 	r := e.Dialog
 	for attempt := 1; ; attempt++ {
 		actx, cancel := context.WithTimeout(ctx, o.ByeTimeout)
@@ -200,7 +247,8 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 
 // recoverCallback emits the final callback of a recovered call and stores its ended view.
 // It reports whether a recording callback follows.
-func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs RecordingSequencer) bool {
+func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs RecordingSequencer, sc trace.SpanContext) bool {
+	log := telemetry.LoggerWithSpan(m.log, sc)
 	res := Classify(Outcome{Direction: e.Direction, Ending: EndEdgeRestart})
 	v := CallView{
 		ID: e.CallID, Consumer: e.Consumer, Direction: e.Direction, State: core.StateEnded, DID: e.DID,
@@ -215,7 +263,7 @@ func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs Recor
 	if recs != nil {
 		it, ok, err := recs.RaiseNextSequence(e.CallID, e.NextSequence+1)
 		if err != nil {
-			m.log.Error("recovered call: recording spool", "call_id", e.CallID, "error", err)
+			log.Error("recovered call: recording spool", "call_id", e.CallID, "error", err)
 		}
 		if ok {
 			pending = true
@@ -236,13 +284,13 @@ func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs Recor
 	} else {
 		ev = &callbacks.Hangup{Envelope: env, Leg: leg, Outcome: out}
 	}
-	m.d.Callbacks.BeginCall(e.CallID, callbacks.CallConfig{URLs: e.CallbackURLs, NextSequence: max(e.NextSequence, 1)})
+	m.d.Callbacks.BeginCall(e.CallID, callbacks.CallConfig{URLs: e.CallbackURLs, NextSequence: max(e.NextSequence, 1), Trace: sc})
 	m.d.Callbacks.Emit(ev)
 	next := m.d.Callbacks.EndCall(e.CallID)
 	if pending && next > e.NextSequence+1 {
 		// The dispatcher's sequence was further on (events restored from the outbox).
 		if _, _, err := recs.RaiseNextSequence(e.CallID, next); err != nil {
-			m.log.Error("recovered call: recording spool", "call_id", e.CallID, "error", err)
+			log.Error("recovered call: recording spool", "call_id", e.CallID, "error", err)
 		}
 	}
 	m.mu.Lock()
@@ -250,7 +298,7 @@ func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs Recor
 		m.ended.add(v, m.clock.Now())
 	}
 	m.mu.Unlock()
-	m.log.Warn("recovered call after a restart: final callback queued", "call_id", e.CallID,
+	log.Warn("recovered call after a restart: final callback queued", "call_id", e.CallID,
 		"consumer", string(e.Consumer), "direction", string(e.Direction), "event", string(ev.Name()),
 		"answered_at", e.AnsweredAt, "recording_pending", pending)
 	return pending

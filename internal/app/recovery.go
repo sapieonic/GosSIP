@@ -4,7 +4,11 @@ import (
 	"context"
 	"net/netip"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/session"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // dialogJournal is the call manager's journal: nil (no interface holding a nil pointer)
@@ -42,20 +46,35 @@ func (a *App) recoverDialogs(ctx context.Context) {
 	a.filter.Update(prefixes)
 	defer a.filter.Update(nil)
 
-	a.log.Warn("recovering calls a previous run left answered (crash or kill): ending their trunk legs",
+	// journal.recover (a root) covers the recovery; each call's call.recover span joins
+	// the crashed call's trace and links here (ADR 0034 item 9).
+	rctx, span := telemetry.Tracer(a.opts.OTel.TracerProvider()).Start(context.WithoutCancel(ctx), "journal.recover",
+		trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindInternal))
+	defer span.End()
+	log := telemetry.LoggerWithSpan(a.log, span.SpanContext())
+	log.Warn("recovering calls a previous run left answered (crash or kill): ending their trunk legs",
 		"calls", len(entries))
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecoveryTimeout)
+	rctx, cancel := context.WithTimeout(rctx, RecoveryTimeout)
 	defer cancel()
 	rep := a.calls.RecoverDialogs(rctx, entries, session.RecoverOptions{
 		Byer:       a.layer,
 		Recordings: a.spool,
 		Done: func(callID string) {
 			if err := a.journal.Remove(callID); err != nil {
-				a.log.Error("removing a recovered journal entry", "call_id", callID, "error", err)
+				log.Error("removing a recovered journal entry", "call_id", callID, "error", err)
 			}
 		},
+		Link: span.SpanContext(),
 	})
-	a.log.Warn("recovered calls of the previous run", "calls", rep.Calls, "bye_ok", rep.ByeOK,
+	left := len(entries) - rep.Calls
+	log.Warn("recovered calls of the previous run", "calls", rep.Calls, "bye_ok", rep.ByeOK,
 		"bye_refused", rep.ByeRefused, "bye_challenged", rep.ByeChallenged, "bye_failed", rep.ByeFailed, "recordings_pending", rep.RecordingsPending,
-		"left_for_next_start", len(entries)-rep.Calls)
+		"left_for_next_start", left)
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.Int("calls", rep.Calls), attribute.Int("bye_ok", rep.ByeOK),
+			attribute.Int("bye_refused", rep.ByeRefused), attribute.Int("bye_challenged", rep.ByeChallenged),
+			attribute.Int("bye_failed", rep.ByeFailed), attribute.Int("recordings_pending", rep.RecordingsPending),
+			attribute.Int("left_for_next_start", left))
+	}
 }

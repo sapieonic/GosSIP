@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/media"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -27,6 +29,10 @@ func (c *call) onAnswered(a dialog.Answered) {
 	c.neg = a.Negotiated
 	c.codec = codecName(a.Negotiated.Codec)
 	stopTimer(&c.ringTimer)
+	if c.dir == core.DirectionOutbound {
+		c.onAnswerSent() // inbound: when our 200 went out
+	}
+	c.event("sip.ack")
 	c.maxTimer = c.after(c.maxDuration, timerMaxDuration)
 	c.stream.SetRemote(c.remoteOf(a.Negotiated))
 	if c.in2 != nil && c.in2.fallback {
@@ -34,6 +40,7 @@ func (c *call) onAnswered(a dialog.Answered) {
 		return
 	}
 	c.stream.Start()
+	c.event("rtp.first_out")
 	c.publish()
 	if c.dir == core.DirectionOutbound {
 		c.emitAnswer() // inbound calls have no answer callback
@@ -56,9 +63,11 @@ func (c *call) dialSocket() {
 		HTTPClient:        c.m.cfg.WSHTTPClient,
 		Logger:            c.log,
 		Hooks:             adapters.WSHooks(c.m.d.Metrics, c.cons.ID),
+		TracerProvider:    c.m.d.TracerProvider,
 	}
 	ctx, url, dialer := c.mediaCtx, c.req.StreamURL, c.m.d.Sockets
 	c.socketDial = true
+	c.socketDialAt = c.now()
 	go func() {
 		defer recoverInto(core.ComponentWS, func(err error) { c.sockets <- socketResult{err: err} })
 		s, err := dialer.Dial(ctx, url, opts)
@@ -89,6 +98,7 @@ func (c *call) onSocket(r socketResult) {
 	}
 	c.sock = r.sock
 	c.streamID = newStreamID()
+	c.event("media_ws.open", attribute.String(attrStreamID, c.streamID))
 	start := c.startFrame(c.streamID)
 	var tap media.RecorderTap
 	if c.rec != nil {
@@ -100,6 +110,7 @@ func (c *call) onSocket(r socketResult) {
 		Reconnect:    c.m.cfg.StreamReconnectWindow > 0,
 		Logger:       c.log,
 		Hooks:        adapters.MediaHooks(c.m.d.Metrics, c.cons.ID),
+		OnFirstFrame: c.firstFrameHook(),
 	})
 	if c.neg.Hold {
 		c.bridge.SetHold(true)
@@ -152,6 +163,7 @@ func (c *call) onMedia(err error) {
 	default:
 		// ErrStreamLost (reconnect disabled), a failed start frame, or a socket stopped by
 		// someone else.
+		c.onSocketLost(err)
 		c.log.Info("media socket lost", "error", redactErr(err))
 		c.applyLocal(EndStreamLost)
 	}
@@ -256,6 +268,7 @@ func (c *call) startRecorder() {
 		Region:       c.cons.RecordingRegion,
 		Prefix:       c.cons.RecordingPrefix,
 		NextSequence: c.emitted + 1,
+		TraceParent:  c.traceParent(),
 	})
 	if err != nil {
 		c.log.Error("starting recording", "error", err)
@@ -263,6 +276,7 @@ func (c *call) startRecorder() {
 		return
 	}
 	c.rec = r
+	c.event("recording.started")
 	c.recView.Status = RecordingRecording
 	c.recView.StartedAt = c.now()
 	if c.bridge != nil {
@@ -279,8 +293,11 @@ func (c *call) closeRecorder() {
 	if c.bridge != nil {
 		c.bridge.SetRecorder(nil)
 	}
-	it, err := c.rec.Close()
+	_, span := c.m.tracer.Start(c.spanCtx, spanFinalise)
+	rec := c.rec
+	it, err := rec.Close()
 	c.rec = nil
+	c.finaliseSpan(span, rec, it, err)
 	c.recView.EndedAt = c.now()
 	if err != nil {
 		c.log.Error("closing recording", "error", err)

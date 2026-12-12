@@ -1,7 +1,9 @@
 package session
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/netip"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -32,6 +34,12 @@ func (c *call) endPre1xx(p Pre1xx) {
 	c.finishResources()
 	c.state = core.StateEnded
 	c.publishFinal()
+	failure := ""
+	if p.Transport != TransportResponse {
+		failure = string(p.Transport)
+	}
+	c.endInvite(c.sipFinal, c.q850, failure)
+	c.endTrace(c.endFields(c.mediaSummary()))
 	c.replied = true
 	c.dialReply <- dialResult{err: &Pre1xxFailure{CallID: c.e.id, Pre1xx: p}}
 	c.retire()
@@ -83,11 +91,23 @@ func (c *call) finish() {
 	c.m.d.Metrics.CallEnded(string(c.cons.ID), string(c.dir), string(c.result.Status), string(c.result.Reason))
 	ring, _ := v.RingMS()
 	talk, _ := v.TalkMS()
+	ms := c.mediaSummary()
+	if c.result.Answered {
+		c.m.d.Metrics.CallMedia(c.spanCtx, string(c.cons.ID), string(c.dir), c.req.TrunkID, ms)
+	}
+	fields := c.endFields(ms)
 	// sip_status and q850 are what the trunk (or, inbound, the edge) sent, 0 for none,
-	// whoever ended the call: they help find the call in the trunk's records.
-	c.log.Info("call ended", "direction", string(c.dir), "status", string(c.result.Status), "reason", string(c.result.Reason),
-		"ended_by", string(c.result.EndedBy), "answered", c.result.Answered, "ending", string(c.ending),
-		"sip_status", c.sipFinal, "q850", c.q850, "ring_ms", ring, "talk_ms", talk)
+	// whoever ended the call: they help find the call in the trunk's records. The
+	// measurements follow (docs/telemetry-design.md §2.3); trace_id and span_id come with
+	// the logger.
+	attrs := append(make([]slog.Attr, 0, 11+len(fields)),
+		slog.String("direction", string(c.dir)), slog.String("status", string(c.result.Status)),
+		slog.String("reason", string(c.result.Reason)), slog.String("ended_by", string(c.result.EndedBy)),
+		slog.Bool("answered", c.result.Answered), slog.String("ending", string(c.ending)),
+		slog.Int("sip_status", c.sipFinal), slog.Int("q850", c.q850), slog.Int64("ring_ms", ring), slog.Int64("talk_ms", talk))
+	attrs = append(attrs, fields...)
+	c.log.LogAttrs(context.Background(), slog.LevelInfo, "call ended", attrs...)
+	c.endTrace(fields)
 	c.retire()
 }
 
@@ -100,7 +120,7 @@ func (c *call) recordingNotQueued(it recording.SpoolItem) {
 	c.m.d.Metrics.RecordingGiveUp(string(c.cons.ID))
 	ev := it.FailedCallback(callbacks.RecordingSpoolError, c.now())
 	ev.Direction = c.dir
-	c.m.d.Callbacks.BeginCall(c.e.id, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
+	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(it.CallbackURLs, it.NextSequence))
 	c.m.d.Callbacks.Emit(ev)
 	c.m.d.Callbacks.EndCall(c.e.id)
 }
@@ -125,7 +145,8 @@ func (c *call) finishResources() {
 		<-c.in2.offers
 		c.in2.offerPending = false
 	}
-	c.rtpReport.Report(c.stream.Stats())
+	c.rtpFinal = c.stream.Stats()
+	c.rtpReport.Report(c.rtpFinal)
 	if err := c.stream.Close(); err != nil {
 		c.log.Debug("closing RTP stream", "error", err)
 	}
@@ -256,10 +277,6 @@ func (c *call) countFinal(code int, err error) {
 	if code == 488 || code == 606 || errors.Is(err, dialog.ErrAnswerSDP) {
 		c.m.d.Metrics.CodecReject(string(c.cons.ID), string(c.dir))
 	}
-}
-
-func callbackConfig(r DialRequest) callbacks.CallConfig {
-	return callbacks.CallConfig{URLs: r.CallbackURLs}
 }
 
 func dialogTarget(t trunks.Target) dialog.Target {

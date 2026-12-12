@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/rtp"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -171,6 +172,10 @@ type Bridge struct {
 
 	toConsumer, heldFrames, dtmf, sendErrors atomic.Uint64
 	gapFrames, gapDTMF, losses, resumes      atomic.Uint64
+
+	// firstToConsumer and firstToTrunk: OnFirstFrame was called for that direction. The
+	// only telemetry on the media path: one compare-and-swap per direction per call.
+	firstToConsumer, firstToTrunk atomic.Bool
 }
 
 type resumeReq struct {
@@ -448,6 +453,14 @@ func (b *Bridge) onTrunkFrame(f *rtp.Frame) {
 	copy(payload, f[:])
 	if b.send(&ws.Media{Payload: payload}) {
 		b.toConsumer.Add(1)
+		b.firstFrame(&b.firstToConsumer, telemetry.DirectionToConsumer)
+	}
+}
+
+// firstFrame calls OnFirstFrame once for a direction.
+func (b *Bridge) firstFrame(flag *atomic.Bool, direction string) {
+	if b.cfg.OnFirstFrame != nil && !flag.Load() && flag.CompareAndSwap(false, true) {
+		b.cfg.OnFirstFrame(direction)
 	}
 }
 
@@ -466,6 +479,7 @@ func (b *Bridge) onConsumerFrame(f ws.InFrame) {
 	switch v := f.(type) {
 	case ws.InMedia:
 		b.dropped(b.play.push(v.Payload))
+		b.firstFrame(&b.firstToTrunk, telemetry.DirectionToTrunk)
 	case ws.InMark:
 		b.dropped(b.play.mark(v.Name))
 		b.flushEchoes()

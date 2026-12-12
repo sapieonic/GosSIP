@@ -275,6 +275,7 @@ func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
 		minSE:          l.cfg.MinSE,
 		early:          make(map[string]*leg),
 		earlyBye:       make(map[string]int),
+		onChallenge:    p.OnChallenge,
 	}
 	return d, nil
 }

@@ -278,13 +278,6 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// yet: each package that wires one removes it from this list and adds its
 	// expected label fragment to want instead.
 	for _, name := range []string{
-		"sip_post_dial_delay_seconds", "sip_answer_delay_seconds", "sip_setup_to_first_audio_seconds",
-		"sip_media_ws_connect_seconds", "sip_call_rtp_loss_ratio", "sip_call_rtp_max_jitter_seconds",
-		"sip_call_media_ws_losses",
-		"sip_inbound_offer_seconds",
-		// Recorded through the optional callbacks AttemptObserver and recording
-		// UploadAttemptObserver, which the dispatcher (P3) and uploader (P4) call.
-		"sip_callback_attempt_seconds", "sip_recording_upload_seconds",
 		// Only while OTLP export is on.
 		"gossip_otel_exported_total", "gossip_otel_dropped_total",
 		"gossip_otel_export_failures_total", "gossip_otel_queue_items",

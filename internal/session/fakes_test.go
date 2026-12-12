@@ -332,6 +332,7 @@ type fakeSockets struct {
 	mu      sync.Mutex
 	opts    []ws.Options
 	urls    []string
+	ctxs    []context.Context
 	sockets []*fakeSocket
 }
 
@@ -339,6 +340,7 @@ func (f *fakeSockets) Dial(ctx context.Context, url string, opts ws.Options) (Me
 	f.mu.Lock()
 	f.opts = append(f.opts, opts)
 	f.urls = append(f.urls, url)
+	f.ctxs = append(f.ctxs, ctx)
 	gate, err := f.gate, f.err
 	if len(f.errs) > 0 {
 		err, f.errs = f.errs[0], f.errs[1:]
@@ -605,6 +607,7 @@ func (r *fakeRecorder) Close() (recording.SpoolItem, error) {
 		Bucket: r.meta.Bucket, Region: r.meta.Region, Prefix: r.meta.Prefix,
 		Key: r.meta.Prefix + "k/" + r.meta.CallID + ".wav", NextSequence: r.meta.NextSequence,
 		StartedAt: r.start, EndedAt: now, DurationMS: now.Sub(r.start).Milliseconds(),
+		TraceParent: r.meta.TraceParent,
 	}
 	return it, r.err
 }

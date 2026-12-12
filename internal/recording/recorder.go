@@ -134,6 +134,7 @@ func (s *Spool) start(m Meta) (*Recorder, error) {
 		EventID:      callbacks.NewEventID(),
 		NextSequence: max(m.NextSequence, 1),
 		StartedAt:    now, CreatedAt: now,
+		TraceParent: m.TraceParent,
 	}
 	if err := s.save(it); err != nil {
 		return nil, fmt.Errorf("recording: writing metadata: %w", err)
