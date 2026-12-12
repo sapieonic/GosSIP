@@ -569,6 +569,20 @@ GosSIP writes JSON lines (`log/slog`) to standard output; Docker keeps them with
 usual agent. `GOSSIP_LOG_LEVEL` sets the minimum level (`info` in production; `debug` is very
 verbose and may include SIP traces).
 
+With OpenTelemetry export on (§13), the same records also go to the OTLP endpoint (Grafana
+Cloud Loki) with the trace context set on each record (ADR 0033). Two switches choose the
+sinks; the level applies to both:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `GOSSIP_LOG_STDOUT` | `true` | `false`: nothing is written to standard output. Refused at start-up unless OTLP logs are on. |
+| `OTEL_LOGS_EXPORTER` | `otlp` | `none`: no records over OTLP, even with `OTEL_ENABLED=true`. |
+
+If a host agent already ships standard output to the same Loki, turn one path off, or every
+line is stored twice. Records sent over OTLP carry the same attributes as the JSON line (groups
+as nested maps, durations as `10m0s`); the severity number follows the level (`DEBUG` 5,
+`INFO` 9, `WARN` 13, `ERROR` 17).
+
 Every line has `time`, `level` and `msg`. Fields to search on:
 
 | Field | Where |
@@ -581,24 +595,26 @@ Every line has `time`, `level` and `msg`. Fields to search on:
 | `request_id` | control API lines; also returned as `X-Request-Id` |
 | `version`, `external_ip`, `sip_udp_port`, `sip_tcp_port`, `rtp_ports`, `control_addr`, `ops_addr`, `global_channels`, `session_expires`, `allowed_destination_prefixes`, `consumers` (each with `reserved_channels`, `max_channels`, `cps`) | the `starting` line; risky settings follow as `WARN` lines (development switches, no destination allowlist, a consumer that can take every channel) |
 | `error` | the failure, on every warning or error line that has one |
+| `trace_id`, `span_id` | every line made inside a span (lower-case hex, sampled or not): the request's span on control API lines, the call's span on every call line. Absent when OpenTelemetry is off. Over OTLP they are the record's own trace fields |
 
 Call lines worth a dashboard (all at `info`):
 
 | `msg` | When | Fields besides `call_id`, `consumer`, `trunk_id`, `sip_call_id` |
 |---|---|---|
-| `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms` |
+| `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms`; `pdd_ms` (outbound: INVITE to first 18x), `answer_delay_ms`, `first_audio_ms`, `rtp_packets_in`, `rtp_packets_out`, `rtp_loss_ratio`, `rtp_max_jitter_ms`, `media_ws_losses`, `media_ws_reconnects`; `trace_id` and `span_id` of the call span when tracing is on |
 | `call failed before any provisional response` | once per outbound call that ended before any 1xx (the dial got `auth_rejected`, `refused`, `rate_limited` or `not_sent`) | `code` (the API error code), `sip_status` (0 when nothing was received), `q850`, `status`, `reason`, `transport` (`response`, `transport_error`, `no_response`, ...) |
 | `inbound call routed` | once per inbound INVITE matched to a DID | `did` (this line has no `call_id` yet: match it on `sip_call_id`) |
 | `ending call` | when the edge or the consumer ends a call | `ending` |
 
 The same outcomes are counted in `sip_calls_ended_total{consumer,direction,status,reason}`.
 
-Secrets (tokens, callback secrets, trunk passwords) never appear in logs: they are a type that
-logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal
+Secrets (tokens, callback secrets, trunk passwords) never appear in logs, on standard output
+or over OTLP: they are a type that logs as `[REDACTED]`. Logs still contain telephone numbers and IP addresses, which are personal
 data: limit who can read them and how long they are kept.
 
 To follow one call: find its `call_id` in the consumer's records, search the logs for it, take
-the `sip_call_id`, and look that up in `sngrep` or a pcap.
+the `sip_call_id`, and look that up in `sngrep` or a pcap. With tracing on, the `trace_id` of
+any of its lines opens the call's trace, and the trace's id finds every line of the call.
 
 ## 8. Secrets
 
