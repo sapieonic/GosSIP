@@ -29,3 +29,8 @@ testdata/fuzz/**/corpus-cache/
 
 # Secret files for the compose deployment (Docker secrets)
 /deploy/secrets/
+
+# Terraform (grafana/terraform): provider cache, lock file, local variables and state
+grafana/terraform/.terraform*
+terraform.tfvars
+*.tfstate*
