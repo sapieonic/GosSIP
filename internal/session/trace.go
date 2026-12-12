@@ -440,9 +440,11 @@ func slogToAttr(a slog.Attr) attribute.KeyValue {
 	return attribute.String(a.Key, v.String())
 }
 
-// refusalSpan records an inbound INVITE refused before a call exists: a short root
-// sip.invite SERVER span with the refusal (ADR 0034 item 3).
-func refusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did string) {
+// RefusalSpan records an inbound INVITE refused before a call exists: a short root
+// sip.invite SERVER span with the refusal (ADR 0034 item 3). The router (internal/inbound)
+// and the call manager both use it; the router rate-limits its calls. did gives the called
+// number, masked on the span (ADR 0036) and worked out only for a span that records.
+func RefusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did func() string) {
 	_, s := tr.Start(context.Background(), spanInvite, trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot())
 	if s.IsRecording() {
 		s.SetAttributes(
@@ -450,7 +452,7 @@ func refusalSpan(tr trace.Tracer, consumer, trunk, result string, code int, did 
 			attribute.String(attrTrunkID, trunk),
 			attribute.String(attrResult, result),
 			attribute.Int(attrSIPStatus, code),
-			attribute.String(attrDIDMasked, telemetry.MaskE164(did)),
+			attribute.String(attrDIDMasked, telemetry.MaskE164(did())), // guard:M32 — only masked
 		)
 	}
 	s.End()

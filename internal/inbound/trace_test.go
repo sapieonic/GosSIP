@@ -41,7 +41,7 @@ func TestRefusalSpans(t *testing.T) {
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 			calls := &fakeCalls{draining: tt.draining}
 			r := newTestRouter(t, calls)
-			r.tracer = tp.Tracer("test")
+			r.tracer, r.tracing = tp.Tracer("test"), true
 			r.Route(&fakeDialog{info: dialog.IncomingCall{
 				Source: netip.AddrPortFrom(tt.src, 5060), ToUser: tt.to, Caller: sip.Identity{User: "09812345678"}, HasCaller: true,
 			}})
@@ -79,7 +79,7 @@ func TestRefusalSpansRateLimited(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	r := newTestRouter(t, &fakeCalls{})
-	r.tracer = tp.Tracer("test")
+	r.tracer, r.tracing = tp.Tracer("test"), true
 	now := time.Unix(1_700_000_000, 0)
 	r.spans.now = func() time.Time { return now }
 	flood := func(n int) {
@@ -131,7 +131,7 @@ func TestRefusalCalledNumberOnlyWhenRecording(t *testing.T) {
 		r := newTestRouter(t, &fakeCalls{})
 		ct := &countingTrunks{TrunkIndex: r.cfg.Trunks}
 		r.cfg.Trunks = ct
-		r.tracer = tp.Tracer("test")
+		r.tracer, r.tracing = tp.Tracer("test"), true
 		r.Route(&fakeDialog{info: dialog.IncomingCall{Source: netip.AddrPortFrom(srcA, 5060), ToUser: "08000000099"}})
 		// match looks the candidate trunk up once; calledNumber once more.
 		want := int64(1)

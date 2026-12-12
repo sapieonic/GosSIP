@@ -79,7 +79,7 @@ M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ 
 M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./test/e2e | ^TestOTelEndToEnd$
 M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | s/telemetry\.MaskE164\(c\.req\.To\)/c.req.To/ | ./internal/session | ^TestNoPhoneNumberInSpans$
 M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | s/telemetry\.MaskE164\(c\.req\.From\)/c.req.From/ | ./internal/session | ^TestNoPhoneNumberInSpans$
-M32     | internal/inbound/router.go | guard:M32 — only masked | s/telemetry\.MaskE164\(called\(\)\)/called()/ | ./internal/inbound | ^TestRefusalSpans$
+M32     | internal/session/trace.go | guard:M32 — only masked | s/telemetry\.MaskE164\(did\(\)\)/did()/ | ./internal/inbound | ^TestRefusalSpans$
 M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | s/telemetry\.MaskE164\(c\.req\.To\)/c.req.To/ | ./test/e2e | ^TestOTelEndToEnd$
 
 # -- P5: bounded labels (M33)
