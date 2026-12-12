@@ -546,17 +546,19 @@ func (u *Uploader) settle(r result) {
 // already uploaded.
 func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	s := u.o.Spool
-	// The item's lines belong to the call's trace (ADR 0033), however late they come.
-	log := telemetry.LoggerWithSpan(u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key), callTrace(it))
+	// The call's span context, parsed once per attempt. The item's lines belong to the
+	// call's trace (ADR 0033), however late they come.
+	callSC := callTrace(it)
+	log := telemetry.LoggerWithSpan(u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key), callSC)
 	if it.State == StateUploaded || it.State == StateFailed {
-		return u.emitCallback(it, callTrace(it))
+		return u.emitCallback(it, callSC)
 	}
 	f, err := os.Open(s.wavPath(it.CallID))
 	if err != nil {
 		log.Error("recording upload: audio file missing, giving up", "error", err)
-		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err), callTrace(it))
+		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err), callSC)
 	}
-	sctx, span := u.startUploadSpan(ctx, it)
+	sctx, span := u.startUploadSpan(ctx, it, callSC)
 	start := u.o.Clock.Now()
 	actx, cancel := context.WithTimeout(sctx, u.o.AttemptTimeout)
 	err = u.o.Store.Put(actx, Object{
@@ -572,7 +574,7 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	}
 	sc := span.SpanContext()
 	if !sc.IsValid() {
-		sc = callTrace(it)
+		sc = callSC
 	}
 	if err != nil {
 		if cancelled {
@@ -619,11 +621,11 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 
 // startUploadSpan starts the recording.upload CLIENT span of one attempt: a child of the
 // call's span stored in the spool item (so an upload minutes or a restart later stays in
-// the call's trace), or a root.
-func (u *Uploader) startUploadSpan(ctx context.Context, it SpoolItem) (context.Context, trace.Span) {
+// the call's trace), or a root. callSC is the call's span context (callTrace).
+func (u *Uploader) startUploadSpan(ctx context.Context, it SpoolItem, callSC trace.SpanContext) (context.Context, trace.Span) {
 	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient)}
-	if sc, ok := telemetry.ParseTraceParent(it.TraceParent); ok {
-		ctx = trace.ContextWithRemoteSpanContext(ctx, sc)
+	if callSC.IsValid() {
+		ctx = trace.ContextWithRemoteSpanContext(ctx, callSC)
 	} else {
 		opts = append(opts, trace.WithNewRoot())
 	}
