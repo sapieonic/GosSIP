@@ -274,11 +274,9 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// Only a bug produces a panic: its series are checked where one is injected
 	// (internal/session, callbacks, recording, rtp and ws panic tests).
 	delete(want, "sip_panics_total")
-	// Families of the OpenTelemetry design (§3–§4) whose recording sites are not wired
-	// yet: each package that wires one removes it from this list and adds its
-	// expected label fragment to want instead.
+	// The export-health families (OpenTelemetry design §4) have series only while OTLP
+	// export is on, and this harness runs with it off.
 	for _, name := range []string{
-		// Only while OTLP export is on.
 		"gossip_otel_exported_total", "gossip_otel_dropped_total",
 		"gossip_otel_export_failures_total", "gossip_otel_queue_items",
 	} {
