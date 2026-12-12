@@ -674,7 +674,7 @@ what `go.mod` already pins without moving anything.
 | go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp | v1.48.0 | metrics over OTLP/HTTP |
 | go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp | v0.24.0 | logs over OTLP/HTTP (the log exporters are still versioned 0.x, built against sdk/log v1.48.0) |
 | go.opentelemetry.io/contrib/bridges/otelslog | v0.21.1 | `slog.Handler` that emits OTel log records |
-| go.opentelemetry.io/proto/otlp | v1.12.0 | protobuf types, for the in-process test receiver only (already pulled in by the exporters) |
+| go.opentelemetry.io/proto/otlp | v1.11.0 | protobuf types, for the in-process test receiver only (already pulled in by the exporters) |
 
 Findings **(source)**, from reading the modules in the cache:
 
