@@ -1,10 +1,8 @@
 package telemetry
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -41,28 +39,6 @@ func externalMetric(name string) bool {
 // Labels every scraped series has (added by Prometheus) or that histograms add.
 var targetLabels = []string{"job", "instance"}
 
-// PromQL words that are not metric names.
-var promqlWords = map[string]bool{
-	"and": true, "or": true, "unless": true, "bool": true, "offset": true, "by": true, "without": true,
-	"on": true, "ignoring": true, "group_left": true, "group_right": true,
-	"sum": true, "min": true, "max": true, "avg": true, "count": true, "stddev": true, "stdvar": true,
-	"topk": true, "bottomk": true, "quantile": true, "group": true, "count_values": true,
-	"rate": true, "irate": true, "increase": true, "delta": true, "changes": true, "resets": true,
-	"abs": true, "absent": true, "absent_over_time": true, "clamp_min": true, "clamp_max": true,
-	"count_over_time": true, "max_over_time": true, "min_over_time": true, "avg_over_time": true,
-	"sum_over_time": true, "last_over_time": true, "histogram_quantile": true, "time": true,
-	"vector": true, "scalar": true, "label_replace": true, "timestamp": true,
-}
-
-var (
-	selectorRE = regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)?\s*\{([^}]*)\}`)
-	matcherRE  = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!~|!=|=)\s*"`)
-	groupingRE = regexp.MustCompile(`\b(by|without|on|ignoring|group_left|group_right)\s*\(([^)]*)\)`)
-	stringRE   = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-	rangeRE    = regexp.MustCompile(`\[[^\]]*\]`)
-	identRE    = regexp.MustCompile(`(?:^|[^a-zA-Z0-9_:.])([a-zA-Z_:][a-zA-Z0-9_:]*)`)
-)
-
 // exposedLabels maps every metric family a GosSIP process exposes (with the runtime
 // collectors the app enables) to its label names; histogram series names are included.
 func exposedLabels(t *testing.T) map[string][]string {
@@ -94,66 +70,6 @@ func exposedLabels(t *testing.T) map[string][]string {
 		out[f.GetName()] = labels
 	}
 	return out
-}
-
-// checkExpr returns the problems of one PromQL expression: metric names that GosSIP does
-// not expose (and are not external), and label names a selector or grouping uses that the
-// metrics of the expression do not have.
-func checkExpr(expr string, exposed map[string][]string) []string {
-	var problems []string
-	used := map[string]bool{}
-	var known []string // labels of the GosSIP metrics in expr
-	for _, m := range selectorRE.FindAllStringSubmatch(expr, -1) {
-		name := m[1]
-		labels, ok := exposed[name]
-		if name == "" || !ok {
-			continue // reported below as an unknown name, or external
-		}
-		for _, k := range matcherRE.FindAllStringSubmatch(m[2], -1) {
-			if !slices.Contains(labels, k[1]) && !slices.Contains(targetLabels, k[1]) {
-				problems = append(problems, fmt.Sprintf("%s has no label %q", name, k[1]))
-			}
-		}
-	}
-	rest := selectorRE.ReplaceAllString(expr, "$1 ")
-	rest = stringRE.ReplaceAllString(rest, " ")
-	rest = rangeRE.ReplaceAllString(rest, " ")
-	var grouping []string
-	for _, g := range groupingRE.FindAllStringSubmatch(rest, -1) {
-		for l := range strings.SplitSeq(g[2], ",") {
-			if l = strings.TrimSpace(l); l != "" {
-				grouping = append(grouping, l)
-			}
-		}
-	}
-	rest = groupingRE.ReplaceAllString(rest, " ")
-	external := false
-	for _, m := range identRE.FindAllStringSubmatch(rest, -1) {
-		name := m[1]
-		if promqlWords[name] || used[name] {
-			continue
-		}
-		used[name] = true
-		switch labels, ok := exposed[name]; {
-		case ok:
-			known = append(known, labels...)
-		case externalMetric(name):
-			external = true
-		default:
-			problems = append(problems, fmt.Sprintf("unknown metric %q", name))
-		}
-	}
-	if !external {
-		for _, l := range grouping {
-			if !slices.Contains(known, l) && !slices.Contains(targetLabels, l) {
-				problems = append(problems, fmt.Sprintf("grouping label %q is on none of the metrics", l))
-			}
-		}
-	}
-	if len(used) == 0 {
-		problems = append(problems, "no metric")
-	}
-	return problems
 }
 
 // docRow returns the table row of docs/operations.md that documents alert.
@@ -196,7 +112,7 @@ func TestAlertRulesUseRealMetrics(t *testing.T) {
 				t.Errorf("group %s: missing or duplicate alert name %q", g.Name, r.Alert)
 			}
 			seen[r.Alert] = true
-			for _, p := range checkExpr(r.Expr, exposed) {
+			for _, p := range CheckExpr(r.Expr, exposed, externalMetric, targetLabels) {
 				t.Errorf("%s: %s\n  expr: %s", r.Alert, p, r.Expr)
 			}
 			if _, err := model.ParseDuration(r.For); err != nil {
@@ -235,7 +151,57 @@ func TestCheckExprCatchesDrift(t *testing.T) {
 		`sum by (route) (rate(sip_invites_total[5m]))`:                                          `grouping label "route"`,
 		`up == 0 or rate(gossip_no_such_metric_total[5m]) > 0`:                                  "unknown metric",
 	} {
-		got := strings.Join(checkExpr(expr, exposed), "; ")
+		got := strings.Join(CheckExpr(expr, exposed, externalMetric, targetLabels), "; ")
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: problems %q, want %q", expr, got, want)
+		}
+	}
+}
+
+// promOnly are the Prometheus-side series the rules file may read that never reach Mimir
+// over OTLP: the scrape's up and the client library's process collector. Grafana rules use
+// other means for them (design §6.1: not reporting, boot ids, gossip_process_*).
+func promOnly(name string) bool {
+	return externalMetric(name) || strings.HasPrefix(name, "process_") || strings.HasPrefix(name, "go_")
+}
+
+// TestAlertRulesUseOTLPNames runs every rule of the Prometheus file against the names and
+// labels Mimir has for GosSIP over OTLP (OTLPSeries plus the labels Mimir adds), so that a
+// rule ported to Grafana Cloud name for name finds its series. Prometheus-side series
+// (promOnly) count as external: their Grafana counterparts are not name for name.
+func TestAlertRulesUseOTLPNames(t *testing.T) {
+	raw, err := os.ReadFile(alertRulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rf ruleFile
+	if err := yaml.Unmarshal(raw, &rf); err != nil {
+		t.Fatal(err)
+	}
+	otlp := OTLPSeries()
+	n := 0
+	for _, g := range rf.Groups {
+		for _, r := range g.Rules {
+			// job and instance exist in Mimir too (MimirLabels), so the selectors keep working.
+			n++
+			for _, p := range CheckExpr(r.Expr, otlp, promOnly, MimirLabels) {
+				t.Errorf("%s over OTLP: %s\n  expr: %s", r.Alert, p, r.Expr)
+			}
+		}
+	}
+	if n < 20 {
+		t.Fatalf("only %d rules checked against OTLP names", n)
+	}
+	// The checker sees the OTLP side: a histogram family name and a Prometheus-only label
+	// are refused, service_name is accepted.
+	for expr, want := range map[string]string{
+		`sum by (service_name) (rate(sip_invites_total{service_name=~"gossip(-.+)?"}[5m])) > 0`: "",
+		`sip_answer_delay_seconds > 1`:                                           "unknown metric",
+		`sum by (le) (rate(sip_answer_delay_seconds_bucket{direction="x"}[5m]))`: "",
+		`gossip_process_open_fds / gossip_process_max_fds > 0.8`:                 "",
+		`rate(gossip_otel_dropped_total{signal="traces"}[5m]) > 0`:               `has no label "signal"`,
+	} {
+		got := strings.Join(CheckExpr(expr, otlp, nil, MimirLabels), "; ")
 		if (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%s: problems %q, want %q", expr, got, want)
 		}
