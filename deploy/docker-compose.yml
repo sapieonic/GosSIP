@@ -51,6 +51,11 @@ services:
       - agency_callback_secrets
       - voice_core_tokens
       - voice_core_callback_secrets
+      # While the test portal runs (profile "testing", docs/test-portal.md), the edge also
+      # needs the testportal consumer's secrets; uncomment with the consumer block in
+      # gossip.env (deploy/testportal.env.example) and remove both after the test.
+      # - testportal_edge_token
+      # - testportal_callback_secrets
 
     volumes:
       # Recordings not yet uploaded. Must survive restarts (start-up scan resumes uploads).
@@ -98,6 +103,91 @@ services:
         max-size: "50m"
         max-file: "5"
 
+  # ---- Test portal (ADR 0031, docs/test-portal.md) ------------------------------------
+  # Test-only, never started by a plain `docker compose up`: both services are in the
+  # "testing" profile. Start with
+  #   cp deploy/testportal.env.example deploy/testportal.env              # then fill in
+  #   cp deploy/testportal-caddy.env.example deploy/testportal-caddy.env  # real values
+  #   export GOSSIP_TESTPORTAL_IMAGE=<registry>/gossip-testportal@sha256:<digest>
+  #   docker compose -f deploy/docker-compose.yml --profile testing up -d
+  # and tear down after the test with `--profile testing down` (runbook, "Teardown").
+  testportal:
+    profiles: ["testing"]
+    # A default keeps the file valid when the profile is not used; `up` with the profile
+    # fails on it until GOSSIP_TESTPORTAL_IMAGE is set. Built with
+    #   docker build -f deploy/Dockerfile --target testportal ...
+    image: ${GOSSIP_TESTPORTAL_IMAGE:-gossip-testportal:unset}
+    # Listens on the unix socket /run/gossip-testportal/portal.sock only
+    # (GOSSIP_TESTPORTAL_LISTEN_ADDR), in the testportal-run volume that only this service
+    # and Caddy mount: no TCP port, so no other process on the host can reach the portal
+    # around Caddy's address lists. Host networking is for the outbound calls to the edge.
+    network_mode: host
+    env_file:
+      - testportal.env
+    secrets:
+      - testportal_password
+      - testportal_edge_token
+      - testportal_callback_secrets
+      # Only with GOSSIP_TESTPORTAL_ADMIN_TOKEN_FILE set in testportal.env (admin view):
+      # - admin_token
+    volumes:
+      # GOSSIP_TESTPORTAL_DATA_DIR: JSONL evidence and guided-check results.
+      - testportal-data:/var/lib/gossip-testportal
+      # The portal's unix socket (mode 0666 in a 0755 directory owned by 65532, from the
+      # image); Caddy mounts the same volume.
+      - testportal-run:/run/gossip-testportal
+    # Deliberately not restarted: a forgotten portal should not come back after a reboot.
+    restart: "no"
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # No healthcheck: distroless has no shell; Caddy's upstream errors show a dead portal.
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  caddy:
+    profiles: ["testing"]
+    # TLS for the portal with Let's Encrypt (HTTP-01 on port 80). Pinned by digest (the
+    # manifest list of the 2.10.2-alpine tag, resolved on 2026-12-10). Refresh with
+    #   crane digest caddy:2.10.2-alpine
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    # Binds 80 and 443 on the host; the edge reaches it on the EIP (design §8.5).
+    network_mode: host
+    # GOSSIP_TESTPORTAL_DOMAIN, _ACME_EMAIL, _ACME_CA, _EDGE_SOURCE_CIDRS, _TESTER_CIDRS
+    # only: its own file, so nothing of the portal's configuration is in Caddy's
+    # environment.
+    env_file:
+      - testportal-caddy.env
+    volumes:
+      - ./Caddyfile.testportal:/etc/caddy/Caddyfile:ro
+      # The portal's unix socket. Caddy runs as root without CAP_DAC_OVERRIDE, so it
+      # connects through the socket's "other" write bit; read-only is enough to connect.
+      - testportal-run:/run/gossip-testportal:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Caddy runs as root in its image; it needs only to bind 80 and 443.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
 # One file per secret. Compose bind-mounts each into /run/secrets with its host owner and
 # mode, and the edge runs as uid 65532 (distroless nonroot), so: chown 65532:65532, chmod
 # 0400, in a directory only root can list (deploy/secrets, mode 0700). Two comma-separated
@@ -114,6 +204,19 @@ secrets:
     file: ./secrets/voice_core_tokens
   voice_core_callback_secrets:
     file: ./secrets/voice_core_callback_secrets
+  # Test portal (profile "testing"). The edge token and callback secrets are the same
+  # files the edge reads for the testportal consumer.
+  testportal_password:
+    file: ./secrets/testportal_password
+  testportal_edge_token:
+    file: ./secrets/testportal_edge_token
+  testportal_callback_secrets:
+    file: ./secrets/testportal_callback_secrets
 
 volumes:
   spool:
+  # Test portal (profile "testing"); delete after the test: `docker volume rm` (runbook).
+  testportal-data:
+  testportal-run:
+  caddy-data:
+  caddy-config:

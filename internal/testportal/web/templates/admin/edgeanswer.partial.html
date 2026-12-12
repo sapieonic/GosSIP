@@ -1,0 +1,15 @@
+{{/* WP2: the edge's answer, verbatim. Kept identical in status, trunks, dids, admin and recordings (a test checks). */}}
+{{define "edgeanswer"}}{{with .}}<section class="edge-answer" data-testid="edge-answer">
+<p>{{.Method}} {{.Path}} →
+{{if .TransportError}}<span data-testid="transport-error">transport error: {{.TransportError}}</span>{{else}}<span data-testid="http-status">HTTP {{.Status}} {{.StatusText}}</span>{{end}}{{with .BootID}} · boot {{.}}{{end}} · {{.DurationMS}} ms</p>
+{{if .IsError}}<dl class="edge-error">
+<dt>code</dt><dd data-testid="error-code">{{.Code}}</dd>
+<dt>HTTP status</dt><dd>{{.Status}}</dd>
+<dt>message</dt><dd data-testid="error-message">{{.Message}}</dd>
+<dt>sip_status</dt><dd data-testid="error-sip-status">{{.SIPStatus}}</dd>
+<dt>retry_after_s</dt><dd data-testid="error-retry-after">{{.RetryAfterS}}</dd>
+<dt>details</dt><dd><code data-testid="error-details">{{.Details}}</code></dd>
+</dl>{{end}}
+{{if .Raw}}<details{{if not .OK}} open{{end}}><summary>Raw body</summary><pre data-testid="raw-body">{{.Raw}}</pre></details>{{end}}
+</section>{{end}}{{end}}
+{{define "fielderrors"}}{{with .}}<ul class="field-errors">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}

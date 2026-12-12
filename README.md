@@ -36,7 +36,7 @@ The full guide is [`docs/consumer-guide.md`](docs/consumer-guide.md). The contra
 
 ## Quick start
 
-You need Go 1.27 (the Makefile sets `GOTOOLCHAIN=go1.27.4`). Docker is optional.
+You need Go 1.27 (the Makefile sets `GOTOOLCHAIN=go1.27.5`). Docker is optional.
 
 ```sh
 make build            # CGO_ENABLED=0 static binary in bin/gossip
@@ -49,6 +49,9 @@ make e2e              # end-to-end tests only (simulated trunk and fake consumer
 make smoke            # the real binary as a process, plus the post-deploy checker (build tag smoke)
 make scenario         # multi-call scenario stories (build tag scenario, a few minutes)
 make docker           # build the image from deploy/Dockerfile
+make testportal       # test portal and simulated trunk binaries (bin/gossip-testportal, bin/gossip-simtrunk)
+make testportal-dev   # local stack on loopback: simulated trunk, edge and test portal (docs/test-portal.md)
+make testportal-e2e   # test portal end-to-end and browser tests (build tag testportal)
 ```
 
 Run it locally with the smallest valid configuration (the values are examples; every secret must
@@ -84,6 +87,7 @@ exposure, alerts). Before the first real call, work through the go-live checklis
 ```
 cmd/gossip/                  main: load config, build the service, run, drain on SIGTERM
 cmd/gossip-smoke/            post-deploy smoke check of a running edge (docs/operations.md)
+cmd/gossip-testportal/       browser test portal: a test-only consumer for staging (ADR 0031)
 internal/app/                builds and wires the whole edge from a validated config
 internal/config/             environment configuration and validation (source of the table below)
 internal/core/               shared ids, enums and the redacting Secret type
@@ -111,13 +115,17 @@ internal/inbound/            inbound INVITE routing (source -> trunk -> DID -> s
 internal/control/            HTTP control API (generated strict server in control/api)
 internal/contract/           validation against the JSON Schemas and OpenAPI document
 internal/apibundle/          OpenAPI bundler used by go generate (internal/tools/bundleapi)
+internal/testportal/         the test portal: config, auth, edge client, signed ingress, media, checks, web
 api/                         v1 contracts and golden fixtures (source of truth)
 test/simtrunk/               scriptable simulated SIP trunk (independent of internal/sip)
+test/simtrunk/plan/          numbering plan of scripted outcomes for the test portal (dev and e2e)
+test/simtrunk/cmd/gossip-simtrunk/  the simulated trunk as a process, with a loopback control hook
 test/fakeconsumer/           fake consumer: control client, signed callback receiver, WS endpoint
 test/conformance/            fixtures, OpenAPI and AsyncAPI through the real encoders and handlers
 test/e2e/                    end-to-end tests over real UDP/TCP on 127.0.0.1
 test/smoke/                  the built binary as a process: config, signals, calls (make smoke)
 test/load/                   SIPp load smoke (make load; not part of check)
+test/testportal/             test portal end-to-end and browser tests (make testportal-e2e)
 scripts/                     fuzz smoke and the mutation check of the security guards
 deploy/                      Dockerfile, docker-compose example, env example, trunk examples
 docs/                        architecture, operations, consumer guide, spike checklist, ADRs
@@ -135,6 +143,9 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
   verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
+* [`docs/test-portal.md`](docs/test-portal.md): runbook of the browser test portal for staging
+  (deploy, guided checks, export, teardown, local stack); design in
+  [`docs/test-portal-design.md`](docs/test-portal-design.md).
 * [`docs/metrics.md`](docs/metrics.md): every metric and label (generated from the code).
 * [`docs/adr/`](docs/adr/): architecture decision records.
 * [`docs/plan.md`](docs/plan.md): build plan for phases 1–3.

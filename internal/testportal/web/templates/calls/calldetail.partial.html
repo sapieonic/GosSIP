@@ -1,0 +1,24 @@
+{{define "kvtable"}}<div class="table-wrap"><table class="table kv"><tbody>{{range .}}<tr><th>{{.Key}}</th><td>{{.Value}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{define "calldetail"}}{{with .Data}}<section id="call-detail" data-testid="call-detail" data-live="{{.Live}}" data-mode="{{.Mode}}"{{if .Live}} hx-get="/partials/calls/{{pathEscape .ID}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+<h2>Summary</h2>
+{{template "kvtable" .Summary}}
+<h2>Final</h2>
+{{if .Final}}<div data-testid="call-final">{{template "kvtable" .Final}}</div>{{else}}<p>The call has not ended (no hangup or inbound-status callback yet).</p>{{end}}
+<h2>Media WebSocket</h2>
+<div data-testid="call-ws">{{template "kvtable" .WS}}</div>
+{{with .Recording}}<h2>Recording</h2>
+{{template "kvtable" .}}{{end}}
+<h2>Timeline</h2>
+{{if .Dropped}}<p class="warn">{{.Dropped}} older events were dropped (at most 500 are kept per call).</p>{{end}}
+<div class="table-wrap"><table class="table table-compact timeline" data-testid="timeline">
+<thead><tr><th>#</th><th>Time (UTC)</th><th>Kind</th><th>Name</th><th>Summary</th><th>Signature</th><th>HTTP</th><th>Raw</th></tr></thead>
+<tbody>{{range .Timeline}}<tr data-testid="event" data-seq="{{.Seq}}" data-kind="{{.Kind}}" data-name="{{.Name}}"{{if .Unverified}} class="unverified"{{end}}>
+<td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Kind}}</td><td>{{.Name}}</td>
+<td>{{.Summary}}{{if .Unverified}} <strong class="not-applied" data-testid="not-applied">not applied</strong>{{end}}{{range .Violations}}<br><span class="violation">{{.}}</span>{{end}}</td>
+<td data-testid="event-sig">{{.Sig}}</td><td>{{.HTTPStatus}}</td>
+<td><a id="event-raw-{{.Seq}}{{if .Unverified}}-u{{end}}" href="{{.RawURL}}" target="_blank" rel="noopener noreferrer" data-testid="event-raw">JSON</a></td>
+</tr>
+{{end}}</tbody>
+</table></div>
+</section>{{end}}{{end}}

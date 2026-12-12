@@ -1,0 +1,15 @@
+{{define "title"}}Drain · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}<h1>Drain the edge</h1>
+{{with $d.Answer}}<h2>Edge answer</h2>
+{{with $d.Status}}<dl data-testid="drain-status"><dt>draining</dt><dd>{{.Draining}}</dd><dt>active calls</dt><dd>{{.ActiveCalls}}</dd><dt>started at</dt><dd>{{utc .StartedAt}}</dd><dt>deadline at</dt><dd>{{utc .DeadlineAt}}</dd></dl>{{end}}
+{{template "edgeanswer" .}}
+{{else}}<p class="error">Drain affects every consumer of this edge, not only the portal. New calls are refused from now on, and it cannot be undone except by restarting the edge.</p>
+{{with $d.Problem}}<p class="error" data-testid="drain-problem">{{.}}</p>{{end}}
+<form method="post" action="/admin/drain" data-testid="drain-form">
+<input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<label>deadline_s <input name="deadline_s" value="{{$d.Deadline}}" inputmode="numeric" placeholder="edge default"></label>
+<label>type <code>drain</code> to confirm <input name="confirm" autocomplete="off" required></label>
+<button type="submit">Drain</button>
+</form>{{end}}
+<p><a href="/admin">Back to admin</a></p>
+{{end}}

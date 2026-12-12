@@ -1,0 +1,9 @@
+{{define "title"}}Recordings · GosSIP test portal{{end}}
+{{define "content"}}<h1>Recordings</h1>
+<p>Every signed <code>recording</code> callback received. "Open" asks the edge for the file and sends your browser to the storage link it returns (the portal never fetches it).</p>
+{{if .Data}}<div class="table-wrap"><table class="table" data-testid="recordings"><thead><tr><th>call</th><th>status</th><th>duration</th><th>size</th><th>truncated</th><th>failure reason</th><th>received</th><th></th></tr></thead><tbody>
+{{range .Data}}<tr data-testid="recording-{{.CallID}}"><td><a href="/calls/{{pathEscape .CallID}}">{{.CallID}}</a></td><td>{{.Status}}</td>
+<td>{{with .DurationMS}}{{.}} ms{{else}}-{{end}}</td><td>{{with .SizeBytes}}{{.}} bytes{{else}}-{{end}}</td><td>{{.Truncated}}</td><td>{{or .FailureReason "-"}}</td><td>{{utc .At}}</td>
+<td><a href="/recordings/{{pathEscape .CallID}}" target="_blank" rel="noreferrer noopener">open</a></td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No recording callbacks yet.</p>{{end}}
+{{end}}

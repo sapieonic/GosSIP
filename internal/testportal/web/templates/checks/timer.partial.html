@@ -1,0 +1,2 @@
+{{define "runtimer"}}<span class="run-timer" data-testid="run-timer" data-enough="{{.Enough}}"{{if .Live}} hx-get="/partials/checks/{{.RunID}}/timer" hx-trigger="every 1s" hx-swap="outerHTML"{{end}}>{{if .Answered}}Answered {{.AnsweredAt}} UTC · talk {{.Talk}}{{if .Live}} (keep it up for {{.Need}}){{end}}{{else if .Live}}Not answered yet{{else}}Never answered{{end}}</span>{{end}}
+{{define "runtimerpartial"}}{{template "runtimer" .Data}}{{end}}

@@ -1,0 +1,48 @@
+# HELP gossip_build_info Build information of the running edge.
+# TYPE gossip_build_info gauge
+gossip_build_info{commit="abc1234",go_version="go1.27.4",otel_scope_name="gossip",version="0.1.0"} 1
+# HELP go_goroutines Number of goroutines that currently exist.
+# TYPE go_goroutines gauge
+go_goroutines 42
+# HELP sip_calls_active Calls in progress.
+# TYPE sip_calls_active gauge
+sip_calls_active{consumer="testportal",direction="inbound",otel_scope_name="gossip"} 0
+sip_calls_active{consumer="testportal",direction="outbound",otel_scope_name="gossip"} 2
+sip_calls_active{consumer="agency",direction="outbound",otel_scope_name="gossip"} 7
+# HELP sip_trunk_up Whether the trunk is up (1) or not (0).
+# TYPE sip_trunk_up gauge
+sip_trunk_up{consumer="testportal",otel_scope_name="gossip",trunk="sim"} 1
+sip_trunk_up{consumer="agency",otel_scope_name="gossip",trunk="vobiz-mumbai-1"} 0
+# HELP sip_registration_state Registration state of the trunk.
+# TYPE sip_registration_state gauge
+sip_registration_state{consumer="testportal",otel_scope_name="gossip",trunk="sim"} 2
+# HELP sip_final_responses_total Final SIP responses.
+# TYPE sip_final_responses_total counter
+sip_final_responses_total{code="200",consumer="testportal",direction="outbound",otel_scope_name="gossip",trunk="sim"} 5
+sip_final_responses_total{code="486",consumer="testportal",direction="outbound",otel_scope_name="gossip",trunk="sim"} 2
+sip_final_responses_total{code="200",consumer="agency",direction="outbound",otel_scope_name="gossip",trunk="vobiz-mumbai-1"} 900
+# HELP sip_calls_ended_total Calls ended.
+# TYPE sip_calls_ended_total counter
+sip_calls_ended_total{consumer="testportal",direction="outbound",otel_scope_name="gossip",reason="",status="completed"} 5
+sip_calls_ended_total{consumer="testportal",direction="outbound",otel_scope_name="gossip",reason="",status="busy"} 2
+# HELP sip_callbacks_dropped_total Callbacks given up.
+# TYPE sip_callbacks_dropped_total counter
+sip_callbacks_dropped_total{consumer="testportal",event="hangup",otel_scope_name="gossip",reason="attempts_exhausted"} 1
+# HELP sip_media_ws_dropped_frames_total Media frames dropped.
+# TYPE sip_media_ws_dropped_frames_total counter
+sip_media_ws_dropped_frames_total{consumer="testportal",direction="to_consumer",otel_scope_name="gossip"} 3
+# HELP sip_limit_refusals_total Calls refused by a limit.
+# TYPE sip_limit_refusals_total counter
+sip_limit_refusals_total{consumer="testportal",limit="consumer_cps",otel_scope_name="gossip"} 4
+sip_limit_refusals_total{consumer="agency",limit="trunk_channels",otel_scope_name="gossip"} 11
+# HELP sip_trunks Trunks configured.
+# TYPE sip_trunks gauge
+sip_trunks{consumer="testportal",otel_scope_name="gossip"} 1
+sip_trunks{consumer="agency",otel_scope_name="gossip"} 3
+# HELP sip_dids DIDs configured.
+# TYPE sip_dids gauge
+sip_dids{consumer="testportal",otel_scope_name="gossip"} 3
+sip_dids{consumer="agency",otel_scope_name="gossip"} 120
+# HELP sip_drain_state 1 while draining.
+# TYPE sip_drain_state gauge
+sip_drain_state{otel_scope_name="gossip"} 0

@@ -1,0 +1,22 @@
+{{define "title"}}Admin · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}<h1>Admin</h1>
+<p data-testid="quotas-note">Consumers' quotas are not available from the API: the admin API has only drain, and the admin token's <code>GET /v1/health</code> lists every consumer's trunks. Below are that list and the per-consumer metrics.</p>
+{{if $d.NoAdmin}}<p data-testid="no-admin">No admin token is configured (GOSSIP_TESTPORTAL_ADMIN_TOKEN): the admin view is off.</p>
+{{else}}{{with $d.HealthError}}<p class="error">The admin health could not be read.</p>{{template "edgeanswer" .}}{{end}}
+{{with $d.Health}}<p>Edge {{.Version}}, boot {{.BootId}}, status {{.Status}}, draining {{.Draining}}.</p>{{end}}
+<h2>Trunks of every consumer</h2>
+{{if $d.Trunks}}<div class="table-wrap"><table class="table" data-testid="admin-trunks"><thead><tr><th>consumer</th><th>trunk</th><th>state</th><th>registration</th><th>active channels</th><th>last checked</th></tr></thead><tbody>
+{{range $d.Trunks}}<tr><td>{{.Consumer}}</td><td>{{.Id}}</td><td>{{.State}}</td><td>{{.RegistrationState}}</td><td>{{.ActiveChannels}}</td><td>{{with .LastCheckedAt}}{{utc .}}{{else}}never{{end}}</td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No trunks.</p>{{end}}{{end}}
+
+<h2>Per-consumer metrics</h2>
+{{if not $d.OpsEnabled}}<p>No ops URL configured: metrics are hidden.</p>{{end}}
+{{with $d.MetricsError}}<p class="error">metrics: {{.}}</p>{{end}}
+{{if $d.Consumers}}<div class="table-wrap"><table class="table" data-testid="admin-metrics"><thead><tr><th>consumer</th><th>sip_calls_active</th><th>sip_limit_refusals_total</th><th>sip_trunks</th><th>sip_dids</th></tr></thead><tbody>
+{{range $d.Consumers}}<tr><td>{{.Consumer}}</td>
+<td>{{range .CallsActive}}{{.Labels}}: {{.Value}}<br>{{end}}</td>
+<td>{{range .LimitRefusals}}{{.Labels}}: {{.Value}}<br>{{end}}</td>
+<td>{{.Trunks}}</td><td>{{.DIDs}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{if $d.DrainEnabled}}<h2>Drain</h2><p><a href="/admin/drain" data-testid="drain-link">Drain the edge…</a></p>{{end}}
+{{end}}

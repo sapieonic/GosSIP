@@ -1,0 +1,47 @@
+{{define "title"}}Trunk {{.Data.Form.ID}} · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}{{$f := $d.Form}}{{$e := $d.Errors}}
+<h1>{{if $f.New}}New trunk{{with $d.Template}} from {{.}}{{end}}{{else}}Trunk {{$f.ID}}{{end}}</h1>
+{{with $d.ErrorList}}<section class="error" data-testid="field-errors"><p>Not sent: fix these first (or tick "skip local validation" to see the edge's own answer).</p>{{template "fielderrors" .}}</section>{{end}}
+{{with $d.Answer}}<h2>Edge answer</h2>{{template "edgeanswer" .}}{{end}}
+<form class="form" method="post" action="{{if $f.New}}/trunks{{else}}/trunks/{{pathEscape $f.ID}}{{end}}" data-testid="trunk-form">
+<input type="hidden" name="csrf" value="{{.Layout.CSRF}}">
+<fieldset><legend>Trunk</legend>
+{{if $f.New}}<div class="field"><label for="tf-id">id</label><input id="tf-id" name="id" value="{{$f.ID}}" required>{{template "fielderrors" index $e "id"}}</div>{{end}}
+<div class="field"><label for="tf-host">host</label><input id="tf-host" name="host" value="{{$f.Host}}">{{template "fielderrors" index $e "host"}}</div>
+<div class="field"><label for="tf-port">port</label><input id="tf-port" name="port" value="{{$f.Port}}" inputmode="numeric">{{template "fielderrors" index $e "port"}}</div>
+<div class="field"><label for="tf-transport">transport</label><select id="tf-transport" name="transport">{{range $d.Choices.Transports}}<option{{if eq . $f.Transport}} selected{{end}}>{{.}}</option>{{end}}</select>{{template "fielderrors" index $e "transport"}}</div>
+</fieldset>
+<fieldset><legend>Authentication</legend>
+<div class="field"><label for="tf-auth_mode">mode</label><select id="tf-auth_mode" name="auth_mode">{{range $d.Choices.AuthModes}}<option{{if eq . $f.AuthMode}} selected{{end}}>{{.}}</option>{{end}}</select>{{template "fielderrors" index $e "auth"}}{{template "fielderrors" index $e "auth.mode"}}</div>
+<div class="field"><label for="tf-auth_username">username</label><input id="tf-auth_username" name="auth_username" value="{{$f.AuthUsername}}" autocomplete="off">{{template "fielderrors" index $e "auth.username"}}</div>
+<div class="field"><label for="tf-auth_password">password</label><input type="password" id="tf-auth_password" name="auth_password" value="" autocomplete="new-password" aria-describedby="tf-password-hint">
+<small class="hint" id="tf-password-hint" data-testid="password-hint">{{if $f.PasswordHeld}}A password is held in memory: leave empty to keep it.{{else}}Digest only. Never shown again; held in memory only.{{end}}</small>{{template "fielderrors" index $e "auth.password"}}</div>
+<div class="field"><label for="tf-auth_realm">realm</label><input id="tf-auth_realm" name="auth_realm" value="{{$f.AuthRealm}}">{{template "fielderrors" index $e "auth.realm"}}</div>
+</fieldset>
+<fieldset><legend>Registration</legend>
+<div class="field"><label class="check"><input type="checkbox" name="register_enabled"{{if $f.RegisterEnabled}} checked{{end}}> register</label>{{template "fielderrors" index $e "register"}}{{template "fielderrors" index $e "register.enabled"}}</div>
+<div class="field"><label for="tf-register_expires_s">expires_s</label><input id="tf-register_expires_s" name="register_expires_s" value="{{$f.RegisterExpiresS}}" inputmode="numeric">{{template "fielderrors" index $e "register.expires_s"}}</div>
+<div class="field"><label for="tf-register_contact_user">contact_user</label><input id="tf-register_contact_user" name="register_contact_user" value="{{$f.RegisterContactUser}}">{{template "fielderrors" index $e "register.contact_user"}}</div>
+</fieldset>
+<fieldset><legend>Numbers</legend>
+<div class="field"><label for="tf-number_format">number_format</label><select id="tf-number_format" name="number_format">{{range $d.Choices.NumberFormats}}<option{{if eq . $f.NumberFormat}} selected{{end}}>{{.}}</option>{{end}}</select>{{template "fielderrors" index $e "number_format"}}</div>
+<div class="field"><label for="tf-country_code">country_code</label><input id="tf-country_code" name="country_code" value="{{$f.CountryCode}}">{{template "fielderrors" index $e "country_code"}}</div>
+<div class="field"><label for="tf-caller_id_header">caller_id_header</label><select id="tf-caller_id_header" name="caller_id_header">{{range $d.Choices.CallerIDHeaders}}<option{{if eq . $f.CallerIDHeader}} selected{{end}}>{{.}}</option>{{end}}</select>{{template "fielderrors" index $e "caller_id_header"}}</div>
+<div class="field"><label for="tf-allowed_prefixes">allowed_prefixes</label><input id="tf-allowed_prefixes" name="allowed_prefixes" value="{{$f.AllowedPrefixes}}" placeholder="+91">{{template "fielderrors" index $e "allowed_prefixes"}}</div>
+<div class="field"><label for="tf-allowed_caller_ids">allowed_caller_ids</label><input id="tf-allowed_caller_ids" name="allowed_caller_ids" value="{{$f.AllowedCallerIDs}}">{{template "fielderrors" index $e "allowed_caller_ids"}}</div>
+<div class="field"><label for="tf-inbound_source_cidrs">inbound_source_cidrs</label><input id="tf-inbound_source_cidrs" name="inbound_source_cidrs" value="{{$f.InboundSourceCIDRs}}" placeholder="203.0.113.10/32">{{template "fielderrors" index $e "inbound_source_cidrs"}}</div>
+</fieldset>
+<fieldset><legend>Capacity and media</legend>
+<div class="field"><label for="tf-max_channels">max_channels</label><input id="tf-max_channels" name="max_channels" value="{{$f.MaxChannels}}" inputmode="numeric">{{template "fielderrors" index $e "max_channels"}}</div>
+<div class="field"><label for="tf-cps">cps</label><input id="tf-cps" name="cps" value="{{$f.CPS}}" inputmode="decimal">{{template "fielderrors" index $e "cps"}}</div>
+<div class="field"><label for="tf-codecs">codecs</label><input id="tf-codecs" name="codecs" value="{{$f.Codecs}}" placeholder="pcma,pcmu">{{template "fielderrors" index $e "codecs"}}</div>
+</fieldset>
+<fieldset><legend>OPTIONS probe</legend>
+<div class="field"><label for="tf-options_enabled">enabled</label><select id="tf-options_enabled" name="options_enabled"><option value=""{{if eq $f.OptionsEnabled ""}} selected{{end}}>(default)</option><option{{if eq $f.OptionsEnabled "true"}} selected{{end}}>true</option><option{{if eq $f.OptionsEnabled "false"}} selected{{end}}>false</option></select>{{template "fielderrors" index $e "options.enabled"}}</div>
+<div class="field"><label for="tf-options_interval_s">interval_s</label><input id="tf-options_interval_s" name="options_interval_s" value="{{$f.OptionsIntervalS}}" inputmode="numeric">{{template "fielderrors" index $e "options.interval_s"}}{{template "fielderrors" index $e "options"}}</div>
+</fieldset>
+<div class="field"><label class="check"><input type="checkbox" name="skip_validation"{{if $f.SkipValidation}} checked{{end}}> skip local validation</label></div>
+<div class="actions"><button type="submit" class="btn">Save and push</button></div>
+</form>
+<p><a href="/trunks">Back to trunks</a></p>
+{{end}}

@@ -2,7 +2,7 @@ module github.com/sapieonic/gossip
 
 go 1.27
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
@@ -29,6 +29,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/net v0.64.0
 	golang.org/x/text v0.44.0
 )
 
@@ -77,7 +78,6 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect

@@ -1,5 +1,5 @@
 GO ?= go
-export GOTOOLCHAIN ?= go1.27.4
+export GOTOOLCHAIN ?= go1.27.5
 BIN := bin/gossip
 PKGS := ./...
 FUZZTIME ?= 10s
@@ -9,13 +9,29 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean
+.PHONY: all build generate test race e2e smoke scenario chaos soak load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean testportal testportal-dev testportal-e2e
 
 all: check build
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/gossip
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/gossip-smoke ./cmd/gossip-smoke
+
+# Test portal (ADR 0031, docs/test-portal.md): the browser test consumer and the simulated
+# trunk as a process. Not part of build or check: neither ships in the edge image.
+testportal:
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/gossip-testportal ./cmd/gossip-testportal
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w" -o bin/gossip-simtrunk ./test/simtrunk/cmd/gossip-simtrunk
+
+# Local stack on loopback: simulated trunk, edge and portal, random secrets in a temporary
+# directory; prints the portal URL, user and password. Ctrl-C stops all three.
+testportal-dev: build testportal
+	./scripts/testportal-dev.sh
+
+# Portal end-to-end tests (test/testportal, build tag testportal): the Go e2e, then the
+# browser suite (skipped without node and playwright unless GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1).
+testportal-e2e:
+	$(GO) test -tags testportal -count=1 -v ./test/testportal/...
 
 # Bundles api/openapi.yaml and regenerates internal/control/api (oapi-codegen, pinned in go.mod).
 generate:

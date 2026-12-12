@@ -19,6 +19,8 @@ concurrency:
 
 # With GOTOOLCHAIN=local, setup-go reads the `go 1.27` directive of go.mod (not the
 # `toolchain` line) and installs the newest 1.27.x, so CI gets Go patch releases first.
+# check-latest makes it look the version up rather than take whatever 1.27.x the runner
+# image has cached (a cached 1.27.4 once hid the 1.27.5 security fixes from govulncheck).
 env:
   GOTOOLCHAIN: local
 
@@ -30,6 +32,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: gofmt
         run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
       - name: go.mod tidy
@@ -65,6 +68,24 @@ jobs:
         with:
           version: v2.15.0
           args: --build-tags soak ./test/e2e/...
+      - name: golangci-lint (testportal build tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --build-tags testportal ./test/testportal/...
+      # The test portal's services are in the compose profile "testing": the file must stay
+      # valid without the profile (a plain `up` never needs them) and with it. Placeholder
+      # env files come from the examples; secret files are not read by `config`.
+      - name: docker compose config (with and without the testing profile)
+        env:
+          GOSSIP_IMAGE: gossip:ci
+          GOSSIP_VERSION: ci
+        run: |
+          cp deploy/gossip.env.example deploy/gossip.env
+          cp deploy/testportal.env.example deploy/testportal.env
+          cp deploy/testportal-caddy.env.example deploy/testportal-caddy.env
+          docker compose -f deploy/docker-compose.yml config -q
+          docker compose -f deploy/docker-compose.yml --profile testing config -q
 
   test:
     runs-on: ubuntu-latest
@@ -73,6 +94,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: race tests (unit, conformance, e2e)
         run: go test -race -count=1 ./...
 
@@ -87,6 +109,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: binary smoke tests
         run: go test -tags smoke -count=1 -v ./test/smoke/
 
@@ -102,6 +125,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - run: make scenario
 
   fuzz-smoke:
@@ -111,6 +135,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: fuzz every target briefly
         run: ./scripts/fuzz-smoke.sh 10s
 
@@ -121,6 +146,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       # Same pinned version as `make vuln`.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
@@ -132,9 +158,70 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - run: make build
+      - run: make testportal
       - name: docker build
         run: docker build -f deploy/Dockerfile --build-arg VERSION="${GITHUB_SHA::12}" -t gossip:ci .
+      - name: docker build (test portal target)
+        run: docker build -f deploy/Dockerfile --target testportal --build-arg VERSION="${GITHUB_SHA::12}" -t gossip-testportal:ci .
+      # The edge image (default target) must not contain the test portal. Distroless has no
+      # shell, so list the flattened file systems of created (never started) containers; the
+      # portal image must contain the binary, which proves the listing works.
+      - name: edge image has no gossip-testportal
+        run: |
+          list() {
+            local cid
+            cid="$(docker create "$1")"
+            docker export "$cid" | tar -t > "$2"
+            docker rm "$cid" > /dev/null
+          }
+          list gossip-testportal:ci portal-files.txt
+          list gossip:ci edge-files.txt
+          grep -qx 'usr/local/bin/gossip-testportal' portal-files.txt
+          grep -qx 'usr/local/bin/gossip' edge-files.txt
+          if grep 'gossip-testportal' edge-files.txt; then
+            echo "::error::the default (edge) image contains the test portal"
+            exit 1
+          fi
+
+  # Test portal end to end (test/testportal, build tag testportal, docs/test-portal.md): the
+  # edge, the simulated trunk and the portal as processes, driven over HTTP, then the
+  # Playwright browser suite. No npm dependency in the repository: Playwright is installed
+  # globally (pinned) and found through NODE_PATH; GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 makes
+  # a missing node or playwright a failure instead of a skip.
+  testportal:
+    runs-on: ubuntu-latest
+    needs: [test]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: install Playwright and Chromium
+        run: |
+          npm install -g playwright@1.65.1
+          # npx finds the global install first, so the browser matches the pinned version.
+          npx --no playwright install --with-deps chromium
+      # TestBrowser saves a screenshot of each main page to GOSSIP_TESTPORTAL_SCREENSHOTS
+      # (absolute: go test runs in test/testportal); they are uploaded pass or fail.
+      - name: portal e2e and browser tests
+        env:
+          GOSSIP_TESTPORTAL_SCREENSHOTS: ${{ github.workspace }}/testportal-screenshots
+        run: GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 NODE_PATH="$(npm root -g)" make testportal-e2e
+      - name: upload the browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testportal-screenshots
+          path: ${{ github.workspace }}/testportal-screenshots
+          if-no-files-found: warn
+          retention-days: 14
 
   # Disables each security guard in a temporary copy of the tree and requires the tests in
   # scripts/mutation-guards.txt to fail (ADR 0007). Slower than the other jobs.
@@ -147,6 +234,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          check-latest: true
       - name: every guard mutant is killed
         # The mutated tests are meant to fail; drop setup-go's problem matcher so those
         # expected failures do not show up as error annotations on a passing job.

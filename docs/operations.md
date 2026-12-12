@@ -109,6 +109,13 @@ Check after a deploy: place a test call and capture the INVITE with `sngrep` on 
 Contact and `c=` must show the EIP; the trunk's 200 OK must reach us; RTP must flow both ways
 (see [`spike-checklist.md`](spike-checklist.md)).
 
+**Test calls on staging.** Until the real consumers exist, the browser **test portal**
+(`gossip-testportal`, ADR 0031) is the consumer for these test calls and for the spike: it
+runs next to the staging edge in the compose profile `testing`, as an extra consumer
+`testportal` with small quotas, behind Caddy with its own certificate. Set-up, the guided
+checks, the export into the spike results table and the teardown (the same day) are in
+[`test-portal.md`](test-portal.md). It is test-only: never run it beside production traffic.
+
 ## 4. Host tuning
 
 RTP is many small UDP packets: 50 packets per second per call and direction. Under bursts the

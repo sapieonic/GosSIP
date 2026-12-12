@@ -1,0 +1,20 @@
+{{define "callrows"}}{{range .}}<tr data-testid="call-row" data-call-id="{{.ID}}">
+<td><a id="call-link-{{.ID}}" href="/calls/{{pathEscape .ID}}">{{.ID}}</a></td><td>{{.Direction}}</td><td>{{.To}}</td><td>{{.From}}</td>
+<td>{{.TrunkID}}{{with .DID}} / DID {{.}}{{end}}</td><td data-testid="call-state">{{.State}}</td><td>{{.Mode}}</td>
+<td>{{.Created}}</td><td data-testid="call-outcome">{{.Outcome}}</td>
+</tr>
+{{end}}{{end}}
+{{define "callhead"}}<thead><tr><th>Call</th><th>Direction</th><th>To</th><th>From</th><th>Trunk</th><th>Edge state</th><th>Mode</th><th>Created (UTC)</th><th>Outcome</th></tr></thead>{{end}}
+{{/* Links carry ids so that htmx gives the focus back after each poll. */}}
+{{define "calllist"}}<section id="calls" hx-get="/partials/calls" hx-trigger="every 2s" hx-swap="outerHTML" data-testid="calls">
+<h2>Live</h2>
+{{if .Data.Live}}<div class="table-wrap"><table class="table">
+{{template "callhead"}}
+<tbody>{{template "callrows" .Data.Live}}</tbody>
+</table></div>{{else}}<p>No live calls.</p>{{end}}
+<h2>Ended (last 50)</h2>
+{{if .Data.Ended}}<div class="table-wrap"><table class="table">
+{{template "callhead"}}
+<tbody>{{template "callrows" .Data.Ended}}</tbody>
+</table></div>{{else}}<p>No ended calls yet.</p>{{end}}
+</section>{{end}}

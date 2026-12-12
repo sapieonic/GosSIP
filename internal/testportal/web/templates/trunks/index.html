@@ -1,0 +1,27 @@
+{{define "title"}}Trunks · GosSIP test portal{{end}}
+{{define "content"}}{{$d := .Data}}{{$csrf := .Layout.CSRF}}<h1>Trunks</h1>
+<p class="muted">A trunk saved here is kept by the portal ("desired") and pushed again after an edge restart.</p>
+{{with $d.Result}}<section class="result" data-testid="trunk-result">
+<h2>{{.Action}} {{.ID}}</h2>
+{{with .Check}}<dl data-testid="check-result">
+<dt>kind</dt><dd>{{.Kind}}</dd><dt>result</dt><dd>{{.Result}}</dd>
+<dt>sip_status</dt><dd>{{with .SipStatus}}{{.}}{{else}}null{{end}}</dd>
+<dt>rtt_ms</dt><dd>{{with .RttMs}}{{.}}{{else}}null{{end}}</dd>
+<dt>trunk_state</dt><dd>{{.TrunkState}}</dd><dt>checked_at</dt><dd>{{utc .CheckedAt}}</dd>
+</dl>{{end}}
+{{template "edgeanswer" .Answer}}
+</section>{{end}}
+{{with $d.ListError}}<p class="error">The edge's trunk list could not be read.</p>{{template "edgeanswer" .}}{{end}}
+<p class="actions"><a class="btn" href="/trunks/new">New trunk</a>{{range $d.Templates}} <a class="btn btn-secondary" href="/trunks/new?template={{.}}">from {{.}}</a>{{end}}</p>
+{{if $d.Rows}}<div class="table-wrap"><table class="table" data-testid="trunks"><thead><tr><th>id</th><th>on edge</th><th>state</th><th>registration</th><th>OPTIONS</th><th>channels</th><th>host</th><th>auth</th><th>portal</th><th></th></tr></thead><tbody>
+{{range $d.Rows}}<tr id="trunk-{{.ID}}" data-testid="trunk-{{.ID}}"><td>{{.ID}}</td>
+{{with .Edge}}<td>yes</td><td>{{.State}}</td><td>{{.Registration.State}}{{with .Registration.LastSipStatus}} ({{.}}){{end}}{{with .Registration.LastError}} {{.}}{{end}}</td>
+<td>{{with .OptionsStatus.LastResult}}{{.}}{{else}}-{{end}}{{with .OptionsStatus.RttMs}} {{.}} ms{{end}}{{with .OptionsStatus.LastCheckedAt}} at {{utc .}}{{end}}</td>
+<td>{{.ActiveChannels}} / {{.MaxChannels}}</td><td>{{.Host}}:{{.Port}} {{.Transport}}</td><td>{{.Auth.Mode}}{{if .Auth.PasswordSet}} (password set){{end}}</td>
+{{else}}<td>no</td><td colspan="6">not on the edge</td>{{end}}
+<td>{{if .Desired}}desired{{else}}-{{end}}</td>
+<td><div class="actions"><a class="btn btn-small btn-secondary" href="/trunks/{{pathEscape .ID}}/edit">edit</a>
+<form method="post" action="/trunks/{{pathEscape .ID}}/check"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn btn-small">check</button></form>
+<form method="post" action="/trunks/{{pathEscape .ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="btn btn-small btn-danger">delete</button></form></div></td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No trunks yet.</p>{{end}}
+{{end}}

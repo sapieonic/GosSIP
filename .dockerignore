@@ -7,6 +7,10 @@ bin
 dist
 docs
 deploy
+# The test portal embeds the example trunk bodies (package deploy/trunks).
+!deploy/trunks
+!deploy/trunks/*.json
+!deploy/trunks/embed.go
 *.md
 !api/*.md
 **/*_test.go

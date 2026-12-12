@@ -1,0 +1,16 @@
+{{define "edgeerror"}}<section class="error edge-error" data-testid="edge-error">
+<h2>The edge refused the request</h2>
+{{if .Transport}}<p>Not sent: <span data-testid="edge-error-transport">{{.Transport}}</span></p>{{end}}
+<dl>
+<dt>HTTP status</dt><dd data-testid="edge-error-status">{{.HTTPStatus}}</dd>
+<dt>code</dt><dd data-testid="edge-error-code">{{.Code}}</dd>
+<dt>message</dt><dd data-testid="edge-error-message">{{.Message}}</dd>
+<dt>sip_status</dt><dd data-testid="edge-error-sip-status">{{.SIPStatus}}</dd>
+<dt>retry_after_s</dt><dd data-testid="edge-error-retry-after">{{.RetryAfterS}}</dd>
+{{range .Details}}<dt>details.{{.Key}}</dt><dd>{{.Value}}</dd>
+{{end}}</dl>
+{{$noBucket := false}}{{range .Details}}{{if eq .Value `"no_recording_bucket"`}}{{$noBucket = true}}{{end}}{{end}}
+{{if $noBucket}}<p class="hint" data-testid="edge-error-hint">The edge has no recording bucket for this consumer: set GOSSIP_CONSUMER_&lt;ID&gt;_RECORDING_BUCKET and _RECORDING_REGION in its configuration, or call without recording.</p>{{end}}
+{{if .CallID}}<p>Call: <a href="/calls/{{pathEscape .CallID}}" data-testid="edge-error-call">{{.CallID}}</a></p>{{end}}
+{{if .Raw}}<details><summary>Raw response</summary><pre data-testid="edge-error-raw">{{.Raw}}</pre></details>{{end}}
+</section>{{end}}
