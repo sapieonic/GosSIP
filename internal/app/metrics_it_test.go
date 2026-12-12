@@ -269,6 +269,23 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// Only a bug produces a panic: its series are checked where one is injected
 	// (internal/session, callbacks, recording, rtp and ws panic tests).
 	delete(want, "sip_panics_total")
+	// Families of the OpenTelemetry design (§3–§4) whose recording sites are not wired
+	// yet: each package that wires one removes it from this list and adds its
+	// expected label fragment to want instead.
+	for _, name := range []string{
+		"sip_post_dial_delay_seconds", "sip_answer_delay_seconds", "sip_setup_to_first_audio_seconds",
+		"sip_media_ws_connect_seconds", "sip_call_rtp_loss_ratio", "sip_call_rtp_max_jitter_seconds",
+		"sip_call_media_ws_losses", "sip_callback_attempts", "sip_callback_attempt_seconds",
+		"sip_inbound_offer_seconds", "sip_recording_upload_seconds", "sip_recording_size_bytes",
+		"sip_trunk_probes_total", "sip_trunk_probe_seconds", "sip_channel_limit",
+		"gossip_process_start_time_seconds", "gossip_process_open_fds", "gossip_process_max_fds",
+		"gossip_go_goroutines", "gossip_go_memory_heap_bytes",
+		// Only while OTLP export is on.
+		"gossip_otel_exported_total", "gossip_otel_dropped_total",
+		"gossip_otel_export_failures_total", "gossip_otel_queue_items",
+	} {
+		delete(want, name)
+	}
 
 	// The build info has no consumer label.
 	want["gossip_build_info"] = `version="`
