@@ -263,9 +263,10 @@ func defaultSpanLimits() sdktrace.SpanLimits {
 	}
 }
 
-// scrubErr returns err with header values removed from its text.
+// scrubErr returns err with header values removed from its text, URLs reduced to their
+// scheme and host and a collector's answer shortened (redact).
 func (o *OTel) scrubErr(err error) error {
-	return errors.New(o.scrub(err.Error()))
+	return errors.New(o.redact(err.Error()))
 }
 
 // Enabled reports whether OTLP export is on.

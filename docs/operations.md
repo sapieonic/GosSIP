@@ -1088,7 +1088,9 @@ firewall), `rejected` (a 4xx other than 429: usually a wrong token or instance i
 
 The edge logs `telemetry export failing` (`warn`, with `component` = `traces`, `metrics` or
 `logs`, `reason`, the `failures` and `dropped` since the previous line, and the `error` with
-any header value removed) at most once a minute per signal, and `telemetry export recovered`
+any header value removed, for a `Basic` header the decoded instance id and token as well, URLs
+cut to their scheme and host, and the collector's answer cut to 200 bytes) at most once a
+minute per signal, and `telemetry export recovered`
 (`info`) after the next success. With `GOSSIP_LOG_STDOUT=false` these lines also go to stderr,
 since the OTLP log path may be the one failing (ADR 0033). What to do:
 

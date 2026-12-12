@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Export-health bookkeeping (ADR 0032 §6–7, docs/telemetry-design.md §4).
@@ -119,7 +121,7 @@ func (o *OTel) exportFailed(s *signalState, err error) {
 	s.mu.Unlock()
 	o.warnf(slog.LevelWarn, "telemetry export failing",
 		"component", s.signal, "reason", reason, "failures", sinceF, "dropped", sinceD,
-		"error", o.scrub(errText(err)))
+		"error", o.redact(errText(err)))
 }
 
 func errText(err error) string {
@@ -167,8 +169,9 @@ func (o *OTel) SetWarnLogger(l *slog.Logger, stderr io.Writer) {
 }
 
 // headerSecrets returns the strings to scrub from error texts: every header value, and
-// each word of it from 6 characters on (the credential of "Basic <credential>"), longest
-// first.
+// each word of it from 6 characters on (the credential of "Basic <credential>"); for a
+// Basic credential also its decoded "id:token", the id and the token (from 4 characters
+// on); longest first.
 func headerSecrets(h map[string]string) []string {
 	var out []string
 	for _, v := range h {
@@ -176,20 +179,85 @@ func headerSecrets(h map[string]string) []string {
 			continue
 		}
 		out = append(out, v, url.QueryEscape(v), url.PathEscape(v))
-		for f := range strings.FieldsSeq(v) {
+		fields := strings.Fields(v)
+		for _, f := range fields {
 			if len(f) >= 6 {
 				out = append(out, f)
 			}
+		}
+		if len(fields) == 2 && strings.EqualFold(fields[0], "Basic") {
+			out = append(out, basicParts(fields[1])...)
 		}
 	}
 	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
 	return slices.Compact(out)
 }
 
+// minBasicPart is the shortest id or token of a Basic credential that is scrubbed on its
+// own; shorter ones would turn common words and numbers into [REDACTED].
+const minBasicPart = 4
+
+// basicParts decodes a Basic credential and returns "id:token", the id and the token
+// (each when long enough), or nothing when it is not base64.
+func basicParts(cred string) []string {
+	var dec []byte
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(cred); err == nil {
+			dec = b
+			break
+		}
+	}
+	if len(dec) == 0 || !utf8.Valid(dec) {
+		return nil
+	}
+	pair := string(dec)
+	out := []string{pair, url.QueryEscape(pair)}
+	if id, token, ok := strings.Cut(pair, ":"); ok {
+		for _, p := range []string{id, token} {
+			if len(p) >= minBasicPart {
+				out = append(out, p, url.QueryEscape(p))
+			}
+		}
+	}
+	return out
+}
+
 // scrub removes header values from s.
 func (o *OTel) scrub(s string) string {
 	for _, secret := range o.secrets {
 		s = strings.ReplaceAll(s, secret, "[REDACTED]")
+	}
+	return s
+}
+
+// maxBodyExcerpt bounds the collector's answer quoted in an export-failure line.
+const maxBodyExcerpt = 200
+
+// urlInText finds absolute URLs in an error text (up to a space, a quote or a bracket).
+var urlInText = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'()<>]+`)
+
+// redact makes an export error fit for a log line: header values scrubbed (first, so
+// that a cut cannot leave part of one), every URL reduced to its scheme and host (the
+// path may carry a tenant or a token), and the collector's answer cut to
+// maxBodyExcerpt bytes.
+func (o *OTel) redact(s string) string {
+	s = o.scrub(s)
+	s = urlInText.ReplaceAllStringFunc(s, func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" {
+			return "[URL]"
+		}
+		return u.Scheme + "://" + u.Host
+	})
+	if i := strings.Index(s, "body: "); i >= 0 {
+		start := i + len("body: ")
+		if len(s)-start > maxBodyExcerpt {
+			end := start + maxBodyExcerpt
+			for end > start && !utf8.RuneStart(s[end]) {
+				end--
+			}
+			s = s[:end] + "…"
+		}
 	}
 	return s
 }
