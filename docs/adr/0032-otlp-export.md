@@ -55,7 +55,9 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
    now created in `cmd/gossip` before the logger and passed to `app.New`.
 4. **Exporters: OTLP/HTTP with protobuf only**, gzip, 10 s timeout per request, the exporter's
    retry limited to 15 s in total (1 s initial, 5 s maximum interval), the system roots, and an
-   HTTP client of its own (never the consumer egress client, whose policy refuses loopback).
+   HTTP client of its own (never the consumer egress client, whose policy refuses loopback)
+   that never follows a redirect, so the `Authorization` header cannot be re-sent to another
+   URL (an https to http redirect would send it in clear); a 3xx fails the export.
    gRPC is not supported: Grafana Cloud's gateway is HTTP only and the gRPC exporters pull in
    the whole gRPC tree (`docs/research/library-evaluation.md` §9).
 5. **Metrics.** A periodic OTLP reader is added to the *existing* meter provider: the same
@@ -85,13 +87,22 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
    `gossip_otel_dropped_total`, `gossip_otel_export_failures_total`, `gossip_otel_queue_items`;
    `docs/telemetry-design.md` §4), visible on the Prometheus page even when OTLP is down, and as
    a `warn` line `telemetry export failing` at most once a minute per signal (with counts since
-   the last one), then `telemetry export recovered`. SDK errors routed to the global
-   `otel.ErrorHandler` are counted and logged the same way.
+   the last one), then `telemetry export recovered`; items lost without a failed request
+   (`queue_full`, `shutdown`) raise `telemetry dropping` within the same limit. SDK errors routed to the global
+   `otel.ErrorHandler` are counted and logged the same way. The line's error names the
+   endpoint by scheme and host only (the path may carry a tenant), quotes at most 200 bytes
+   of the collector's answer, and has every header value scrubbed, including the decoded
+   `id:token`, id and token of a `Basic` credential.
 8. **Shutdown inside the existing budget.** `App.Stop` logs `stopped`, then shuts down the
-   providers (traces, metrics with a final collection, logs last) with the deadline of its last
-   step (`HTTPShutdownTimeout`, 5 s), which it shares with the HTTP servers. `StopTimeout` and the
-   compose `stop_grace_period` do not change. Whatever cannot be sent by then is dropped and
-   counted.
+   signals (logs first, so that line has the best chance; then traces; metrics last, with a
+   final collection that carries the others' drops) with the deadline of its last step
+   (`HTTPShutdownTimeout`, 5 s), which it shares with the HTTP servers. Each signal gets an
+   equal share of what is left when its turn comes (time unused passes on), and each export
+   request is bounded by that share, so a black-holed collector cannot let one signal spend
+   the others' budget. GosSIP's batchers are stopped directly, even when the SDK provider
+   returns early on an ended deadline: intake closes, the export in flight is cancelled and
+   what is still queued is counted as `shutdown`, so no goroutine or request outlives the
+   stop. `StopTimeout` and the compose `stop_grace_period` do not change.
 9. **Propagation.** W3C Trace Context only (`traceparent`, `tracestate`); no baggage, which
    could carry a consumer's personal data. Extracted on the control API (ADR 0034), injected on
    every request to a consumer service (callbacks, inbound offers, media WebSocket upgrades) by
@@ -115,7 +126,10 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
   (all on otel v1.48.0, no gRPC). govulncheck covers them in CI.
 - A unit annotation change on four gauges (metadata only; the Prometheus page shows no units).
 - Telemetry can be lost (queue full, collector down, shutdown budget spent), and every loss is
-  counted; it can never stall a call or a restart.
+  counted; it can never stall a call or a restart. With the collector black-holed, each signal
+  has at most a third of the last stop step for its final export, so a slow but working
+  collector may lose the tail of a busy signal at shutdown that a whole budget would have
+  sent.
 
 ## Alternatives considered
 

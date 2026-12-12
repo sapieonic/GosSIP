@@ -111,6 +111,13 @@ type OTel struct {
 	reader sdkmetric.Reader         // nil: metrics off
 	res    *resource.Resource
 
+	// Our processors, stopped directly by Shutdown: the SDK providers return early
+	// without stopping them when the shutdown ctx has ended.
+	spanProc *spanProcessor
+	logProc  *logProcessor
+	// metricTimeout bounds the final metric collection and export.
+	metricTimeout time.Duration
+
 	signals map[string]*signalState // the enabled signals; fixed after NewOTel
 	secrets []string                // header values, scrubbed from warnings
 	now     func() time.Time        // nil: time.Now (tests set it)
@@ -205,34 +212,37 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 	}
 
 	if spanExp != nil {
-		st := &signalState{signal: SignalTraces}
+		st := &signalState{signal: SignalTraces, o: ot}
 		ot.signals[SignalTraces] = st
 		b := newBatcher(ot, st, batcherConfig{queue: o.SpanQueue, maxBatch: o.MaxBatch, interval: o.SpanInterval, timeout: o.ExportTimeout},
 			spanExp.ExportSpans)
+		ot.spanProc = &spanProcessor{b: b, exp: spanExp}
 		ot.tp = sdktrace.NewTracerProvider(
 			sdktrace.WithResource(res),
 			sdktrace.WithSampler(sampler),
 			sdktrace.WithRawSpanLimits(defaultSpanLimits()),
-			sdktrace.WithSpanProcessor(&spanProcessor{b: b, exp: spanExp}),
+			sdktrace.WithSpanProcessor(ot.spanProc),
 		)
 	}
 	if metricExp != nil {
-		st := &signalState{signal: SignalMetrics}
+		st := &signalState{signal: SignalMetrics, o: ot}
 		ot.signals[SignalMetrics] = st
+		ot.metricTimeout = metricTimeoutFactor * o.ExportTimeout
 		ot.reader = sdkmetric.NewPeriodicReader(&countingMetricExporter{Exporter: metricExp, o: ot, st: st},
 			sdkmetric.WithInterval(o.MetricInterval),
-			sdkmetric.WithTimeout(metricTimeoutFactor*o.ExportTimeout))
+			sdkmetric.WithTimeout(ot.metricTimeout))
 	}
 	if logExp != nil {
-		st := &signalState{signal: SignalLogs}
+		st := &signalState{signal: SignalLogs, o: ot}
 		ot.signals[SignalLogs] = st
 		b := newBatcher(ot, st, batcherConfig{queue: o.LogQueue, maxBatch: o.MaxBatch, interval: o.LogInterval, timeout: o.ExportTimeout},
 			logExp.Export)
+		ot.logProc = &logProcessor{b: b, exp: logExp}
 		ot.lp = sdklog.NewLoggerProvider(
 			sdklog.WithResource(res),
 			sdklog.WithAttributeCountLimit(sdkAttributeCountLimit),
 			sdklog.WithAttributeValueLengthLimit(-1),
-			sdklog.WithProcessor(&logProcessor{b: b, exp: logExp}),
+			sdklog.WithProcessor(ot.logProc),
 		)
 	}
 	return ot, nil
@@ -253,9 +263,10 @@ func defaultSpanLimits() sdktrace.SpanLimits {
 	}
 }
 
-// scrubErr returns err with header values removed from its text.
+// scrubErr returns err with header values removed from its text, URLs reduced to their
+// scheme and host and a collector's answer shortened (redact).
 func (o *OTel) scrubErr(err error) error {
-	return errors.New(o.scrub(err.Error()))
+	return errors.New(o.redact(err.Error()))
 }
 
 // Enabled reports whether OTLP export is on.
@@ -343,31 +354,63 @@ func (o *OTel) ForceFlush(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Shutdown stops traces, metrics (after a final collection) and logs, in that order,
-// within ctx's deadline; what cannot be sent by then is dropped and counted. It is
-// idempotent and safe on a nil *OTel.
+// Shutdown stops logs, traces and metrics (after a final collection), in that order,
+// within ctx's deadline; what cannot be sent by then is dropped and counted. Logs go
+// first so that the "stopped" line has the best chance; metrics go last so that their
+// final collection carries the drops of the others. With a deadline, each signal gets an
+// equal share of what is left when its turn comes (time a signal does not use passes to
+// the next), so a black-holed collector cannot let one signal use up the budget of the
+// others; each export request is bounded by that share. Our batchers are stopped even
+// when the share has ended: the queue is counted as shutdown drops and the export in
+// flight is cancelled, so nothing outlives Shutdown. It is idempotent and safe on a nil
+// *OTel.
 func (o *OTel) Shutdown(ctx context.Context) error {
 	if o == nil {
 		return nil
 	}
 	o.shutdownOnce.Do(func() {
-		var errs []error
+		var steps []func(context.Context) error
+		if o.lp != nil {
+			steps = append(steps, func(ctx context.Context) error {
+				return errors.Join(o.lp.Shutdown(ctx), o.logProc.Shutdown(ctx))
+			})
+		}
 		if o.tp != nil {
-			errs = append(errs, o.tp.Shutdown(ctx))
+			steps = append(steps, func(ctx context.Context) error {
+				return errors.Join(o.tp.Shutdown(ctx), o.spanProc.Shutdown(ctx))
+			})
 		}
 		if o.reader != nil {
-			if err := o.reader.Shutdown(ctx); !readerDone(err) {
-				errs = append(errs, err)
-			}
+			steps = append(steps, func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, o.metricTimeout)
+				defer cancel()
+				if err := o.reader.Shutdown(ctx); !readerDone(err) {
+					return err
+				}
+				return nil
+			})
 		}
-		if o.lp != nil {
-			errs = append(errs, o.lp.Shutdown(ctx))
+		errs := make([]error, 0, len(steps))
+		for i, step := range steps {
+			sctx, cancel := shareOf(ctx, len(steps)-i)
+			errs = append(errs, step(sctx))
+			cancel()
 		}
 		if err := errors.Join(errs...); err != nil {
 			o.shutdownErr = o.scrubErr(err)
 		}
 	})
 	return o.shutdownErr
+}
+
+// shareOf returns ctx bounded to 1/n of the time left before its deadline (unbounded
+// when ctx has none).
+func shareOf(ctx context.Context, n int) (context.Context, context.CancelFunc) {
+	dl, ok := ctx.Deadline()
+	if !ok || n <= 1 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(dl)/time.Duration(n))
 }
 
 // InstallErrorHandler routes otel.Handle errors to o's failure counting and warnings.

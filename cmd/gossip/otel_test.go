@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -84,10 +86,60 @@ func TestRunOTelConfigError(t *testing.T) {
 	}
 }
 
-// Without OTEL_ENABLED the starting line says export is off and nothing more.
+// Without OTEL_ENABLED nothing is exported even with an endpoint set: the edge runs,
+// serves requests with a traceparent and stops, the receiver at the endpoint gets no
+// request, and start-up warns that the OTEL_* variables are ignored.
 func TestRunOTelOffByDefault(t *testing.T) {
 	if f := otelFields(testConfigFromEnv(t)); len(f) != 2 || f[0] != "otel_enabled" || f[1] != false {
 		t.Errorf("otelFields = %v", f)
+	}
+	r := otlptest.NewReceiver(t)
+	env := testEnv(t)
+	env["OTEL_EXPORTER_OTLP_ENDPOINT"] = r.URL() + "/otlp"
+	env["OTEL_SERVICE_NAME"] = "gossip-Staging"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out syncBuffer
+	var errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, lookup(env), &out, &errOut) }()
+	waitFor(t, &out, `"msg":"ready"`)
+	for _, u := range []string{
+		"http://" + env["GOSSIP_OPS_ADDR"] + "/healthz",
+		"http://" + env["GOSSIP_OPS_ADDR"] + "/metrics",
+		"http://" + env["GOSSIP_CONTROL_ADDR"] + "/v1/calls/call_unknown",
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+validEnv["GOSSIP_CONSUMER_AGENCY_TOKENS"])
+		req.Header.Set("Traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Fatalf("exit %d, stderr %s", code, errOut.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not return after cancel")
+	}
+	if n := len(r.Raw()); n != 0 {
+		t.Errorf("the receiver got %d requests with OTEL_ENABLED unset", n)
+	}
+	for _, want := range []string{`"otel_enabled":false`,
+		"OTEL_ENABLED is not true, so OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_SERVICE_NAME are ignored"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
 	}
 }
 

@@ -1091,8 +1091,12 @@ firewall), `rejected` (a 4xx other than 429: usually a wrong token or instance i
 
 The edge logs `telemetry export failing` (`warn`, with `component` = `traces`, `metrics` or
 `logs`, `reason`, the `failures` and `dropped` since the previous line, and the `error` with
-any header value removed) at most once a minute per signal, and `telemetry export recovered`
-(`info`) after the next success. With `GOSSIP_LOG_STDOUT=false` these lines also go to stderr,
+any header value removed, for a `Basic` header the decoded instance id and token as well, URLs
+cut to their scheme and host, and the collector's answer cut to 200 bytes) at most once a
+minute per signal, and `telemetry export recovered` (`info`) after the next success. Items lost without a failed request (`queue_full`, or
+`shutdown`) raise `telemetry dropping` (`warn`, with `component`, the `reason` of the drop that
+raised it and the items `dropped` since the previous line), within the same limit of one
+warning a minute per signal. With `GOSSIP_LOG_STDOUT=false` these lines also go to stderr,
 since the OTLP log path may be the one failing (ADR 0033). What to do:
 
 - `rejected`: check the token and the instance id in the headers secret (Grafana Cloud answers
@@ -1104,6 +1108,8 @@ since the OTLP log path may be the one failing (ADR 0033). What to do:
   spans or 2000 log records a second); lower the sampling ratio (section 13.3) or raise
   `GOSSIP_LOG_LEVEL`.
 
-On SIGTERM the edge logs `stopped`, then flushes spans, a final metric collection and the
-logs within what is left of the stop's last step (`HTTPShutdownTimeout`, 5 s); the restart is
-never longer because of telemetry, and what cannot be sent by then is counted as `shutdown`.
+On SIGTERM the edge logs `stopped`, then flushes the logs, the spans and a final metric
+collection, in that order, within what is left of the stop's last step (`HTTPShutdownTimeout`,
+5 s), each signal with an equal share of it; the restart is never longer because of telemetry,
+and what cannot be sent by then is counted as `shutdown` (the final metric collection, sent
+last, carries the drops of the logs and spans).
