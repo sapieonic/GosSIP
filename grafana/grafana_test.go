@@ -18,6 +18,8 @@ import (
 
 	"github.com/prometheus/common/model"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 var renderOut = flag.String("out", "", "TestRenderPromtool writes the rendered Prometheus rule file here")
@@ -37,7 +39,7 @@ const (
 const deploymentTemplate = `{{ if match "-Staging$" $labels.service_name }}staging{{ else if match "-Dedicated$" $labels.service_name }}dedicated{{ else if $labels.service_name }}production{{ else }}unknown{{ end }}`
 
 // Labels Mimir adds to every OTLP series: promoted resource attributes, job and instance.
-var promotedLabels = []string{"service_name", "deployment_environment", "job", "instance"}
+var promotedLabels = telemetry.MimirLabels
 
 // Rules that are new in Grafana and in the Prometheus file (design §4). MERGE NOTE: P5.2 adds
 // them to deploy/prometheus/gossip-alerts.yml; until then the in-step test logs them.
@@ -71,6 +73,11 @@ type rule struct {
 	Runbook     string  `yaml:"runbook"`
 	Host        bool    `yaml:"host"`
 }
+
+var (
+	otlpSeries = telemetry.OTLPSeries
+	checkExpr  = telemetry.CheckExpr
+)
 
 func loadRules(t *testing.T) []rule {
 	t.Helper()
