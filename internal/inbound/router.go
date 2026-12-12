@@ -21,6 +21,7 @@
 package inbound
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -84,8 +86,9 @@ type Config struct {
 
 // Router routes inbound INVITEs to the owning consumer's call.
 type Router struct {
-	cfg Config
-	log *slog.Logger
+	cfg    Config
+	log    *slog.Logger
+	tracer trace.Tracer
 }
 
 // New returns a Router.
@@ -99,7 +102,7 @@ func New(cfg Config) (*Router, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Router{cfg: cfg, log: cfg.Logger.With("component", "inbound")}, nil
+	return &Router{cfg: cfg, log: cfg.Logger.With("component", "inbound"), tracer: telemetry.Tracer(cfg.TracerProvider)}, nil
 }
 
 // Handle is the dialog layer's inbound handler: layer.SetInbound(router.Handle).
@@ -110,14 +113,14 @@ func (r *Router) Route(d session.InboundDialog) {
 	info := d.Info()
 	log := r.log.With("sip_call_id", info.CallID, "source", info.Source.String())
 	if r.cfg.Calls.Draining() {
-		r.refuse(d, telemetry.ConsumerNone, ResultDraining, 503,
+		r.refuse(d, info.ToUser, telemetry.ConsumerNone, ResultDraining, 503,
 			siplib.NewHeader("Retry-After", strconv.Itoa(max(int(r.cfg.DrainRetryAfter/time.Second), 1))))
 		return
 	}
 	cands := r.cfg.Trunks.BySource(info.Source.Addr())
 	if len(cands) == 0 {
 		log.Info("inbound INVITE from a source that matches no trunk")
-		r.refuse(d, telemetry.ConsumerNone, ResultNoTrunk, 403)
+		r.refuse(d, info.ToUser, telemetry.ConsumerNone, ResultNoTrunk, 403)
 		return
 	}
 	route, owner, rival, found := r.match(info, cands)
@@ -126,16 +129,16 @@ func (r *Router) Route(d session.InboundDialog) {
 		log.Warn("inbound INVITE matches DIDs of two consumers on a shared source; refused",
 			"to", info.ToUser, "request_user", info.RequestUser,
 			"consumer", string(owner), "did", route.DID.Number, "other_consumer", string(rival))
-		r.refuse(d, telemetry.ConsumerNone, ResultAmbiguousDID, 403)
+		r.refuse(d, route.DID.Number, telemetry.ConsumerNone, ResultAmbiguousDID, 403)
 		return
 	case found:
 	case owner != "":
 		log.Info("inbound INVITE for a DID on another trunk", "consumer", string(owner))
-		r.refuse(d, string(owner), ResultWrongTrunk, 403)
+		r.refuse(d, r.calledNumber(info, cands), string(owner), ResultWrongTrunk, 403)
 		return
 	default:
 		log.Info("inbound INVITE for an unknown number", "to", info.ToUser, "request_user", info.RequestUser)
-		r.refuse(d, telemetry.ConsumerNone, ResultUnknownDID, 404)
+		r.refuse(d, r.calledNumber(info, cands), telemetry.ConsumerNone, ResultUnknownDID, 404)
 		return
 	}
 	caller := "anonymous"
@@ -198,14 +201,45 @@ func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (route s
 	return route, owner, "", found
 }
 
-func (r *Router) refuse(d session.InboundDialog, consumer, result string, code int, extra ...siplib.Header) {
+// calledNumber is the To user read with the first candidate trunk's number format (E.164
+// when it can be), for the masked number of a refusal span.
+func (r *Router) calledNumber(info dialog.IncomingCall, cands []core.TrunkKey) string {
+	for _, key := range cands {
+		if tgt, ok := r.cfg.Trunks.Target(key); ok {
+			if n, ok := sip.ParseNumber(info.ToUser, tgt.NumberFormat, tgt.CountryCode); ok {
+				return n
+			}
+		}
+	}
+	return info.ToUser
+}
+
+// refuse answers a refused INVITE; called is the called number (masked on the span).
+func (r *Router) refuse(d session.InboundDialog, called, consumer, result string, code int, extra ...siplib.Header) {
 	// The INVITE matched no DID on a trunk: the trunk label is none.
 	r.cfg.Metrics.Invite(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, result)
+	r.refusalSpan(called, consumer, result, code)
 	if err := d.Reject(code, sip.Reason{}, extra...); err != nil {
 		r.log.Debug("reject not sent", "error", err)
 		return
 	}
 	r.cfg.Metrics.FinalResponse(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, code)
+}
+
+// refusalSpan records a refused INVITE as a short root sip.invite SERVER span (ADR 0034):
+// no call exists, so this is all the trace there is. The called number is masked (ADR 0036).
+func (r *Router) refusalSpan(called, consumer, result string, code int) {
+	_, s := r.tracer.Start(context.Background(), "sip.invite", trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot())
+	if s.IsRecording() {
+		s.SetAttributes(
+			attribute.String("consumer", consumer),
+			attribute.String("trunk_id", telemetry.TrunkNone),
+			attribute.String("result", result),
+			attribute.Int("sip_status", code),
+			attribute.String("did_masked", telemetry.MaskE164(called)),
+		)
+	}
+	s.End()
 }
 
 var (
