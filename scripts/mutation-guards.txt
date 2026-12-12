@@ -70,3 +70,4 @@ M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if fal
 # -- P4: number masking (M32)
 
 # -- P5: bounded labels (M33)
+M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$

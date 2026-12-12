@@ -77,11 +77,33 @@ func touchCall(m *Metrics) {
 	m.RecordingSize("acme", 3<<20)
 	m.TrunkProbe("acme", "t1", ProbeOK, 40*time.Millisecond)
 	m.SetChannelLimits(ChannelLimits{Global: 100, Consumers: []ConsumerChannelLimit{{Consumer: "acme", Reserved: 10, Max: 50}}})
-	// Set by P5.2's ObserveProcess and ObserveExport; the gauges exist already.
-	for _, i := range []id{mProcessStartTime, mProcessOpenFDs, mProcessMaxFDs, mGoGoroutines, mGoMemoryHeap} {
-		m.set(i, 1, ConsumerNone)
+	m.ObserveProcess()
+	m.ObserveExport(fakeExportStats)
+}
+
+// fakeExportStats is an export-health source with every signal and reason.
+func fakeExportStats() []SignalStats {
+	reasons := func(keys ...string) map[string]uint64 {
+		out := map[string]uint64{}
+		for i, k := range keys {
+			out[k] = uint64(i)
+		}
+		return out
 	}
-	m.set(mOTelQueueItems, 0, ConsumerNone, "traces")
+	var out []SignalStats
+	for _, sig := range []string{SignalTraces, SignalLogs, SignalMetrics} {
+		s := SignalStats{
+			Signal: sig, Exported: 42,
+			Dropped:  reasons(DropQueueFull, DropExportFailed, DropShutdown),
+			Failures: reasons(FailureTimeout, FailureRejected, FailureUnavailable, FailureOther),
+			Queued:   3,
+		}
+		if sig == SignalMetrics {
+			s.Queued = -1
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 func newMetrics(t *testing.T, opts Options) *Metrics {
@@ -137,9 +159,6 @@ func TestScrapeMatchesTable(t *testing.T) {
 	touchAll(m)
 	fams := scrape(t, m)
 	for _, d := range Definitions() {
-		if d.Kind == ObservedCounter {
-			continue // no instrument until its stats source is attached (ObserveExport)
-		}
 		f, ok := fams[d.Name]
 		if !ok {
 			t.Errorf("%s: not exposed", d.Name)

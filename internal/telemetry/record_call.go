@@ -3,8 +3,6 @@ package telemetry
 import (
 	"context"
 	"time"
-
-	"go.opentelemetry.io/otel/metric"
 )
 
 // Results of the per-attempt histograms (sip_media_ws_connect_seconds,
@@ -55,40 +53,28 @@ const (
 // ratio is not recorded: a few packets make the ratio noise.
 const minLossExpected = 50
 
-// observeIn records v in histogram i with ctx, whose span (if any) the SDK may
-// use for an exemplar. Negative values are ignored, as in observe.
-func (m *Metrics) observeIn(ctx context.Context, i id, v float64, values ...string) {
-	if m == nil || v < 0 {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	m.histograms[i].Record(ctx, v, metric.WithAttributeSet(attrs(i, values)))
-}
-
 // PostDialDelay records the time from sending an outbound INVITE to its first
 // 180 or 183 in sip_post_dial_delay_seconds. ctx carries the call's span.
 func (m *Metrics) PostDialDelay(ctx context.Context, consumer, trunk string, d time.Duration) {
-	m.observeIn(ctx, mPostDialDelay, d.Seconds(), consumer, trunkLabel(trunk))
+	m.observeCtx(ctx, mPostDialDelay, d.Seconds(), consumer, trunkLabel(trunk))
 }
 
 // AnswerDelay records the time from the INVITE to the answer (outbound: 2xx
 // received; inbound: our 200 sent) in sip_answer_delay_seconds.
 func (m *Metrics) AnswerDelay(ctx context.Context, consumer, direction, trunk string, d time.Duration) {
-	m.observeIn(ctx, mAnswerDelay, d.Seconds(), consumer, direction, trunkLabel(trunk))
+	m.observeCtx(ctx, mAnswerDelay, d.Seconds(), consumer, direction, trunkLabel(trunk))
 }
 
 // SetupToFirstAudio records the time from the INVITE to the first trunk audio
 // frame on the consumer's socket in sip_setup_to_first_audio_seconds.
 func (m *Metrics) SetupToFirstAudio(ctx context.Context, consumer, direction, trunk string, d time.Duration) {
-	m.observeIn(ctx, mSetupToFirstAudio, d.Seconds(), consumer, direction, trunkLabel(trunk))
+	m.observeCtx(ctx, mSetupToFirstAudio, d.Seconds(), consumer, direction, trunkLabel(trunk))
 }
 
 // MediaWSConnect records one media socket dial (reconnects included) in
 // sip_media_ws_connect_seconds, with result ok or failed.
 func (m *Metrics) MediaWSConnect(ctx context.Context, consumer string, ok bool, d time.Duration) {
-	m.observeIn(ctx, mMediaWSConnect, d.Seconds(), consumer, resultLabel(ok))
+	m.observeCtx(ctx, mMediaWSConnect, d.Seconds(), consumer, resultLabel(ok))
 }
 
 // CallMediaSummary is one answered call's media quality, recorded once at its end.
@@ -109,18 +95,18 @@ func (m *Metrics) CallMedia(ctx context.Context, consumer, direction, trunk stri
 	trunk = trunkLabel(trunk)
 	if s.Expected >= minLossExpected {
 		lost := min(max(s.Lost, 0), s.Expected)
-		m.observeIn(ctx, mCallRTPLossRatio, float64(lost)/float64(s.Expected), consumer, direction, trunk)
+		m.observeCtx(ctx, mCallRTPLossRatio, float64(lost)/float64(s.Expected), consumer, direction, trunk)
 	}
 	if s.MaxJitter > 0 {
-		m.observeIn(ctx, mCallRTPMaxJitter, s.MaxJitter.Seconds(), consumer, direction, trunk)
+		m.observeCtx(ctx, mCallRTPMaxJitter, s.MaxJitter.Seconds(), consumer, direction, trunk)
 	}
-	m.observeIn(ctx, mCallMediaWSLosses, float64(s.WSLosses), consumer, direction)
+	m.observeCtx(ctx, mCallMediaWSLosses, float64(s.WSLosses), consumer, direction)
 }
 
 // CallbackAttempt records one callback delivery attempt in
 // sip_callback_attempt_seconds; ok is a 2xx from the consumer.
 func (m *Metrics) CallbackAttempt(ctx context.Context, consumer, event string, ok bool, d time.Duration) {
-	m.observeIn(ctx, mCallbackAttemptSeconds, d.Seconds(), consumer, event, resultLabel(ok))
+	m.observeCtx(ctx, mCallbackAttemptSeconds, d.Seconds(), consumer, event, resultLabel(ok))
 }
 
 // CallbackSettled records the number of attempts of a callback at its final
@@ -137,13 +123,13 @@ func (m *Metrics) CallbackSettled(consumer, event string, delivered bool, attemp
 // InboundOffer records an inbound offer's response time (first send to result)
 // in sip_inbound_offer_seconds; outcome is one of the Offer* values.
 func (m *Metrics) InboundOffer(ctx context.Context, consumer, outcome string, d time.Duration) {
-	m.observeIn(ctx, mInboundOfferSeconds, d.Seconds(), consumer, outcome)
+	m.observeCtx(ctx, mInboundOfferSeconds, d.Seconds(), consumer, outcome)
 }
 
 // RecordingUploadAttempt records one recording upload attempt in
 // sip_recording_upload_seconds.
 func (m *Metrics) RecordingUploadAttempt(ctx context.Context, consumer string, ok bool, d time.Duration) {
-	m.observeIn(ctx, mRecordingUploadSeconds, d.Seconds(), consumer, resultLabel(ok))
+	m.observeCtx(ctx, mRecordingUploadSeconds, d.Seconds(), consumer, resultLabel(ok))
 }
 
 // RecordingSize records the size of a stored recording in
