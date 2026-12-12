@@ -66,6 +66,8 @@ M27     | internal/testportal/auth/session.go | // guard:M27 | s/m\.limit\.failL
 M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/telemetry | ^TestNewOTelDisabledBuildsNothing$
 
 # -- P2: log redaction (M31)
+M31     | internal/telemetry/loghandler.go | guard:M31 — a core.Secret never reaches | s/return safeValue\(v\)/return v/ | ./internal/telemetry | ^TestSecretNeverInOTLP$
+M31     | internal/telemetry/loghandler.go | guard:M31 — map keys | s/if hasRawSecretKeys\(x\) \{/if false {/ | ./internal/telemetry | ^TestSecretNeverInOTLP$
 
 # -- P4: number masking (M32)
 
