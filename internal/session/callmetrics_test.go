@@ -1,8 +1,15 @@
 package session
 
 import (
+	"log/slog"
+	"math"
+	"sync"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
@@ -141,5 +148,113 @@ func TestInboundOfferMetric(t *testing.T) {
 				t.Errorf("%d samples sum %v, want 1 of 0.3 s", n, sum)
 			}
 		})
+	}
+}
+
+// endedLine captures the attributes of the rig's `call ended` line.
+func endedLine(r *rig) func() map[string]slog.Value {
+	var mu sync.Mutex
+	var line map[string]slog.Value
+	r.m.log = slog.New(attrCapture{f: func(msg string, attrs map[string]slog.Value) {
+		if msg == "call ended" {
+			mu.Lock()
+			line = attrs
+			mu.Unlock()
+		}
+	}})
+	return func() map[string]slog.Value {
+		mu.Lock()
+		defer mu.Unlock()
+		return line
+	}
+}
+
+// TestPostDialDelayAndDurations: 100 Trying, then 183 after 1.2 s: post-dial delay is
+// 1200 ms on the call ended line and the call span and 1.2 s in its histogram, and the 100
+// is not counted as ringing. With the clock moving through ringing and talk, ring_ms (from
+// creation to answer), talk_ms and answer_delay_ms are measured too.
+func TestPostDialDelayAndDurations(t *testing.T) {
+	var mt *telemetry.Metrics
+	rec := tracetest.NewSpanRecorder()
+	r := newRig(t, withMetrics(t, &mt), withTracing(rec))
+	line := endedLine(r)
+	d, out := r.startDial(baseReq())
+	d.push(dialog.Provisional{Code: 100})
+	o := waitOutcome(t, out)
+	if o.err != nil {
+		t.Fatal(o.err)
+	}
+	id := o.view.ID
+	if o.view.State == core.StateRinging {
+		t.Fatal("100 Trying counted as ringing")
+	}
+	if n, _ := histCount(t, mt, "sip_post_dial_delay_seconds", nil); n != 0 {
+		t.Fatalf("post-dial delay recorded at 100 Trying (%d samples)", n)
+	}
+	r.clock.Advance(1200 * time.Millisecond)
+	d.push(dialog.Provisional{Code: 183})
+	eventually(t, "ringing", func() bool { v, _ := r.m.Get(agency, id); return v.State == core.StateRinging })
+	r.clock.Advance(800 * time.Millisecond)
+	b := r.answer(d)
+	r.clock.Advance(5 * time.Second)
+	b.cfg.OnFirstFrame(telemetry.DirectionToConsumer)
+	d.push(dialog.RemoteBye{})
+	v := r.waitEnded(id)
+
+	want := map[string]int64{attrPDD: 1200, attrAnswerDelay: 2000, "ring_ms": 2000, "talk_ms": 5000, attrFirstAudio: 7000}
+	l := line()
+	ct := spansOf(t, rec, id, v, trace.SpanContext{})
+	a := attrsOf(ct.call.Attributes())
+	for k, w := range want {
+		if got, ok := l[k]; !ok || got.Int64() != w {
+			t.Errorf("call ended %s = %v (set %v), want %d", k, got, ok, w)
+		}
+		if got, ok := a[attribute.Key(k)]; !ok || got.AsInt64() != w {
+			t.Errorf("call span %s = %v (set %v), want %d", k, got.AsInterface(), ok, w)
+		}
+	}
+	for name, w := range map[string]float64{"sip_post_dial_delay_seconds": 1.2, "sip_answer_delay_seconds": 2, "sip_setup_to_first_audio_seconds": 7} {
+		if n, sum := histCount(t, mt, name, nil); n != 1 || math.Abs(sum-w) > 1e-9 {
+			t.Errorf("%s: %d samples, sum %v; want 1, %v", name, n, sum, w)
+		}
+	}
+}
+
+// TestMediaSummaryOnLineAndSpan: the RTP stream's final counters give rtp_loss_ratio and
+// rtp_max_jitter_ms on the call ended line and the call span, and samples in
+// sip_call_rtp_loss_ratio and sip_call_rtp_max_jitter_seconds.
+func TestMediaSummaryOnLineAndSpan(t *testing.T) {
+	var mt *telemetry.Metrics
+	rec := tracetest.NewSpanRecorder()
+	st := rtp.Stats{PacketsIn: 980, PacketsOut: 1000, Lost: 20, Jitter: 12 * time.Millisecond}
+	r := newRig(t, withMetrics(t, &mt), withTracing(rec), func(_ *Config, d *Deps) {
+		d.Streams = statsAlloc{fakeAlloc: d.Streams.(*fakeAlloc), st: st}
+	})
+	line := endedLine(r)
+	id, d := r.connect(baseReq())
+	r.answer(d)
+	d.push(dialog.RemoteBye{})
+	v := r.waitEnded(id)
+
+	l := line()
+	a := attrsOf(spansOf(t, rec, id, v, trace.SpanContext{}).call.Attributes())
+	for k, w := range map[string]float64{attrLossRatio: 0.02, attrMaxJitter: 12} {
+		if got, ok := l[k]; !ok || got.Kind() != slog.KindFloat64 || math.Abs(got.Float64()-w) > 1e-9 {
+			t.Errorf("call ended %s = %v (set %v), want %v", k, got, ok, w)
+		}
+		if got, ok := a[attribute.Key(k)]; !ok || math.Abs(got.AsFloat64()-w) > 1e-9 {
+			t.Errorf("call span %s = %v (set %v), want %v", k, got.AsInterface(), ok, w)
+		}
+	}
+	for k, w := range map[string]int64{attrPacketsIn: 980, attrPacketsOut: 1000} {
+		if l[k].Uint64() != uint64(w) || a[attribute.Key(k)].AsInt64() != w {
+			t.Errorf("%s: line %v, span %v; want %d", k, l[k], a[attribute.Key(k)].AsInterface(), w)
+		}
+	}
+	out := map[string]string{"consumer": string(agency), "direction": string(core.DirectionOutbound), "trunk": trunkID}
+	for name, w := range map[string]float64{"sip_call_rtp_loss_ratio": 0.02, "sip_call_rtp_max_jitter_seconds": 0.012} {
+		if n, sum := histCount(t, mt, name, out); n != 1 || math.Abs(sum-w) > 1e-9 {
+			t.Errorf("%s: %d samples, sum %v; want 1, %v", name, n, sum, w)
+		}
 	}
 }

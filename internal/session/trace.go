@@ -326,13 +326,9 @@ func (c *call) mediaSummary() telemetry.CallMediaSummary {
 	st := c.rtpFinal
 	lost := max(st.Lost, 0)
 	s := telemetry.CallMediaSummary{Expected: int64(st.PacketsIn) + lost, Lost: lost, WSLosses: c.wsLosses} //nolint:gosec // packet counts fit
-	if mj, ok := any(c.rtpReport).(interface{ MaxJitter() time.Duration }); ok {
-		s.MaxJitter = mj.MaxJitter() // the largest sample the reporter saw (adapters)
-	}
-	if st.PacketsIn > 0 {
-		// Without the reporter's maximum, the final estimate is a lower bound of it.
-		s.MaxJitter = max(s.MaxJitter, st.Jitter)
-	}
+	// The largest jitter sample the call's reporter saw; closeMedia reported the final
+	// counters to it first. A direct call on *adapters.RTPReporter, checked at compile time.
+	s.MaxJitter = c.rtpReport.MaxJitter()
 	return s
 }
 
