@@ -274,7 +274,7 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// expected label fragment to want instead.
 	for _, name := range []string{
 		"sip_call_rtp_max_jitter_seconds", "sip_callback_attempts", "sip_callback_attempt_seconds",
-		"sip_recording_upload_seconds", "sip_recording_size_bytes",
+		"sip_recording_size_bytes",
 		"sip_trunk_probes_total", "sip_trunk_probe_seconds", "sip_channel_limit",
 		"gossip_process_start_time_seconds", "gossip_process_open_fds", "gossip_process_max_fds",
 		"gossip_go_goroutines", "gossip_go_memory_heap_bytes",

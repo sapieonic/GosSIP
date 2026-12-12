@@ -299,7 +299,11 @@ func (c *call) mediaSummary() telemetry.CallMediaSummary {
 	lost := max(st.Lost, 0)
 	s := telemetry.CallMediaSummary{Expected: int64(st.PacketsIn) + lost, Lost: lost, WSLosses: c.wsLosses} //nolint:gosec // packet counts fit
 	if mj, ok := any(c.rtpReport).(interface{ MaxJitter() time.Duration }); ok {
-		s.MaxJitter = mj.MaxJitter()
+		s.MaxJitter = mj.MaxJitter() // the largest sample the reporter saw (adapters)
+	}
+	if st.PacketsIn > 0 {
+		// Without the reporter's maximum, the final estimate is a lower bound of it.
+		s.MaxJitter = max(s.MaxJitter, st.Jitter)
 	}
 	return s
 }

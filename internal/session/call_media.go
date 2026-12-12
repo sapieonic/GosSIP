@@ -63,6 +63,7 @@ func (c *call) dialSocket() {
 		HTTPClient:        c.m.cfg.WSHTTPClient,
 		Logger:            c.log,
 		Hooks:             adapters.WSHooks(c.m.d.Metrics, c.cons.ID),
+		TracerProvider:    c.m.d.TracerProvider,
 	}
 	ctx, url, dialer := c.mediaCtx, c.req.StreamURL, c.m.d.Sockets
 	c.socketDial = true
