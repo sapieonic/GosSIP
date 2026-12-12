@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -105,5 +106,25 @@ func TestLoggerWithSpanInvalidAndNil(t *testing.T) {
 	}
 	if LoggerWithSpan(nil, testSpanContext(t, true)) == nil {
 		t.Fatal("nil logger, valid span: got nil")
+	}
+}
+
+// A Debug line below the level costs nothing on a span-bound logger: the span context is
+// built once, not per Enabled check.
+func TestLoggerWithSpanDisabledLineDoesNotAllocate(t *testing.T) {
+	log := LoggerWithSpan(NewLogger(LogOptions{Stdout: io.Discard, Level: slog.LevelInfo}), testSpanContext(t, true))
+	if n := testing.AllocsPerRun(100, func() { log.Debug("hidden") }); n != 0 {
+		t.Errorf("disabled Debug allocates %v times, want 0", n)
+	}
+}
+
+func BenchmarkLoggerWithSpanDisabledDebug(b *testing.B) {
+	tid, _ := trace.TraceIDFromHex("0af7651916cd43dd8448eb211c80319c")
+	sid, _ := trace.SpanIDFromHex("b7ad6b7169203331")
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled})
+	log := LoggerWithSpan(NewLogger(LogOptions{Stdout: io.Discard, Level: slog.LevelInfo}), sc)
+	b.ReportAllocs()
+	for b.Loop() {
+		log.Debug("hidden")
 	}
 }
