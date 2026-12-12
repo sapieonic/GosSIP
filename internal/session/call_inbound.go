@@ -423,7 +423,7 @@ func (c *call) startFallback() {
 	p := clips.NewPlayer(c.in2.frames)
 	c.stream.SetSource(p)
 	c.stream.Start()
-	c.event("rtp.first_out")
+	c.event("rtp.started")
 	c.in2.playing = p.Done()
 	c.publish()
 }

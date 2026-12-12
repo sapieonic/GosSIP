@@ -242,8 +242,10 @@ func (c *call) onAnswerSent() {
 
 // firstFrameHook is the bridge's OnFirstFrame: the first trunk audio frame on the
 // consumer's socket (rtp.first_in, sip_setup_to_first_audio_seconds) and the first
-// consumer audio frame (media.first_consumer_audio). It runs on the bridge's goroutine
-// and so touches only what it captured here and the call's atomic first-audio time.
+// consumer audio frame queued for the trunk, which the RTP pacer sends on its next 20 ms
+// ticks (rtp.first_out; rtp.started marks the pacer starting, sending silence until then;
+// ADR 0034 item 4). It runs on the bridge's goroutine and so touches only what it captured
+// here and the call's atomic first-audio time.
 func (c *call) firstFrameHook() func(direction string) {
 	span, rec, ctx := c.span, c.spanRec, c.spanCtx
 	clock, metrics, created := c.m.clock, c.m.d.Metrics, c.createdAt
@@ -260,7 +262,7 @@ func (c *call) firstFrameHook() func(direction string) {
 			}
 		case telemetry.DirectionToTrunk:
 			if rec {
-				span.AddEvent("media.first_consumer_audio")
+				span.AddEvent("rtp.first_out")
 			}
 		}
 	}

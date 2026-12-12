@@ -40,7 +40,7 @@ func (c *call) onAnswered(a dialog.Answered) {
 		return
 	}
 	c.stream.Start()
-	c.event("rtp.first_out")
+	c.event("rtp.started")
 	c.publish()
 	if c.dir == core.DirectionOutbound {
 		c.emitAnswer() // inbound calls have no answer callback

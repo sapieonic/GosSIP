@@ -311,8 +311,8 @@ func TestCallSpanEvents(t *testing.T) {
 			d.push(dialog.RemoteBye{Q850: 16})
 			return id
 		}, check{
-			call: []string{"sip.invite.sent", "sip.ringing", "sip.answered", "sip.ack", "rtp.first_out", "media_ws.open",
-				"rtp.first_in", "media.first_consumer_audio", "sip.bye.received", "call.ended"},
+			call: []string{"sip.invite.sent", "sip.ringing", "sip.answered", "sip.ack", "rtp.started", "media_ws.open",
+				"rtp.first_in", "rtp.first_out", "sip.bye.received", "call.ended"},
 			invite: []string{"sip.provisional", "sip.final"},
 			attrs: map[attribute.Key]any{attrStatus: "completed", "answered": true, attrQ850: int64(16), "codec": "pcma",
 				attrPDD: int64(0), attrAnswerDelay: int64(0), attrFirstAudio: int64(0), attrWSLosses: int64(0)},
@@ -410,7 +410,7 @@ func TestCallSpanEvents(t *testing.T) {
 			d.push(dialog.RemoteBye{})
 			return oc.ev.CallID
 		}, check{
-			call:   []string{"sip.invite.sent", "sip.ringing", "sip.answered", "sip.ack", "rtp.first_out", "media_ws.open", "sip.bye.received", "call.ended"},
+			call:   []string{"sip.invite.sent", "sip.ringing", "sip.answered", "sip.ack", "rtp.started", "media_ws.open", "sip.bye.received", "call.ended"},
 			invite: []string{"sip.provisional", "sip.final"},
 			attrs:  map[attribute.Key]any{attrStatus: "completed", "answered": true, attrAnswerDelay: int64(0)},
 		}},
@@ -443,7 +443,7 @@ func TestCallSpanEvents(t *testing.T) {
 			d.push(dialog.ByeCompleted{Code: 200})
 			return oc.ev.CallID
 		}, check{
-			call:   []string{"sip.invite.sent", "sip.answered", "sip.ack", "rtp.first_out", "sip.bye.sent", "call.ended"},
+			call:   []string{"sip.invite.sent", "sip.answered", "sip.ack", "rtp.started", "sip.bye.sent", "call.ended"},
 			invite: []string{"sip.final"},
 			attrs:  map[attribute.Key]any{"answered": true, attrReason: "fallback_played"},
 		}},

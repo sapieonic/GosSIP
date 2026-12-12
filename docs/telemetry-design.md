@@ -59,9 +59,9 @@ Not traced: RTP and media frames (never per packet), OPTIONS probes and REGISTER
 | `call` | `media_ws.open` | the media socket is up | `stream_id` |
 | `call` | `media_ws.lost` | the socket dropped mid-call (ADR 0027) | `reason` |
 | `call` | `media_ws.resumed` | a reconnect completed (socket alive) | `reconnects` |
-| `call` | `rtp.first_out` | the RTP stream starts sending (at answer) | — |
+| `call` | `rtp.started` | the RTP stream starts (at answer; silence or the fallback clip until consumer audio) | — |
 | `call` | `rtp.first_in` | first trunk audio frame forwarded by the bridge | — |
-| `call` | `media.first_consumer_audio` | first consumer audio frame queued to the trunk | — |
+| `call` | `rtp.first_out` | first consumer audio frame queued for the trunk (sent on the pacer's next 20 ms ticks) | — |
 | `call` | `recording.started` | recorder attached | — |
 | `call` | `sip.cancel.sent` / `sip.cancel.received` | CANCEL sent / caller cancelled | `ending` / — |
 | `call` | `sip.bye.sent` / `sip.bye.received` | BYE sent / received | `ending` / `q850` |
@@ -70,7 +70,7 @@ Not traced: RTP and media frames (never per packet), OPTIONS probes and REGISTER
 | `sip.invite` | `sip.provisional` | each distinct 1xx code (at most 8) | `sip_status` |
 | `sip.invite` | `sip.final` | final response | `sip_status`, `q850` |
 
-`rtp.first_in` and `media.first_consumer_audio` come from a hook on `media.BridgeConfig`
+`rtp.first_in` and `rtp.first_out` come from a hook on `media.BridgeConfig`
 (`OnFirstFrame func(direction string)`), called at most once per direction from the bridge's
 goroutine behind an atomic flag; it adds the event (span methods are safe for concurrent use)
 and records `sip_setup_to_first_audio_seconds`. `sip.challenge` needs the dialog layer to report
