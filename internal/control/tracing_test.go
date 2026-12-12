@@ -2,7 +2,9 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 const (
@@ -29,6 +32,7 @@ func tracedHarness(t *testing.T, prop propagation.TextMapPropagator) (*harness, 
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	h := newHarness(t, func(o *Options) { o.TracerProvider, o.Propagator = tp, prop })
+	t.Cleanup(func() { spancheck.NoPersonalData(t, rec.Ended(), "request_id") }) // ADR 0036
 	return h, rec
 }
 
@@ -46,6 +50,7 @@ func onlySpan(t *testing.T, rec *tracetest.SpanRecorder) sdktrace.ReadOnlySpan {
 	if len(ended) != 1 {
 		t.Fatalf("%d spans ended, want 1", len(ended))
 	}
+	spancheck.NoPersonalData(t, ended, "request_id") // ADR 0036
 	rec.Reset()
 	return ended[0]
 }
@@ -57,7 +62,7 @@ func TestTracingCreateCallContinuesTraceparent(t *testing.T) {
 		inHandler = trace.SpanContextFromContext(ctx)
 		return api.Call{}, false, nil
 	}
-	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", incomingTP, "X-Request-Id", "req-trace-1")
+	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", incomingTP, "X-Request-Id", "0f8fad5b-d9cb-469f-a165-70867728950e")
 	s := onlySpan(t, rec)
 	if s.Name() != "POST /v1/calls" || s.SpanKind() != trace.SpanKindServer {
 		t.Errorf("span %q kind %v, want POST /v1/calls server", s.Name(), s.SpanKind())
@@ -76,7 +81,7 @@ func TestTracingCreateCallContinuesTraceparent(t *testing.T) {
 	}
 	a := spanAttrs(s)
 	for k, want := range map[attribute.Key]string{
-		"http.request.method": "POST", "http.route": "/v1/calls", "request_id": "req-trace-1", "consumer": string(agency),
+		"http.request.method": "POST", "http.route": "/v1/calls", "request_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "consumer": string(agency),
 	} {
 		if a[k].AsString() != want {
 			t.Errorf("%s = %q, want %q", k, a[k].AsString(), want)
@@ -87,6 +92,118 @@ func TestTracingCreateCallContinuesTraceparent(t *testing.T) {
 	}
 	if _, ok := a["error.type"]; ok {
 		t.Errorf("error.type on a %d", r.status)
+	}
+}
+
+// TestTracingTraceStateBounded: a tracestate of up to 512 bytes reaches the request's
+// context; a longer one is dropped before extraction while the traceparent still applies.
+func TestTracingTraceStateBounded(t *testing.T) {
+	h, rec := tracedHarness(t, propagation.TraceContext{})
+	var inHandler trace.SpanContext
+	h.calls.dialHook = func(ctx context.Context, _ core.ConsumerID, _ api.CallCreateRequest) (api.Call, bool, error) {
+		inHandler = trace.SpanContextFromContext(ctx)
+		return api.Call{}, false, nil
+	}
+	// A valid tracestate of exactly maxTraceState bytes: k0=vvv…,k1=vvv…
+	member := func(i, n int) string { return fmt.Sprintf("k%d=%s", i, strings.Repeat("v", n-3)) }
+	fits := member(0, 255) + "," + member(1, 256)
+	if len(fits) != maxTraceState {
+		t.Fatalf("test tracestate is %d bytes", len(fits))
+	}
+	for _, tc := range []struct {
+		name, ts string
+		kept     bool
+	}{
+		{"short", "vendor=x", true},
+		{"at the limit", fits, true},
+		{"over the limit", fits + "x", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", incomingTP, "tracestate", tc.ts)
+			s := onlySpan(t, rec)
+			if s.SpanContext().TraceID().String() != incomingTraceID || s.Parent().SpanID().String() != incomingParent {
+				t.Fatalf("span %v parent %v: the traceparent must apply", s.SpanContext(), s.Parent())
+			}
+			got := inHandler.TraceState().String()
+			if tc.kept && got != tc.ts {
+				t.Errorf("tracestate %q, want %q", got, tc.ts)
+			}
+			if !tc.kept && (got != "" || s.Parent().TraceState().Len() != 0) {
+				t.Errorf("tracestate of %d bytes kept: %d bytes", len(tc.ts), len(got))
+			}
+		})
+	}
+}
+
+// TestTracingUnsampledParent: a traceparent with flags 00 is followed: no span is
+// recorded, the handler (and so the call) gets an unsampled span context in the incoming
+// trace, with its tracestate, and the response still names the incoming trace id.
+func TestTracingUnsampledParent(t *testing.T) {
+	h, rec := tracedHarness(t, propagation.TraceContext{})
+	var inHandler trace.SpanContext
+	h.calls.dialHook = func(ctx context.Context, _ core.ConsumerID, _ api.CallCreateRequest) (api.Call, bool, error) {
+		inHandler = trace.SpanContextFromContext(ctx)
+		return api.Call{}, false, nil
+	}
+	tp := "00-" + incomingTraceID + "-" + incomingParent + "-00"
+	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), "traceparent", tp, "tracestate", "vendor=x")
+	if n := len(rec.Ended()) + len(rec.Started()); n != 0 {
+		t.Errorf("%d spans recorded under an unsampled parent", n)
+	}
+	if got := r.header.Get(TraceIDHeader); got != incomingTraceID {
+		t.Errorf("%s = %q, want the incoming %s", TraceIDHeader, got, incomingTraceID)
+	}
+	if inHandler.TraceID().String() != incomingTraceID || inHandler.IsSampled() || inHandler.TraceState().String() != "vendor=x" {
+		t.Errorf("handler span context %v (sampled %v, tracestate %q)", inHandler, inHandler.IsSampled(), inHandler.TraceState())
+	}
+}
+
+// TestTracingRequestIDOnSpan: the span's request_id is the server's id, or a client id
+// shaped like one (hex, UUID, ULID, at most 64 characters); any other client value, which
+// the response and logs still echo, is replaced on the span by a fresh server id.
+func TestTracingRequestIDOnSpan(t *testing.T) {
+	h, rec := tracedHarness(t, propagation.TraceContext{})
+	hex32 := regexp.MustCompile(`^[0-9a-f]{32}$`)
+	for _, tc := range []struct {
+		name, sent string
+		kept       bool
+	}{
+		{"uuid", "0f8fad5b-d9cb-469f-a165-70867728950e", true},
+		{"hex", "4bf92f3577b34da6", true},
+		{"ulid", "01ARZ3NDEKTSV4RRFFQ69G5FAV", true},
+		{"hex of 64", strings.Repeat("a", 64), true},
+		{"hex of 65", strings.Repeat("a", 65), false},
+		{"free text", "req-trace-1", false},
+		{"address", "198.51.100.7", false},
+		{"number", "+919812345678", false},
+		{"none", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hdr []string
+			if tc.sent != "" {
+				hdr = []string{"X-Request-Id", tc.sent}
+			}
+			r := h.do(tokAgency, http.MethodGet, "/v1/trunks", nil, hdr...)
+			got := spanAttrs(onlySpan(t, rec))["request_id"].AsString()
+			echoed := r.header.Get(RequestIDHeader)
+			switch {
+			case tc.kept:
+				if got != tc.sent || echoed != tc.sent {
+					t.Errorf("span %q, response %q, want %q on both", got, echoed, tc.sent)
+				}
+			case tc.sent == "":
+				if got != echoed || !hex32.MatchString(got) {
+					t.Errorf("span %q, response %q: want the server's id on both", got, echoed)
+				}
+			default:
+				if got == tc.sent || !hex32.MatchString(got) {
+					t.Errorf("span request_id %q for client id %q, want a server id", got, tc.sent)
+				}
+				if echoed != tc.sent {
+					t.Errorf("response %q, want the client's %q echoed", echoed, tc.sent)
+				}
+			}
+		})
 	}
 }
 

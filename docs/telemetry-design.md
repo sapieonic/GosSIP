@@ -22,18 +22,20 @@ resource (`service.name`, `service.version`, `service.instance.id` = boot id,
 ## 2. Span and event model
 
 Span names are a closed set. Attribute keys are the log field names (ADR 0034 §5). All spans
-use the instrumentation scope `github.com/sapieonic/gossip`.
+use the instrumentation scope `github.com/sapieonic/gossip`. One value differs from its log
+field: span `sip_call_id` is the Call-ID's local part only, the text before the first `@`, at
+most 64 bytes of printable UTF-8 (ADR 0036 item 5); log lines keep the full Call-ID.
 
 ### 2.1 Spans
 
 | Span | Kind | Parent | Starts | Ends | Attributes | Owner |
 |---|---|---|---|---|---|---|
-| `METHOD route` (e.g. `POST /v1/calls`) | SERVER | extracted `traceparent`, else root | control middleware, before auth | response written | `http.request.method`, `http.route`, `http.response.status_code`, `request_id`, `consumer` (after auth), `error.type` = API error code on 4xx/5xx | `internal/control` |
-| `call` (outbound) | INTERNAL | the `POST /v1/calls` span | `Manager.Dial` registers the call (after limits, before INVITE) | `finish` / `endPre1xx` | start: `call_id`, `sip_call_id`, `consumer`, `trunk_id`, `direction`, `to_masked`, `from_masked`; end: see §2.3 | `internal/session` |
+| `METHOD route` (e.g. `POST /v1/calls`) | SERVER | extracted `traceparent` (and `tracestate` up to 512 bytes), else root | control middleware, before auth | response written | `http.request.method`, `http.route`, `http.response.status_code`, `request_id` (the client's only when hex, UUID or ULID of at most 64 characters, ADR 0035 item 6), `consumer` (after auth), `error.type` = API error code on 4xx/5xx | `internal/control` |
+| `call` (outbound) | INTERNAL | the `POST /v1/calls` span | `Manager.Dial` registers the call (after limits, before INVITE) | `finish` / `endPre1xx` | start: `call_id`, `sip_call_id` (local part), `consumer`, `trunk_id`, `direction`, `to_masked`, `from_masked`; end: see §2.3 | `internal/session` |
 | `call` (inbound) | SERVER | root | `AcceptInbound` | `finish` | as outbound plus `did_masked` | `internal/session` |
-| `sip.invite` (outbound) | CLIENT | `call` | INVITE handed to the dialog layer | 2xx ACKed, final non-2xx, `Canceled`, transport error or dial timeout | `sip_call_id`, `sip_status` (final), `q850`, `transport` (udp/tcp) | `internal/session` |
-| `sip.invite` (inbound) | SERVER | `call` | `AcceptInbound` | our final response ACKed / sent (refusal) | `sip_call_id`, `sip_status` (what we sent) | `internal/session` |
-| `sip.invite` (router refusal) | SERVER | root | `inbound.Router.Route` | refusal sent | `consumer` (or `none`), `trunk_id` (or `none`), `result` (`no_trunk`, `no_did`, `draining`, a limit), `sip_status`, `did_masked` | `internal/inbound` |
+| `sip.invite` (outbound) | CLIENT | `call` | INVITE handed to the dialog layer | 2xx ACKed, final non-2xx, `Canceled`, transport error or dial timeout | `sip_call_id` (local part), `sip_status` (final), `q850`, `transport` (udp/tcp) | `internal/session` |
+| `sip.invite` (inbound) | SERVER | `call` | `AcceptInbound` | our final response ACKed / sent (refusal) | `sip_call_id` (local part), `sip_status` (what we sent) | `internal/session` |
+| `sip.invite` (router refusal) | SERVER | root, at most 5/s (bursts of 20) | `inbound.Router.Route` | refusal sent | `consumer` (or `none`), `trunk_id` (or `none`), `result` (`no_trunk`, `no_did`, `draining`, a limit), `sip_status`, `did_masked` | `internal/inbound` |
 | `inbound.offer` | CLIENT | `call` | each offer POST attempt | response or failure | `attempt`, `outcome` (`answered`, `invalid`, `refused`, `timeout`, `error`), `http.response.status_code`, `server.address` | `internal/callbacks` |
 | `callback.deliver` | CLIENT | the call's span context (carried with the event and in the outbox) or root | each attempt | response or failure | `event`, `call_id`, `consumer`, `attempt`, `outcome` (`delivered`, `retry`, `dropped`), `reason`, `http.response.status_code`, `server.address` | `internal/callbacks` |
 | `media_ws.connect` | CLIENT | `call` | each upgrade (first and reconnects) | 101 or failure | `call_id`, `reconnect` (bool), `outcome` (`open`, `refused`, `timeout`, `error`), `http.response.status_code`, `server.address` | `internal/ws` |
@@ -57,9 +59,9 @@ Not traced: RTP and media frames (never per packet), OPTIONS probes and REGISTER
 | `call` | `media_ws.open` | the media socket is up | `stream_id` |
 | `call` | `media_ws.lost` | the socket dropped mid-call (ADR 0027) | `reason` |
 | `call` | `media_ws.resumed` | a reconnect completed (socket alive) | `reconnects` |
-| `call` | `rtp.first_out` | the RTP stream starts sending (at answer) | — |
+| `call` | `rtp.started` | the RTP stream starts (at answer; silence or the fallback clip until consumer audio) | — |
 | `call` | `rtp.first_in` | first trunk audio frame forwarded by the bridge | — |
-| `call` | `media.first_consumer_audio` | first consumer audio frame queued to the trunk | — |
+| `call` | `rtp.first_out` | first consumer audio frame queued for the trunk (sent on the pacer's next 20 ms ticks) | — |
 | `call` | `recording.started` | recorder attached | — |
 | `call` | `sip.cancel.sent` / `sip.cancel.received` | CANCEL sent / caller cancelled | `ending` / — |
 | `call` | `sip.bye.sent` / `sip.bye.received` | BYE sent / received | `ending` / `q850` |
@@ -68,7 +70,7 @@ Not traced: RTP and media frames (never per packet), OPTIONS probes and REGISTER
 | `sip.invite` | `sip.provisional` | each distinct 1xx code (at most 8) | `sip_status` |
 | `sip.invite` | `sip.final` | final response | `sip_status`, `q850` |
 
-`rtp.first_in` and `media.first_consumer_audio` come from a hook on `media.BridgeConfig`
+`rtp.first_in` and `rtp.first_out` come from a hook on `media.BridgeConfig`
 (`OnFirstFrame func(direction string)`), called at most once per direction from the bridge's
 goroutine behind an atomic flag; it adds the event (span methods are safe for concurrent use)
 and records `sip_setup_to_first_audio_seconds`. `sip.challenge` needs the dialog layer to report

@@ -1,4 +1,4 @@
-# 0036. Telephone numbers in telemetry: country code and two digits
+# 0036. Personal data on spans: numbers masked to country code and two digits, no addresses
 
 - Status: Accepted
 - Date: 2026-12-12
@@ -37,7 +37,22 @@ full numbers, can always join on `call_id`.
 4. **Enforced by tests.** A unit table for the rule, and a test that runs outbound and inbound
    calls with an in-memory span exporter and fails if any span attribute or event attribute
    value contains a run of 7 or more digits that is not an id (mutation guard M32: making
-   `MaskE164` return its input must fail it).
+   `MaskE164` return its input, or passing the raw number instead of the masked one where the
+   call span sets `to_masked`/`from_masked` or the router's refusal span sets `did_masked`,
+   must fail it).
+
+5. **Addresses and other personal data on spans.** IP addresses are personal data too and stay
+   off spans. The SIP Call-ID carries one: ours is `<ulid>@<external IP>`, and an inbound one
+   is whatever the trunk sent (untrusted, unbounded, often `<random>@<trunk IP>`). Span
+   attribute `sip_call_id` (on `call` and `sip.invite`) is therefore the Call-ID's **local
+   part**, the text before the first `@`, cut to at most 64 bytes of valid UTF-8 with
+   non-printable characters replaced by `?`. Log lines keep the full value (item 3). The local
+   part is enough to find the dialog in `sngrep` (a Call-ID filter matches a substring).
+   `server.address` is recorded only for host names, never for an IP literal, and the control
+   API span never records the client address. A shared test check
+   (`internal/telemetry/spancheck.NoPersonalData`) runs over the spans of the session,
+   inbound, control, callbacks, ws and recording tests and fails on a run of 7 or more digits
+   outside an id or on any value, ids included, that holds an IPv4 or IPv6 address.
 
 ## Consequences
 

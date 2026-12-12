@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 // tracing returns a tracer provider that records every span, and the parent span context
@@ -27,6 +28,7 @@ func tracing(t *testing.T) (*sdktrace.TracerProvider, *tracetest.SpanRecorder, t
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	t.Cleanup(func() { spancheck.NoPersonalData(t, rec.Ended(), "call_id", "event_id") }) // ADR 0036
 	_, call := tp.Tracer("test").Start(context.Background(), "call")
 	call.End()
 	return tp, rec, call.SpanContext()
@@ -150,6 +152,49 @@ func TestCallbackSpanPerAttempt(t *testing.T) {
 	defer obs.mu.Unlock()
 	if !reflect.DeepEqual(obs.attempts, []int{1, 2, 1}) || !reflect.DeepEqual(obs.oks, []bool{false, true, false}) {
 		t.Errorf("AttemptObserver got attempts %v oks %v", obs.attempts, obs.oks)
+	}
+}
+
+// TestCallbackTraceState: the consumer's tracestate, carried in the call's span context,
+// goes out on the callback request with the attempt span's traceparent; with an unsampled
+// call no span is recorded and the request carries the call's trace id, unsampled.
+func TestCallbackTraceState(t *testing.T) {
+	for _, sampled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "sampled", false: "unsampled"}[sampled], func(t *testing.T) {
+			tp, rec, callSC := tracing(t)
+			ts, err := trace.ParseTraceState("vendor=x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			flags := callSC.TraceFlags().WithSampled(sampled)
+			callSC = callSC.WithTraceState(ts).WithTraceFlags(flags)
+			clock := newFakeClock()
+			rcv := newReceiver(t, clock, []string{testSecretOld}, func(hit, int) int { return http.StatusNoContent })
+			d := newTestDispatcher(t, Options{Consumers: testConsumers(rcv.url("/events")), Clock: clock,
+				TracerProvider: tp, HTTPClient: injecting(nil)})
+			d.BeginCall(testCallA, CallConfig{Trace: callSC})
+			d.Emit(ringing(testCallA))
+			closeDispatcher(t, d)
+
+			hits := rcv.Hits()
+			if len(hits) != 1 {
+				t.Fatalf("%d requests", len(hits))
+			}
+			if hits[0].TraceState != "vendor=x" {
+				t.Errorf("tracestate %q, want vendor=x", hits[0].TraceState)
+			}
+			spans := spansNamed(rec, SpanCallbackDeliver)
+			if !sampled {
+				want := "00-" + callSC.TraceID().String() + "-"
+				if len(spans) != 0 || !strings.HasPrefix(hits[0].TraceParent, want) || !strings.HasSuffix(hits[0].TraceParent, "-00") {
+					t.Errorf("%d spans, traceparent %q; want none and %s…-00", len(spans), hits[0].TraceParent, want)
+				}
+				return
+			}
+			if len(spans) != 1 || hits[0].TraceParent != telemetry.FormatTraceParent(spans[0].SpanContext()) {
+				t.Errorf("%d spans, traceparent %q", len(spans), hits[0].TraceParent)
+			}
+		})
 	}
 }
 

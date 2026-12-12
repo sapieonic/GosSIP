@@ -27,6 +27,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
@@ -89,6 +90,42 @@ type Router struct {
 	cfg    Config
 	log    *slog.Logger
 	tracer trace.Tracer
+	spans  spanBucket // refusal root spans (ADR 0034)
+}
+
+// Refusal spans are root spans a sender chooses to cause: a scanner's flood of INVITEs
+// would otherwise fill the span queue and push out call spans. At most refusalSpanRate a
+// second are made, with bursts of refusalSpanBurst; the rest are counted in
+// sip_invites_total only (ADR 0034 item 3).
+const (
+	refusalSpanRate  = 5
+	refusalSpanBurst = 20
+)
+
+// spanBucket is a token bucket for refusal spans.
+type spanBucket struct {
+	mu     sync.Mutex
+	now    func() time.Time
+	tokens float64
+	last   time.Time
+}
+
+// take reports whether a span may be made now, and takes a token if so.
+func (b *spanBucket) take() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	if b.last.IsZero() {
+		b.tokens = refusalSpanBurst
+	} else if dt := now.Sub(b.last); dt > 0 {
+		b.tokens = min(refusalSpanBurst, b.tokens+dt.Seconds()*refusalSpanRate)
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 // New returns a Router.
@@ -102,7 +139,10 @@ func New(cfg Config) (*Router, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Router{cfg: cfg, log: cfg.Logger.With("component", "inbound"), tracer: telemetry.Tracer(cfg.TracerProvider)}, nil
+	return &Router{
+		cfg: cfg, log: cfg.Logger.With("component", "inbound"), tracer: telemetry.Tracer(cfg.TracerProvider),
+		spans: spanBucket{now: time.Now},
+	}, nil
 }
 
 // Handle is the dialog layer's inbound handler: layer.SetInbound(router.Handle).
@@ -113,14 +153,14 @@ func (r *Router) Route(d session.InboundDialog) {
 	info := d.Info()
 	log := r.log.With("sip_call_id", info.CallID, "source", info.Source.String())
 	if r.cfg.Calls.Draining() {
-		r.refuse(d, info.ToUser, telemetry.ConsumerNone, ResultDraining, 503,
+		r.refuse(d, constNumber(info.ToUser), telemetry.ConsumerNone, ResultDraining, 503,
 			siplib.NewHeader("Retry-After", strconv.Itoa(max(int(r.cfg.DrainRetryAfter/time.Second), 1))))
 		return
 	}
 	cands := r.cfg.Trunks.BySource(info.Source.Addr())
 	if len(cands) == 0 {
 		log.Info("inbound INVITE from a source that matches no trunk")
-		r.refuse(d, info.ToUser, telemetry.ConsumerNone, ResultNoTrunk, 403)
+		r.refuse(d, constNumber(info.ToUser), telemetry.ConsumerNone, ResultNoTrunk, 403)
 		return
 	}
 	route, owner, rival, found := r.match(info, cands)
@@ -129,7 +169,7 @@ func (r *Router) Route(d session.InboundDialog) {
 		log.Warn("inbound INVITE matches DIDs of two consumers on a shared source; refused",
 			"to", info.ToUser, "request_user", info.RequestUser,
 			"consumer", string(owner), "did", route.DID.Number, "other_consumer", string(rival))
-		r.refuse(d, route.DID.Number, telemetry.ConsumerNone, ResultAmbiguousDID, 403)
+		r.refuse(d, constNumber(route.DID.Number), telemetry.ConsumerNone, ResultAmbiguousDID, 403)
 		return
 	case found:
 	case owner != "":
@@ -201,21 +241,27 @@ func (r *Router) match(info dialog.IncomingCall, cands []core.TrunkKey) (route s
 	return route, owner, "", found
 }
 
-// calledNumber is the To user read with the first candidate trunk's number format (E.164
-// when it can be), for the masked number of a refusal span.
-func (r *Router) calledNumber(info dialog.IncomingCall, cands []core.TrunkKey) string {
-	for _, key := range cands {
-		if tgt, ok := r.cfg.Trunks.Target(key); ok {
-			if n, ok := sip.ParseNumber(info.ToUser, tgt.NumberFormat, tgt.CountryCode); ok {
-				return n
+// calledNumber returns the To user read with the first candidate trunk's number format
+// (E.164 when it can be), for the masked number of a refusal span. It is evaluated only
+// when that span records.
+func (r *Router) calledNumber(info dialog.IncomingCall, cands []core.TrunkKey) func() string {
+	return func() string {
+		for _, key := range cands {
+			if tgt, ok := r.cfg.Trunks.Target(key); ok {
+				if n, ok := sip.ParseNumber(info.ToUser, tgt.NumberFormat, tgt.CountryCode); ok {
+					return n
+				}
 			}
 		}
+		return info.ToUser
 	}
-	return info.ToUser
 }
 
-// refuse answers a refused INVITE; called is the called number (masked on the span).
-func (r *Router) refuse(d session.InboundDialog, called, consumer, result string, code int, extra ...siplib.Header) {
+// constNumber is a called number already known.
+func constNumber(n string) func() string { return func() string { return n } }
+
+// refuse answers a refused INVITE; called gives the called number (masked on the span).
+func (r *Router) refuse(d session.InboundDialog, called func() string, consumer, result string, code int, extra ...siplib.Header) {
 	// The INVITE matched no DID on a trunk: the trunk label is none.
 	r.cfg.Metrics.Invite(consumer, telemetry.DirectionInbound, telemetry.TrunkNone, result)
 	r.refusalSpan(called, consumer, result, code)
@@ -227,8 +273,12 @@ func (r *Router) refuse(d session.InboundDialog, called, consumer, result string
 }
 
 // refusalSpan records a refused INVITE as a short root sip.invite SERVER span (ADR 0034):
-// no call exists, so this is all the trace there is. The called number is masked (ADR 0036).
-func (r *Router) refusalSpan(called, consumer, result string, code int) {
+// no call exists, so this is all the trace there is. The called number is masked (ADR 0036)
+// and worked out only for a span that records. Refusal spans are rate-limited (spanBucket).
+func (r *Router) refusalSpan(called func() string, consumer, result string, code int) {
+	if !r.spans.take() {
+		return
+	}
 	_, s := r.tracer.Start(context.Background(), "sip.invite", trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot())
 	if s.IsRecording() {
 		s.SetAttributes(
@@ -236,7 +286,7 @@ func (r *Router) refusalSpan(called, consumer, result string, code int) {
 			attribute.String("trunk_id", telemetry.TrunkNone),
 			attribute.String("result", result),
 			attribute.Int("sip_status", code),
-			attribute.String("did_masked", telemetry.MaskE164(called)),
+			attribute.String("did_masked", telemetry.MaskE164(called())), // guard:M32 — only masked
 		)
 	}
 	s.End()

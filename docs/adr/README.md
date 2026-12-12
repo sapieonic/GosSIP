@@ -52,4 +52,4 @@ and 0002 are partially superseded (by 0027 and 0029).
 | [0033](0033-logs-stdout-and-otlp.md) | Logs to stdout, to OTLP, or both |
 | [0034](0034-call-span-shape.md) | Spans: one call span with short child spans |
 | [0035](0035-trace-sampling.md) | Trace sampling: parent-based ratio, every call by default |
-| [0036](0036-phone-number-masking.md) | Telephone numbers in telemetry: country code and two digits |
+| [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses |

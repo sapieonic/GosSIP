@@ -11,6 +11,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/sapieonic/gossip/internal/telemetry/spancheck"
 )
 
 // attemptObserver is a recObserver that also records each upload attempt.
@@ -72,6 +74,7 @@ func TestUploadSpansContinueTheCallAfterRestart(t *testing.T) {
 	e.sink.wait(t)
 
 	spans := rec.Ended()
+	spancheck.NoPersonalData(t, spans, "call_id") // ADR 0036
 	if len(spans) != 2 {
 		t.Fatalf("%d spans, want 2 (one per attempt)", len(spans))
 	}

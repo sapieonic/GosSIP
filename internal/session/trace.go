@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -86,12 +89,36 @@ func (c *call) startTrace(ctx context.Context) {
 			attribute.String(attrConsumer, string(c.cons.ID)),
 			attribute.String(attrTrunkID, c.req.TrunkID),
 			attribute.String(attrDirection, string(c.dir)),
+			// guard:M32 — to_masked and from_masked: only masked numbers reach the span
 			attribute.String(attrToMasked, telemetry.MaskE164(c.req.To)),
 			attribute.String(attrFromMasked, telemetry.MaskE164(c.req.From)),
 		)
 	}
 	c.logBase = telemetry.LoggerWithSpan(c.logBase, c.span.SpanContext())
 	c.log = telemetry.LoggerWithSpan(c.log, c.span.SpanContext())
+}
+
+// maxSpanCallID bounds the sip_call_id span attribute, in bytes.
+const maxSpanCallID = 64
+
+// spanCallID is the sip_call_id of a span (ADR 0036): the SIP Call-ID up to its first '@',
+// at most 64 bytes of valid, printable UTF-8 (anything else becomes '?'). The host part
+// names an address (ours, outbound: ulid@<external IP>; the trunk's, inbound) and an
+// inbound Call-ID is the trunk's, untrusted and unbounded. Log lines keep the full value;
+// sngrep filters on the local part as well (docs/operations.md §13.3).
+func spanCallID(id string) string {
+	local, _, _ := strings.Cut(id, "@")
+	var b strings.Builder
+	for _, r := range local {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			r = '?'
+		}
+		if b.Len()+utf8.RuneLen(r) > maxSpanCallID {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // event adds a milestone to the call span.
@@ -117,7 +144,7 @@ func (c *call) startInvite(kind trace.SpanKind) {
 	_, s := c.m.tracer.Start(c.spanCtx, spanInvite, trace.WithSpanKind(kind))
 	c.inviteSpan = s
 	if s.IsRecording() {
-		s.SetAttributes(attribute.String(attrSIPCallID, c.sipCallID), attribute.String(attrTransport, string(c.target.Transport)))
+		s.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID), attribute.String(attrTransport, string(c.target.Transport)))
 	}
 }
 
@@ -216,8 +243,10 @@ func (c *call) onAnswerSent() {
 
 // firstFrameHook is the bridge's OnFirstFrame: the first trunk audio frame on the
 // consumer's socket (rtp.first_in, sip_setup_to_first_audio_seconds) and the first
-// consumer audio frame (media.first_consumer_audio). It runs on the bridge's goroutine
-// and so touches only what it captured here and the call's atomic first-audio time.
+// consumer audio frame queued for the trunk, which the RTP pacer sends on its next 20 ms
+// ticks (rtp.first_out; rtp.started marks the pacer starting, sending silence until then;
+// ADR 0034 item 4). It runs on the bridge's goroutine and so touches only what it captured
+// here and the call's atomic first-audio time.
 func (c *call) firstFrameHook() func(direction string) {
 	span, rec, ctx := c.span, c.spanRec, c.spanCtx
 	clock, metrics, created := c.m.clock, c.m.d.Metrics, c.createdAt
@@ -234,7 +263,7 @@ func (c *call) firstFrameHook() func(direction string) {
 			}
 		case telemetry.DirectionToTrunk:
 			if rec {
-				span.AddEvent("media.first_consumer_audio")
+				span.AddEvent("rtp.first_out")
 			}
 		}
 	}
@@ -298,13 +327,9 @@ func (c *call) mediaSummary() telemetry.CallMediaSummary {
 	st := c.rtpFinal
 	lost := max(st.Lost, 0)
 	s := telemetry.CallMediaSummary{Expected: int64(st.PacketsIn) + lost, Lost: lost, WSLosses: c.wsLosses} //nolint:gosec // packet counts fit
-	if mj, ok := any(c.rtpReport).(interface{ MaxJitter() time.Duration }); ok {
-		s.MaxJitter = mj.MaxJitter() // the largest sample the reporter saw (adapters)
-	}
-	if st.PacketsIn > 0 {
-		// Without the reporter's maximum, the final estimate is a lower bound of it.
-		s.MaxJitter = max(s.MaxJitter, st.Jitter)
-	}
+	// The largest jitter sample the call's reporter saw; closeMedia reported the final
+	// counters to it first. A direct call on *adapters.RTPReporter, checked at compile time.
+	s.MaxJitter = c.rtpReport.MaxJitter()
 	return s
 }
 

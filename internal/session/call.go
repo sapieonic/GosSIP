@@ -84,15 +84,17 @@ type call struct {
 	ringTimeout, maxDuration time.Duration
 
 	// SIP state.
-	sipCallID  string
-	state      core.CallState
-	replied    bool // Dial has its answer (first 1xx or pre-1xx failure)
-	sawRinging bool
-	answered   bool
-	cancelled  bool // we sent (or asked for) CANCEL
-	neg        sdp.Negotiated
-	codec      string
-	emitted    int64 // callbacks emitted so far
+	sipCallID string
+	// spanSIPCallID is the sip_call_id of the call's spans: the Call-ID's local part.
+	spanSIPCallID string
+	state         core.CallState
+	replied       bool // Dial has its answer (first 1xx or pre-1xx failure)
+	sawRinging    bool
+	answered      bool
+	cancelled     bool // we sent (or asked for) CANCEL
+	neg           sdp.Negotiated
+	codec         string
+	emitted       int64 // callbacks emitted so far
 
 	createdAt, ringingAt, answeredAt, endedAt time.Time
 
@@ -201,12 +203,14 @@ func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer
 	return c
 }
 
-// setSIPCallID sets the SIP Call-ID and adds it to every later log line of the call.
+// setSIPCallID sets the SIP Call-ID and adds it to every later log line of the call. Its
+// spans get only the part before the '@' (spanCallID, ADR 0036).
 func (c *call) setSIPCallID(id string) {
 	c.sipCallID = id
+	c.spanSIPCallID = spanCallID(id)
 	c.log = c.logBase.With("sip_call_id", id)
 	if c.spanRec {
-		c.span.SetAttributes(attribute.String(attrSIPCallID, id))
+		c.span.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID))
 	}
 }
 
