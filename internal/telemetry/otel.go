@@ -212,7 +212,7 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 	}
 
 	if spanExp != nil {
-		st := &signalState{signal: SignalTraces}
+		st := &signalState{signal: SignalTraces, o: ot}
 		ot.signals[SignalTraces] = st
 		b := newBatcher(ot, st, batcherConfig{queue: o.SpanQueue, maxBatch: o.MaxBatch, interval: o.SpanInterval, timeout: o.ExportTimeout},
 			spanExp.ExportSpans)
@@ -225,7 +225,7 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 		)
 	}
 	if metricExp != nil {
-		st := &signalState{signal: SignalMetrics}
+		st := &signalState{signal: SignalMetrics, o: ot}
 		ot.signals[SignalMetrics] = st
 		ot.metricTimeout = metricTimeoutFactor * o.ExportTimeout
 		ot.reader = sdkmetric.NewPeriodicReader(&countingMetricExporter{Exporter: metricExp, o: ot, st: st},
@@ -233,7 +233,7 @@ func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 			sdkmetric.WithTimeout(ot.metricTimeout))
 	}
 	if logExp != nil {
-		st := &signalState{signal: SignalLogs}
+		st := &signalState{signal: SignalLogs, o: ot}
 		ot.signals[SignalLogs] = st
 		b := newBatcher(ot, st, batcherConfig{queue: o.LogQueue, maxBatch: o.MaxBatch, interval: o.LogInterval, timeout: o.ExportTimeout},
 			logExp.Export)

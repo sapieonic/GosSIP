@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 // The "export failing" line names the endpoint by scheme and host only, keeps at most
@@ -53,6 +56,52 @@ func TestExportFailureLogRedactsEndpointBodyAndBasicParts(t *testing.T) {
 			if n := len(rec.Error) - j - len("body: "); n > 200+len("…") {
 				t.Errorf("line %d: body excerpt of %d bytes: %s", i, n, rec.Error)
 			}
+		}
+	}
+}
+
+// blockingSpanExporter blocks every export until its ctx ends.
+type blockingSpanExporter struct{ started chan struct{} }
+
+func (e *blockingSpanExporter) ExportSpans(ctx context.Context, _ []sdktrace.ReadOnlySpan) error {
+	select {
+	case e.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (e *blockingSpanExporter) Shutdown(context.Context) error { return nil }
+
+// Drops for a full queue raise the same rate-limited warning as failed exports: one line
+// a minute per signal, with the reason and the count.
+func TestQueueFullDropsWarnOnce(t *testing.T) {
+	exp := &blockingSpanExporter{started: make(chan struct{}, 1)}
+	o := newTestOTel(t, OTelOptions{
+		Enabled: true, Traces: true, SpanExporter: exp, Resource: ResourceOptions{ServiceName: "gossip"},
+		SpanQueue: 2, MaxBatch: 1, SpanInterval: time.Hour, ExportTimeout: time.Hour,
+	})
+	var logBuf syncWriter
+	o.SetWarnLogger(slog.New(slog.NewJSONHandler(&logBuf, nil)), nil)
+	tr := o.Tracer()
+	_, span := tr.Start(t.Context(), "first")
+	span.End()
+	<-exp.started // the batcher holds one span in a stuck export
+	const spans = 50
+	for range spans {
+		_, span := tr.Start(t.Context(), "x")
+		span.End()
+	}
+	if got := o.Stats()[0].Dropped[DropQueueFull]; got < spans-2 {
+		t.Errorf("queue_full = %d, want at least %d", got, spans-2)
+	}
+	out := logBuf.String()
+	if n := strings.Count(out, `"msg":"telemetry dropping"`); n != 1 {
+		t.Fatalf("%d dropping lines, want 1:\n%s", n, out)
+	}
+	for _, want := range []string{`"level":"WARN"`, `"component":"traces"`, `"reason":"queue_full"`, `"dropped":1`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dropping line lacks %s: %s", want, out)
 		}
 	}
 }

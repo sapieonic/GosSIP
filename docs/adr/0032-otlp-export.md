@@ -87,7 +87,8 @@ never delay a restart beyond the existing stop budget (ADR 0013, `app.StopTimeou
    `gossip_otel_dropped_total`, `gossip_otel_export_failures_total`, `gossip_otel_queue_items`;
    `docs/telemetry-design.md` §4), visible on the Prometheus page even when OTLP is down, and as
    a `warn` line `telemetry export failing` at most once a minute per signal (with counts since
-   the last one), then `telemetry export recovered`. SDK errors routed to the global
+   the last one), then `telemetry export recovered`; items lost without a failed request
+   (`queue_full`, `shutdown`) raise `telemetry dropping` within the same limit. SDK errors routed to the global
    `otel.ErrorHandler` are counted and logged the same way. The line's error names the
    endpoint by scheme and host only (the path may carry a tenant), quotes at most 200 bytes
    of the collector's answer, and has every header value scrubbed, including the decoded
