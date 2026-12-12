@@ -51,8 +51,8 @@ Served in Prometheus text format at `GET /metrics` on the ops address. Every met
 
 ## Histogram buckets
 
-| Name | Upper bounds (seconds) |
-|---|---|
-| `sip_rtp_jitter_seconds` | 0.001, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.06, 0.08, 0.12, 0.2 |
-| `sip_callback_delivery_seconds` | 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300 |
-| `sip_control_request_seconds` | 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 |
+| Name | Unit | Upper bounds |
+|---|---|---|
+| `sip_rtp_jitter_seconds` | `s` | 0.001, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.05, 0.06, 0.08, 0.12, 0.2 |
+| `sip_callback_delivery_seconds` | `s` | 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300 |
+| `sip_control_request_seconds` | `s` | 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 |

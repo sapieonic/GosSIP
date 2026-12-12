@@ -30,16 +30,16 @@ func RenderManifest() string {
 			d.Name, d.Kind, d.Unit, strings.Join(labels, ", "), strings.ReplaceAll(d.Help, "|", `\|`))
 	}
 	b.WriteString("\n## Histogram buckets\n\n")
-	b.WriteString("| Name | Upper bounds (seconds) |\n|---|---|\n")
+	b.WriteString("| Name | Unit | Upper bounds |\n|---|---|---|\n")
 	for _, d := range table {
 		if d.Kind != Histogram {
 			continue
 		}
 		bounds := make([]string, len(d.Buckets))
 		for i, v := range d.Buckets {
-			bounds[i] = strconv.FormatFloat(v, 'g', -1, 64)
+			bounds[i] = strconv.FormatFloat(v, 'f', -1, 64)
 		}
-		fmt.Fprintf(&b, "| `%s` | %s |\n", d.Name, strings.Join(bounds, ", "))
+		fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", d.Name, d.Unit, strings.Join(bounds, ", "))
 	}
 	return b.String()
 }
