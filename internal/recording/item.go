@@ -28,6 +28,9 @@ type Meta struct {
 	// process dies before the call closes. The session updates it with the value
 	// returned by Dispatcher.EndCall before Enqueue.
 	NextSequence int64
+	// TraceParent is the call span's W3C traceparent (telemetry.FormatTraceParent), kept
+	// in the spool item so uploads continue the call's trace; empty: none.
+	TraceParent string
 }
 
 // ItemState is the lifecycle state of a spool item on disk.

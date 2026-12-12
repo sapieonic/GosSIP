@@ -10,9 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Uploader defaults.
@@ -72,8 +75,9 @@ type UploaderOptions struct {
 // recording callbacks. Create it with NewUploader, call Run once, hand it every closed
 // recording with Enqueue, and shut it down with Stop. It is safe for concurrent use.
 type Uploader struct {
-	o   UploaderOptions
-	log *slog.Logger
+	o      UploaderOptions
+	log    *slog.Logger
+	tracer trace.Tracer
 
 	diskMu sync.Mutex // serialises the start-up scan with Enqueue's metadata writes
 
@@ -159,7 +163,7 @@ func NewUploader(o UploaderOptions) (*Uploader, error) {
 	}
 	actx, cancel := context.WithCancel(context.Background())
 	return &Uploader{
-		o: o, log: o.Logger, entries: map[string]*entry{}, wake: make(chan struct{}, 1),
+		o: o, log: o.Logger, tracer: telemetry.Tracer(o.TracerProvider), entries: map[string]*entry{}, wake: make(chan struct{}, 1),
 		stopping: make(chan struct{}), attemptCtx: actx, cancelAttempts: cancel,
 		runDone: make(chan struct{}),
 	}, nil
@@ -544,22 +548,33 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	s := u.o.Spool
 	log := u.log.With("consumer", it.Consumer, "call_id", it.CallID, "bucket", it.Bucket, "key", it.Key)
 	if it.State == StateUploaded || it.State == StateFailed {
-		return u.emitCallback(it)
+		return u.emitCallback(it, callTrace(it))
 	}
 	f, err := os.Open(s.wavPath(it.CallID))
 	if err != nil {
 		log.Error("recording upload: audio file missing, giving up", "error", err)
-		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err))
+		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err), callTrace(it))
 	}
-	actx, cancel := context.WithTimeout(ctx, u.o.AttemptTimeout)
+	sctx, span := u.startUploadSpan(ctx, it)
+	start := u.o.Clock.Now()
+	actx, cancel := context.WithTimeout(sctx, u.o.AttemptTimeout)
 	err = u.o.Store.Put(actx, Object{
 		Location: it.Location(), ContentType: ContentType, Size: it.SizeBytes, SHA256: it.SHA256,
 	}, f)
 	cancel()
 	_ = f.Close()
 	now := u.o.Clock.Now()
+	cancelled := err != nil && ctx.Err() != nil
+	endUploadSpan(span, err, cancelled)
+	if ob, ok := u.o.Observer.(UploadAttemptObserver); ok && !cancelled {
+		ob.UploadAttempt(it, err == nil, max(now.Sub(start), 0))
+	}
+	sc := span.SpanContext()
+	if !sc.IsValid() {
+		sc = callTrace(it)
+	}
 	if err != nil {
-		if ctx.Err() != nil {
+		if cancelled {
 			return result{item: it, outcome: outcomeCancelled}
 		}
 		it.Attempts++
@@ -573,7 +588,7 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		if it.age(now) >= u.o.MaxSpoolAge {
 			log.Error("recording upload: giving up after maximum spool age",
 				"attempts", it.Attempts, "age", it.age(now), "error", err)
-			return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, err))
+			return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, err), sc)
 		}
 		if serr := s.save(it); serr != nil {
 			log.Error("recording upload: saving metadata", "error", serr)
@@ -598,12 +613,62 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	if u.o.Observer != nil {
 		u.o.Observer.Uploaded(it, attempts, it.age(now))
 	}
-	return u.emitCallback(it)
+	return u.emitCallback(it, sc)
+}
+
+// startUploadSpan starts the recording.upload CLIENT span of one attempt: a child of the
+// call's span stored in the spool item (so an upload minutes or a restart later stays in
+// the call's trace), or a root.
+func (u *Uploader) startUploadSpan(ctx context.Context, it SpoolItem) (context.Context, trace.Span) {
+	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindClient)}
+	if sc, ok := telemetry.ParseTraceParent(it.TraceParent); ok {
+		ctx = trace.ContextWithRemoteSpanContext(ctx, sc)
+	} else {
+		opts = append(opts, trace.WithNewRoot())
+	}
+	ctx, span := u.tracer.Start(ctx, "recording.upload", opts...)
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.String("call_id", it.CallID),
+			attribute.String("consumer", string(it.Consumer)),
+			attribute.Int("attempt", it.Attempts+1),
+			attribute.Int64("bytes", it.SizeBytes),
+		)
+	}
+	return ctx, span
+}
+
+// endUploadSpan ends an attempt's span with its outcome.
+func endUploadSpan(span trace.Span, err error, cancelled bool) {
+	if span.IsRecording() {
+		switch {
+		case err == nil:
+			span.SetAttributes(attribute.String("outcome", "ok"))
+		default:
+			typ := "store_error"
+			switch {
+			case cancelled:
+				typ = "cancelled"
+			case errors.Is(err, context.DeadlineExceeded):
+				typ = "timeout"
+			}
+			span.SetAttributes(attribute.String("outcome", "failed"), attribute.String("error.type", typ))
+			span.SetStatus(codes.Error, typ)
+		}
+	}
+	span.End()
+}
+
+// callTrace is the call's span context stored with the item (invalid when none).
+func callTrace(it SpoolItem) trace.SpanContext {
+	sc, _ := telemetry.ParseTraceParent(it.TraceParent)
+	return sc
 }
 
 // emitCallback queues the recording callback of an uploaded or failed item with its
-// stored event id and sequence. The entry waits for the dispatcher's outcome (callbackDone).
-func (u *Uploader) emitCallback(it SpoolItem) result {
+// stored event id and sequence, its delivery spans parented on sc (the upload attempt's
+// span, or the call's). The entry waits for the dispatcher's outcome (callbackDone).
+func (u *Uploader) emitCallback(it SpoolItem, sc trace.SpanContext) result {
 	u.mu.Lock()
 	if e := u.entries[it.CallID]; e != nil {
 		e.awaiting = true
@@ -616,7 +681,7 @@ func (u *Uploader) emitCallback(it SpoolItem) result {
 	}
 	u.mu.Unlock()
 	ev := it.callback(u.o.Clock.Now())
-	u.o.Callbacks.BeginCall(it.CallID, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence})
+	u.o.Callbacks.BeginCall(it.CallID, callbacks.CallConfig{URLs: it.CallbackURLs, NextSequence: it.NextSequence, Trace: sc})
 	u.o.Callbacks.EmitNotify(ev, func(r callbacks.Result) {
 		u.mu.Lock()
 		started := u.goLocked(func() { u.callbackDone(it.CallID, r) })
