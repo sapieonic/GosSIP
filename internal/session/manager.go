@@ -184,10 +184,11 @@ type DialRequest struct {
 // store of compact ended-call records kept for Retention (at most MaxEndedPerConsumer per
 // consumer), and drain mode (ADR 0013). It is safe for concurrent use.
 type Manager struct {
-	cfg   Config
-	d     Deps
-	log   *slog.Logger
-	clock Clock
+	cfg    Config
+	d      Deps
+	log    *slog.Logger
+	clock  Clock
+	tracer trace.Tracer
 
 	mu      sync.RWMutex
 	calls   map[string]*entry // live calls
@@ -242,7 +243,7 @@ func New(cfg Config, d Deps) (*Manager, error) {
 	idle := make(chan struct{})
 	close(idle)
 	m := &Manager{
-		cfg: cfg, d: d, log: d.Logger.With("component", "session"), clock: d.Clock,
+		cfg: cfg, d: d, log: d.Logger.With("component", "session"), clock: d.Clock, tracer: telemetry.Tracer(d.TracerProvider),
 		calls: map[string]*entry{}, ended: newEndedStore(cfg.MaxEndedPerConsumer), idle: idle,
 	}
 	m.mu.Lock()
@@ -565,9 +566,9 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 		}
 		return CallView{}, internalError("allocating RTP ports", err)
 	}
-	cl := m.newCall(cons, req, tgt, lease, stream)
+	cl := m.newCall(ctx, core.DirectionOutbound, cons, req, tgt, lease, stream)
 	if err := m.register(cl.e); err != nil {
-		cl.releaseResources()
+		cl.releaseResources("draining")
 		return CallView{}, err
 	}
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionOutbound), 1)

@@ -69,5 +69,6 @@ M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if fal
 
 # -- P4: number masking (M32)
 M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./internal/telemetry | ^TestMaskE164$
+M32     | internal/telemetry/mask.go | // guard:M32 | s/return masked/return s/ | ./internal/session | ^TestNoPhoneNumberInSpans$
 
 # -- P5: bounded labels (M33)

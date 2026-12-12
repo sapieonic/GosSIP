@@ -4,11 +4,16 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/recording"
+	"github.com/sapieonic/gossip/internal/rtp"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
@@ -136,9 +141,27 @@ type call struct {
 
 	// journaled: the call's dialog is in the crash-recovery journal (ADR 0030).
 	journaled bool
+
+	// Tracing (trace.go): the call span, the context that carries it (parent of every
+	// child span and exemplar), and the open sip.invite span.
+	span         trace.Span
+	spanRec      bool // span.IsRecording()
+	spanCtx      context.Context
+	inviteSpan   trace.Span
+	provisionals []int // distinct 1xx codes on sip.invite
+
+	// Measurements for the call span, the `call ended` line and the histograms.
+	pdd, answerDelay       time.Duration
+	hasPDD, hasAnswerDelay bool
+	firstAudio             atomic.Int64 // time to the first trunk audio frame + 1 ns; 0: none (bridge goroutine)
+	socketDialAt           time.Time    // start of the socket dial in flight
+	wsLosses               int          // media sockets lost mid-call
+	rtpFinal               rtp.Stats    // the RTP stream's counters at its close
 }
 
-func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lease limits.Lease, stream MediaStream) *call {
+// newCall creates the actor of a call in direction dir and starts its span: for an
+// outbound call a child of ctx (the control API request), for an inbound one a root.
+func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer, req DialRequest, tgt trunks.Target, lease limits.Lease, stream MediaStream) *call {
 	id := newCallID()
 	now := m.clock.Now()
 	c := &call{
@@ -149,12 +172,11 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 		sockets:   make(chan socketResult, 1),
 		bridgeRes: make(chan error, 1),
 		state:     core.StateDialing,
-		dir:       core.DirectionOutbound,
+		dir:       dir,
 		createdAt: now,
 		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
 		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID, req.TrunkID),
 	}
-	c.mediaCtx, c.mediaCancel = context.WithCancel(context.Background())
 	c.ringTimeout = req.RingTimeout
 	if c.ringTimeout <= 0 {
 		c.ringTimeout = m.cfg.DefaultRingTimeout
@@ -172,6 +194,8 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 	// trunk's Call-ID for inbound ones (setSIPCallID).
 	c.log = m.log.With("call_id", id, "consumer", string(cons.ID), "trunk_id", req.TrunkID)
 	c.logBase = c.log
+	c.startTrace(ctx)
+	c.mediaCtx, c.mediaCancel = context.WithCancel(c.spanCtx)
 	c.setSIPCallID(c.sipCallID)
 	c.e.view = c.snapshot()
 	return c
@@ -181,12 +205,20 @@ func (m *Manager) newCall(cons Consumer, req DialRequest, tgt trunks.Target, lea
 func (c *call) setSIPCallID(id string) {
 	c.sipCallID = id
 	c.log = c.logBase.With("sip_call_id", id)
+	if c.spanRec {
+		c.span.SetAttributes(attribute.String(attrSIPCallID, id))
+	}
 }
 
 func ulid16() string { return strings.TrimPrefix(newCallID(), "call_") }
 
-// releaseResources frees what Dial took before the actor started (registration refused).
-func (c *call) releaseResources() {
+// releaseResources frees what Dial took before the actor started (registration refused):
+// result is why, on the call span that ends here.
+func (c *call) releaseResources(result string) {
+	if c.spanRec {
+		c.span.SetAttributes(attribute.String(attrResult, result))
+	}
+	c.span.End()
 	c.mediaCancel()
 	_ = c.stream.Close()
 	c.lease.Release()
@@ -250,6 +282,7 @@ func (c *call) step() {
 		c.onInput(msg)
 	case r := <-c.sockets:
 		c.socketDial = false
+		c.recordSocketDial(r)
 		c.onSocket(r)
 	case err := <-c.bridgeRes:
 		c.bridgeOn = false
@@ -271,10 +304,13 @@ func (c *call) step() {
 func (c *call) invite() bool {
 	local := c.stream.LocalAddr()
 	sess := sdp.NewSession(netipAddrPort(c.m.cfg.ExternalIP, local.Port()), 0)
-	ctx, cancel := context.WithTimeout(context.Background(), c.m.cfg.DialResponseTimeout)
+	ctx, cancel := context.WithTimeout(c.spanCtx, c.m.cfg.DialResponseTimeout)
 	defer cancel()
+	c.startInvite(trace.SpanKindClient)
+	c.event("sip.invite.sent")
 	dlg, err := c.m.d.UAC.Invite(ctx, dialogTarget(c.target), dialog.InviteParams{
 		To: c.req.To, From: c.req.From, Media: sess, Codecs: sdpCodecs(c.target.Codecs), CallID: c.sipCallID,
+		OnChallenge: c.onChallenge(),
 	})
 	if err != nil {
 		c.log.Info("INVITE not sent", "error", err)
@@ -290,6 +326,7 @@ func (c *call) onEvent(ev dialog.Event) {
 	if c.onDialogPanic(ev) {
 		return
 	}
+	c.inviteEvent(ev)
 	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
 		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
 		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).
@@ -326,6 +363,7 @@ func (c *call) onEvent(ev dialog.Event) {
 		c.onCanceled(ev)
 	case dialog.RemoteBye:
 		c.q850 = ev.Q850
+		c.event("sip.bye.received", attribute.Int(attrQ850, ev.Q850))
 		if c.in2 != nil && c.in2.fallback && c.answered {
 			c.decideRemote(EndInboundFallbackRemoteBye, "")
 		} else if c.in2 != nil && !c.answered {
@@ -402,13 +440,14 @@ func (c *call) onEventPre1xx(ev dialog.Event) {
 // firstResponse answers Dial with the call (201) at the first 1xx or 2xx.
 func (c *call) firstResponse(p *dialog.Provisional) {
 	stopTimer(&c.dialTimer)
-	c.m.d.Callbacks.BeginCall(c.e.id, callbackConfig(c.req))
+	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(c.req.CallbackURLs, 0))
 	c.replied = true
 	ringing := p != nil && isRinging(p.Code)
 	if ringing {
 		c.sawRinging = true
 		c.ringingAt = c.now()
 		c.state = core.StateRinging
+		c.onRinging(p.Code)
 	}
 	v := c.publish()
 	c.dialReply <- dialResult{view: v}
@@ -429,6 +468,7 @@ func (c *call) onProvisional(p dialog.Provisional) {
 	c.sawRinging = true
 	c.ringingAt = c.now()
 	c.state = core.StateRinging
+	c.onRinging(p.Code)
 	c.publish()
 	c.emitRinging(p.Code)
 }
@@ -601,11 +641,14 @@ func (c *call) applyLocal(e Ending) {
 		if err := c.dlg.Bye(reason); err != nil {
 			// The dialog is ending on its own; its terminal event follows.
 			c.log.Debug("BYE not sent", "error", err)
+		} else {
+			c.event("sip.bye.sent", attribute.String(attrEnding, string(e)))
 		}
 	} else {
 		c.cancelled = true
 		c.stopMedia()
 		c.dlg.Cancel(reason)
+		c.event("sip.cancel.sent", attribute.String(attrEnding, string(e)))
 	}
 	c.log.Info("ending call", "ending", string(e))
 	c.publish()

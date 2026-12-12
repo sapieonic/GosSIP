@@ -8,6 +8,8 @@ import (
 	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/clips"
@@ -18,6 +20,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/adapters"
 	"github.com/sapieonic/gossip/internal/trunks"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
@@ -40,6 +43,7 @@ type inboundState struct {
 
 	offers       chan offerResult // cap 1
 	offerPending bool
+	offerAt      time.Time // the offer's first send
 	ans          *callbacks.OfferAnswer
 	stats        callbacks.OfferStats
 
@@ -86,11 +90,15 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		return
 	}
 	// Refusals here count in sip_invites_total like the router's own (no_trunk, ...).
-	refused := func(result string) {
-		m.d.Metrics.Invite(string(c), string(core.DirectionInbound), r.DID.TrunkID, result)
+	// Each refusal also gets a short root sip.invite span (ADR 0034).
+	var result string
+	refused := func(res string) {
+		result = res
+		m.d.Metrics.Invite(string(c), string(core.DirectionInbound), r.DID.TrunkID, res)
 	}
 	// reject sends a final response to the trunk and counts it (direction inbound).
 	reject := func(code int, extra ...siplib.Header) {
+		refusalSpan(m.tracer, string(c), r.DID.TrunkID, result, code, r.DID.Number)
 		if err := d.Reject(code, sip.Reason{}, extra...); err == nil {
 			m.d.Metrics.FinalResponse(string(c), string(core.DirectionInbound), r.DID.TrunkID, code)
 		}
@@ -126,9 +134,11 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	cl := m.newCall(cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
-	cl.dir = core.DirectionInbound
+	cl := m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
 	cl.did = r.DID.Number
+	if cl.spanRec {
+		cl.span.SetAttributes(attribute.String(attrDIDMasked, telemetry.MaskE164(cl.did)))
+	}
 	cl.state = core.StateOffering
 	cl.replied = true
 	cl.setSIPCallID(d.Info().CallID)
@@ -136,10 +146,13 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.in2 = &inboundState{dlg: d, route: r, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
-		cl.releaseResources()
+		cl.releaseResources("draining")
+		refused("draining")
 		reject(503, m.retryAfter())
 		return
 	}
+	cl.startInvite(trace.SpanKindServer)
+	cl.event("sip.invite.sent")
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionInbound), 1)
 	go cl.run()
 }
@@ -197,8 +210,9 @@ func (c *call) didPtr() *string {
 func (c *call) startOffer() {
 	in := c.in2
 	// The offer is sequence 1; inbound-status follows as 2.
-	c.m.d.Callbacks.BeginCall(c.e.id, callbacks.CallConfig{NextSequence: 2})
+	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(callbacks.CallbackURLs{}, 2))
 	c.emitted = 1
+	in.offerAt = c.now()
 	url := in.route.DID.OfferURL
 	if url == "" {
 		url = c.cons.InboundOfferURL
@@ -238,6 +252,10 @@ func (c *call) onOffer(r offerResult) {
 	if c.endOnPanic(r.err) {
 		return
 	}
+	defer func() {
+		// After the answer's own checks: an answer the edge refuses is invalid.
+		c.m.d.Metrics.InboundOffer(c.spanCtx, string(c.cons.ID), offerOutcome(r.err), max(c.now().Sub(in.offerAt), 0))
+	}()
 	if r.err == nil && r.ans.Action == callbacks.ActionStream &&
 		(c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, r.ans.StreamURL, urlpolicy.WebSocket)) {
 		c.log.Warn("inbound offer answer: stream_url outside the allowed prefixes", "url", urlpolicy.Redact(r.ans.StreamURL))
@@ -312,13 +330,15 @@ func (c *call) streamInbound(ans callbacks.OfferAnswer) {
 	if ans.MaxDurationS > 0 {
 		c.maxDuration = time.Duration(ans.MaxDurationS) * time.Second
 	}
-	c.m.d.Callbacks.BeginCall(c.e.id, callbacks.CallConfig{URLs: ans.CallbackURLs})
+	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(ans.CallbackURLs, 0))
 	if ans.Record { // checked by onOffer: the consumer can record
 		c.recordAsked = true
 		c.recView = &RecordingView{CallID: c.e.id, Status: RecordingRequested, RequestedAt: c.now()}
 	}
 	if err := c.in2.dlg.Ringing(); err == nil {
 		c.ringingAt = c.now()
+		c.inviteProvisional(180)
+		c.onRinging(180)
 	}
 	c.acceptInbound()
 }
@@ -332,6 +352,7 @@ func (c *call) acceptInbound() {
 	case err == nil:
 		c.in2.accepted = true
 		c.countFinal(200, nil)
+		c.onAnswerSent()
 		c.journalDialog(c.in2.dlg.Record())
 		c.publish()
 	case errors.Is(err, sdp.ErrNoG711):
@@ -363,6 +384,7 @@ func (c *call) rejectWith(e Ending, code int) {
 	if err := c.in2.dlg.Reject(code, sip.Reason{}, extra...); err != nil {
 		c.log.Debug("reject not sent", "error", err)
 	}
+	c.endInvite(code, 0, "")
 	c.countFinal(code, nil)
 	c.publish()
 }
@@ -385,6 +407,7 @@ func (c *call) rejectLocal(e Ending) {
 // whatever the edge had decided (PA-14): the caller got 487.
 func (c *call) onCallerCancel(ev dialog.Canceled) {
 	c.decided, c.ending = true, EndInboundCallerCancel
+	c.event("sip.cancel.received")
 	if c.endedAt.IsZero() {
 		c.endedAt = c.now()
 	}
@@ -400,6 +423,7 @@ func (c *call) startFallback() {
 	p := clips.NewPlayer(c.in2.frames)
 	c.stream.SetSource(p)
 	c.stream.Start()
+	c.event("rtp.first_out")
 	c.in2.playing = p.Done()
 	c.publish()
 }
