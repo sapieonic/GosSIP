@@ -302,6 +302,51 @@ the uid, and that every metric added in §3 appears on at least one panel.
   of telemetry off at 200 concurrent calls; with an unreachable collector, the same CPU bound
   and no heap growth over 10 minutes (heap after GC within 10 MB of the start).
 
+### 7.1 Measured (`make otel-bench`)
+
+Method: `test/e2e/otel_bench_test.go:TestOTelBench` runs the edge as a child process (so its
+CPU and heap are measured alone) with `cmd/gossip`'s logger (JSON lines at info) and OTLP
+defaults (queues 4096, batches of 512, spans every 5 s, logs every 2 s, metrics every 60 s,
+10 s request timeout, every call sampled). The parent places outbound calls through the
+simulated trunk at 10 per second, each answered and held 20 s with RTP both ways (the fake
+consumer echoes the trunk's audio back over the media socket), so 200 calls are live. After a
+60 s warm-up (long enough for the OTLP queues to fill when the collector is down) it measures
+a 60 s window: process CPU (user + system, `getrusage`) divided by the integral of live calls
+(call-seconds, sampled every second), heap allocations (`runtime/metrics`) per call started,
+and heap after GC at the start, every 15 s and at the end. Modes: `off`; `on` to the
+in-process receiver `otlptest`; `blackhole` (the receiver accepts and never answers);
+`refused` (a closed port). Two rounds, modes interleaved, on 4 vCPUs, Go 1.27.5, 12 December
+2026:
+
+| Mode | Live calls | CPU per call-second | vs off | Allocs per call | KB allocated per call | Heap after GC, start → end (max) | OTLP dropped in window |
+|---|---|---|---|---|---|---|---|
+| off | 201 | 4555 µs | — | 48 829 | 4 586 | 43.4 → 42.8 MB (44.2) | 0 |
+| on | 201 | 4628 µs | +1.6 % | 49 366 | 4 746 | 52.1 → 48.4 MB (52.5) | 0 |
+| blackhole | 201 | 4633 µs | +1.7 % | 49 173 | 4 664 | 53.1 → 55.0 MB (56.3) | 3 280 |
+| refused | 201 | 4617 µs | +1.4 % | 49 239 | 4 725 | 52.2 → 53.9 MB (56.2) | 3 159 |
+
+Reading it:
+
+- **CPU.** All three modes are within the 5 % budget (means of two rounds). The machine was
+  not idle (other test suites ran; load average 4–7), and the two `off` rounds differed by
+  12 % (4825 and 4285 µs), more than any mode's overhead, so the figures bound the overhead
+  rather than measure it: per round, `on` was +6.6 % and −4.0 %, the black hole +5.3 % and
+  −2.4 %. The edge spends about 4.6 ms of CPU per call-second (0.9 of a CPU for 200 calls),
+  nearly all of it media: RTP at 50 packets per second each way, the jitter buffer and the
+  media socket.
+- **Allocations.** Telemetry adds about 540 allocations (+1.1 %) and 160 KB (+3.5 %) per
+  call of about 20 s: the spans, their events and attributes, the OTLP log records and their
+  encoding. With the collector down the encoding is still paid for each batch that is tried.
+- **Memory with the collector down.** The heap is about 10–12 MB above `off`: the two full
+  queues (4 096 spans and 4 096 log records, `OTLP queued` ≈ 4 300–4 900 at the end) and the
+  batch in flight, as the bound above says. It does not grow: within the window it moved by
+  +1.9 and +1.7 MB and stayed under its 56.3 MB maximum (heap samples are noisy by a few MB
+  with 200 calls of buffers in flight); everything beyond the queues is dropped and counted
+  (`queue_full`, about 55 items per second here). `on` keeps nothing (`queued` < 60).
+
+Re-run with `make otel-bench` on an idle host before changing the defaults; the nightly job
+runs it in report-only mode (shared runners are noisier than the budget).
+
 ## 8. Test plan
 
 | Level | What |
