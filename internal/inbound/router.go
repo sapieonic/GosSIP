@@ -286,7 +286,7 @@ func (r *Router) refusalSpan(called func() string, consumer, result string, code
 			attribute.String("trunk_id", telemetry.TrunkNone),
 			attribute.String("result", result),
 			attribute.Int("sip_status", code),
-			attribute.String("did_masked", telemetry.MaskE164(called())),
+			attribute.String("did_masked", telemetry.MaskE164(called())), // guard:M32 — only masked
 		)
 	}
 	s.End()

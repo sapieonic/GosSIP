@@ -37,7 +37,9 @@ full numbers, can always join on `call_id`.
 4. **Enforced by tests.** A unit table for the rule, and a test that runs outbound and inbound
    calls with an in-memory span exporter and fails if any span attribute or event attribute
    value contains a run of 7 or more digits that is not an id (mutation guard M32: making
-   `MaskE164` return its input must fail it).
+   `MaskE164` return its input, or passing the raw number instead of the masked one where the
+   call span sets `to_masked`/`from_masked` or the router's refusal span sets `did_masked`,
+   must fail it).
 
 5. **Addresses and other personal data on spans.** IP addresses are personal data too and stay
    off spans. The SIP Call-ID carries one: ours is `<ulid>@<external IP>`, and an inbound one

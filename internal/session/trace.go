@@ -89,6 +89,7 @@ func (c *call) startTrace(ctx context.Context) {
 			attribute.String(attrConsumer, string(c.cons.ID)),
 			attribute.String(attrTrunkID, c.req.TrunkID),
 			attribute.String(attrDirection, string(c.dir)),
+			// guard:M32 — to_masked and from_masked: only masked numbers reach the span
 			attribute.String(attrToMasked, telemetry.MaskE164(c.req.To)),
 			attribute.String(attrFromMasked, telemetry.MaskE164(c.req.From)),
 		)
