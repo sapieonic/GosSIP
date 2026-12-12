@@ -30,7 +30,7 @@ most 64 bytes of printable UTF-8 (ADR 0036 item 5); log lines keep the full Call
 
 | Span | Kind | Parent | Starts | Ends | Attributes | Owner |
 |---|---|---|---|---|---|---|
-| `METHOD route` (e.g. `POST /v1/calls`) | SERVER | extracted `traceparent`, else root | control middleware, before auth | response written | `http.request.method`, `http.route`, `http.response.status_code`, `request_id`, `consumer` (after auth), `error.type` = API error code on 4xx/5xx | `internal/control` |
+| `METHOD route` (e.g. `POST /v1/calls`) | SERVER | extracted `traceparent` (and `tracestate` up to 512 bytes), else root | control middleware, before auth | response written | `http.request.method`, `http.route`, `http.response.status_code`, `request_id` (the client's only when hex, UUID or ULID of at most 64 characters, ADR 0035 item 6), `consumer` (after auth), `error.type` = API error code on 4xx/5xx | `internal/control` |
 | `call` (outbound) | INTERNAL | the `POST /v1/calls` span | `Manager.Dial` registers the call (after limits, before INVITE) | `finish` / `endPre1xx` | start: `call_id`, `sip_call_id` (local part), `consumer`, `trunk_id`, `direction`, `to_masked`, `from_masked`; end: see §2.3 | `internal/session` |
 | `call` (inbound) | SERVER | root | `AcceptInbound` | `finish` | as outbound plus `did_masked` | `internal/session` |
 | `sip.invite` (outbound) | CLIENT | `call` | INVITE handed to the dialog layer | 2xx ACKed, final non-2xx, `Canceled`, transport error or dial timeout | `sip_call_id` (local part), `sip_status` (final), `q850`, `transport` (udp/tcp) | `internal/session` |

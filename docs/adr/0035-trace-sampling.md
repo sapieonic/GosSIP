@@ -42,6 +42,19 @@ Consumers may send a `traceparent` with their own sampling decision.
    then rely on `call_id` in logs for the rest. `always_off` keeps trace ids in logs and
    headers without exporting spans.
 
+6. **Untrusted parent, accepted risk.** The control API extracts `traceparent` and
+   `tracestate` before authentication (the span must cover the whole request, 401s included),
+   so any client that reaches the listener can choose the trace id and force the sampled flag
+   on or off for its request and, for `POST /v1/calls`, for the call it starts. With the
+   default ratio of 1 that changes nothing in volume: every call is sampled anyway, and
+   forcing "not sampled" only hides the caller's own call from Tempo (its logs keep the trace
+   id). An operator who lowers the ratio below 1 should have the gateway in front of the
+   control API strip `traceparent` and `tracestate` from clients that are not trusted to make
+   sampling decisions. The input is bounded: a `tracestate` longer than 512 bytes (all its
+   header lines together) is dropped before extraction, and the span's `request_id` is the
+   client's `X-Request-Id` only when it is shaped like an id (hex, a UUID or a ULID, at most
+   64 characters), else a fresh server id (the response and logs still echo the client's).
+
 ## Consequences
 
 - Every call is in Tempo by default, and a consumer's unsampled trace stays unsampled across
