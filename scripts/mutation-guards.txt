@@ -64,6 +64,7 @@ M27     | internal/testportal/auth/session.go | // guard:M27 | s/m\.limit\.failL
 # OpenTelemetry (ADRs 0032–0036). Ids M30–M39.
 # -- P1: export switch, batcher, endpoint (M30, M34, M35)
 M30     | internal/telemetry/otel.go | // guard:M30 | s/if !o\.Enabled \{/if false {/ | ./internal/telemetry | ^TestNewOTelDisabledBuildsNothing$
+M34     | internal/telemetry/otel_batch.go | // guard:M34 | s/default:/case <-make(chan struct{}):/ | ./internal/telemetry | ^TestBatcherNeverBlocks$
 
 # -- P2: log redaction (M31)
 
