@@ -882,3 +882,39 @@ half the interval (UPDATE if the trunk allows it, else re-INVITE, same SDP); a r
 `Session-Expires` keeps the running timer and the edge echoes it in its 2xx. A call whose
 refresh fails, or that is not refreshed in time, ends `completed` / `session_expired`.
 
+
+### 13.4 Metrics in Mimir
+
+<!-- owner: P5.2 — this subsection replaces P1.2's placeholder of the same heading -->
+
+With `OTEL_ENABLED=true` (and `OTEL_METRICS_EXPORTER` not `none`) every metric of
+[`metrics.md`](metrics.md) is also pushed over OTLP every `OTEL_METRIC_EXPORT_INTERVAL`
+(default 60 s); the Prometheus page at `GET /metrics` is unchanged. Grafana Cloud's Mimir
+names OTLP metrics with `prometheus/otlptranslator` (`UnderscoreEscapingWithSuffixes`):
+counters end in `_total`, unit `s` adds `_seconds`, `By` adds `_bytes`, a gauge with unit `1`
+gets `_ratio`. GosSIP picks names and units so that **the Mimir name equals the Prometheus
+name** for every metric (the "OTLP name" column of `metrics.md`; a test fails on any
+difference), so a query works on both paths. What differs:
+
+* Mimir adds `service_name` (`gossip`, `gossip-Staging`, `gossip-Dedicated`, …),
+  `deployment_environment`, `job` (= `service_name`) and `instance` (= the boot id, new at
+  every start) to every series. Select a deployment with `service_name`, never with `instance`;
+  `sum by (service_name, …)` survives restarts.
+* The Prometheus client's `process_*` and `go_*` collectors do not reach OTLP. Use
+  `gossip_process_start_time_seconds`, `gossip_process_open_fds`, `gossip_process_max_fds`,
+  `gossip_go_goroutines` and `gossip_go_memory_heap_bytes` (on both paths, `consumer="none"`).
+* `up` does not exist; a deployment that stopped reporting is one whose `gossip_build_info`
+  disappeared.
+* Histograms arrive as classic histograms (`_bucket`, `_sum`, `_count`). A histogram sample
+  recorded inside a sampled call (call setup, media summary, offer, callback and upload
+  attempts) carries the call's trace id as an exemplar: Grafana shows it as a point that links
+  to the trace in Tempo.
+* The `gossip_otel_*` families (export health) exist only while OTLP is on. Each process sends
+  them with its other metrics, so a process that cannot export at all shows the failure only in
+  its `telemetry export failing` log lines and on its Prometheus page; the alerts
+  `GossipTelemetryExportFailing` and `GossipTelemetryDropping` (§6) read them.
+
+Labels are a closed set (`consumer`, `direction`, `trunk`, `result`, `outcome`, `event`,
+`reason`, `limit`, `component`, …; `metrics.md`): never a call id, phone number, IP address
+or URL. The meter refuses to start with any other label key, so series counts stay bounded by
+consumers × trunks (`MAX_TRUNKS`) × closed enums.
