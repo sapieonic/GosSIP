@@ -62,6 +62,22 @@ func newBatcher[T any](o *OTel, st *signalState, c batcherConfig, export func(co
 // the export in flight.
 func (b *batcher[T]) queued() int { return len(b.q) + int(b.held.Load()) }
 
+// admit reports whether an item may be enqueued now; when not (stopped, or the queue
+// full), it counts the drop. A caller that must copy an item before enqueueing it checks
+// first, so a full queue costs no copy. enqueue still drops when the queue fills between
+// the two.
+func (b *batcher[T]) admit() bool {
+	if b.closed.Load() {
+		b.st.drop(DropShutdown, 1)
+		return false
+	}
+	if len(b.q) == cap(b.q) {
+		b.st.drop(DropQueueFull, 1)
+		return false
+	}
+	return true
+}
+
 // enqueue hands it to the batcher without ever blocking: with the queue full it is
 // dropped and counted.
 func (b *batcher[T]) enqueue(it T) {
@@ -245,7 +261,7 @@ type logProcessor struct {
 func (p *logProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
 
 func (p *logProcessor) OnEmit(_ context.Context, r *sdklog.Record) error {
-	if r != nil {
+	if r != nil && p.b.admit() {
 		p.b.enqueue(r.Clone())
 	}
 	return nil
