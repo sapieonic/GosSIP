@@ -16,6 +16,7 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 )
 
 // meterName is the instrumentation scope of every GosSIP instrument (an alias of ScopeName).
@@ -46,6 +47,13 @@ type Options struct {
 	// RuntimeMetrics adds the Go runtime and process collectors (go_*,
 	// process_*) to the scrape output.
 	RuntimeMetrics bool
+	// Readers are added to the meter provider next to the Prometheus exporter: the OTLP
+	// periodic reader when OTLP metrics are on (ADR 0032 §5). The Prometheus page does not
+	// change.
+	Readers []sdkmetric.Reader
+	// Resource describes the process to the readers; nil is the SDK default. The
+	// Prometheus page does not show it (no target_info).
+	Resource *resource.Resource
 }
 
 // New builds every instrument in the table on an OpenTelemetry meter whose
@@ -66,8 +74,17 @@ func New(opts Options) (*Metrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: prometheus exporter: %w", err)
 	}
+	mpOpts := []sdkmetric.Option{sdkmetric.WithReader(exp)}
+	for _, r := range opts.Readers {
+		if r != nil {
+			mpOpts = append(mpOpts, sdkmetric.WithReader(r))
+		}
+	}
+	if opts.Resource != nil {
+		mpOpts = append(mpOpts, sdkmetric.WithResource(opts.Resource))
+	}
 	m := &Metrics{
-		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)),
+		provider: sdkmetric.NewMeterProvider(mpOpts...),
 		registry: reg,
 	}
 	if err := m.build(m.provider.Meter(meterName)); err != nil {

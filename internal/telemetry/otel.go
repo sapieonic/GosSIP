@@ -3,7 +3,6 @@ package telemetry
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/log"
 	lognoop "go.opentelemetry.io/otel/log/noop"
-	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -113,24 +111,151 @@ type OTel struct {
 	reader sdkmetric.Reader         // nil: metrics off
 	res    *resource.Resource
 
-	warnMu sync.Mutex
-	warn   *slog.Logger
-	stderr io.Writer
+	signals map[string]*signalState // the enabled signals; fixed after NewOTel
+	secrets []string                // header values, scrubbed from warnings
+	now     func() time.Time        // nil: time.Now (tests set it)
+
+	warnMu    sync.Mutex
+	warn      *slog.Logger
+	stderrLog *slog.Logger
 
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
 
-// errNotBuilt is returned by NewOTel until the exporters exist (P1.2).
-var errNotBuilt = errors.New("telemetry: OTLP export not built yet")
+// Defaults of ADR 0032 §6 and §2.
+const (
+	defaultSpanQueue      = 4096
+	defaultLogQueue       = 4096
+	defaultMaxBatch       = 512
+	defaultSpanInterval   = 5 * time.Second
+	defaultLogInterval    = 2 * time.Second
+	defaultExportTimeout  = 10 * time.Second
+	defaultMetricInterval = 60 * time.Second
+	// A metric collection and its export may take three request timeouts (30 s).
+	metricTimeoutFactor = 3
+)
+
+func withDefaults(o OTelOptions) OTelOptions {
+	def := func(v *int, d int) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	defD := func(v *time.Duration, d time.Duration) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	def(&o.SpanQueue, defaultSpanQueue)
+	def(&o.LogQueue, defaultLogQueue)
+	def(&o.MaxBatch, defaultMaxBatch)
+	defD(&o.SpanInterval, defaultSpanInterval)
+	defD(&o.LogInterval, defaultLogInterval)
+	defD(&o.ExportTimeout, defaultExportTimeout)
+	defD(&o.MetricInterval, defaultMetricInterval)
+	return o
+}
 
 // NewOTel builds the OTLP pipeline described by o. It returns (nil, nil) when o.Enabled
-// is false: nothing is built and the nil *OTel is the disabled state.
-func NewOTel(_ context.Context, o OTelOptions) (*OTel, error) {
+// is false: nothing is built and the nil *OTel is the disabled state. Nothing is sent
+// before the first batch or metric interval; the endpoint is not contacted here.
+func NewOTel(ctx context.Context, o OTelOptions) (*OTel, error) {
 	if !o.Enabled { // guard:M30
 		return nil, nil //nolint:nilnil // a nil *OTel is the documented disabled state
 	}
-	return nil, errNotBuilt
+	o = withDefaults(o)
+	res, err := buildResource(ctx, o.Resource)
+	if err != nil {
+		return nil, err
+	}
+	sampler, err := newSampler(o.Sampler)
+	if err != nil {
+		return nil, err
+	}
+	client := o.HTTPClient
+	if client == nil {
+		client = newExportClient()
+	}
+	ot := &OTel{res: res, signals: map[string]*signalState{}, secrets: headerSecrets(o.Headers)}
+
+	var spanExp sdktrace.SpanExporter
+	var logExp sdklog.Exporter
+	var metricExp sdkmetric.Exporter
+	if o.Traces {
+		if spanExp = o.SpanExporter; spanExp == nil {
+			if spanExp, err = newSpanExporter(ctx, o, client); err != nil {
+				return nil, ot.scrubErr(err)
+			}
+		}
+	}
+	if o.Logs {
+		if logExp = o.LogExporter; logExp == nil {
+			if logExp, err = newLogExporter(ctx, o, client); err != nil {
+				return nil, ot.scrubErr(err)
+			}
+		}
+	}
+	if o.Metrics {
+		if metricExp = o.MetricExporter; metricExp == nil {
+			if metricExp, err = newMetricExporter(ctx, o, client); err != nil {
+				return nil, ot.scrubErr(err)
+			}
+		}
+	}
+
+	if spanExp != nil {
+		st := &signalState{signal: SignalTraces}
+		ot.signals[SignalTraces] = st
+		b := newBatcher(ot, st, batcherConfig{queue: o.SpanQueue, maxBatch: o.MaxBatch, interval: o.SpanInterval, timeout: o.ExportTimeout},
+			spanExp.ExportSpans)
+		ot.tp = sdktrace.NewTracerProvider(
+			sdktrace.WithResource(res),
+			sdktrace.WithSampler(sampler),
+			sdktrace.WithRawSpanLimits(defaultSpanLimits()),
+			sdktrace.WithSpanProcessor(&spanProcessor{b: b, exp: spanExp}),
+		)
+	}
+	if metricExp != nil {
+		st := &signalState{signal: SignalMetrics}
+		ot.signals[SignalMetrics] = st
+		ot.reader = sdkmetric.NewPeriodicReader(&countingMetricExporter{Exporter: metricExp, o: ot, st: st},
+			sdkmetric.WithInterval(o.MetricInterval),
+			sdkmetric.WithTimeout(metricTimeoutFactor*o.ExportTimeout))
+	}
+	if logExp != nil {
+		st := &signalState{signal: SignalLogs}
+		ot.signals[SignalLogs] = st
+		b := newBatcher(ot, st, batcherConfig{queue: o.LogQueue, maxBatch: o.MaxBatch, interval: o.LogInterval, timeout: o.ExportTimeout},
+			logExp.Export)
+		ot.lp = sdklog.NewLoggerProvider(
+			sdklog.WithResource(res),
+			sdklog.WithAttributeCountLimit(sdkAttributeCountLimit),
+			sdklog.WithAttributeValueLengthLimit(-1),
+			sdklog.WithProcessor(&logProcessor{b: b, exp: logExp}),
+		)
+	}
+	return ot, nil
+}
+
+// sdkAttributeCountLimit is the SDK's default attribute count limit, given explicitly
+// so that OTEL_SPAN_* and OTEL_LOGRECORD_* variables change nothing.
+const sdkAttributeCountLimit = 128
+
+func defaultSpanLimits() sdktrace.SpanLimits {
+	return sdktrace.SpanLimits{
+		AttributeValueLengthLimit:   -1,
+		AttributeCountLimit:         sdkAttributeCountLimit,
+		EventCountLimit:             sdkAttributeCountLimit,
+		LinkCountLimit:              sdkAttributeCountLimit,
+		AttributePerEventCountLimit: sdkAttributeCountLimit,
+		AttributePerLinkCountLimit:  sdkAttributeCountLimit,
+	}
+}
+
+// scrubErr returns err with header values removed from its text.
+func (o *OTel) scrubErr(err error) error {
+	return errors.New(o.scrub(err.Error()))
 }
 
 // Enabled reports whether OTLP export is on.
@@ -177,73 +302,26 @@ func (o *OTel) Resource() *resource.Resource {
 	return o.res
 }
 
-// Propagator returns W3C Trace Context when o is enabled, and an empty (no-op) composite
-// propagator when o is nil.
-func (o *OTel) Propagator() propagation.TextMapPropagator {
-	if o == nil {
-		return propagation.NewCompositeTextMapPropagator()
-	}
-	return propagation.TraceContext{}
-}
-
-// Extract returns ctx with the remote span context of h's traceparent and tracestate.
-// ctx is returned unchanged when o is nil.
-func (o *OTel) Extract(ctx context.Context, h http.Header) context.Context {
-	if o == nil {
-		return ctx
-	}
-	return o.Propagator().Extract(ctx, propagation.HeaderCarrier(h))
-}
-
-// Transport wraps rt so that every request carries traceparent and tracestate from its
-// context. The request is cloned before headers are added, and a traceparent already set
-// is never overwritten. rt is returned unchanged when o is nil; a nil rt means
-// http.DefaultTransport.
-func (o *OTel) Transport(rt http.RoundTripper) http.RoundTripper {
-	if o == nil {
-		return rt
-	}
-	if rt == nil {
-		rt = http.DefaultTransport
-	}
-	return &injectingTransport{next: rt, prop: o.Propagator()}
-}
-
-type injectingTransport struct {
-	next http.RoundTripper
-	prop propagation.TextMapPropagator
-}
-
-func (t *injectingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Header.Get("traceparent") != "" || !trace.SpanContextFromContext(req.Context()).IsValid() {
-		return t.next.RoundTrip(req)
-	}
-	clone := req.Clone(req.Context())
-	t.prop.Inject(req.Context(), propagation.HeaderCarrier(clone.Header))
-	return t.next.RoundTrip(clone)
-}
-
-// Stats returns the cumulative export counters of the enabled signals; nil when o is nil.
+// Stats returns the cumulative export counters of the enabled signals (traces, metrics,
+// logs, in that order); nil when o is nil.
 func (o *OTel) Stats() []SignalStats {
 	if o == nil {
 		return nil
 	}
-	return nil // no signal is built yet (P1.2)
-}
-
-// SetWarnLogger sets where export-health warnings go (ADR 0032 §7, ADR 0033 §6): l for
-// the logger (never itself exporting over OTLP), stderr as the fallback.
-func (o *OTel) SetWarnLogger(l *slog.Logger, stderr io.Writer) {
-	if o == nil {
-		return
+	var out []SignalStats
+	for _, sig := range []string{SignalTraces, SignalMetrics, SignalLogs} {
+		if s := o.signals[sig]; s != nil {
+			out = append(out, s.stats())
+		}
 	}
-	o.warnMu.Lock()
-	o.warn, o.stderr = l, stderr
-	o.warnMu.Unlock()
+	return out
 }
 
-// handleError receives errors from the OTel global error handler.
-func (o *OTel) handleError(error) {}
+// readerDone reports the errors of a metric reader that is not attached to a meter
+// provider (tests that bring their own Metrics) or was already shut down by its provider.
+func readerDone(err error) bool {
+	return errors.Is(err, sdkmetric.ErrReaderNotRegistered) || errors.Is(err, sdkmetric.ErrReaderShutdown)
+}
 
 // ForceFlush exports what is buffered in every signal.
 func (o *OTel) ForceFlush(ctx context.Context) error {
@@ -254,8 +332,10 @@ func (o *OTel) ForceFlush(ctx context.Context) error {
 	if o.tp != nil {
 		errs = append(errs, o.tp.ForceFlush(ctx))
 	}
-	if f, ok := o.reader.(interface{ ForceFlush(context.Context) error }); ok {
-		errs = append(errs, f.ForceFlush(ctx))
+	if o.reader != nil {
+		if err := o.reader.(*sdkmetric.PeriodicReader).ForceFlush(ctx); !readerDone(err) {
+			errs = append(errs, err)
+		}
 	}
 	if o.lp != nil {
 		errs = append(errs, o.lp.ForceFlush(ctx))
@@ -264,7 +344,8 @@ func (o *OTel) ForceFlush(ctx context.Context) error {
 }
 
 // Shutdown stops traces, metrics (after a final collection) and logs, in that order,
-// within ctx's deadline. It is idempotent and safe on a nil *OTel.
+// within ctx's deadline; what cannot be sent by then is dropped and counted. It is
+// idempotent and safe on a nil *OTel.
 func (o *OTel) Shutdown(ctx context.Context) error {
 	if o == nil {
 		return nil
@@ -275,12 +356,16 @@ func (o *OTel) Shutdown(ctx context.Context) error {
 			errs = append(errs, o.tp.Shutdown(ctx))
 		}
 		if o.reader != nil {
-			errs = append(errs, o.reader.Shutdown(ctx))
+			if err := o.reader.Shutdown(ctx); !readerDone(err) {
+				errs = append(errs, err)
+			}
 		}
 		if o.lp != nil {
 			errs = append(errs, o.lp.Shutdown(ctx))
 		}
-		o.shutdownErr = errors.Join(errs...)
+		if err := errors.Join(errs...); err != nil {
+			o.shutdownErr = o.scrubErr(err)
+		}
 	})
 	return o.shutdownErr
 }

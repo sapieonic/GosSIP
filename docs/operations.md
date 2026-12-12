@@ -899,9 +899,116 @@ half the interval (UPDATE if the trunk allows it, else re-INVITE, same SDP); a r
 refresh fails, or that is not refreshed in time, ends `completed` / `session_expired`.
 
 
+## 13. OpenTelemetry (Grafana Cloud)
+
+GosSIP can export traces, metrics and logs over OTLP/HTTP to Grafana Cloud (or any OTLP
+collector), next to the Prometheus page and the stdout logs, which do not change. Decisions:
+ADRs 0032 (export), 0033 (logs), 0034 (spans), 0035 (sampling) and 0036 (number masking);
+detail in [`telemetry-design.md`](telemetry-design.md).
+
+### 13.1 Variables and set-up
+
+Nothing is exported unless `OTEL_ENABLED=true`. With it, the edge refuses to start (exit 2,
+one line per variable) unless `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` are set
+and valid. The other `OTEL_*` values are checked even while the switch is off, so a typo shows
+up before it matters; while it is off, any of them that is set draws a start-up warning naming
+it. Any `OTEL_*` variable not listed here is ignored: the SDK's own environment handling is
+overridden.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `OTEL_ENABLED` | `false` | the switch |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | base URL; `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended to its path. `https://`, or `http://` only to `127.0.0.1`, `::1` or `localhost` (a local collector or Alloy). No credentials, query or fragment |
+| `OTEL_EXPORTER_OTLP_HEADERS` (`_FILE`) | — | `name=value` pairs, comma-separated, values percent-decoded. A secret: use the `_FILE` variant with a Docker secret. Never logged, never in an error, never on any page |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | the only value accepted; `grpc` and `http/json` are refused |
+| `OTEL_SERVICE_NAME` | — | `gossip` (production), `gossip-Staging`, `gossip-Dedicated`; any other name is a development deployment that the Grafana rules do not select |
+| `OTEL_RESOURCE_ATTRIBUTES` | — | extra resource attributes, `key=value,…`; `service.name`, `service.version` and `service.instance.id` are refused. `deployment.environment.name=…` here overrides the environment derived from the service name |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | milliseconds (or a duration such as `60s`), 5 s to 10 min |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_traceidratio`, `1.0` | ADR 0035; `jaeger_remote` and `xray` are refused |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `otlp` | `otlp` or `none`, per signal |
+| `GOSSIP_LOG_STDOUT` | `true` | `false` only with OTLP logs on (section 13.2) |
+
+Every signal carries one resource: `service.name`; `service.version` (the build version);
+`service.instance.id` (the boot id, a new value at each restart, the same as in the `ready` and
+`stopped` lines); `deployment.environment.name` and `deployment.environment` (`production`,
+`staging`, `dedicated` or `development` from the service name, unless set in
+`OTEL_RESOURCE_ATTRIBUTES`); `host.name`, `host.arch`, `os.type`; `telemetry.sdk.*`.
+
+**Grafana Cloud.** In the Grafana Cloud portal, open the stack's *OpenTelemetry* tile: it
+shows the OTLP endpoint (`https://otlp-gateway-prod-<region>.grafana.net/otlp`) and the
+instance id, and creates an access policy token with the `metrics:write`, `logs:write` and
+`traces:write` scopes. Then, on the edge host:
+
+```sh
+# The header value is "Basic " + base64("<instance id>:<token>"), the space percent-encoded.
+printf 'Authorization=Basic%%20%s\n' "$(printf '%s:%s' "$INSTANCE_ID" "$TOKEN" | base64 -w0)" \
+  > deploy/secrets/otel_headers
+chown 65532:65532 deploy/secrets/otel_headers && chmod 0400 deploy/secrets/otel_headers
+```
+
+uncomment the `otel_headers` secret in [`docker-compose.yml`](../deploy/docker-compose.yml)
+and the OpenTelemetry block in `gossip.env`:
+
+```sh
+OTEL_ENABLED=true
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp-gateway-prod-ap-south-1.grafana.net/otlp
+OTEL_EXPORTER_OTLP_HEADERS_FILE=/run/secrets/otel_headers
+OTEL_SERVICE_NAME=gossip
+```
+
+and restart with the usual drain (section 5). The host needs outbound TCP 443 to the
+endpoint's host; the exporters use the system roots and honour `HTTPS_PROXY`. The `starting`
+line shows `otel_enabled`, `otel_endpoint_host` (scheme and host only), `otel_service_name`,
+`otel_signals` and `otel_sampler`, never the headers. Rotate the token by rewriting the secret
+file and restarting.
+
+### 13.2 Logs: stdout and OTLP
+
+Logs go to standard output, to OTLP, or both (ADR 0033); section 7 lists the variables
+(`GOSSIP_LOG_STDOUT`, `OTEL_LOGS_EXPORTER`) and the fields. In short: keep both on where nothing
+collects the container's standard output; where a host agent (Alloy, Promtail) already ships
+standard output to Loki, set either `GOSSIP_LOG_STDOUT=false` or `OTEL_LOGS_EXPORTER=none`, so
+that each line is stored once. Severity maps to OTLP as `DEBUG`→5, `INFO`→9, `WARN`→13,
+`ERROR`→17. Secrets are `[REDACTED]` on both paths, and every line made inside a span carries
+`trace_id` and `span_id`, so Loki's derived field links a line to its trace.
+
+### 13.3 Traces and trace ids
+
+**Calls.** Every call is one `call` span from the moment the edge takes it on (outbound: `Dial`, after
+limits, as a child of the `POST /v1/calls` span and so of the consumer's `traceparent`;
+inbound: a new trace at the routed INVITE) to its teardown. Its children are short:
+`sip.invite` around the INVITE transaction (with `sip.provisional`, `sip.challenge` and
+`sip.final` events), `inbound.offer`, `media_ws.connect`, `callback.deliver`,
+`recording.finalise` and `recording.upload`; they reach Tempo within seconds, while the `call`
+span itself arrives only when the call ends (up to `max_duration` later). Its events mark the
+milestones (`sip.ringing`, `sip.answered`, `sip.ack`, `rtp.first_out`, `media_ws.open`,
+`rtp.first_in`, `media_ws.lost`/`resumed`, `recording.started`, `sip.cancel.*`, `sip.bye.*`,
+`call.ended`) and its end attributes the outcome and media summary (`status`, `reason`,
+`pdd_ms`, `answer_delay_ms`, `first_audio_ms`, `rtp_loss_ratio`, `rtp_max_jitter_ms`,
+`media_ws_losses`, ...). Find a call with TraceQL `{ span.call_id = "call_…" }`. Numbers appear
+only masked (`to_masked`, `from_masked`, `did_masked`: country code and last two digits, ADR
+0036). An INVITE refused before a call exists (no DID, draining, a limit) is a lone root
+`sip.invite` span with `result`. The traceparent is stored with the journal entry, the
+recording spool item and the callback outbox, so an upload or recording callback after a
+restart, and the `call.recover` span of a crash recovery (linked to the start-up's
+`journal.recover`), stay in the call's trace. Every log line of a call carries its
+`trace_id` whether or not the trace was sampled.
+
+**Control API and consumer HTTP.** Every control API request (except `GET /v1/health`, which
+monitors poll) is a SERVER span named after its route (`POST /v1/calls`, `GET /v1/trunks/{trunk_id}`,
+`unmatched` for no route), continuing the consumer's `traceparent` when it sent one. The
+response carries `X-Gossip-Trace-Id` next to `X-Request-Id`: when a consumer reports a problem,
+ask for both and open the trace by id in Tempo. Spans record method, route, status,
+`request_id`, `consumer` and the API error code (`error.type`), never the path, query, client
+address or headers. Each callback attempt is a `callback.deliver` span (`event`, `attempt`,
+`outcome` delivered/retry/dropped, `reason`, status), each inbound offer attempt an
+`inbound.offer` span (`outcome` answered/invalid/refused/timeout/error), and each media socket
+upgrade a `media_ws.connect` span (`reconnect`, `outcome` open/refused/timeout/error); all three
+carry `traceparent` to the consumer and sit under the call's span. Callbacks restored from the
+outbox after a restart keep the call's trace. TraceQL: `{ name = "callback.deliver" && span.outcome = "dropped" }`.
+
 ### 13.4 Metrics in Mimir
 
-<!-- owner: P5.2 — this subsection replaces P1.2's placeholder of the same heading -->
 
 With `OTEL_ENABLED=true` (and `OTEL_METRICS_EXPORTER` not `none`) every metric of
 [`metrics.md`](metrics.md) is also pushed over OTLP every `OTEL_METRIC_EXPORT_INTERVAL`
@@ -934,3 +1041,66 @@ Labels are a closed set (`consumer`, `direction`, `trunk`, `result`, `outcome`, 
 `reason`, `limit`, `component`, …; `metrics.md`): never a call id, phone number, IP address
 or URL. The meter refuses to start with any other label key, so series counts stay bounded by
 consumers × trunks (`MAX_TRUNKS`) × closed enums.
+
+### 13.5 Grafana alert rules and dashboard
+
+The Grafana Cloud side is code in [`grafana/`](../grafana/README.md): a Terraform root module
+with its own S3 state key (`gossip/grafana/terraform.tfstate`), the rules as data in
+`grafana/rules/gossip-rules.yaml`, and the dashboard **GosSIP — Overview** (`/d/gossip-overview`).
+Every alert of §6 has a Grafana-managed counterpart with the same name, `for` and threshold, on
+the OTLP (Mimir) metric names and selecting `service_name=~"gossip(-.+)?"`; `GossipDown` becomes
+`GossipNotReporting` (no export for 10 minutes), the restart and fd rules read
+`gossip_build_info` and `gossip_process_*`, and the host rules need node_exporter series from a
+host agent (`host_rules_enabled`). Alerts carry `severity` (critical/warning), `deployment`
+(from the `-Staging`/`-Dedicated` suffix), `service = gossip` and `component`, so the consumer's
+notification policy routes them on a shared stack; `manage_routing = true` creates GosSIP's own
+Slack routing on a stack of its own. Apply by hand (`grafana/README.md`, "Apply"); CI only runs
+`terraform fmt`/`validate`, `go test ./grafana` and `promtool check rules`. To find a call:
+paste its `call_id` (or a `trace_id` from a log line or the test portal) into the dashboard's
+**Find a call** row.
+
+### 13.6 Triage: trace, then logs, then sngrep
+
+<!-- owner: P7 -->
+
+### 13.7 Export health and when the collector is down
+
+Telemetry never waits for the collector. Spans and log records go through a bounded queue
+per signal (4096 items); adding to it never blocks a call, and what does not fit is dropped
+and counted. Batches of up to 512 leave every 5 s (spans) or 2 s (logs), one request in flight
+per signal, each bounded by 10 s including the exporter's retries; metrics are collected and
+sent every `OTEL_METRIC_EXPORT_INTERVAL`, bounded by 30 s. With the collector down, memory
+stays bounded by the two queues (about 10 MB) and the edge sends one failing request per batch
+interval and signal. Calls, callbacks and recordings are unaffected.
+
+Every loss is counted (`gossip_otel_*` metrics on the Prometheus page, section 13.4, which
+keeps working when OTLP does not):
+
+| Reason | Meaning |
+|---|---|
+| `queue_full` | the queue was full when the item was made (collector slow or down for a while) |
+| `export_failed` | the batch's request failed after its retries |
+| `shutdown` | still queued when the stop budget ended |
+
+Failed requests are classified as `timeout` (no answer in time: a black-holed endpoint, a
+firewall), `rejected` (a 4xx other than 429: usually a wrong token or instance id, 401/403),
+`unavailable` (429, 5xx, connection refused or reset) or `other`.
+
+The edge logs `telemetry export failing` (`warn`, with `component` = `traces`, `metrics` or
+`logs`, `reason`, the `failures` and `dropped` since the previous line, and the `error` with
+any header value removed) at most once a minute per signal, and `telemetry export recovered`
+(`info`) after the next success. With `GOSSIP_LOG_STDOUT=false` these lines also go to stderr,
+since the OTLP log path may be the one failing (ADR 0033). What to do:
+
+- `rejected`: check the token and the instance id in the headers secret (Grafana Cloud answers
+  401 or 403), and the endpoint path (`…/otlp`; a 404 means the path is wrong).
+- `timeout` or `unavailable`: check outbound 443 to the endpoint's host from the edge host (a
+  security group, a proxy), and the Grafana Cloud status page. Nothing needs restarting: export
+  resumes on its own.
+- Steady `queue_full` with no failures: the volume outgrows the batches (more than about 800
+  spans or 2000 log records a second); lower the sampling ratio (section 13.3) or raise
+  `GOSSIP_LOG_LEVEL`.
+
+On SIGTERM the edge logs `stopped`, then flushes spans, a final metric collection and the
+logs within what is left of the stop's last step (`HTTPShutdownTimeout`, 5 s); the restart is
+never longer because of telemetry, and what cannot be sent by then is counted as `shutdown`.
