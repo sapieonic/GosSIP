@@ -34,13 +34,9 @@ const (
 	callbackDropped   = "dropped"
 )
 
-// Trunk probe results: the result label of sip_trunk_probes_total.
-const (
-	ProbeOK       = "ok"
-	ProbeTimeout  = "timeout"
-	ProbeRejected = "rejected"
-	ProbeError    = "error"
-)
+// ProbeOK is the result label of a trunk probe answered in time (sip_trunk_probes_total);
+// the others (timeout, rejected, error) are the trunks package's result values.
+const ProbeOK = "ok"
 
 // Limit label values of sip_channel_limit.
 const (
@@ -139,7 +135,7 @@ func (m *Metrics) RecordingSize(consumer string, bytes int64) {
 }
 
 // TrunkProbe counts one OPTIONS probe in sip_trunk_probes_total (result is
-// one of the Probe* values) and, for ProbeOK only, records its round trip in
+// ProbeOK or a trunks failure result) and, for ProbeOK only, records its round trip in
 // sip_trunk_probe_seconds.
 func (m *Metrics) TrunkProbe(consumer, trunk, result string, rtt time.Duration) {
 	m.add(mTrunkProbes, 1, consumer, trunk, result)

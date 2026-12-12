@@ -126,7 +126,7 @@ func TestProcessGauges(t *testing.T) {
 func TestHistogramExemplarFromSpan(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	m := &Metrics{provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)), registry: prometheus.NewRegistry()}
-	if err := m.buildTable(m.provider.Meter(meterName), &table); err != nil {
+	if err := m.buildTable(m.provider.Meter(ScopeName), &table); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Shutdown(context.Background()) })
@@ -168,4 +168,18 @@ func TestHistogramExemplarFromSpan(t *testing.T) {
 	if !found {
 		t.Fatal("no sip_answer_delay_seconds point")
 	}
+}
+
+// newWithTable builds a Metrics from defs instead of the package table, on a
+// manual reader, for tests of the build checks (TestForbiddenLabelRefused).
+func newWithTable(defs *[numMetrics]Def) (*Metrics, error) {
+	m := &Metrics{
+		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())),
+		registry: prometheus.NewRegistry(),
+	}
+	if err := m.buildTable(m.provider.Meter(ScopeName), defs); err != nil {
+		_ = m.provider.Shutdown(context.Background())
+		return nil, err
+	}
+	return m, nil
 }

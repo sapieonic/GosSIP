@@ -19,9 +19,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 )
 
-// meterName is the instrumentation scope of every GosSIP instrument (an alias of ScopeName).
-const meterName = ScopeName
-
 // Metrics holds the instruments built from the metric table and the
 // Prometheus registry they are exported through. Its recording methods are
 // safe for concurrent use and are no-ops on a nil *Metrics, so packages can
@@ -87,7 +84,7 @@ func New(opts Options) (*Metrics, error) {
 		provider: sdkmetric.NewMeterProvider(mpOpts...),
 		registry: reg,
 	}
-	if err := m.build(m.provider.Meter(meterName)); err != nil {
+	if err := m.build(m.provider.Meter(ScopeName)); err != nil {
 		_ = m.provider.Shutdown(context.Background())
 		return nil, err
 	}
@@ -96,20 +93,6 @@ func New(opts Options) (*Metrics, error) {
 }
 
 func (m *Metrics) build(meter metric.Meter) error { return m.buildTable(meter, &table) }
-
-// newWithTable builds a Metrics from defs instead of the package table, on a
-// manual reader, for tests of the build checks (TestForbiddenLabelRefused).
-func newWithTable(defs *[numMetrics]Def) (*Metrics, error) {
-	m := &Metrics{
-		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())),
-		registry: prometheus.NewRegistry(),
-	}
-	if err := m.buildTable(m.provider.Meter(meterName), defs); err != nil {
-		_ = m.provider.Shutdown(context.Background())
-		return nil, err
-	}
-	return m, nil
-}
 
 func (m *Metrics) buildTable(meter metric.Meter, defs *[numMetrics]Def) error {
 	for _, d := range defs {

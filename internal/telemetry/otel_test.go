@@ -39,10 +39,6 @@ func TestNilOTelIsSafeAndNoop(t *testing.T) {
 	if f := o.Propagator().Fields(); len(f) != 0 {
 		t.Fatalf("nil OTel propagator fields = %v, want none", f)
 	}
-	h := http.Header{"Traceparent": {"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}}
-	if got := o.Extract(ctx, h); got != ctx {
-		t.Fatal("nil OTel Extract changed the context")
-	}
 	rt := http.DefaultTransport
 	if o.Transport(rt) != rt {
 		t.Fatal("nil OTel Transport wrapped its argument")
@@ -139,3 +135,6 @@ func TestTransportInjectsWithoutOverwriting(t *testing.T) {
 		}
 	}
 }
+
+// Tracer returns TracerProvider().Tracer(ScopeName).
+func (o *OTel) Tracer() trace.Tracer { return o.TracerProvider().Tracer(ScopeName) }

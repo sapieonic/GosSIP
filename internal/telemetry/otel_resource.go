@@ -33,10 +33,7 @@ func buildResource(ctx context.Context, o ResourceOptions) (*resource.Resource, 
 	for _, k := range slices.Sorted(maps.Keys(o.Attributes)) {
 		extra = append(extra, attribute.String(k, o.Attributes[k]))
 	}
-	env := o.Environment
-	if env == "" {
-		env = o.Attributes[attrDeploymentEnvironmentName]
-	}
+	env := o.Attributes[attrDeploymentEnvironmentName]
 	if env == "" {
 		env = o.Attributes[attrDeploymentEnvironment]
 	}

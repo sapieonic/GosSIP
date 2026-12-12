@@ -38,12 +38,6 @@ func NewLogger(o LogOptions) *slog.Logger {
 	return slog.New(newFanoutHandler(o.Level, stdout, otlp))
 }
 
-// NewJSONLogger returns a JSON slog logger writing to w at the given minimum level, the
-// stdout sink of NewLogger alone. For tests and tools.
-func NewJSONLogger(w io.Writer, level slog.Leveler) *slog.Logger { //nolint:misspell // stdlib identifier
-	return NewLogger(LogOptions{Stdout: w, Level: level})
-}
-
 // newJSONHandler is the stdout sink. Values of type core.Secret are redacted by their
 // LogValue, MarshalJSON and Format methods, so this handler needs no special filtering.
 func newJSONHandler(w io.Writer, level slog.Leveler) slog.Handler { //nolint:misspell // stdlib identifier

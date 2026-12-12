@@ -65,7 +65,6 @@ type OTelOptions struct {
 // ResourceOptions describe the process in the OTel resource (ADR 0032 §3).
 type ResourceOptions struct {
 	ServiceName, ServiceVersion, InstanceID string
-	Environment                             string            // "": DeploymentFromServiceName(ServiceName)
 	Attributes                              map[string]string // OTEL_RESOURCE_ATTRIBUTES; never override the fields above
 }
 
@@ -285,9 +284,6 @@ func (o *OTel) TracerProvider() trace.TracerProvider {
 	}
 	return o.tp
 }
-
-// Tracer returns TracerProvider().Tracer(ScopeName).
-func (o *OTel) Tracer() trace.Tracer { return o.TracerProvider().Tracer(ScopeName) }
 
 // LoggerProvider returns the OTel logger provider, or a no-op provider when o is nil or
 // logs are off.

@@ -542,7 +542,7 @@ func TestCallMetrics(t *testing.T) {
 		}, nil},
 		{"trunk probe round trip only when ok", func(m *Metrics) {
 			m.TrunkProbe("a", "t1", ProbeOK, 50*time.Millisecond)
-			m.TrunkProbe("a", "t1", ProbeTimeout, 5*time.Second)
+			m.TrunkProbe("a", "t1", probeTimeout, 5*time.Second)
 		}, []want{{"sip_trunk_probe_seconds", map[string]string{"trunk": "t1"}, 1, 0.05}}, nil},
 	}
 	for _, tt := range tests {
@@ -567,11 +567,11 @@ func TestCallMetrics(t *testing.T) {
 
 func TestTrunkProbeCounts(t *testing.T) {
 	m := newMetrics(t, Options{})
-	for _, r := range []string{ProbeOK, ProbeOK, ProbeTimeout, ProbeRejected, ProbeError} {
+	for _, r := range []string{ProbeOK, ProbeOK, probeTimeout, probeRejected, probeError} {
 		m.TrunkProbe("a", "t1", r, 10*time.Millisecond)
 	}
 	fams := scrape(t, m)
-	for r, want := range map[string]float64{ProbeOK: 2, ProbeTimeout: 1, ProbeRejected: 1, ProbeError: 1} {
+	for r, want := range map[string]float64{ProbeOK: 2, probeTimeout: 1, probeRejected: 1, probeError: 1} {
 		if v, ok := sample(t, fams, "sip_trunk_probes_total", map[string]string{"consumer": "a", "trunk": "t1", "result": r}); !ok || v != want {
 			t.Errorf("sip_trunk_probes_total{result=%s} = %v (found %v), want %v", r, v, ok, want)
 		}
@@ -669,3 +669,10 @@ func TestExistingMetricsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Trunk probe failure results, as the trunks package reports them.
+const (
+	probeTimeout  = "timeout"
+	probeRejected = "rejected"
+	probeError    = "error"
+)

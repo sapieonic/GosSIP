@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"context"
 	"net/http"
 
 	"go.opentelemetry.io/otel/propagation"
@@ -17,15 +16,6 @@ func (o *OTel) Propagator() propagation.TextMapPropagator {
 		return propagation.NewCompositeTextMapPropagator()
 	}
 	return propagation.TraceContext{}
-}
-
-// Extract returns ctx with the remote span context of h's traceparent and tracestate.
-// ctx is returned unchanged when o is nil.
-func (o *OTel) Extract(ctx context.Context, h http.Header) context.Context {
-	if o == nil {
-		return ctx
-	}
-	return o.Propagator().Extract(ctx, propagation.HeaderCarrier(h))
 }
 
 // Transport wraps rt so that every request carries traceparent and tracestate from its

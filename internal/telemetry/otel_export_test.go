@@ -202,13 +202,6 @@ func TestBuildResource(t *testing.T) {
 			t.Errorf("%s = %q, want qa", k, v.AsString())
 		}
 	}
-	res, err = buildResource(t.Context(), ResourceOptions{ServiceName: "gossip-Dedicated", Environment: "special"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v, _ := res.Set().Value(attribute.Key("deployment.environment")); v.AsString() != "special" {
-		t.Errorf("explicit environment = %q", v.AsString())
-	}
 	if _, err := buildResource(t.Context(), ResourceOptions{}); err == nil {
 		t.Error("empty service name accepted")
 	}

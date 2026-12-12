@@ -141,7 +141,7 @@ func TestOTelExportsAndFlushesOnStop(t *testing.T) {
 	if code, _ := do(t, http.MethodGet, a.OpsURL()+"/metrics", "", ""); code != http.StatusOK {
 		t.Fatalf("metrics %d", code)
 	}
-	_, span := o.Tracer().Start(t.Context(), "test.before_stop")
+	_, span := o.TracerProvider().Tracer(telemetry.ScopeName).Start(t.Context(), "test.before_stop")
 	span.End()
 
 	start := time.Now()
@@ -234,7 +234,7 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		_, span := o.Tracer().Start(t.Context(), "x")
+		_, span := o.TracerProvider().Tracer(telemetry.ScopeName).Start(t.Context(), "x")
 		span.End()
 	}
 	start := time.Now()
