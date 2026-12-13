@@ -31,16 +31,18 @@ type Error struct {
 }
 
 // Error names the subject and, for each violation, its location and rule. It never holds
-// a value from the payload (ADR 0040), so it is safe to log.
+// a value from the payload (ADR 0040), so it is safe to log: a location segment that is
+// not a property name of the contract (a key the client chose in a map such as
+// stream_params) is shown as "*".
 func (e *Error) Error() string {
-	return e.render(func(v Violation) string { return v.rule() }) // guard:M47 — no submitted value in a contract error
+	return e.render(safeLocation, func(v Violation) string { return v.rule() }) // guard:M47 — no submitted value in a contract error
 }
 
-// Detail is Error with each violation's Reason, in the validator's words. Reasons quote
-// the values that failed: use it only in tests and test tools, never in a log line or a
-// response of the edge.
+// Detail is Error with each violation's full location and Reason, in the validator's
+// words. Reasons quote the values that failed: use it only in tests and test tools, never
+// in a log line or a response of the edge.
 func (e *Error) Detail() string {
-	return e.render(func(v Violation) string { return v.Reason })
+	return e.render(func(loc string) string { return loc }, func(v Violation) string { return v.Reason })
 }
 
 // Detail returns err's Detail when it is an *Error, else err.Error().
@@ -62,7 +64,7 @@ func (v Violation) rule() string {
 	return v.Rule
 }
 
-func (e *Error) render(what func(Violation) string) string {
+func (e *Error) render(where func(string) string, what func(Violation) string) string {
 	var b strings.Builder
 	b.WriteString("contract: ")
 	b.WriteString(e.Subject)
@@ -76,7 +78,7 @@ func (e *Error) render(what func(Violation) string) string {
 			b.WriteString("; ")
 		}
 		if v.Location != "" {
-			b.WriteString(v.Location)
+			b.WriteString(where(v.Location))
 			b.WriteString(": ")
 		}
 		b.WriteString(what(v))

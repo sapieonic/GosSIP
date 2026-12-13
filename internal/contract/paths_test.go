@@ -174,9 +174,10 @@ func TestFromValidatorErrors(t *testing.T) {
 			t.Errorf("violation %d = %+v, want %+v", i, e.Violations[i], want[i])
 		}
 	}
-	// Error never holds a Reason (they quote values); Detail does.
+	// Error never holds a Reason (they quote values); Detail does. "u" is not a property
+	// name of the contract, so Error shows it as "*".
 	if strings.Contains(e.Error(), "token") || strings.Contains(e.Error(), "not found") ||
-		!strings.Contains(e.Error(), "/u: pattern") || !strings.Contains(e.Detail(), "token=t") {
+		!strings.Contains(e.Error(), "/*: pattern") || !strings.Contains(e.Detail(), "token=t") {
 		t.Errorf("Error %q / Detail %q", e.Error(), e.Detail())
 	}
 }

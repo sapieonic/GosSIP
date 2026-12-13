@@ -75,6 +75,12 @@ chose to put them:
    <problem>`; the router's parameter errors map to `format`, `required` or
    `multiple_values`. The offer log lines get the safe text through `Error()`. M47 (contract
    errors) and M48 (the control API's `invalid_request`) cover this.
+   *(Amended after the second code review of the audit, 2026-12-13.)* A location can hold a
+   key the client chose: `/stream_params/<key>` is a map. `Error()` now shows a location
+   segment only when it is a property name of the contract (any name under `properties` in
+   `api/openapi.yaml` or `api/schemas/*.json`) or an array index, and `*` otherwise
+   (`/stream_params/*`); `Detail()` keeps the full location. The control API's
+   `details.field` is unchanged: it goes back to the client that sent the key. Guard M56.
 7. **Start-up errors show a refused URL without userinfo, query or fragment**
    (`urlpolicy.Redact`), as the OTLP endpoint parser already shows only `scheme://host`.
 8. **No Secret behind an unexported field prints raw.** A struct that keeps a `core.Secret` in
