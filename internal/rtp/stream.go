@@ -168,6 +168,16 @@ type Stream struct {
 	qHead     int
 	qLen      int
 	rtcpPeer  netip.AddrPort
+	// streamSSRC is the SSRC of the call's audio stream from the latched source;
+	// telephone-events with another SSRC are dropped (audit VOIP-6). The first audio or
+	// comfort-noise packet after a latch sets it; another SSRC replaces it only after
+	// ssrcSwitchRun consecutive valid audio packets (sequence +1) with no packet of the
+	// current SSRC in between. Forgotten on re-latch and media move.
+	streamSSRC    uint32
+	hasStreamSSRC bool
+	ssrcCand      uint32
+	ssrcCandSeq   uint16
+	ssrcCandRun   int
 
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -315,6 +325,7 @@ func (s *Stream) SetRemote(r Remote) {
 	}
 	if moved {
 		s.rtcpPeer = netip.AddrPort{}
+		s.hasStreamSSRC, s.ssrcCandRun = false, 0
 		if !s.latch.SetRemote(r.Addr, r.AllowedSourceIPs, now) {
 			s.stats.RemoteRefused++
 			s.log.Warn("rtp remote address refused by policy", "addr", r.Addr.Addr())
@@ -523,6 +534,24 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	}
 	if cur, _ := s.latch.Latched(); cur != prev {
 		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
+		s.hasStreamSSRC, s.ssrcCandRun = false, 0
+	}
+	if (isAudio || isCN) && !s.hasStreamSSRC {
+		s.streamSSRC, s.hasStreamSSRC = h.SSRC, true
+	}
+	switch {
+	case !s.hasStreamSSRC:
+	case h.SSRC == s.streamSSRC:
+		s.ssrcCandRun = 0 // the current stream is alive: cancel any switch
+	case isAudio && valid:
+		// A carrier that switches SSRC mid-call keeps working once the new SSRC has sent a
+		// short run of audio; a spoofer interleaved with the real stream never gets there.
+		s.noteSSRCCandidate(h.SSRC, h.SequenceNumber)
+	case isDTMF: // guard:M44 DTMF only from the call's audio SSRC
+		// An RFC 4733 event from another SSRC is not part of the call's stream, even from
+		// the latched address: it could be a spoofer forging the trunk's media address.
+		s.stats.ForeignDrops++
+		return nil
 	}
 	// Accept only lets an invalid packet through from the latched source,
 	// and AcceptExact lets comfort noise latch only the exact SDP address:
@@ -563,6 +592,24 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	}
 	s.jb.Push(h.SSRC, h.SequenceNumber, h.Timestamp, payload, now)
 	return nil
+}
+
+// ssrcSwitchRun is how many consecutive audio packets a new SSRC from the latched source
+// must send before it becomes the call's stream (and its DTMF is accepted).
+const ssrcSwitchRun = 3
+
+// noteSSRCCandidate counts a run of audio packets from an SSRC other than the stream's and
+// switches the stream to it after ssrcSwitchRun. Caller holds s.mu.
+func (s *Stream) noteSSRCCandidate(ssrc uint32, seq uint16) {
+	if s.ssrcCandRun > 0 && ssrc == s.ssrcCand && seq == s.ssrcCandSeq+1 {
+		s.ssrcCandRun++
+	} else {
+		s.ssrcCand, s.ssrcCandRun = ssrc, 1
+	}
+	s.ssrcCandSeq = seq
+	if s.ssrcCandRun >= ssrcSwitchRun {
+		s.streamSSRC, s.ssrcCandRun = ssrc, 0
+	}
 }
 
 func (s *Stream) clockLoop() {

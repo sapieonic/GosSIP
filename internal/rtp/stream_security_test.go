@@ -190,3 +190,22 @@ func TestStreamDTMFOnlyFromTheAudioSSRC(t *testing.T) {
 		t.Fatal("digit after an SSRC change not delivered")
 	}
 }
+
+// A spoofer that sends audio with its own SSRC between the real stream's packets never
+// becomes the stream, so its DTMF is still dropped (audit VOIP-6).
+func TestStreamSpoofedAudioDoesNotTakeOverDTMF(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	const realSSRC, spoofSSRC = 0x1111, 0xBAD
+	for i := range 20 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), realSSRC, make([]byte, 160)), trunk, at(20*i))
+		s.handleRTP(rawRTP(8, uint16(500+i), uint32(9000+i*160), spoofSSRC, make([]byte, 160)), trunk, at(20*i+5))
+		s.handleRTP(rawRTP(101, uint16(900+i), 77777, spoofSSRC, []byte{9, 0x80 | 10, 0x03, 0x20}), trunk, at(20*i+6))
+	}
+	select {
+	case d := <-s.DTMF():
+		t.Fatalf("spoofed digit %v delivered", d)
+	default:
+	}
+}
