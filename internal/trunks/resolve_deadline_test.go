@@ -36,17 +36,19 @@ func (r blockingResolver) LookupNetIP(ctx context.Context, _, _ string) ([]netip
 // longer than that; the trunk is refused as unresolvable.
 func TestPutResolveHasADeadline(t *testing.T) {
 	t.Parallel()
+	const timeout = 300 * time.Millisecond
 	res := blockingResolver{deadlines: make(chan time.Duration, 1)}
 	r, src := newTestRegistry(t, nil, func(c *Config) {
 		c.Guard = PublicGuard{Resolver: res, Own: []netip.Addr{ownIP}}
+		c.ResolveTimeout = timeout
 	})
 	spec := validSpec()
 	spec.Host = "slow-dns.test"
 	start := time.Now()
 	_, _, err := r.Put(context.Background(), agency, "main", spec)
 	left := <-res.deadlines
-	if left < 0 || left > 5*time.Second {
-		t.Fatalf("lookup deadline in %v, want at most 5s", left)
+	if left < 0 || left > timeout {
+		t.Fatalf("lookup deadline in %v, want at most %v", left, timeout)
 	}
 	if took := time.Since(start); took > left+2*time.Second {
 		t.Errorf("Put took %v, deadline was %v", took, left)
@@ -57,5 +59,14 @@ func TestPutResolveHasADeadline(t *testing.T) {
 	}
 	if _, ok := r.Get(agency, "main"); ok || src.count() != 0 {
 		t.Fatal("trunk stored or source filter updated")
+	}
+}
+
+// TestResolveTimeoutDefault: without a setting, a trunk host lookup gets 5 s.
+func TestResolveTimeoutDefault(t *testing.T) {
+	r := New(Config{Guard: PublicGuard{}, Sources: &fakeSources{}, Logger: testLogger()})
+	defer r.Close()
+	if r.cfg.ResolveTimeout != DefaultResolveTimeout || DefaultResolveTimeout != 5*time.Second {
+		t.Fatalf("resolve timeout %v (default %v), want 5s", r.cfg.ResolveTimeout, DefaultResolveTimeout)
 	}
 }

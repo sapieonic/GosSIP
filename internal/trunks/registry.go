@@ -79,6 +79,9 @@ type realClock struct{}
 func (realClock) Now() time.Time                         { return time.Now() }
 func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
+// DefaultResolveTimeout bounds the DNS lookup of a trunk host at PUT /v1/trunks.
+const DefaultResolveTimeout = 5 * time.Second
+
 // Config configures a Registry. Every field is optional.
 type Config struct {
 	// Guard resolves and checks hosts and inbound sources. Default:
@@ -124,6 +127,9 @@ type Config struct {
 	Jitter func(interval time.Duration, first bool) time.Duration
 	// CheckTimeout bounds Check. Default 5 s (api/openapi.yaml).
 	CheckTimeout time.Duration
+	// ResolveTimeout bounds the DNS lookup of a trunk host in Put, on top of the
+	// request's own context. Default DefaultResolveTimeout.
+	ResolveTimeout time.Duration
 	// AllowedDestinationPrefixes is the edge-wide destination allowlist
 	// (GOSSIP_ALLOWED_DESTINATION_PREFIXES): Target and DialTarget narrow each
 	// trunk's allowed_prefixes by it. Empty: the trunk's list alone.
@@ -213,6 +219,9 @@ func New(cfg Config) *Registry {
 	if cfg.CheckTimeout <= 0 {
 		cfg.CheckTimeout = 5 * time.Second
 	}
+	if cfg.ResolveTimeout <= 0 {
+		cfg.ResolveTimeout = DefaultResolveTimeout
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -268,7 +277,11 @@ func (r *Registry) Put(ctx context.Context, c core.ConsumerID, id string, spec S
 	if len(bad) > 0 {
 		return Trunk{}, false, &ValidationError{Fields: bad}
 	}
-	addrs, err := r.cfg.Guard.ResolveHost(ctx, s.Host)
+	// The request's context ends only when the client goes away: a DNS server that never
+	// answers would otherwise hold the request for as long as Go's resolver retries.
+	rctx, cancel := context.WithTimeout(ctx, r.cfg.ResolveTimeout)
+	addrs, err := r.cfg.Guard.ResolveHost(rctx, s.Host)
+	cancel()
 	if err != nil {
 		var he *netguard.HostError
 		if !errors.As(err, &he) {
