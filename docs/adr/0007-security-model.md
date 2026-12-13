@@ -29,6 +29,12 @@ addresses (SSRF).
   takes no token from any bucket, and an in-dialog-looking request (ACK, CANCEL, tagged BYE …)
   with an unknown Call-ID takes from the tight bucket. A message with two Call-ID headers, a
   folded one or a comma in it is never treated as known. The same applies on TCP, per message.
+  *(Amended in the 2026-12 security audit, finding VOIP-2.)* Only an in-dialog or
+  transaction-continuing request (ACK, CANCEL, or a tag on the first To header) of a known
+  dialog is exempt; an out-of-dialog request (a new INVITE, OPTIONS, REGISTER …) takes from the
+  tight bucket even when it reuses a live Call-ID, so a source cannot send new calls at any rate
+  by reusing (or first creating) one. The To-tag test agrees with sipgo: the last `tag`
+  parameter counts, and a value followed by anything but white space is not a tag.
 - **TCP connection bounds.** A SIP TCP connection idle for `GOSSIP_SIP_TCP_IDLE_TIMEOUT` (10 min)
   is closed; an accepted one that has not sent a complete header section within
   `GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT` (30 s) is closed; at most

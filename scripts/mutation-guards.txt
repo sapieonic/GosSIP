@@ -88,3 +88,5 @@ M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\)
 # -- Security audit 2026-12, telephony (ADR 0037-0039)
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/session | ^TestDialRefusedBeforeInvite$
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/trunks | ^TestDialableKeepsAllowedNumbersInsideTheAllowlist$
+M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/netguard | ^TestClassifySIPKnown$
+M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$

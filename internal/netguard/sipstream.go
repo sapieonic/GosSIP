@@ -22,8 +22,8 @@ const MaxSIPMessage = 65535
 // closes it too. A message is charged when its header section is complete, before sipgo
 // can act on it, because the read that completes it passes Feed first.
 type SIPStream struct {
-	// Known, when set, sorts every message as ClassifySIPKnown does: a
-	// request of a known dialog is charged as TrafficKnown, any other
+	// Known, when set, sorts every message as ClassifySIPKnown does: an
+	// in-dialog request of a known dialog is charged as TrafficKnown, any other
 	// in-dialog-looking request as TrafficNew. Set it before the first Feed.
 	Known func(callID []byte) bool
 

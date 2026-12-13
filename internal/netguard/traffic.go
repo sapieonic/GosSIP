@@ -23,10 +23,12 @@ const (
 	TrafficResponse
 	// TrafficConn is a new TCP connection. It takes from the tight bucket.
 	TrafficConn
-	// TrafficKnown is a request whose Call-ID belongs to a dialog the edge
-	// knows (live or being set up); see ClassifySIPKnown. Like a response it
-	// must come from an allowed source but takes no token: forged in-dialog
-	// requests cannot drain a bucket that the trunk's real requests need.
+	// TrafficKnown is an in-dialog or transaction-continuing request (ACK,
+	// CANCEL, or a To tag) whose Call-ID belongs to a dialog the edge knows
+	// (live or being set up); see ClassifySIPKnown. Like a response it must
+	// come from an allowed source but takes no token: forged in-dialog
+	// requests cannot drain a bucket that the trunk's real requests need. A
+	// request that could start a dialog never gets it.
 	TrafficKnown
 )
 
@@ -67,13 +69,18 @@ func (t Traffic) String() string {
 func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
 
 // ClassifySIPKnown is ClassifySIP with a dialog lookup (ADR 0007, lead
-// decision D4). When known is not nil, a request whose single Call-ID
-// header (SIPCallID) known reports as a live or pending dialog is
-// TrafficKnown, and any other request that ClassifySIP would put in the
-// dialog bucket is TrafficNew: a spoofed source can then neither drain the
+// decision D4). When known is not nil, an in-dialog or transaction-continuing
+// request (ACK, CANCEL, or any request whose first To header carries a tag)
+// whose single Call-ID header (SIPCallID) known reports as a live or pending
+// dialog is TrafficKnown, and any other request that ClassifySIP would put in
+// the dialog bucket is TrafficNew: a spoofed source can then neither drain the
 // bucket a trunk's real in-dialog requests take from, nor get in-dialog
-// treatment for a dialog that does not exist. Responses and keep-alives are
-// sorted as by ClassifySIP. known must not retain its argument.
+// treatment for a dialog that does not exist. An out-of-dialog request (no To
+// tag: a new INVITE, OPTIONS, REGISTER, ...) always takes the tight bucket,
+// even with a live Call-ID: a source that knows one, or has just made one
+// known with its own INVITE, cannot send new calls at any rate (audit
+// VOIP-2). Responses and keep-alives are sorted as by ClassifySIP. known must
+// not retain its argument.
 func ClassifySIPKnown(b []byte, known func(callID []byte) bool) Traffic {
 	worst := classifyKnown(b, known)
 	for {
@@ -119,7 +126,8 @@ func classifyKnown(b []byte, known func([]byte) bool) Traffic {
 	if known == nil || !isRequest(b) {
 		return k // no lookup, a response, a keep-alive or garbage
 	}
-	if id, ok := SIPCallID(b); ok && known(id) {
+	// guard:M41 a live Call-ID exempts only in-dialog requests from the bucket.
+	if id, ok := SIPCallID(b); ok && inDialog(b) && known(id) {
 		return TrafficKnown
 	}
 	if k == TrafficDialog {
@@ -164,6 +172,18 @@ func isRequest(b []byte) bool {
 	line, _ := cutLine(skipCRLF(b))
 	_, p2, ok := split3(line)
 	return ok && isRequestTail(p2)
+}
+
+// inDialog reports whether the request at the start of b continues a
+// transaction (ACK, CANCEL) or names a dialog (a tag on its first To header,
+// RFC 3261 §12.2). Anything else is out of dialog.
+func inDialog(b []byte) bool {
+	line, rest := cutLine(skipCRLF(b))
+	method, _, ok := split3(line)
+	if !ok {
+		return false
+	}
+	return equalFold(method, "ACK") || equalFold(method, "CANCEL") || toHasTag(rest)
 }
 
 func classifyRequest(method, headers []byte) Traffic {
@@ -241,15 +261,16 @@ func toHasTag(h []byte) bool {
 	return false
 }
 
-var tagEq = []byte("tag=")
-
-// hasTagParam scans a name-addr or addr-spec header value for a ";tag="
-// header parameter with a non-empty value. Parameters inside <...> belong
-// to the URI and quoted strings are skipped. The match is as strict as
-// sipgo's (lower-case "tag", no white space around ';' or '='), so a tag
-// sipgo would not see never moves a request to the dialog bucket.
+// hasTagParam scans a name-addr or addr-spec header value for a "tag" header
+// parameter with a non-empty value. Parameters inside <...> belong to the URI
+// and quoted strings are skipped. The match is at least as strict as sipgo's:
+// the name is lower-case "tag" right after ';' and right before '=' (sipgo
+// does not see "TAG", "; tag" or "tag ="), and, as in sipgo, the last tag
+// parameter wins, so "tag=abc;tag=" has no tag (threat model §7.2). A tag sipgo
+// would not see never moves a request to the dialog bucket.
 func hasTagParam(v []byte) bool {
 	inQuote, inAngle := false, false
+	found, ok := false, false
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		switch {
@@ -269,16 +290,26 @@ func hasTagParam(v []byte) bool {
 		case c == '<':
 			inAngle = true
 		case c == ';':
-			if bytes.HasPrefix(v[i+1:], tagEq) && isTagValue(v[i+5:]) {
-				return true
+			rest := v[i+1:]
+			if !bytes.HasPrefix(rest, tagName) || len(rest) > len(tagName) && isTokenChar(rest[len(tagName)]) {
+				continue // another parameter, such as tagx
 			}
+			// A tag parameter; only "tag=<value>" can hold a tag, any other
+			// spelling counts as an empty one.
+			found = true
+			ok = len(rest) > len(tagName) && rest[len(tagName)] == '=' && isTagValue(rest[len(tagName)+1:])
 		}
 	}
-	return false
+	return found && ok
 }
 
+var tagName = []byte("tag")
+
 // isTagValue reports whether v starts with a non-empty token that ends the
-// parameter: at the end, at ';' or at white space.
+// parameter: at the end, at ';', or at white space followed only by white
+// space up to the next ';' or the end. sipgo keeps everything up to the next
+// ';' as the value ("abc x" for "tag=abc x"); such a value is not taken as a
+// tag here.
 func isTagValue(v []byte) bool {
 	n := 0
 	for n < len(v) && isTokenChar(v[n]) {
@@ -287,7 +318,15 @@ func isTagValue(v []byte) bool {
 	if n == 0 {
 		return false
 	}
-	return n == len(v) || v[n] == ';' || isLWS(v[n])
+	for ; n < len(v); n++ {
+		switch {
+		case v[n] == ';':
+			return true
+		case !isLWS(v[n]):
+			return false
+		}
+	}
+	return true
 }
 
 func isLWS(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
