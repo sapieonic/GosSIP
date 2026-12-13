@@ -114,7 +114,9 @@ then shows `recording.status: failed` if it was asked for).
 ## 4. Idempotency
 
 Send an `Idempotency-Key` header on every `POST /v1/calls` (1–255 printable ASCII; use your own
-attempt id). Keys are per consumer, kept 24 h in memory.
+attempt id). Keys are per consumer, kept 24 h in memory. An `Idempotency-Key` header that is
+present but empty (or only white space) is refused with `400 invalid_request`
+(`details.field: Idempotency-Key`); leave the header out if you have no key.
 
 | Situation | Answer |
 |---|---|

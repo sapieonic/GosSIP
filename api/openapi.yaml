@@ -93,7 +93,9 @@ info:
 
     ## Idempotency
     `POST /v1/calls` accepts an `Idempotency-Key` **header** (not a body field), 1–255 printable
-    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory, at most
+    ASCII characters. A header that is present but empty (or only white space) is refused with
+    `400 invalid_request` (`details.field = Idempotency-Key`, `details.problem = pattern`); it
+    is never treated as "no key". Keys are scoped to the consumer and kept for 24 h in memory, at most
     100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
     beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
     dials again.
@@ -819,7 +821,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: See "Idempotency". Strongly recommended for every dial.
+      description: See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
       schema:
         type: string
         pattern: '^[\x21-\x7E]{1,255}$'

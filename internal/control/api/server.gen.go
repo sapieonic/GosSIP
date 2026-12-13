@@ -1826,7 +1826,7 @@ type UrlNotAllowed = Error
 
 // CreateCallParams defines parameters for CreateCall.
 type CreateCallParams struct {
-	// IdempotencyKey See "Idempotency". Strongly recommended for every dial.
+	// IdempotencyKey See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
