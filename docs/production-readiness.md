@@ -65,10 +65,13 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 | Panics in a call goroutine kill the process | **fixed**: each per-call goroutine (the SIP dialog's state machine, transaction readers and sender included) recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
 | Any client can send a `traceparent` before it is authenticated (the control API span starts before auth), forcing `sampled=01` or joining a known trace id | **fixed**: the bearer token is checked before the span starts; a request that does not authenticate gets a new root span, sampled by the operator's ratio alone, with the incoming `traceparent` kept only as a span link (no `tracestate`). Authenticated consumers still continue their own trace (and, as ADR 0035 item 2 says, their sampled flag). ADR 0041 (amends ADR 0035 item 6); `TestTracingUnauthenticatedParentIsOnlyALink` |
+| Security audit 2026-12 ([`security/audit-2026-12.md`](security/audit-2026-12.md)): 42 findings (1 high toll-fraud bypass through national number formats, 6 medium: rate-limit bypass with a live Call-ID, spoofed INVITEs holding channels, DID squatting after a restart, raw SIP in logs, withheld caller ID ignored, an auth-throttle lock-out) | **31 fixed** with regression and mutation tests (ADRs 0037–0042); 7 accepted ([`security/threat-model.md`](security/threat-model.md) §7.3); open: pin Actions by SHA and the Go build image by digest, add a workflow linter, a green govulncheck run on the release commit; 8 product questions in the audit report |
 
 ## Go-live checklist
 
-Before the first real call, in order.
+Before the first real call, in order. The security hardening checklist is in
+[`security/audit-2026-12.md`](security/audit-2026-12.md#hardening-checklist); work through it with
+the items below.
 
 1. **Alerts.** Load the corrected alert rules of [`operations.md`](operations.md) §6 into
    Prometheus, with the missing ones (callbacks retrying, inbound offer timeouts, unplanned

@@ -8,6 +8,11 @@ GosSIP runs as **one instance** (ADR 0013) on one EC2 host with an Elastic IP, i
 **host networking** (ADR 0012). See [`../deploy/docker-compose.yml`](../deploy/docker-compose.yml)
 and [`../deploy/gossip.env.example`](../deploy/gossip.env.example).
 
+Security: the threat model is [`security/threat-model.md`](security/threat-model.md), and the
+2026-12 audit's hardening checklist (firewall, secrets, Caddy, test portal off) is in
+[`security/audit-2026-12.md`](security/audit-2026-12.md#hardening-checklist). Changes an
+operator must know about when upgrading are in §14.
+
 ## 1. Ports
 
 | Purpose | Protocol / port | Bound to | Reached from |
