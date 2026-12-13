@@ -110,6 +110,12 @@ Notes:
   de-duplication, not the nonce.
 * **Multiple consumers.** If one service verifies for several consumer ids, keep secrets per
   consumer id and include the consumer id in the replay key.
+* **Several replicas.** If more than one process or host verifies for the same consumer (several
+  pods behind a load balancer), they must share **one** replay cache (Redis, the database, …).
+  With a cache per replica, a captured request, including a media WebSocket upgrade, can be
+  replayed to another replica within the ±300 s window and is accepted there. The upgrade's
+  `X-Gossip-Call-Id` header is not signed: bind a socket to a call only from the signed `start`
+  frame. (Security audit 2026-12, finding CRYPTO-4.)
 
 ## 6. WebSocket upgrade
 

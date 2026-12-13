@@ -356,7 +356,9 @@ Steps (full text in [`api/signing.md`](../api/signing.md) §5):
 5. Compute `HMAC-SHA256(secret, canonical)` for each of your secrets and compare with every `v1=`
    entry in constant time. No match → 401.
 6. Only then check the nonce against a replay cache keyed by (consumer, nonce), kept ≥ 600 s.
-   Seen → 401. Otherwise store it.
+   Seen → 401. Otherwise store it. Every replica that verifies for the same consumer must use
+   the **same** cache (for example Redis); a cache per replica lets a captured request,
+   including a media WebSocket upgrade, be replayed to another replica (`api/signing.md` §5).
 7. De-duplicate events by `event_id` (retries have a new nonce but the same `event_id`).
 
 Node.js sketch:
