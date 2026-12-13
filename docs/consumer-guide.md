@@ -489,6 +489,8 @@ v1, so do not compare edge-to-consumer payloads strictly.
 * **Nonces for de-duplication:** use `event_id`.
 * **`X-Gossip-Event`, `X-Gossip-Event-Id`, `X-Gossip-Call-Id` headers:** they are not signed; read
   the signed body (or the `start` frame) instead.
+* **`traceparent` and `X-Gossip-Trace-Id`:** they are for correlation only, are not signed, and
+  are absent while the operator has trace export off (section 13).
 * **State across a restart:** trunks, DIDs, live calls, call records and idempotency keys are lost
   when the boot id changes. Only recordings in the spool, and the final callbacks of calls a
   crash cut (`edge_restart`), survive.
@@ -506,3 +508,40 @@ v1, so do not compare edge-to-consumer payloads strictly.
 * **Handoff:** the endpoint exists but returns 501.
 * **One instance forever:** do not cache "GosSIP has my trunk" beyond one boot id, and do not
   assume call ids encode anything.
+
+## 13. Tracing: `traceparent` and `X-Gossip-Trace-Id`
+
+When the operator turns on trace export (`OTEL_ENABLED=true`, see
+[`operations.md`](operations.md)), GosSIP speaks [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+on every HTTP exchange with you, so a call shows up in your tracing back end as part of your
+own trace. It is optional on both sides: nothing changes if you ignore it.
+
+**Send `traceparent` on control API requests.** Put the `traceparent` (and `tracestate`, if you
+have one) of the span that makes the request on every control call; any OpenTelemetry HTTP
+client instrumentation does this. GosSIP continues that trace: the request's span, and for
+`POST /v1/calls` the whole call (SIP set-up, your callbacks, the media socket, the recording
+upload), become children of your span, even though the call outlives your request. Without a
+`traceparent` every request starts a new trace. GosSIP's sampler follows yours: a
+`traceparent` whose sampled flag is `00` is not recorded at the edge either, unless the
+operator chose to sample independently (ADR 0035).
+
+**Read `X-Gossip-Trace-Id` from responses.** While tracing is on, every response carries
+`X-Gossip-Trace-Id`, the request's trace id (32 lower-case hex digits, yours when you sent a
+`traceparent`), next to `X-Request-Id`. Log it with the `call_id`, and quote both when you
+report a problem: the operator opens the trace first. Do not require the header; it is absent
+when tracing is off.
+
+**Accept `traceparent` on what GosSIP sends you.** Callbacks, inbound offers and the media
+WebSocket upgrade carry the `traceparent` (and `tracestate`) of GosSIP's span for that attempt.
+Continue it in your handler (an OpenTelemetry HTTP server instrumentation does) so your
+handling joins the call's trace. Each retry of a callback is its own span with its own
+`traceparent` in the same trace; a callback re-sent after a GosSIP restart still joins the
+call's trace. An inbound call starts a new trace at GosSIP (SIP carries none): continue the
+offer's `traceparent`, and the call's later callbacks share its trace id.
+
+**Never trust it.** `traceparent` is outside the request signature (`api/signing.md`): use it
+to correlate, never to authenticate, authorise or de-duplicate (use `event_id`), and never
+reject a request because it lacks one or carries an invalid one. GosSIP ignores an invalid
+`traceparent` from you and starts a new trace. Do not put secrets or personal data in
+`tracestate`: it is copied into GosSIP's outgoing requests. GosSIP itself never puts phone
+numbers, URLs or tokens in span attributes.

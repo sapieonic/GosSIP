@@ -122,6 +122,10 @@ type CallView struct {
 	Recording                                        *RecordingInfo
 	CheckRunID                                       string
 	DroppedEvents                                    int
+	// TraceID is the call's trace id (32 hex digits), for the trace link: the dial's
+	// X-Gossip-Trace-Id (or the traceparent the portal sent), or the trace id of the
+	// inbound offer's traceparent. "" when unknown.
+	TraceID string
 	// EdgeGone: GET /v1/calls/{id} answered 404 not_found, so the edge no longer knows the
 	// call (it restarted). The call is no longer live and is not polled again, but no Final
 	// is invented: a late callback still fills it.

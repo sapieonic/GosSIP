@@ -164,9 +164,16 @@ func TestLoadOptional(t *testing.T) {
 	m["DATA_DIR"] = "/var/lib/testportal"
 	m["CALLBACK_SECRETS"] = testCallback + "," + testCallback + "x"
 	m["CHECK_NUMBERS"] = `{"busy":"+919990000002"}`
+	m["TRACE_URL_TEMPLATE"] = `https://grafana.example.com/explore?left={"queries":[{"query":"{trace_id}"}]}`
 	c, probs := load(t, m)
 	if probs != nil {
 		t.Fatalf("problems: %q", probs)
+	}
+	if got := c.TraceURL("0af7651916cd43dd8448eb211c80319c"); got != `https://grafana.example.com/explore?left={"queries":[{"query":"0af7651916cd43dd8448eb211c80319c"}]}` {
+		t.Fatalf("TraceURL = %q", got)
+	}
+	if ForTest().TraceURL("0af7651916cd43dd8448eb211c80319c") != "" {
+		t.Fatal("TraceURL without a template")
 	}
 	if c.PublicURL != "https://portal.example.com:8443" || c.ListenAddr != "10.0.1.5:8088" || c.ConsumerID != "tp-2" ||
 		c.AdminToken != testAdmin || !c.AllowDrain || c.TrustedProxies[0] != netip.MustParsePrefix("10.0.0.0/8") ||
@@ -266,6 +273,10 @@ func TestLoadProblems(t *testing.T) {
 		{"hook not loopback", map[string]string{"INSECURE_DEV": "true", "PUBLIC_URL": "http://127.0.0.1:8088", "DEV_SIMTRUNK_HOOK": "http://10.0.0.1:8099"}, nil, "GOSSIP_TESTPORTAL_DEV_SIMTRUNK_HOOK: want http://<loopback"},
 		{"bad check numbers", map[string]string{"CHECK_NUMBERS": `{"busy":"12"}`}, nil, "GOSSIP_TESTPORTAL_CHECK_NUMBERS: entry \"busy\""},
 		{"check numbers not JSON", map[string]string{"CHECK_NUMBERS": `busy=+91`}, nil, "GOSSIP_TESTPORTAL_CHECK_NUMBERS: want a JSON object"},
+		{"trace template without placeholder", map[string]string{"TRACE_URL_TEMPLATE": "https://grafana.example.com/explore"}, nil, "GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE: must contain {trace_id}"},
+		{"trace template not http", map[string]string{"TRACE_URL_TEMPLATE": "javascript:alert('{trace_id}')"}, nil, "GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE: want an absolute http(s):// URL"},
+		{"trace template relative", map[string]string{"TRACE_URL_TEMPLATE": "/trace/{trace_id}"}, nil, "GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE: want an absolute"},
+		{"trace template with userinfo", map[string]string{"TRACE_URL_TEMPLATE": "https://u:p@grafana.example.com/{trace_id}"}, nil, "GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE: must not hold"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := validEnv()

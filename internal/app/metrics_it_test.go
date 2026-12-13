@@ -266,9 +266,22 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	want["sip_recording_spool_bytes"] = `consumer="none"`
 	// A token that matches no consumer cannot be attributed.
 	want["sip_control_auth_failures_total"] = `consumer="unknown"`
+	// Process and runtime gauges, and the global channel limit.
+	for _, name := range []string{"gossip_process_start_time_seconds", "gossip_process_open_fds",
+		"gossip_process_max_fds", "gossip_go_goroutines", "gossip_go_memory_heap_bytes"} {
+		want[name] = `consumer="none"`
+	}
 	// Only a bug produces a panic: its series are checked where one is injected
 	// (internal/session, callbacks, recording, rtp and ws panic tests).
 	delete(want, "sip_panics_total")
+	// The export-health families (OpenTelemetry design §4) have series only while OTLP
+	// export is on, and this harness runs with it off.
+	for _, name := range []string{
+		"gossip_otel_exported_total", "gossip_otel_dropped_total",
+		"gossip_otel_export_failures_total", "gossip_otel_queue_items",
+	} {
+		delete(want, name)
+	}
 
 	// The build info has no consumer label.
 	want["gossip_build_info"] = `version="`
@@ -283,6 +296,10 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 		"sip_registration_state":         {`consumer="agency",trunk="reg"`},
 		"sip_trunks":                     {`consumer="agency",state="up"`, `consumer="voice-core",state="unknown"`},
 		"sip_dids":                       {`consumer="agency"`, `consumer="voice-core"`},
+		"sip_channel_limit":              {`consumer="agency",limit="reserved"`, `consumer="agency",limit="max"`, `consumer="none",limit="global"`},
+		"sip_trunk_probes_total":         {`consumer="agency",result="ok",trunk="probed"`},
+		"sip_trunk_probe_seconds":        {`consumer="agency",trunk="probed"`},
+		"sip_callback_attempts":          {`outcome="delivered"`, `outcome="dropped"`},
 		"process_start_time_seconds":     {""},
 		"process_open_fds":               {""},
 		"process_max_fds":                {""},
@@ -322,9 +339,9 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	if v := value(m, "sip_calls_ended_total", `consumer="voice-core"`); v > 0 {
 		t.Errorf("voice-core ended calls: %v", v)
 	}
-	// Nothing of agency's leaked into voice-core's series.
+	// Nothing of agency's leaked into voice-core's series (its configured quotas are its own).
 	for name := range want {
-		if l := series(m, name, `consumer="voice-core"`); len(l) > 0 && !strings.HasPrefix(name, "sip_trunk") {
+		if l := series(m, name, `consumer="voice-core"`); len(l) > 0 && !strings.HasPrefix(name, "sip_trunk") && name != "sip_channel_limit" {
 			for _, x := range l {
 				if !strings.HasSuffix(x, " 0") {
 					t.Errorf("voice-core has a non-zero sample though it did nothing: %s", x)

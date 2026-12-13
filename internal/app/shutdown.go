@@ -59,6 +59,16 @@ func (o *shutdownDrops) Delivered(d callbacks.Delivery) { o.next.Delivered(d) }
 
 func (o *shutdownDrops) Retried(d callbacks.Delivery, reason string) { o.next.Retried(d, reason) }
 
+// Attempted forwards each delivery attempt (the dispatcher's optional
+// AttemptObserver) when the next observer records attempts.
+func (o *shutdownDrops) Attempted(d callbacks.Delivery, ok bool, elapsed time.Duration) {
+	if ao, isAO := o.next.(interface {
+		Attempted(callbacks.Delivery, bool, time.Duration)
+	}); isAO {
+		ao.Attempted(d, ok, elapsed)
+	}
+}
+
 // StoreFailed forwards outbox failures when the next observer counts them.
 func (o *shutdownDrops) StoreFailed(op callbacks.StoreOp, d callbacks.Delivery, err error) {
 	if so, ok := o.next.(callbacks.StoreObserver); ok {

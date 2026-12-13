@@ -102,10 +102,14 @@ func (l *loader) readFileVariant(name string) (val string, set, handled bool) {
 
 // Warnings returns the configuration choices that are valid but risky in production, one
 // sentence each, for the start-up log: no edge-wide destination allowlist (toll fraud
-// with a leaked token), and, with two or more consumers, a consumer without reserved
-// channels whose ceiling is the whole edge (it can starve the others).
+// with a leaked token), with two or more consumers a consumer without reserved channels
+// whose ceiling is the whole edge (it can starve the others), and OTEL_* variables set
+// while OTEL_ENABLED is not true (ADR 0032).
 func (c Config) Warnings() []string {
 	var out []string
+	if w := c.OTel.otelWarning(); w != "" {
+		out = append(out, w)
+	}
 	if len(c.AllowedDestinationPrefixes) == 0 {
 		out = append(out, Prefix+"ALLOWED_DESTINATION_PREFIXES is empty: any destination may be dialled on a trunk without allowed_prefixes; set it (for example +91) to limit toll fraud with a leaked token")
 	}

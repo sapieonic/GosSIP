@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
@@ -118,12 +120,13 @@ type fakeSink struct {
 	mu      sync.Mutex
 	seq     map[string]int64
 	urls    map[string]callbacks.CallbackURLs
+	traces  map[string]trace.SpanContext
 	events  []sinkEvent
 	ch      chan sinkEvent
 }
 
 func newFakeSink(t *testing.T) *fakeSink {
-	return &fakeSink{t: t, seq: map[string]int64{}, urls: map[string]callbacks.CallbackURLs{}, ch: make(chan sinkEvent, 16)}
+	return &fakeSink{t: t, seq: map[string]int64{}, urls: map[string]callbacks.CallbackURLs{}, traces: map[string]trace.SpanContext{}, ch: make(chan sinkEvent, 16)}
 }
 
 func (s *fakeSink) BeginCall(callID string, cfg callbacks.CallConfig) {
@@ -133,6 +136,13 @@ func (s *fakeSink) BeginCall(callID string, cfg callbacks.CallConfig) {
 		s.seq[callID] = cfg.NextSequence
 	}
 	s.urls[callID] = cfg.URLs
+	s.traces[callID] = cfg.Trace
+}
+
+func (s *fakeSink) trace(callID string) trace.SpanContext {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.traces[callID]
 }
 
 func (s *fakeSink) EmitNotify(ev callbacks.Event, done func(callbacks.Result)) {

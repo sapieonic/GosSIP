@@ -487,7 +487,7 @@ func TestDescribeCoversEveryVariable(t *testing.T) {
 		if v.Required && v.Default != "" {
 			t.Errorf("%s is required but has a default", v.Name)
 		}
-		if !strings.HasPrefix(v.Name, Prefix) {
+		if !strings.HasPrefix(v.Name, Prefix) && !strings.HasPrefix(v.Name, "OTEL_") {
 			t.Errorf("%s lacks the prefix", v.Name)
 		}
 	}

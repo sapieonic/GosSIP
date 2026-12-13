@@ -26,6 +26,7 @@ type uacState struct {
 	authTried      bool
 	staleTried     bool // a stale=true challenge was answered again
 	retried422     bool
+	onChallenge    func(code int) // InviteParams.OnChallenge (may be nil)
 
 	gotProvisional bool
 	final          bool // the INVITE's outcome is decided
@@ -374,6 +375,9 @@ func (d *dialog) retryAuth(res *siplib.Response) (bool, error) {
 		return false, fmt.Errorf("%w: %w", ErrAuthRejected, err)
 	}
 	d.count(CountAuthChallenge)
+	if u.onChallenge != nil {
+		u.onChallenge(res.StatusCode)
+	}
 	d.resendInvite(h)
 	return true, nil
 }

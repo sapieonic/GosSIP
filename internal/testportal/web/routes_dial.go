@@ -200,6 +200,7 @@ func (s *Server) dial(r *http.Request, in DialInput) DialOutcome {
 			c.Direction, c.To, c.From, c.TrunkID, c.ClientRef = model.DirectionOutbound, in.To, in.From, in.TrunkID, in.ClientRef
 			c.Mode, c.ClipID, c.CreatedAt = in.Mode, in.ClipID, now
 			c.EdgeState, c.EdgeStateAt = string(call.State), now
+			c.TraceID = ex.TraceID
 			if in.CheckRunID != "" {
 				c.CheckRunID = in.CheckRunID
 			}
@@ -223,6 +224,7 @@ func (s *Server) dial(r *http.Request, in DialInput) DialOutcome {
 			c.Direction, c.To, c.From, c.TrunkID, c.ClientRef = model.DirectionOutbound, in.To, in.From, in.TrunkID, in.ClientRef
 			c.Mode, c.ClipID, c.CreatedAt = in.Mode, in.ClipID, now
 			c.Final = final
+			c.TraceID = ex.TraceID
 			if in.CheckRunID != "" {
 				c.CheckRunID = in.CheckRunID
 			}

@@ -1,4 +1,4 @@
-//go:build chaos || soak
+//go:build chaos || soak || otelbench
 
 package e2e
 
@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,6 +34,7 @@ import (
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/trunks"
 	"github.com/sapieonic/gossip/test/fakeconsumer"
 )
@@ -65,6 +67,11 @@ type childSpec struct {
 	Channels int
 	// Stats serves childStats as JSON on a loopback port named in the READY line.
 	Stats bool
+	// JSONLogs logs as cmd/gossip does (JSON lines at info, here to io.Discard), plus OTLP
+	// when OTelEndpoint is set (the benchmark, ADR 0032 §8).
+	JSONLogs bool
+	// OTelEndpoint, when set, exports every signal there with cmd/gossip's defaults.
+	OTelEndpoint string
 }
 
 // childStats is the edge process's resource sample (soak test).
@@ -76,6 +83,13 @@ type childStats struct {
 	RTPFree    int
 	RTPSize    int
 	Active     int
+	// CPU is the process's user and system CPU time so far (getrusage).
+	CPU time.Duration
+	// Allocs and AllocBytes are the cumulative heap allocations (runtime/metrics).
+	Allocs, AllocBytes uint64
+	// OTelQueued and OTelDropped are the OTLP items waiting and lost so far (all signals).
+	OTelQueued  int
+	OTelDropped uint64
 }
 
 // childReady is the line the child prints on stdout once serving.
@@ -138,8 +152,30 @@ func runChildEdge() int {
 	if spec.DurableOutbox {
 		outbox = &dirOutbox{dir: spec.OutboxDir}
 	}
+	bootID := app.NewBootID()
+	log := childLogger()
+	var otl *telemetry.OTel
+	if spec.OTelEndpoint != "" {
+		cfg.OTel = config.OTel{
+			Enabled: true, Endpoint: spec.OTelEndpoint, ServiceName: "gossip-bench",
+			Sampler: "parentbased_traceidratio", SamplerArg: 1,
+			Traces: true, Metrics: true, Logs: true,
+		}
+		var err error
+		if otl, err = telemetry.NewOTel(context.Background(), app.OTelOptions(cfg, "chaos-child", bootID)); err != nil {
+			fmt.Fprintln(os.Stderr, "NewOTel:", err)
+			return 2
+		}
+		telemetry.InstallErrorHandler(otl)
+	}
+	if spec.JSONLogs {
+		log = telemetry.NewLogger(telemetry.LogOptions{Stdout: io.Discard, Level: slog.LevelInfo, OTel: otl})
+		otl.SetWarnLogger(log, io.Discard)
+	}
 	a, err := app.New(cfg, app.Options{
-		Logger:               childLogger(),
+		OTel:                 otl,
+		BootID:               bootID,
+		Logger:               log,
 		Version:              "chaos-child",
 		ObjectStore:          &dirStore{dir: spec.StoreDir},
 		CallbackStore:        outbox,
@@ -176,6 +212,11 @@ func runChildEdge() int {
 					_, _ = w.Write(buf[:runtime.Stack(buf, true)])
 					return
 				}
+				// ?quick: live calls and CPU only, without the GC and the stop-the-world.
+				if r.URL.Query().Has("quick") {
+					_ = json.NewEncoder(w).Encode(childStats{Active: a.Calls().Active(), CPU: processCPU()})
+					return
+				}
 				runtime.GC()
 				var ms runtime.MemStats
 				runtime.ReadMemStats(&ms)
@@ -184,9 +225,20 @@ func runChildEdge() int {
 				if ents, err := os.ReadDir("/proc/self/fd"); err == nil {
 					fds = len(ents)
 				}
+				queued, dropped := 0, uint64(0)
+				for _, st := range otl.Stats() {
+					queued += max(st.Queued, 0)
+					for _, n := range st.Dropped {
+						dropped += n
+					}
+				}
+				allocs := []metrics.Sample{{Name: "/gc/heap/allocs:objects"}, {Name: "/gc/heap/allocs:bytes"}}
+				metrics.Read(allocs)
 				_ = json.NewEncoder(w).Encode(childStats{
 					Goroutines: runtime.NumGoroutine(), HeapAlloc: ms.HeapAlloc, HeapSys: ms.HeapSys,
 					FDs: fds, RTPFree: free, RTPSize: size, Active: a.Calls().Active(),
+					CPU: processCPU(), Allocs: allocs[0].Value.Uint64(), AllocBytes: allocs[1].Value.Uint64(),
+					OTelQueued: queued, OTelDropped: dropped,
 				})
 			}))
 		}()
@@ -194,6 +246,15 @@ func runChildEdge() int {
 	line, _ := json.Marshal(ready)
 	fmt.Println("READY " + string(line))
 	select {} // until killed
+}
+
+// processCPU is the user plus system CPU time of this process.
+func processCPU() time.Duration {
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		return -1
+	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 func childLogger() *slog.Logger {
@@ -385,7 +446,7 @@ func freePort(t *testing.T) int {
 // endings counts the call-ending callbacks of a call (hangup or inbound-status). Retries of
 // one event_id are recorded once by the fake consumer, so more than one is a contract
 // violation (two different endings).
-func endings(fc *fakeconsumer.Consumer, callID string) int {
+func endings(fc *fakeconsumer.Consumer, callID string) int { //nolint:unused // the chaos and soak builds use it, the otelbench build does not
 	n := 0
 	for _, ev := range fc.Events(callID) {
 		if ev.Event == "hangup" || ev.Event == "inbound-status" {

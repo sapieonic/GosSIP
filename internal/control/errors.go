@@ -216,7 +216,7 @@ func (e *Error) render() *response {
 		body = []byte(`{"error":{"code":"internal_error","message":"internal error","sip_status":null,"retry_after_s":null,"details":{}}}`)
 		code = core.ErrInternalError
 	}
-	return &response{status: code.HTTPStatus(), header: h, body: body}
+	return &response{status: code.HTTPStatus(), header: h, body: body, errCode: string(code)}
 }
 
 func defaultMessage(c core.ErrorCode) string {

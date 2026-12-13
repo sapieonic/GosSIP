@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak load lint vet fmt vuln fuzz-smoke mutation contract-tools check docker clean testportal testportal-dev testportal-e2e
+.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check check docker clean testportal testportal-dev testportal-e2e
 
 all: check build
 
@@ -71,6 +71,14 @@ SOAK_DURATION ?= 2m
 soak:
 	GOSSIP_SOAK_DURATION=$(SOAK_DURATION) $(GO) test -tags soak -count=1 -timeout 2h -v -run 'TestSoak' ./test/e2e/
 
+# OTLP overhead benchmark (test/e2e/otel_bench_test.go, tag otelbench; ADR 0032 §8): an edge
+# process under 200 live outbound calls with media, telemetry off, on to an in-process OTLP
+# receiver, and on to a black-holing or refusing collector; CPU per call-second, allocations
+# and heap after GC. About 10 minutes; run on an otherwise idle machine. GOSSIP_OTELBENCH_CALLS,
+# _DURATION (window, default 60s), _ROUNDS, _MODES and _OUT (a Markdown table) tune it.
+otel-bench:
+	$(GO) test -tags otelbench -count=1 -timeout 1h -v -run 'TestOTelBench' ./test/e2e/
+
 # Load smoke against SIPp (needs sipp on PATH: apt-get install sip-tester). Not part of check.
 load:
 	$(GO) test -tags load -race=false -count=1 -v ./test/load/
@@ -95,6 +103,14 @@ fuzz-smoke:
 # the tests named in scripts/mutation-guards.txt to fail (ADR 0007). Slow; not part of check.
 mutation:
 	./scripts/mutation-guards.sh
+
+# Grafana Cloud as code (grafana/README.md): terraform fmt and validate (no backend, no
+# credentials; needs terraform 1.10+ on PATH) and the rules and dashboard tests. Never applies.
+grafana-check:
+	terraform fmt -check -recursive grafana/terraform
+	terraform -chdir=grafana/terraform init -backend=false -input=false
+	terraform -chdir=grafana/terraform validate
+	$(GO) test -count=1 ./grafana
 
 check: vet lint race fuzz-smoke vuln
 

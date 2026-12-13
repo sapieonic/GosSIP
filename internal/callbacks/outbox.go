@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 var errClosed = errors.New("callbacks: dispatcher is closed")
@@ -77,7 +79,8 @@ func (d *Dispatcher) storeFailed(op StoreOp, info Delivery, err error) {
 // restored sequence; BeginCall can only raise it further. A restored call counts as
 // ended: its state is dropped once its queue is empty. Restored events bypass the
 // pending bounds (they were within them when first queued) and get a fresh retry window.
-// Events already queued (same event_id) are skipped; malformed ones are deleted. With
+// Events already queued (same event_id) are skipped; malformed ones are deleted. A stored
+// traceparent makes the restored event's attempt spans continue the call's trace. With
 // NopStore (or no Store) it does nothing.
 func (d *Dispatcher) Restore(ctx context.Context) (int, error) {
 	if d.store == nil {
@@ -109,9 +112,10 @@ func (d *Dispatcher) Restore(ctx context.Context) (int, error) {
 		if q.has(p.EventID) {
 			continue
 		}
+		sc, _ := telemetry.ParseTraceParent(p.TraceParent) // invalid or empty: a root
 		q.insert(&item{
 			consumer: p.Consumer, event: p.Event, callID: p.CallID, eventID: p.EventID,
-			seq: p.Sequence, url: p.URL, body: p.Body, queuedAt: p.QueuedAt,
+			seq: p.Sequence, url: p.URL, body: p.Body, queuedAt: p.QueuedAt, trace: sc,
 			persist: true, saved: true,
 		})
 		q.nextSeq = max(q.nextSeq, p.Sequence+1)

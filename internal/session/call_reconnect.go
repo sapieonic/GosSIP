@@ -3,6 +3,8 @@ package session
 import (
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
@@ -52,6 +54,7 @@ func (c *call) onStreamLost(err error) {
 		return // the socket failed after a panic in it: no reconnect
 	}
 	c.lostStreamID = c.streamID
+	c.onSocketLost(err)
 	// A resumed socket that never answered did not end the outage: its window runs on.
 	sameOutage := c.probation
 	c.probation = false
@@ -129,6 +132,7 @@ func (c *call) onSocketAlive() {
 		return
 	}
 	c.stopReconnect()
+	c.event("media_ws.resumed", attribute.Int(attrReconnects, c.reconnects))
 	c.m.d.Metrics.MediaWSReconnect(string(c.cons.ID), telemetry.ReconnectOK)
 	c.log.Info("media socket reconnected", "stream_id", c.streamID, "previous_stream_id", c.lostStreamID,
 		"reconnect", c.reconnects)

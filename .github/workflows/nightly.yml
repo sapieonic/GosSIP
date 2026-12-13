@@ -47,3 +47,25 @@ jobs:
           check-latest: true
       - name: soak (tag soak)
         run: make soak SOAK_DURATION=${{ inputs.soak_duration || '10m' }}
+
+  # OTLP overhead (ADR 0032 §8): telemetry off / on / collector down at 200 live calls.
+  # Shared runners are too noisy for the 5 % CPU budget to gate anything, so the run only
+  # reports (GOSSIP_OTELBENCH_REPORT_ONLY) and puts the table in the job summary; calls that
+  # fail still fail it. The budget is checked with `make otel-bench` on an idle host.
+  otel-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: OTLP overhead benchmark (tag otelbench)
+        env:
+          GOSSIP_OTELBENCH_REPORT_ONLY: "1"
+          GOSSIP_OTELBENCH_OUT: ${{ runner.temp }}/otelbench.md
+        run: make otel-bench
+      - name: job summary
+        if: always()
+        run: cat "$RUNNER_TEMP/otelbench.md" >> "$GITHUB_STEP_SUMMARY" || true

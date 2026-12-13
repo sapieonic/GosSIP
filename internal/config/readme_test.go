@@ -123,14 +123,21 @@ func TestEnvExampleLoads(t *testing.T) {
 		t.Errorf("%s draws start-up warnings: %q", envExamplePath, ws)
 	}
 	for k := range env {
-		for _, secret := range []string{"_TOKEN", "_TOKENS", "_SECRETS"} {
+		for _, secret := range []string{"_TOKEN", "_TOKENS", "_SECRETS", "_HEADERS"} {
 			if strings.HasSuffix(k, secret) {
 				t.Errorf("%s sets the secret %s directly; use %s_FILE", envExamplePath, k, k)
 			}
 		}
 	}
+	described := map[string]bool{}
+	for _, v := range Describe() {
+		described[v.Name] = true
+		described[v.Name+"_FILE"] = fileVariant(v.Name)
+	}
 	for k := range env {
-		if !strings.HasPrefix(k, Prefix) {
+		// The OTEL_* variables GosSIP reads (Describe lists them) may appear too.
+		otel := strings.HasPrefix(k, "OTEL_") && described[k]
+		if !strings.HasPrefix(k, Prefix) && !otel {
 			t.Errorf("%s: %s is not a GosSIP variable", envExamplePath, k)
 		}
 	}

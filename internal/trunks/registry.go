@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/netguard"
 )
@@ -128,6 +130,9 @@ type Config struct {
 	AllowedDestinationPrefixes []string
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
+	// TracerProvider makes the trunk.check span of POST /v1/trunks/{id}/check (ADR 0034);
+	// nil means no tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // Page selects one page of List.
@@ -166,6 +171,8 @@ type Registry struct {
 	sweeping  bool   // a retire sweep loop runs
 
 	sources atomic.Pointer[sourceIndex]
+
+	onProbe atomic.Pointer[ProbeObserver] // SetProbeObserver
 }
 
 // record is one trunk. Fields are guarded by Registry.mu.

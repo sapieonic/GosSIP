@@ -202,6 +202,38 @@ func TestDigest(t *testing.T) {
 			})
 		}
 	})
+	t.Run("OnChallenge", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, nil)
+		p := newPeer(t, e, sip.UDP)
+		codes := make(chan int, 4)
+		ip := params()
+		ip.OnChallenge = func(code int) { codes <- code }
+		ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+		defer cancel()
+		od, err := e.layer.Invite(ctx, digestTarget(e, p, "carrier.example"), ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.nextInvite().send(407, "Proxy Authentication Required", nil, challenge(407, "carrier.example"))
+		ic := p.nextInvite()
+		select {
+		case c := <-codes:
+			if c != 407 {
+				t.Errorf("OnChallenge(%d), want 407", c)
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("OnChallenge not called")
+		}
+		// A second challenge is not answered: no second call.
+		ic.send(407, "Proxy Authentication Required", nil, challenge(407, "carrier.example"))
+		if f := expect[Failed](t, od); f.Code != 407 {
+			t.Errorf("Failed = %+v", f)
+		}
+		if len(codes) != 0 {
+			t.Errorf("OnChallenge called for an unanswered challenge")
+		}
+	})
 	t.Run("wrong realm", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, nil)

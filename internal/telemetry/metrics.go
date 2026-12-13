@@ -16,10 +16,8 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 )
-
-// meterName is the instrumentation scope of every GosSIP instrument.
-const meterName = "github.com/sapieonic/gossip"
 
 // Metrics holds the instruments built from the metric table and the
 // Prometheus registry they are exported through. Its recording methods are
@@ -37,6 +35,8 @@ type Metrics struct {
 
 	hooksMu sync.Mutex
 	hooks   []func()
+
+	exportOnce, processOnce sync.Once
 }
 
 // Options configure New.
@@ -44,6 +44,13 @@ type Options struct {
 	// RuntimeMetrics adds the Go runtime and process collectors (go_*,
 	// process_*) to the scrape output.
 	RuntimeMetrics bool
+	// Readers are added to the meter provider next to the Prometheus exporter: the OTLP
+	// periodic reader when OTLP metrics are on (ADR 0032 §5). The Prometheus page does not
+	// change.
+	Readers []sdkmetric.Reader
+	// Resource describes the process to the readers; nil is the SDK default. The
+	// Prometheus page does not show it (no target_info).
+	Resource *resource.Resource
 }
 
 // New builds every instrument in the table on an OpenTelemetry meter whose
@@ -64,11 +71,20 @@ func New(opts Options) (*Metrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: prometheus exporter: %w", err)
 	}
+	mpOpts := []sdkmetric.Option{sdkmetric.WithReader(exp)}
+	for _, r := range opts.Readers {
+		if r != nil {
+			mpOpts = append(mpOpts, sdkmetric.WithReader(r))
+		}
+	}
+	if opts.Resource != nil {
+		mpOpts = append(mpOpts, sdkmetric.WithResource(opts.Resource))
+	}
 	m := &Metrics{
-		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)),
+		provider: sdkmetric.NewMeterProvider(mpOpts...),
 		registry: reg,
 	}
-	if err := m.build(m.provider.Meter(meterName)); err != nil {
+	if err := m.build(m.provider.Meter(ScopeName)); err != nil {
 		_ = m.provider.Shutdown(context.Background())
 		return nil, err
 	}
@@ -76,11 +92,19 @@ func New(opts Options) (*Metrics, error) {
 	return m, nil
 }
 
-func (m *Metrics) build(meter metric.Meter) error {
+func (m *Metrics) build(meter metric.Meter) error { return m.buildTable(meter, &table) }
+
+func (m *Metrics) buildTable(meter metric.Meter, defs *[numMetrics]Def) error {
+	for _, d := range defs {
+		if err := checkLabels(d); err != nil {
+			return err
+		}
+	}
 	var observables []metric.Observable
 	gaugeInsts := map[id]metric.Float64ObservableGauge{}
+	observedInsts := map[id]metric.Int64ObservableCounter{}
 	for i := range numMetrics {
-		d := table[i]
+		d := defs[i]
 		var err error
 		switch d.Kind {
 		case Counter:
@@ -98,6 +122,16 @@ func (m *Metrics) build(meter metric.Meter) error {
 				gaugeInsts[i] = g
 				observables = append(observables, g)
 			}
+		case ObservedCounter:
+			// The cumulative values live in a gaugeState set by a collection hook
+			// (ObserveExport); without one the instrument reports nothing.
+			var c metric.Int64ObservableCounter
+			c, err = meter.Int64ObservableCounter(d.Name, metric.WithUnit(d.Unit), metric.WithDescription(d.Help))
+			if err == nil {
+				m.gauges[i] = newGaugeState()
+				observedInsts[i] = c
+				observables = append(observables, c)
+			}
 		default:
 			err = errors.New("unknown kind")
 		}
@@ -112,12 +146,39 @@ func (m *Metrics) build(meter metric.Meter) error {
 				o.ObserveFloat64(g, v, metric.WithAttributeSet(set))
 			})
 		}
+		for i, c := range observedInsts {
+			m.gauges[i].observe(func(v float64, set attribute.Set) {
+				o.ObserveInt64(c, int64(v), metric.WithAttributeSet(set))
+			})
+		}
 		return nil
 	}, observables...)
 	if err != nil {
 		return fmt.Errorf("telemetry: gauge callback: %w", err)
 	}
 	m.reg = reg
+	return nil
+}
+
+// allowedLabels is the closed set of label keys (design §3.5): the Label*
+// constants. Anything else, and in particular a call id, SIP Call-ID, request
+// or trace id, phone number, IP address or URL, would make the series count
+// grow with traffic or put personal data into the metrics backend.
+var allowedLabels = []string{
+	LabelConsumer, LabelDirection, LabelResult, LabelCode, LabelTrunk, LabelReason, LabelTransport,
+	LabelEvent, LabelRoute, LabelMethod, LabelOutcome, LabelLimit, LabelStatus, LabelState,
+	LabelVersion, LabelGoVersion, LabelComponent,
+}
+
+func allowedLabel(l string) bool { return slices.Contains(allowedLabels, l) }
+
+// checkLabels refuses a metric with a label key outside allowedLabels.
+func checkLabels(d Def) error {
+	for _, l := range d.Labels {
+		if !allowedLabel(l) { // guard:M33
+			return fmt.Errorf("telemetry: instrument %s: label %q is not in the bounded label set", d.Name, l)
+		}
+	}
 	return nil
 }
 
@@ -202,10 +263,21 @@ func (m *Metrics) addUpDown(i id, n int64, values ...string) {
 }
 
 func (m *Metrics) observe(i id, v float64, values ...string) {
+	m.observeCtx(context.Background(), i, v, values...)
+}
+
+// observeCtx records v in histogram i with ctx. When ctx carries a sampled span
+// the SDK keeps the sample as an exemplar with its trace and span id (the
+// default trace-based exemplar filter), which the OTLP reader exports; the
+// Prometheus text page does not show exemplars. Negative values are ignored.
+func (m *Metrics) observeCtx(ctx context.Context, i id, v float64, values ...string) {
 	if m == nil || v < 0 {
 		return
 	}
-	m.histograms[i].Record(context.Background(), v, metric.WithAttributeSet(attrs(i, values)))
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m.histograms[i].Record(ctx, v, metric.WithAttributeSet(attrs(i, values)))
 }
 
 func (m *Metrics) set(i id, v float64, values ...string) {

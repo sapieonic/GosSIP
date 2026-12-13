@@ -235,6 +235,23 @@ groups:
         annotations:
           summary: 'Recordings of {{ $labels.consumer }} were uploaded truncated after a spool write error (disk full?).'
 
+  - name: gossip.telemetry
+    rules:
+      # Only while OTLP export is on (OTEL_ENABLED=true): the gossip_otel_* families exist
+      # only then. Calls are never affected; the telemetry in Grafana Cloud is incomplete.
+      - alert: GossipTelemetryExportFailing
+        expr: sum by (instance, component, reason) (rate(gossip_otel_export_failures_total[5m])) > 0
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: 'OTLP export of {{ $labels.component }} has been failing for 15 minutes ({{ $labels.reason }}).'
+      - alert: GossipTelemetryDropping
+        expr: sum by (instance, component, reason) (increase(gossip_otel_dropped_total[15m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: 'GosSIP dropped {{ $labels.component }} telemetry ({{ $labels.reason }}); Grafana Cloud misses some data.'
+
   - name: gossip.host
     rules:
       - alert: GossipUDPReceiveBufferErrors

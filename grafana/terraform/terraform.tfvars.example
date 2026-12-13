@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars and fill in. Do NOT commit terraform.tfvars (gitignored).
+#
+# Auth comes from the environment instead of here:
+#   export GRAFANA_URL="https://<stack>.grafana.net"
+#   export GRAFANA_AUTH="glsa_xxx_service_account_token"
+#   export TF_VAR_slack_webhook_url="https://hooks.slack.com/services/..."   # only with manage_routing
+
+# Required.
+stack_id           = 0
+grafana_public_url = "https://<stack>.grafana.net"
+
+# Optional overrides (defaults shown).
+# folder_uid                  = "gossip-alerts"
+# folder_title                = "GosSIP Alerts"
+# gossip_service_name_regex   = "gossip(-.+)?"
+# prometheus_datasource_uid   = "grafanacloud-prom"
+# loki_datasource_uid         = "grafanacloud-logs"
+# tempo_datasource_uid        = "grafanacloud-traces"
+# alert_eval_interval_seconds = 60
+# allow_ui_updates            = false   # true lets people save the dashboard from the UI (reverted on the next apply)
+# docs_base_url               = "https://github.com/sapieonic/gossip/blob/main/"
+# host_rules_enabled          = false   # true once a host agent ships node_exporter series
+# node_selector               = "job=\"integrations/node_exporter\""
+# manage_routing              = false   # true only where no other module owns the stack's notification policy
+# contact_point_name          = "GosSIP Slack"

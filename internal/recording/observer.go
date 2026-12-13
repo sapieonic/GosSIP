@@ -22,3 +22,10 @@ type Observer interface {
 	// it changes.
 	SpoolSize(items int, bytes int64)
 }
+
+// UploadAttemptObserver is an optional extension of Observer: UploadAttempt is called after
+// every Put with its outcome and duration (sip_recording_upload_seconds). An attempt cut
+// short by Stop is not reported.
+type UploadAttemptObserver interface {
+	UploadAttempt(it SpoolItem, ok bool, d time.Duration)
+}

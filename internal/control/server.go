@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/control/api"
@@ -49,6 +52,11 @@ type Options struct {
 	Logger *slog.Logger
 	// Metrics records control API metrics (none when nil).
 	Metrics *telemetry.Metrics
+	// TracerProvider makes the server spans of the control API (ADR 0034); nil means no
+	// tracing.
+	TracerProvider trace.TracerProvider
+	// Propagator extracts traceparent and tracestate from requests; nil extracts nothing.
+	Propagator propagation.TextMapPropagator
 }
 
 // OptionsFromConfig fills the configuration-derived fields of Options from cfg.
@@ -155,11 +163,12 @@ func (s *Server) build() http.Handler {
 	validate := s.opts.Validator.Middleware(func(w http.ResponseWriter, r *http.Request, e *contract.Error) {
 		s.writeError(w, r, invalidRequest(e))
 	})
-	// Outermost first: request id → recover → boot id → auth → route (and path parameters) →
-	// handoff (reserved, answered here) → body → validation →
+	// Outermost first: request id → tracing → metrics → recover → boot id → auth → route
+	// (and path parameters) → handoff (reserved, answered here) → body → validation →
 	// operation handler; every error goes through writeError.
 	chain := []func(http.Handler) http.Handler{
 		requestIDMiddleware,
+		tracingMiddleware(s.opts.TracerProvider, s.opts.Propagator),
 		metricsMiddleware(s.opts.Metrics, s.now),
 		recoverMiddleware(s.log),
 		bootIDMiddleware(s.opts.BootID),

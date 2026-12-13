@@ -3,6 +3,8 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +27,8 @@ const (
 	MaxReadyzBody      = 64 << 10
 	MaxMetricsBody     = 8 << 20
 	BootIDHeader       = "X-Gossip-Boot-Id"
+	TraceIDHeader      = "X-Gossip-Trace-Id"
+	TraceParentHeader  = "traceparent"
 	listPageLimit      = 500 // the API's maximum page size
 	maxListPages       = 4
 )
@@ -192,6 +196,14 @@ func (c *RealClient) Do(req *http.Request) (*http.Response, error) {
 		x = &Exchange{}
 	}
 	x.Method, x.Path = req.Method, req.URL.Path
+	if req.Header.Get(TraceParentHeader) == "" {
+		tp, _ := req.Context().Value(traceParentKey{}).(string)
+		if model.TraceIDFromTraceParent(tp) == "" {
+			tp = NewTraceParent()
+		}
+		req.Header.Set(TraceParentHeader, tp)
+	}
+	x.TraceID = model.TraceIDFromTraceParent(req.Header.Get(TraceParentHeader))
 	if req.GetBody != nil {
 		if b, err := req.GetBody(); err == nil {
 			raw, _ := io.ReadAll(io.LimitReader(b, MaxControlBody))
@@ -217,6 +229,9 @@ func (c *RealClient) Do(req *http.Request) (*http.Response, error) {
 	x.Duration = c.clock().Sub(start)
 	x.Status = resp.StatusCode
 	x.BootID = resp.Header.Get(BootIDHeader)
+	if id := resp.Header.Get(TraceIDHeader); model.ValidTraceID(id) {
+		x.TraceID = id
+	}
 	if err != nil {
 		x.TransportError = transportError(err)
 		return nil, err
@@ -233,6 +248,28 @@ func (c *RealClient) Do(req *http.Request) (*http.Response, error) {
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
 	return resp, nil
+}
+
+type traceParentKey struct{}
+
+// WithTraceParent makes the control requests made with ctx carry tp (a W3C traceparent)
+// instead of a fresh one; an invalid tp is ignored.
+func WithTraceParent(ctx context.Context, tp string) context.Context {
+	return context.WithValue(ctx, traceParentKey{}, tp)
+}
+
+// NewTraceParent returns a fresh W3C traceparent: version 00, a random 16-byte trace id,
+// a random 8-byte parent id and the sampled flag, so the edge (whose sampler follows a
+// sampled parent) traces the request.
+func NewTraceParent() string {
+	var b [24]byte
+	for {
+		_, _ = rand.Read(b[:])
+		tp := "00-" + hex.EncodeToString(b[:16]) + "-" + hex.EncodeToString(b[16:]) + "-01"
+		if model.TraceIDFromTraceParent(tp) != "" { // all-zero ids are invalid
+			return tp
+		}
+	}
 }
 
 // transportError describes a transport failure without the request URL's query (there is

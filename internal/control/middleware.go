@@ -28,6 +28,7 @@ const BootIDHeader = "X-Gossip-Boot-Id"
 const maxBodyBytes = 1 << 20
 
 type requestIDKey struct{}
+type requestIDGeneratedKey struct{}
 type rawBodyKey struct{}
 
 // RequestIDFrom returns the request id bound to ctx.
@@ -54,14 +55,22 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// requestIDGenerated reports whether the request id bound to ctx was made by the server.
+func requestIDGenerated(ctx context.Context) bool {
+	b, _ := ctx.Value(requestIDGeneratedKey{}).(bool)
+	return b
+}
+
 func requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(RequestIDHeader)
+		ctx := r.Context()
 		if !validRequestID(id) {
 			id = newRequestID()
+			ctx = context.WithValue(ctx, requestIDGeneratedKey{}, true)
 		}
 		w.Header().Set(RequestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, requestIDKey{}, id)))
 	})
 }
 

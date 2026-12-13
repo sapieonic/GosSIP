@@ -51,6 +51,9 @@ services:
       - agency_callback_secrets
       - voice_core_tokens
       - voice_core_callback_secrets
+      # OTLP export headers (Grafana Cloud Authorization), with OTEL_ENABLED=true and
+      # OTEL_EXPORTER_OTLP_HEADERS_FILE=/run/secrets/otel_headers in gossip.env.
+      # - otel_headers
       # While the test portal runs (profile "testing", docs/test-portal.md), the edge also
       # needs the testportal consumer's secrets; uncomment with the consumer block in
       # gossip.env (deploy/testportal.env.example) and remove both after the test.
@@ -204,6 +207,9 @@ secrets:
     file: ./secrets/voice_core_tokens
   voice_core_callback_secrets:
     file: ./secrets/voice_core_callback_secrets
+  # Authorization=Basic%20<base64 instance-id:token>, one line (docs/operations.md §13.1).
+  # otel_headers:
+  #   file: ./secrets/otel_headers
   # Test portal (profile "testing"). The edge token and callback secrets are the same
   # files the edge reads for the testportal consumer.
   testportal_password:

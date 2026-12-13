@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/signing"
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Subprotocol is the WebSocket sub-protocol the edge offers (api/asyncapi.yaml). An upgrade
@@ -67,6 +69,15 @@ type Options struct {
 	Now func() time.Time
 	// Hooks for metrics.
 	Hooks Hooks
+	// TracerProvider makes a media_ws.connect client span per upgrade (ADR 0034), a child
+	// of Dial's ctx; nil means no tracing. The upgrade request carries the span in its
+	// context, so an HTTPClient whose transport injects traceparent sends it.
+	TracerProvider trace.TracerProvider
+	// Tracer, when set, is TracerProvider's tracer, looked up once by the caller rather
+	// than on every dial. It is used only when TracerProvider is set.
+	Tracer trace.Tracer
+	// Reconnect marks a dial after the socket was lost (ADR 0027), for the span.
+	Reconnect bool
 
 	// Timings and sizes; zero means the default.
 	DialTimeout  time.Duration // whole upgrade, including connect (3 s)
@@ -81,6 +92,17 @@ type Options struct {
 	// testHook, when set by a test in this package, runs in the writer and the pinger
 	// each time they wake, to inject a panic.
 	testHook func(loop string)
+}
+
+// tracer is the tracer of the media_ws.connect span: nil without a TracerProvider.
+func (o *Options) tracer() trace.Tracer {
+	switch {
+	case o.TracerProvider == nil:
+		return nil
+	case o.Tracer != nil:
+		return o.Tracer
+	}
+	return telemetry.Tracer(o.TracerProvider)
 }
 
 func (o Options) withDefaults() Options {
@@ -117,7 +139,9 @@ func (o Options) withDefaults() Options {
 // URL's query, fragment or userinfo (they often hold tokens). ctx bounds only the
 // upgrade; the returned Conn lives until it is stopped or fails.
 func Dial(ctx context.Context, streamURL string, opts Options) (*Conn, error) {
+	ctx, span := startConnectSpan(ctx, opts.tracer(), streamURL, opts)
 	c, err := dial(ctx, streamURL, opts)
+	endConnectSpan(span, err)
 	if err != nil {
 		return nil, scrubError(err, streamURL)
 	}

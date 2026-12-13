@@ -78,14 +78,59 @@ func expect(t *testing.T, m *telemetry.Metrics, name string, labels map[string]s
 func TestCallbacksObserver(t *testing.T) {
 	m := newMetrics(t)
 	o := Callbacks(m)
-	d := callbacks.Delivery{Consumer: "acme", Event: "answer", CallID: "never-a-label", Elapsed: 300 * time.Millisecond}
+	d := callbacks.Delivery{Consumer: "acme", Event: "answer", CallID: "never-a-label", Attempt: 2, Elapsed: 300 * time.Millisecond}
 	o.Delivered(d)
 	o.Retried(d, "http_5xx")
 	o.Dropped(d, callbacks.DropExpired)
+	o.Dropped(callbacks.Delivery{Consumer: "acme", Event: "hangup"}, callbacks.DropQueueFull) // before any attempt
 	expect(t, m, "sip_callbacks_delivered_total", map[string]string{"consumer": "acme", "event": "answer"}, 1)
 	expect(t, m, "sip_callback_delivery_seconds", map[string]string{"consumer": "acme"}, 1)
 	expect(t, m, "sip_callbacks_retried_total", map[string]string{"reason": "http_5xx"}, 1)
 	expect(t, m, "sip_callbacks_dropped_total", map[string]string{"reason": "retries_exhausted"}, 1)
+	// Attempts per callback at its final outcome.
+	expect(t, m, "sip_callback_attempts", map[string]string{"consumer": "acme", "event": "answer", "outcome": "delivered"}, 1)
+	expect(t, m, "sip_callback_attempts", map[string]string{"consumer": "acme", "event": "answer", "outcome": "dropped"}, 1)
+	expect(t, m, "sip_callback_attempts", map[string]string{"consumer": "acme", "event": "hangup", "outcome": "dropped"}, 1)
+	sum := histogramSum(t, m, "sip_callback_attempts", map[string]string{"event": "answer", "outcome": "delivered"})
+	if sum != 2 {
+		t.Errorf("delivered after %v attempts, want 2", sum)
+	}
+
+	// Each attempt, through the optional AttemptObserver.
+	ao, ok := o.(interface {
+		Attempted(callbacks.Delivery, bool, time.Duration)
+	})
+	if !ok {
+		t.Fatal("the callbacks observer does not record attempts")
+	}
+	ao.Attempted(d, true, 80*time.Millisecond)
+	ao.Attempted(d, false, 5*time.Second)
+	expect(t, m, "sip_callback_attempt_seconds", map[string]string{"consumer": "acme", "event": "answer", "result": "ok"}, 1)
+	expect(t, m, "sip_callback_attempt_seconds", map[string]string{"consumer": "acme", "event": "answer", "result": "failed"}, 1)
+}
+
+func histogramSum(t *testing.T, m *telemetry.Metrics, name string, labels map[string]string) float64 {
+	t.Helper()
+	fams, err := m.Gatherer().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fams {
+		if f.GetName() != name {
+			continue
+		}
+	next:
+		for _, mt := range f.GetMetric() {
+			for _, l := range mt.GetLabel() {
+				if want, ok := labels[l.GetName()]; ok && want != l.GetValue() {
+					continue next
+				}
+			}
+			return mt.GetHistogram().GetSampleSum()
+		}
+	}
+	t.Fatalf("no %s%v", name, labels)
+	return 0
 }
 
 func TestMediaAndWSHooks(t *testing.T) {
@@ -121,6 +166,25 @@ func TestTrunkHooks(t *testing.T) {
 	}
 	RegisterFailure(m, k, trunks.ResultTimeout)
 	expect(t, m, "sip_register_failures_total", map[string]string{"trunk": "t1", "reason": "timeout"}, 1)
+}
+
+func TestTrunkProbe(t *testing.T) {
+	m := newMetrics(t)
+	obs := TrunkProbe(m)
+	k := core.TrunkKey{Consumer: "acme", ID: "t1"}
+	obs(k, trunks.KindOptions, trunks.Outcome{Result: trunks.ResultOK, SIPStatus: 200, RTT: 40 * time.Millisecond})
+	obs(k, trunks.KindOptions, trunks.Outcome{Result: trunks.ResultTimeout})
+	obs(k, trunks.KindRegister, trunks.Outcome{Result: trunks.ResultRejected, SIPStatus: 403})
+	ct := map[string]string{"consumer": "acme", "trunk": "t1"}
+	expect(t, m, "sip_trunk_probes_total", map[string]string{"consumer": "acme", "trunk": "t1", "result": "ok"}, 1)
+	expect(t, m, "sip_trunk_probes_total", map[string]string{"consumer": "acme", "trunk": "t1", "result": "timeout"}, 1)
+	expect(t, m, "sip_trunk_probe_seconds", ct, 1)
+	if _, ok := value(t, m, "sip_trunk_probes_total", map[string]string{"result": "rejected"}); ok {
+		t.Error("a REGISTER probe counted as an OPTIONS probe")
+	}
+	if s := histogramSum(t, m, "sip_trunk_probe_seconds", ct); s != 0.04 {
+		t.Errorf("rtt sum %v, want 0.04", s)
+	}
 }
 
 func TestLimitRefusal(t *testing.T) {
@@ -159,6 +223,12 @@ func TestRTPReporterDeltas(t *testing.T) {
 	expect(t, m, "sip_rtp_invalid_drops_total", c, 2)
 	expect(t, m, "sip_rtp_underruns_total", c, 3)
 	expect(t, m, "sip_rtp_jitter_seconds", ct, 3) // no sample when nothing was received
+	if got := r.MaxJitter(); got != 6*time.Millisecond {
+		t.Errorf("MaxJitter %v, want the largest sample, 6ms", got)
+	}
+	if got := NewRTPReporter(m, "acme", "t1").MaxJitter(); got != 0 {
+		t.Errorf("MaxJitter with no sample %v", got)
+	}
 }
 
 type fakeLister []trunks.Trunk
@@ -210,5 +280,6 @@ func TestNilMetrics(t *testing.T) {
 	SIPDrop(m)(netip.Addr{}, sip.TCP, "banned")
 	TrunkStateChange(m)(core.TrunkKey{}, trunks.StateChange{})
 	Inventory(m, nil, fakeLister{}, fakeDIDs{})
+	TrunkProbe(m)(core.TrunkKey{}, trunks.KindOptions, trunks.Outcome{Result: trunks.ResultOK})
 	NewRTPReporter(m, "a", "t").Report(rtp.Stats{PacketsIn: 1})
 }

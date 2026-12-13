@@ -125,6 +125,9 @@ Edit `testportal.env` (the portal) and set at least:
 | `GOSSIP_TESTPORTAL_EDGE_OPS_URL` | `http://10.0.1.20:9090` (the edge's `GOSSIP_OPS_ADDR`) |
 | `GOSSIP_TESTPORTAL_ALLOWED_DESTINATION_PREFIXES` | as narrow as the test allows, for example `+91` |
 
+Optional: `GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE` links the trace id on the call page to your
+trace viewer (section 10).
+
 Edit `testportal-caddy.env` (Caddy) and set:
 
 | Variable | Value |
@@ -345,6 +348,16 @@ use a headset. The browser asks for microphone permission once.
 
 The **Calls** page (`/calls`) lists the calls the portal knows (there is no list in the
 edge API). Each event's raw JSON opens from the timeline.
+
+Every control request the portal makes carries a fresh `traceparent`, so when the edge exports
+traces (`OTEL_ENABLED=true`) each request, and each dialled call, is one trace. The call page
+shows the call's **trace id** under the summary: the edge's `X-Gossip-Trace-Id` for a dialled
+call, the trace id of the offer's `traceparent` for an inbound one. While the edge has tracing
+off, a dialled call shows the trace id the portal sent, which leads nowhere. Set
+`GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE` to make it a link to your trace viewer: an `http(s)` URL
+in which `{trace_id}` is replaced, for example a Grafana Explore URL on the Tempo data source
+(see `deploy/testportal.env.example`). From the trace, the edge's logs of the call are one
+click away by `trace_id` ([`operations.md`](operations.md)).
 
 ## 11. DIDs and inbound calls
 

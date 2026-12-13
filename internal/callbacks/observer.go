@@ -54,6 +54,14 @@ type Observer interface {
 	Dropped(d Delivery, reason DropReason)
 }
 
+// AttemptObserver is an optional extension of Observer: when the Options.Observer also
+// implements it, the Dispatcher reports every delivery attempt once it has its answer
+// (sip_callback_attempt_seconds). ok is true for a 2xx; elapsed is the attempt's own
+// duration. It must not block.
+type AttemptObserver interface {
+	Attempted(d Delivery, ok bool, elapsed time.Duration)
+}
+
 // Stats are cumulative dispatcher counters.
 type Stats struct {
 	Queued, Delivered, Retried, Dropped uint64

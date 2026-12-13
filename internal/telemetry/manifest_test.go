@@ -36,6 +36,8 @@ func TestManifest(t *testing.T) {
 var (
 	nameRE  = regexp.MustCompile(`^(sip|gossip)_[a-z][a-z0-9_]*[a-z0-9]$`)
 	labelRE = regexp.MustCompile(`^[a-z][a-z_]*[a-z]$`)
+	// braceUnitRE is a UCUM annotation: Mimir adds no suffix for it.
+	braceUnitRE = regexp.MustCompile(`^\{[a-z]+\}$`)
 )
 
 // High-cardinality or personal data must never be a label.
@@ -46,15 +48,31 @@ var forbiddenLabels = []string{"call_id", "callid", "from", "to", "number", "uri
 // trunk label multiplies a family by at most that; keep it off per-call and
 // per-frame families with other unbounded-ish labels.
 var trunkLabelled = map[string]bool{
-	"sip_trunk_up":                   true,
-	"sip_register_failures_total":    true,
-	"sip_registration_state":         true,
-	"sip_invites_total":              true,
-	"sip_final_responses_total":      true,
-	"sip_rtp_packets_received_total": true,
-	"sip_rtp_packets_sent_total":     true,
-	"sip_rtp_packets_lost_total":     true,
-	"sip_rtp_jitter_seconds":         true,
+	"sip_trunk_up":                     true,
+	"sip_register_failures_total":      true,
+	"sip_registration_state":           true,
+	"sip_invites_total":                true,
+	"sip_final_responses_total":        true,
+	"sip_rtp_packets_received_total":   true,
+	"sip_rtp_packets_sent_total":       true,
+	"sip_rtp_packets_lost_total":       true,
+	"sip_rtp_jitter_seconds":           true,
+	"sip_trunk_probes_total":           true,
+	"sip_trunk_probe_seconds":          true,
+	"sip_post_dial_delay_seconds":      true,
+	"sip_answer_delay_seconds":         true,
+	"sip_setup_to_first_audio_seconds": true,
+	"sip_call_rtp_loss_ratio":          true,
+	"sip_call_rtp_max_jitter_seconds":  true,
+}
+
+// processPrefixes are the name prefixes of process-level families that are
+// gossip_ rather than sip_: build info, OTLP export health, process and runtime
+// gauges.
+var processPrefixes = []string{"gossip_build_info", "gossip_otel_", "gossip_process_", "gossip_go_"}
+
+func isProcessFamily(name string) bool {
+	return slices.ContainsFunc(processPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 func TestTableInvariants(t *testing.T) {
@@ -70,8 +88,8 @@ func TestTableInvariants(t *testing.T) {
 		if d.Help == "" || d.Unit == "" {
 			t.Errorf("%s: help and unit are required", d.Name)
 		}
-		if strings.HasPrefix(d.Name, "gossip_") != (d.Name == "gossip_build_info") {
-			t.Errorf("%s: only gossip_build_info is not sip_", d.Name)
+		if strings.HasPrefix(d.Name, "gossip_") != isProcessFamily(d.Name) {
+			t.Errorf("%s: only process-level families (%v) are not sip_", d.Name, processPrefixes)
 		}
 		if d.Name != "gossip_build_info" && (len(d.Labels) == 0 || d.Labels[0] != LabelConsumer) {
 			t.Errorf("%s: consumer must be the first label", d.Name)
@@ -87,7 +105,7 @@ func TestTableInvariants(t *testing.T) {
 			labels[l] = true
 		}
 		isTotal := strings.HasSuffix(d.Name, "_total")
-		if (d.Kind == Counter) != isTotal {
+		if (d.Kind == Counter || d.Kind == ObservedCounter) != isTotal {
 			t.Errorf("%s: counters and only counters end in _total", d.Name)
 		}
 		if d.Kind == Histogram {
@@ -97,8 +115,20 @@ func TestTableInvariants(t *testing.T) {
 		} else if d.Buckets != nil {
 			t.Errorf("%s: buckets on a non-histogram", d.Name)
 		}
-		if (d.Unit == "s" || d.Kind == Histogram) && (d.Unit != "s" || !strings.HasSuffix(d.Name, "_seconds")) {
-			t.Errorf("%s: histograms are in seconds; unit s must end in _seconds", d.Name)
+		// Units Mimir turns into suffixes must already be in the name (design §5), and
+		// unit 1 (which makes a gauge _ratio) is for ratio histograms only.
+		base := strings.TrimSuffix(d.Name, "_total")
+		if (d.Unit == "s") != strings.HasSuffix(base, "_seconds") {
+			t.Errorf("%s: unit s and only unit s ends in _seconds", d.Name)
+		}
+		if (d.Unit == "By") != strings.HasSuffix(base, "_bytes") {
+			t.Errorf("%s: unit By and only unit By ends in _bytes", d.Name)
+		}
+		if d.Unit == "1" && (d.Kind != Histogram || !strings.HasSuffix(d.Name, "_ratio")) {
+			t.Errorf("%s: unit 1 only on _ratio histograms", d.Name)
+		}
+		if d.Unit != "s" && d.Unit != "By" && d.Unit != "1" && !braceUnitRE.MatchString(d.Unit) {
+			t.Errorf("%s: unit %q is not s, By, 1 or a {annotation}", d.Name, d.Unit)
 		}
 	}
 	// The names the brief asks for, with their brief labels.

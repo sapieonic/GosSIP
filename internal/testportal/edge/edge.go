@@ -15,11 +15,14 @@ var ErrNoAdmin = errors.New("edge: no admin token configured")
 
 // Exchange records one request to the edge and its answer, for the timeline and pages.
 type Exchange struct {
-	Method, Path   string
-	Status         int
-	ReqBody        []byte // redacted
-	RespBody       []byte
-	BootID         string // X-Gossip-Boot-Id of the response
+	Method, Path string
+	Status       int
+	ReqBody      []byte // redacted
+	RespBody     []byte
+	BootID       string // X-Gossip-Boot-Id of the response
+	// TraceID is the request's trace id: X-Gossip-Trace-Id of the response, or the one the
+	// portal sent in traceparent when the edge returned none (tracing off).
+	TraceID        string
 	Duration       time.Duration
 	Err            *api.Error // decoded error body, if any
 	TransportError string

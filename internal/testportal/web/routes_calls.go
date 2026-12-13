@@ -223,7 +223,9 @@ func sigLabel(e model.Event) string {
 type CallDetail struct {
 	ID          string
 	Live        bool
-	Ended       bool // the call has ended (or the edge no longer knows it): live-only actions are off
+	Ended       bool   // the call has ended (or the edge no longer knows it): live-only actions are off
+	TraceID     string // the call's trace id; "" when unknown
+	TraceURL    string // its link from GOSSIP_TESTPORTAL_TRACE_URL_TEMPLATE; "" without one
 	Summary     []KV
 	Final       []KV
 	WS          []KV
@@ -241,6 +243,9 @@ type CallDetail struct {
 func (s *Server) callDetailData(id string, c model.CallView, events []model.Event) CallDetail {
 	d := CallDetail{ID: id, Live: c.Live(), Ended: !c.Live(), Dropped: c.DroppedEvents, Modes: model.Modes, Mode: c.Mode, ClipID: c.ClipID,
 		Clips: s.d.Clips.List()}
+	if model.ValidTraceID(c.TraceID) {
+		d.TraceID, d.TraceURL = c.TraceID, s.d.Cfg.TraceURL(c.TraceID)
+	}
 	state := c.EdgeState
 	if state == "" {
 		state = "(not asked yet)"
@@ -612,6 +617,7 @@ type (
 		TrunkID       string         `json:"trunk_id"`
 		DID           string         `json:"did"`
 		ClientRef     string         `json:"client_ref"`
+		TraceID       string         `json:"trace_id"`
 		EdgeState     string         `json:"edge_state"`
 		EdgeStateAt   time.Time      `json:"edge_state_at"`
 		Mode          string         `json:"mode"`
@@ -639,7 +645,7 @@ func eventsJSON(evs []model.Event) []EventJSON {
 
 func callJSON(c model.CallView, evs, unverified []model.Event) CallJSON {
 	j := CallJSON{ID: c.ID, Direction: c.Direction, To: c.To, From: c.From, TrunkID: c.TrunkID, DID: c.DID,
-		ClientRef: c.ClientRef, EdgeState: c.EdgeState, EdgeStateAt: c.EdgeStateAt, Mode: string(c.Mode), ClipID: c.ClipID,
+		ClientRef: c.ClientRef, TraceID: c.TraceID, EdgeState: c.EdgeState, EdgeStateAt: c.EdgeStateAt, Mode: string(c.Mode), ClipID: c.ClipID,
 		CreatedAt: c.CreatedAt, Live: c.Live(), CheckRunID: c.CheckRunID, DroppedEvents: c.DroppedEvents,
 		Events: eventsJSON(evs), Unverified: eventsJSON(unverified),
 		WS: WSJSON{Sockets: c.WS.Sockets, Resumed: c.WS.Resumed, Counts: c.WS.Counts, FirstAt: c.WS.FirstAt, LastAt: c.WS.LastAt,

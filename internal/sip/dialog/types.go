@@ -66,6 +66,9 @@ type InviteParams struct {
 	Codecs []sdp.Codec
 	// CallID is the Call-ID to use; empty means a random one.
 	CallID string
+	// OnChallenge, if set, is called from the layer's goroutine with the status code
+	// (401 or 407) of each challenge answered with credentials. It must not block.
+	OnChallenge func(code int)
 }
 
 // Count event names passed to Config.Count.

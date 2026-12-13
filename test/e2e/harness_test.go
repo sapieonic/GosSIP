@@ -25,6 +25,7 @@ import (
 	"github.com/sapieonic/gossip/internal/recording"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/trunks"
 	"github.com/sapieonic/gossip/test/fakeconsumer"
 	"github.com/sapieonic/gossip/test/simtrunk"
@@ -87,6 +88,11 @@ type edgeConfig struct {
 	rtpPorts config.PortRange
 	// tcpIdle is GOSSIP_SIP_TCP_IDLE_TIMEOUT (0: 10 min).
 	tcpIdle time.Duration
+	// otel is the OTLP export (nil: off); logger and bootID go with it, as cmd/gossip
+	// builds them (nil logger: testLogger(); "" boot id: the app makes one).
+	otel   *telemetry.OTel
+	logger *slog.Logger
+	bootID string
 }
 
 // edge is one running GosSIP with its two consumers.
@@ -224,8 +230,14 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 			voiceID:  voiceCfg,
 		},
 	}
+	logger := ec.logger
+	if logger == nil {
+		logger = testLogger()
+	}
 	opts := app.Options{
-		Logger:               testLogger(),
+		Logger:               logger,
+		OTel:                 ec.otel,
+		BootID:               ec.bootID,
 		Version:              "e2e",
 		ObjectStore:          ec.store,
 		CallbackRetry:        callbacks.RetryPolicy{Initial: 50 * time.Millisecond, Max: 200 * time.Millisecond, MaxElapsed: 20 * time.Second},

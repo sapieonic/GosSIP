@@ -68,6 +68,11 @@ type Config struct {
 	DevSimtrunkHook string            // DEV_SIMTRUNK_HOOK
 	CheckNumbers    map[string]string // CHECK_NUMBERS: check id → number
 
+	// TraceURLTemplate (TRACE_URL_TEMPLATE) turns a trace id into a link on the call page,
+	// for example a Grafana Explore or Tempo URL; "{trace_id}" is replaced. "" shows the
+	// trace id as text.
+	TraceURLTemplate string
+
 	// Derived by SetDerived from PublicURL and ConsumerID; shown on the Status page.
 	CallbackURL        string   // <public>/gossip/callbacks
 	OfferURL           string   // <public>/gossip/offers
@@ -311,6 +316,7 @@ func Load(env func(string) (string, bool)) (Config, error) {
 	}
 	l.devHook(&c)
 	l.checkNumbers(&c)
+	l.traceURLTemplate(&c)
 	l.selfCheck(&c)
 
 	if len(l.problems) > 0 {
@@ -597,6 +603,42 @@ func (l *loader) checkNumbers(c *Config) {
 		}
 	}
 	c.CheckNumbers = m
+}
+
+// TraceIDPlaceholder is replaced by the trace id in TRACE_URL_TEMPLATE.
+const TraceIDPlaceholder = "{trace_id}"
+
+// TraceURL returns the link of a trace id (32 hex digits, checked by the caller) from
+// TraceURLTemplate, or "" when no template is set.
+func (c Config) TraceURL(traceID string) string {
+	if c.TraceURLTemplate == "" || traceID == "" {
+		return ""
+	}
+	return strings.ReplaceAll(c.TraceURLTemplate, TraceIDPlaceholder, url.PathEscape(traceID))
+}
+
+// traceURLTemplate checks TRACE_URL_TEMPLATE: an absolute http(s) URL without user
+// information that holds {trace_id} at least once.
+func (l *loader) traceURLTemplate(c *Config) {
+	raw, set := l.value("TRACE_URL_TEMPLATE")
+	if !set {
+		return
+	}
+	if !strings.Contains(raw, TraceIDPlaceholder) {
+		l.addf("TRACE_URL_TEMPLATE", "must contain %s", TraceIDPlaceholder)
+		return
+	}
+	u, err := url.Parse(strings.ReplaceAll(raw, TraceIDPlaceholder, "0af7651916cd43dd8448eb211c80319c"))
+	switch {
+	case err != nil:
+		l.addf("TRACE_URL_TEMPLATE", "not a URL")
+	case u.Scheme != "https" && u.Scheme != "http", u.Host == "":
+		l.addf("TRACE_URL_TEMPLATE", "want an absolute http(s):// URL")
+	case u.User != nil:
+		l.addf("TRACE_URL_TEMPLATE", "must not hold a user name or password")
+	default:
+		c.TraceURLTemplate = raw
+	}
 }
 
 // selfCheck builds a urlpolicy.Policy from exactly the derived prefixes and checks that

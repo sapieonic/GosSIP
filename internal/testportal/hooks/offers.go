@@ -75,6 +75,7 @@ func (h *Handler) Offers(w http.ResponseWriter, r *http.Request) {
 			c.CreatedAt = now
 		}
 		c.Direction = model.DirectionInbound
+		setIfEmpty(&c.TraceID, model.TraceIDFromTraceParent(r.Header.Get("traceparent")))
 		setIfEmpty(&c.To, o.To)
 		setIfEmpty(&c.From, o.From)
 		setIfEmpty(&c.TrunkID, o.TrunkId)
