@@ -2,6 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"strings"
@@ -101,14 +104,24 @@ func (c *call) startTrace(ctx context.Context) {
 // maxSpanCallID bounds the sip_call_id span attribute, in bytes.
 const maxSpanCallID = 64
 
-// spanCallID is the sip_call_id of a span (ADR 0036): the SIP Call-ID up to its first '@',
-// at most 64 bytes of valid, printable UTF-8 (anything else becomes '?'). The host part
-// names an address (ours, outbound: ulid@<external IP>; the trunk's, inbound) and an
-// inbound Call-ID is the trunk's, untrusted and unbounded. Log lines keep the full value;
-// sngrep filters on the local part as well (docs/operations.md §13.3).
-func spanCallID(id string) string {
+// spanCallID is the sip_call_id of a span (ADR 0036 item 5 as amended by ADR 0040).
+//
+// Outbound, the Call-ID is ours (<ulid>@<external IP>): the span gets its local part, the
+// text before the first '@', at most 64 bytes of valid, printable UTF-8 (anything else
+// becomes '?'), which is enough to find the dialog in sngrep (docs/operations.md §13.3).
+//
+// Inbound, the Call-ID is the trunk's: untrusted text that carriers build from the calling
+// number or their own address, with or without an '@'. No part of it goes on the span: the
+// span gets callIDFingerprint instead. So does an outbound local part that holds a run of
+// seven digits (rare in a ULID), so that no sip_call_id ever looks like a number. Log lines
+// and the call view keep the full Call-ID; the span's trace id joins them.
+func spanCallID(id string, dir core.Direction) string {
+	if dir == core.DirectionInbound { // guard:M46 — no trunk Call-ID text on a span
+		return callIDFingerprint(id)
+	}
 	local, _, _ := strings.Cut(id, "@")
 	var b strings.Builder
+	digits := 0
 	for _, r := range local {
 		if r == utf8.RuneError || !unicode.IsPrint(r) {
 			r = '?'
@@ -116,9 +129,41 @@ func spanCallID(id string) string {
 		if b.Len()+utf8.RuneLen(r) > maxSpanCallID {
 			break
 		}
+		if r >= '0' && r <= '9' {
+			digits++
+			if digits >= 7 {
+				return callIDFingerprint(id)
+			}
+		} else {
+			digits = 0
+		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// spanCallIDKey keys callIDFingerprint. It is new at every start, so a fingerprint
+// cannot be computed from a guessed Call-ID outside this process, nor joined across
+// restarts or replicas.
+var spanCallIDKey = func() []byte {
+	k := make([]byte, 32)
+	_, _ = rand.Read(k) // crypto/rand.Read never fails (Go 1.24+)
+	return k
+}()
+
+// callIDFingerprint is "h-" and 16 letters a-p: 64 bits of HMAC-SHA256 of id under
+// spanCallIDKey, written without digits so it can never look like a number or an address.
+// The same Call-ID gives the same value for the life of the process.
+func callIDFingerprint(id string) string {
+	m := hmac.New(sha256.New, spanCallIDKey)
+	m.Write([]byte(id))
+	sum := m.Sum(nil)
+	b := make([]byte, 0, 18)
+	b = append(b, 'h', '-')
+	for _, c := range sum[:8] {
+		b = append(b, 'a'+c>>4, 'a'+c&0x0f)
+	}
+	return string(b)
 }
 
 // event adds a milestone to the call span.

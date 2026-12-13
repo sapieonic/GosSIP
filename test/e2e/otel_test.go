@@ -457,7 +457,7 @@ func TestOTelEndToEnd(t *testing.T) {
 		}
 	}
 	requireNotInPayloads(t, r, "secret", secrets...)
-	spancheck.NoPersonalData(t, readOnlySpans(r.Spans()), "call_id", "sip_call_id", "stream_id", "request_id", "event_id") // ADR 0036
+	spancheck.NoPersonalData(t, readOnlySpans(r.Spans()), "call_id", "stream_id", "request_id", "event_id") // ADR 0036, ADR 0040
 }
 
 // readOnlySpans converts received spans for spancheck: names, string attributes and events.

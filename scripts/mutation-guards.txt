@@ -90,3 +90,4 @@ M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok &
 M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
+M46     | internal/session/trace.go | guard:M46 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
