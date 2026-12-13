@@ -43,21 +43,14 @@ func defaultPort(scheme string) string {
 }
 
 // parseURL parses s into its comparable parts. It refuses what the allowlist cannot compare
-// safely: relative or opaque URLs, userinfo, fragments, empty hosts, and paths that are not
-// canonical (see Canonical).
+// safely: whatever Check refuses, and URLs without a scheme.
 func parseURL(s string) (prefix, bool) {
-	u, err := url.Parse(s)
-	if err != nil || u.Opaque != "" || u.User != nil || u.Fragment != "" || strings.Contains(s, "#") {
-		return prefix{}, false
-	}
-	if canonicalPath(s, u) != nil {
+	u, err := check(s)
+	if err != nil || u.Scheme == "" {
 		return prefix{}, false
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
-	if scheme == "" || host == "" {
-		return prefix{}, false
-	}
 	port := u.Port()
 	if port == "" {
 		port = defaultPort(scheme)
@@ -69,8 +62,24 @@ func parseURL(s string) (prefix, bool) {
 	return prefix{scheme: scheme, host: strings.TrimSuffix(host, "."), port: port, path: p}, true
 }
 
-// Canonical reports why the absolute URL s is not in the canonical form the edge accepts for
-// a consumer URL (ADR 0041), or nil:
+// Errors of Check. Their text completes a sentence that starts with the URL.
+var (
+	ErrNotAbsolute = errors.New("is not an absolute URL")
+	ErrCredentials = errors.New("must not carry credentials")
+	ErrFragment    = errors.New("must not have a fragment")
+)
+
+// NonCanonicalError is Check's error for a URL whose path is not canonical. Its text says
+// why without quoting the URL.
+type NonCanonicalError struct{ Reason string }
+
+func (e *NonCanonicalError) Error() string { return e.Reason }
+
+// Check reports why s is not a URL the allowlist accepts, or nil. It refuses, in this
+// order, a URL that is not absolute (no host, or opaque: ErrNotAbsolute), one with userinfo
+// (ErrCredentials), one with a fragment, even an empty one (ErrFragment), and one whose
+// path is not in the canonical form the edge accepts for a consumer URL (ADR 0041,
+// *NonCanonicalError):
 //   - its path is sent on the wire exactly as written: Go would not re-escape it (a raw
 //     space, non-ASCII or other character that must be percent-encoded), so the URL that is
 //     signed is the URL the consumer receives;
@@ -81,24 +90,38 @@ func parseURL(s string) (prefix, bool) {
 //     or '\' or encoded NUL, and no trailing dot or encoded white space (Windows and IIS
 //     trim them: "..%20" is "..").
 //
-// The query is not checked: it is sent as written and never routes.
-func Canonical(s string) error {
+// The query is not checked: it is sent as written and never routes. The errors never
+// quote s, which may carry a credential or a token.
+func Check(s string) error {
+	_, err := check(s)
+	return err
+}
+
+func check(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return errors.New("is not an absolute URL")
+	switch {
+	case err != nil || u.Opaque != "" || u.Hostname() == "":
+		return nil, ErrNotAbsolute
+	case u.User != nil:
+		return nil, ErrCredentials
+	case u.Fragment != "" || strings.Contains(s, "#"):
+		return nil, ErrFragment
 	}
-	return canonicalPath(s, u)
+	if err := canonicalPath(s, u); err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
 // canonicalPath checks the path of s, which parsed as u.
 func canonicalPath(s string, u *url.URL) error {
 	if u.EscapedPath() != rawPath(s) {
-		return errors.New("path is not percent-encoded as it would be sent (encode spaces, non-ASCII and reserved characters)")
+		return &NonCanonicalError{"path is not percent-encoded as it would be sent (encode spaces, non-ASCII and reserved characters)"}
 	}
 	for _, seg := range strings.Split(u.EscapedPath(), "/") {
 		// guard:M52 — refuse path segments that servers normalise to another path.
 		if why := ambiguousSegment(seg); why != "" {
-			return errors.New("path has an ambiguous segment: " + why)
+			return &NonCanonicalError{"path has an ambiguous segment: " + why}
 		}
 	}
 	return nil

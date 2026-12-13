@@ -14,6 +14,9 @@ func TestConsumerURLsCanonical(t *testing.T) {
 		"GOSSIP_CONSUMER_AGENCY_INBOUND_OFFER_URL":    "https://agency.internal/offer/café",
 		"GOSSIP_CONSUMER_VOICE_CORE_CALLBACK_URL":     "https://core.internal/cb/..;/x",
 		"GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES": "https://agency.internal/a;b/,wss://agency.internal/",
+		// An empty fragment: the allowlist never matches such an entry, so it is refused
+		// at start-up rather than ignored.
+		"GOSSIP_CONSUMER_VOICE_CORE_ALLOWED_URL_PREFIXES": "https://core.internal/#",
 	} {
 		env := baseEnv()
 		env[name] = val

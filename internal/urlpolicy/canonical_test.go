@@ -1,7 +1,9 @@
 package urlpolicy
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -66,6 +68,37 @@ func TestAllowedRefusesAmbiguousOrNonCanonicalPaths(t *testing.T) {
 	for _, raw := range []string{"https://shared.example/a;x/cb", "https://shared.example/b%2Fc/cb"} {
 		if p.Allowed(agency, raw, HTTP) {
 			t.Errorf("non-canonical prefix matched %q", raw)
+		}
+	}
+}
+
+// TestCheckErrors: Check names why a URL is refused with a typed error, so configuration
+// can word its own message, and never quotes the URL.
+func TestCheckErrors(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]error{
+		"/cb":                                 ErrNotAbsolute,
+		"mailto:a@b":                          ErrNotAbsolute,
+		"https://:443/cb":                     ErrNotAbsolute,
+		"https://u:p@hooks.example/cb":        ErrCredentials,
+		"https://hooks.example/cb#x":          ErrFragment,
+		"https://hooks.example/cb#":           ErrFragment,
+		"https://hooks.example/cb/..;/x?t=T0": nil, // checked below: non-canonical
+		"https://hooks.example/cb?t=T0":       nil,
+	} {
+		err := Check(raw)
+		if want != nil {
+			if !errors.Is(err, want) {
+				t.Errorf("Check(%q) = %v, want %v", raw, err, want)
+			}
+			continue
+		}
+		var nc *NonCanonicalError
+		if strings.Contains(raw, "..;") != errors.As(err, &nc) {
+			t.Errorf("Check(%q) = %v", raw, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "T0") {
+			t.Errorf("Check(%q) quotes the URL: %v", raw, err)
 		}
 	}
 }

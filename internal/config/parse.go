@@ -266,20 +266,14 @@ func parseSecrets(v string) ([]core.Secret, error) {
 // credential or a token, and start-up errors end up in logs and tickets.
 func parseURL(v string, insecure bool, schemes []string) (string, error) {
 	shown := shownURL(v)
-	u, err := url.Parse(v)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return "", fmt.Errorf("%q is not an absolute URL", shown)
+	if err := urlpolicy.Check(v); err != nil {
+		if nc := (*urlpolicy.NonCanonicalError)(nil); errors.As(err, &nc) {
+			// The value itself is not echoed: a refused URL may carry a token in its query.
+			return "", fmt.Errorf("URL is not canonical: %w (ADR 0041)", err)
+		}
+		return "", fmt.Errorf("%q %w", shown, err)
 	}
-	if u.User != nil {
-		return "", fmt.Errorf("%q must not carry credentials", shown)
-	}
-	if u.Fragment != "" {
-		return "", fmt.Errorf("%q must not have a fragment", shown)
-	}
-	// The value itself is not echoed: a refused URL may carry a token in its query.
-	if err := urlpolicy.Canonical(v); err != nil {
-		return "", fmt.Errorf("URL is not canonical: %w (ADR 0041)", err)
-	}
+	u, _ := url.Parse(v)
 	allowed := make([]string, 0, 2*len(schemes))
 	for _, s := range schemes {
 		allowed = append(allowed, s)
