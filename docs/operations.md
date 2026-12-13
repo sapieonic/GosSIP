@@ -697,12 +697,20 @@ channels, for up to `max_duration_s` (4 h) per call. Limit what can be dialled:
 * Watch `sip_control_requests_total{route="POST /v1/calls",code="403"}` and the trunk
   provider's spend alerts.
 
-DID ownership: operators do not assign number ranges to consumers (ADR 0002, update). Each
-consumer claims the numbers it owns with `PUT /v1/dids/{number}`; the edge only enforces that a
-number has exactly one owner at a time (the first claim wins, another consumer gets
-`409 did_owned_by_other_consumer`) and caps each consumer at `GOSSIP_CONSUMER_<ID>_MAX_DIDS`.
-A dispute over a number is settled between the consumers: the holder deletes its DID, then the
-other claims it.
+DID ownership: each consumer claims the numbers it owns with `PUT /v1/dids/{number}`; the edge
+enforces that a number has exactly one owner at a time (the first claim wins, another consumer
+gets `409 did_owned_by_other_consumer`) and caps each consumer at
+`GOSSIP_CONSUMER_<ID>_MAX_DIDS`. A dispute over a number is settled between the consumers: the
+holder deletes its DID, then the other claims it.
+
+DID tables are empty after every start (ADR 0003), so without more the first consumer to
+re-push after a restart wins every number it claims, including the other's, and takes their
+inbound calls. With two or more consumers, set `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` for each
+(the E.164 ranges the consumer owns, comma-separated; ADR 0039): a claim outside them gets
+`403 destination_not_allowed` (`details.reason: did_outside_consumer_prefixes`, counted in
+`sip_did_puts_total{result="not_allowed"}`), whatever the push order. A start-up warning names
+each consumer without it. Add a range when a consumer buys or ports numbers outside its ranges;
+until then its PUTs for those numbers are refused.
 
 ## 9. Capacity notes
 

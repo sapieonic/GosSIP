@@ -123,6 +123,14 @@ func (c Config) Warnings() []string {
 			}
 		}
 	}
+	if len(c.Consumers) >= 2 {
+		for _, id := range c.ConsumerIDs() {
+			if len(c.Consumers[id].DIDPrefixes) == 0 {
+				out = append(out, fmt.Sprintf("%s is empty: after a restart another consumer can claim this consumer's numbers before it re-pushes them and take their inbound calls; set the number ranges the consumer owns (ADR 0039)",
+					ConsumerVarName(id, "DID_PREFIXES")))
+			}
+		}
+	}
 	if c.InboundUnconfirmedPerTrunk == 0 && c.InboundUnconfirmedPerConsumer == 0 {
 		out = append(out, Prefix+"INBOUND_UNCONFIRMED_PER_TRUNK and "+Prefix+"INBOUND_UNCONFIRMED_PER_CONSUMER are 0: INVITEs from a spoofed trunk address that are never ACKed can hold every channel of the edge for up to 36 s each (ADR 0038)")
 	}

@@ -171,6 +171,9 @@ type Consumer struct {
 	MaxTrunks int
 	// MaxDIDs bounds the consumer's DIDs.
 	MaxDIDs int
+	// DIDPrefixes, when not empty, are the E.164 prefixes of the numbers the consumer may
+	// claim (GOSSIP_CONSUMER_<ID>_DID_PREFIXES, ADR 0039); empty allows any number.
+	DIDPrefixes []string
 	// MaxInboundSourceCIDRs bounds the inbound_source_cidrs entries over all the consumer's trunks.
 	MaxInboundSourceCIDRs int
 }

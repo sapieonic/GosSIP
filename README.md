@@ -232,6 +232,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_CONSUMER_<ID>_RECORDING_REGION` | — | no | AWS region of the recording bucket; required with RECORDING_BUCKET. |
 | `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` | `50` | no | Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_DIDS` | `10000` | no | Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached). |
+| `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` | — | no | Comma-separated E.164 prefixes (for example +9180001) of the numbers this consumer may claim as DIDs; a PUT /v1/dids/{number} outside them gets 403 destination_not_allowed (details.reason did_outside_consumer_prefixes). Empty allows any number, as before; with two or more consumers a start-up warning names each consumer without it, because after a restart the first PUT of a number wins (ADR 0039). |
 | `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` | `256` | no | Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached). |
 <!-- config-table:end -->
 

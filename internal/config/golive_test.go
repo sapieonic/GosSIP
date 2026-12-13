@@ -245,6 +245,9 @@ func TestWarnings(t *testing.T) {
 		"GOSSIP_ALLOWED_DESTINATION_PREFIXES is empty",
 		"GOSSIP_CONSUMER_AGENCY_RESERVED_CHANNELS is 0 and GOSSIP_CONSUMER_AGENCY_MAX_CHANNELS equals GOSSIP_GLOBAL_CHANNELS (100): one consumer can take every channel",
 		"GOSSIP_CONSUMER_VOICE_CORE_RESERVED_CHANNELS is 0",
+		"spoofed inbound INVITEs for its DIDs that are never ACKed",
+		"GOSSIP_CONSUMER_AGENCY_DID_PREFIXES is empty: after a restart another consumer can claim",
+		"GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES is empty",
 	} {
 		if !has(ws, frag) {
 			t.Errorf("warnings %q lack %q", ws, frag)
@@ -255,6 +258,27 @@ func TestWarnings(t *testing.T) {
 	env["GOSSIP_ALLOWED_DESTINATION_PREFIXES"] = "+91"
 	env["GOSSIP_CONSUMER_AGENCY_RESERVED_CHANNELS"] = "10" // agency is safe
 	env["GOSSIP_CONSUMER_VOICE_CORE_MAX_CHANNELS"] = "60"  // voice-core is capped
+	env["GOSSIP_CONSUMER_AGENCY_DID_PREFIXES"] = "+9180001"
+	env["GOSSIP_CONSUMER_VOICE_CORE_DID_PREFIXES"] = "+9180002,+9122"
+	cfg, cerr = load(t, env)
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	if got := cfg.Consumers["voice-core"].DIDPrefixes; !slices.Equal(got, []string{"+9180002", "+9122"}) {
+		t.Errorf("voice-core DID prefixes %q", got)
+	}
+	env["GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK"] = "0"
+	env["GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER"] = "0"
+	if cfg, _ := load(t, env); !has(cfg.Warnings(), "INBOUND_UNCONFIRMED_PER_CONSUMER are 0") {
+		t.Errorf("no warning with both unconfirmed caps off: %q", cfg.Warnings())
+	}
+	delete(env, "GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK")
+	delete(env, "GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER")
+	env["GOSSIP_CONSUMER_AGENCY_DID_PREFIXES"] = "91800"
+	if _, cerr := load(t, env); cerr == nil || !strings.Contains(cerr.Error(), "GOSSIP_CONSUMER_AGENCY_DID_PREFIXES") {
+		t.Errorf("bad DID prefix accepted: %v", cerr)
+	}
+	env["GOSSIP_CONSUMER_AGENCY_DID_PREFIXES"] = "+9180001"
 	cfg, cerr = load(t, env)
 	if cerr != nil {
 		t.Fatal(cerr)

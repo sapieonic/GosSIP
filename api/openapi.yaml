@@ -521,7 +521,11 @@ paths:
         only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
         operator setting) is `400 invalid_request` with `details.field = number`,
         `details.problem = limit_reached`; updating a number the consumer already owns is
-        always allowed.
+        always allowed. When the operator has set number ranges for the consumer
+        (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+        `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+        consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+        comes before the ownership check, so it never reveals another consumer's claim.
       requestBody:
         required: true
         content:
@@ -546,6 +550,7 @@ paths:
                   externalValue: fixtures/did-put-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/DestinationNotAllowed' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DidOwnedByOtherConsumer' }
         '422': { $ref: '#/components/responses/UrlNotAllowed' }

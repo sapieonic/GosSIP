@@ -244,6 +244,8 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) (err error) { c.MaxTrunks, err = parseInt(v, 1, 10000); return }},
 	{Var{Default: "10000", Description: "Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached)."}, "MAX_DIDS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.MaxDIDs, err = parseInt(v, 1, 10000000); return }},
+	{Var{Description: "Comma-separated E.164 prefixes (for example +9180001) of the numbers this consumer may claim as DIDs; a PUT /v1/dids/{number} outside them gets 403 destination_not_allowed (details.reason did_outside_consumer_prefixes). Empty allows any number, as before; with two or more consumers a start-up warning names each consumer without it, because after a restart the first PUT of a number wins (ADR 0039)."}, "DID_PREFIXES",
+		func(v string, _ *Config, c *Consumer) (err error) { c.DIDPrefixes, err = parseE164Prefixes(v); return }},
 	{Var{Default: "256", Description: "Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached)."}, "MAX_INBOUND_SOURCE_CIDRS",
 		func(v string, _ *Config, c *Consumer) (err error) {
 			c.MaxInboundSourceCIDRs, err = parseInt(v, 0, 100000)

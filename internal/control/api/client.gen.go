@@ -271,7 +271,11 @@ type ClientInterface interface {
 	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 	// operator setting) is `400 invalid_request` with `details.field = number`,
 	// `details.problem = limit_reached`; updating a number the consumer already owns is
-	// always allowed.
+	// always allowed. When the operator has set number ranges for the consumer
+	// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+	// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+	// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+	// comes before the ownership check, so it never reveals another consumer's claim.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -287,7 +291,11 @@ type ClientInterface interface {
 	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 	// operator setting) is `400 invalid_request` with `details.field = number`,
 	// `details.problem = limit_reached`; updating a number the consumer already owns is
-	// always allowed.
+	// always allowed. When the operator has set number ranges for the consumer
+	// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+	// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+	// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+	// comes before the ownership check, so it never reveals another consumer's claim.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -700,7 +708,11 @@ func (c *Client) GetDid(ctx context.Context, number DidNumber, reqEditors ...Req
 // only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 // operator setting) is `400 invalid_request` with `details.field = number`,
 // `details.problem = limit_reached`; updating a number the consumer already owns is
-// always allowed.
+// always allowed. When the operator has set number ranges for the consumer
+// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+// comes before the ownership check, so it never reveals another consumer's claim.
 //
 // Takes any type of body and a specified content type.
 //
@@ -726,7 +738,11 @@ func (c *Client) PutDidWithBody(ctx context.Context, number DidNumber, contentTy
 // only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 // operator setting) is `400 invalid_request` with `details.field = number`,
 // `details.problem = limit_reached`; updating a number the consumer already owns is
-// always allowed.
+// always allowed. When the operator has set number ranges for the consumer
+// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+// comes before the ownership check, so it never reveals another consumer's claim.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1859,7 +1875,11 @@ type ClientWithResponsesInterface interface {
 	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 	// operator setting) is `400 invalid_request` with `details.field = number`,
 	// `details.problem = limit_reached`; updating a number the consumer already owns is
-	// always allowed.
+	// always allowed. When the operator has set number ranges for the consumer
+	// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+	// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+	// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+	// comes before the ownership check, so it never reveals another consumer's claim.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1875,7 +1895,11 @@ type ClientWithResponsesInterface interface {
 	// only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 	// operator setting) is `400 invalid_request` with `details.field = number`,
 	// `details.problem = limit_reached`; updating a number the consumer already owns is
-	// always allowed.
+	// always allowed. When the operator has set number ranges for the consumer
+	// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+	// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+	// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+	// comes before the ownership check, so it never reveals another consumer's claim.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2829,6 +2853,8 @@ type PutDidResponse struct {
 	JSON400 *InvalidRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *DestinationNotAllowed
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
@@ -2859,6 +2885,11 @@ func (r PutDidResponse) GetJSON400() *InvalidRequest {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r PutDidResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutDidResponse) GetJSON403() *DestinationNotAllowed {
+	return r.JSON403
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
@@ -3621,7 +3652,11 @@ func (c *ClientWithResponses) GetDidWithResponse(ctx context.Context, number Did
 // only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 // operator setting) is `400 invalid_request` with `details.field = number`,
 // `details.problem = limit_reached`; updating a number the consumer already owns is
-// always allowed.
+// always allowed. When the operator has set number ranges for the consumer
+// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+// comes before the ownership check, so it never reveals another consumer's claim.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3643,7 +3678,11 @@ func (c *ClientWithResponses) PutDidWithBodyWithResponse(ctx context.Context, nu
 // only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
 // operator setting) is `400 invalid_request` with `details.field = number`,
 // `details.problem = limit_reached`; updating a number the consumer already owns is
-// always allowed.
+// always allowed. When the operator has set number ranges for the consumer
+// (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+// `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+// consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+// comes before the ownership check, so it never reveals another consumer's claim.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4642,6 +4681,13 @@ func ParsePutDidResponse(rsp *http.Response) (*PutDidResponse, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest DestinationNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound

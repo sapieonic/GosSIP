@@ -6,13 +6,13 @@ Decision, Consequences and References. Every ADR's References either cite the re
 library choices also cite `docs/research/library-evaluation.md` §n.
 
 ADRs 0001–0014 record the agreed decisions of the product brief (§2); they are not re-opened.
-ADRs 0015–0038 record choices made since, from the research notes and lead and product
+ADRs 0015–0039 record choices made since, from the research notes and lead and product
 decisions.
 
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
 
-All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12; 0037–0038 on 2026-12-13, from the security audit); 0025,
+All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12; 0037–0039 on 2026-12-13, from the security audit); 0025,
 0002 and 0021 are partially superseded (by 0027, 0029 and 0038).
 
 | ADR | Title |
@@ -45,7 +45,7 @@ All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 
 | [0026](0026-recording-format-and-spool.md) | Recording format and spool |
 | [0027](0027-reconnect-media-websocket.md) | Reconnect the media WebSocket |
 | [0028](0028-pluggable-callback-outbox.md) | Pluggable callback outbox |
-| [0029](0029-did-ownership-by-consumers.md) | DID ownership is controlled by consumers |
+| [0029](0029-did-ownership-by-consumers.md) | DID ownership is controlled by consumers (amended by 0039) |
 | [0030](0030-crash-recovery-journal.md) | Crash recovery journal for live dialogs |
 | [0031](0031-test-portal.md) | A browser test portal as a separate, test-only consumer binary |
 | [0032](0032-otlp-export.md) | OpenTelemetry export over OTLP, behind one switch |
@@ -55,3 +55,4 @@ All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 
 | [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses |
 | [0037](0037-dial-string-must-read-back.md) | The dial string must read back as the checked number |
 | [0038](0038-inbound-admission.md) | Inbound admission: a call rate per trunk and a cap on calls not yet ACKed |
+| [0039](0039-optional-operator-did-ranges.md) | Optional operator DID ranges per consumer |

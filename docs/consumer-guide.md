@@ -203,8 +203,11 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 
 1. Claim your numbers: `PUT /v1/dids/+918047112233` with `{"trunk_id":"airtel-pri-1",
    "offer_url":"…","fallback_clip_id":"busy-hi-en"}`. Claim only numbers your product owns:
-   the edge does not check number ranges, it only makes sure a number has one owner at a time
-   (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
+   the edge makes sure a number has one owner at a time (first claim wins), and checks number
+   ranges only when the operator has set them for you (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`,
+   ADR 0039): then a number outside them gets `403 destination_not_allowed` with
+   `details.reason: did_outside_consumer_prefixes` and `details.allowed_prefixes` (your
+   ranges); ask the operator to add a range when you buy or port numbers outside it. A `409 did_owned_by_other_consumer` means another consumer holds the
    number; settle it with that consumer (it must delete its DID before you can claim it). You
    can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
    Claim numbers in E.164 as your carrier means them. When your trunk and another consumer's

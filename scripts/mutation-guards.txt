@@ -94,3 +94,4 @@ M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls pe
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/limits | ^(TestInboundUnconfirmedCaps|TestInboundConfirm)$
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
 M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$
+M43     | internal/dids/table.go | // guard:M43 | s/len\(prefixes\) > 0 && !hasPrefix/false \&\& !hasPrefix/ | ./internal/dids | ^TestDIDPrefixes$
