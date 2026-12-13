@@ -36,15 +36,17 @@ func (t Transport) Network() string { return strings.ToLower(string(t)) }
 
 // SourceChecker decides on every packet and every TCP connection before any
 // parsing; k is the packet's kind from netguard.ClassifySIP, or
-// netguard.TrafficConn for a connection. *netguard.SourceFilter implements
-// it.
+// netguard.TrafficConn for a connection. Allowed is the allowlist alone, which
+// the read filter asks first so that an unknown source's bytes are never
+// read. *netguard.SourceFilter implements it.
 type SourceChecker interface {
 	Check(ip netip.Addr, k netguard.Traffic, now time.Time) netguard.Verdict
+	Allowed(ip netip.Addr) bool
 }
 
 // DropFunc is told about every packet or connection the source check drops.
-// reason is a netguard.Verdict label (unknown_source, rate_limited or
-// stray_response), ReasonTooManyConnections or ReasonTooLarge.
+// reason is a netguard.Verdict label (unknown_source or rate_limited),
+// ReasonStray, ReasonTooManyConnections or ReasonTooLarge.
 // It runs on a transport read goroutine: it must be fast and must not block.
 type DropFunc func(ip netip.Addr, transport Transport, reason string)
 
@@ -52,6 +54,11 @@ type DropFunc func(ip netip.Addr, transport Transport, reason string)
 // closed at accept because its source IP, or the edge, already has the
 // most connections allowed (Config.MaxTCPConnsPerIP, Config.MaxTCPConns).
 const ReasonTooManyConnections = "too_many_connections"
+
+// ReasonStray is the DropFunc reason for a UDP datagram from an allowed source
+// holding a response no client transaction of the edge can match
+// (netguard.TrafficStray): it is dropped before parsing (audit DOS-2).
+const ReasonStray = "stray_response"
 
 // ReasonTooLarge is the DropFunc reason for a UDP datagram of MaxUDPReceive
 // bytes or more from an allowed source: sipgo reads UDP into a buffer of

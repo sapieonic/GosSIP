@@ -15,8 +15,8 @@
 M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./internal/signing | ^(TestVectorsVerify|TestVerifyTable|TestVerifyTamper|TestVerifyReplay)$
 M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./test/e2e | ^TestSignatureMismatch$
 
-M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./internal/netguard | ^(TestSourceFilterMembership|TestSourceFilterUnknownSourceDropsEveryKind)$
-M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./test/e2e | ^TestInbound$/^unknown_source_gets_nothing$
+M2      | internal/netguard/filter.go   | // guard:M2 | s/return f\.set\.Load\(\)\.contains\(ip\)/return true/ | ./internal/netguard | ^(TestSourceFilterMembership|TestSourceFilterUnknownSourceDropsEveryKind)$
+M2      | internal/netguard/filter.go   | // guard:M2 | s/return f\.set\.Load\(\)\.contains\(ip\)/return true/ | ./test/e2e | ^TestInbound$/^unknown_source_gets_nothing$
 M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./internal/sip | ^(TestUnknownSourceGetsNothingUDP|TestUnknownSourceGetsNothingTCP|TestRateLimitNewRequestsButNeverResponses)$
 M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./test/e2e | ^TestInboundTCP$/^unknown_source$
 
@@ -105,8 +105,8 @@ M48     | internal/control/middleware.go | guard:M48 — never the validator's t
 # -- Security audit 2026-12, telephony (ADR 0037-0039)
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/session | ^TestDialRefusedBeforeInvite$
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/trunks | ^TestDialableKeepsAllowedNumbersInsideTheAllowlist$
-M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && dialogMethod\(method\)/exact || true/ | ./internal/netguard | ^TestClassifySIPKnown$
-M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && dialogMethod\(method\)/exact || true/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$
+M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && p\.inDialog/exact || true/ | ./internal/netguard | ^TestClassifySIPKnown$
+M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && p\.inDialog/exact || true/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per consumer | s/l\.inUnconfConsumer > 0 && /false \&\& / | ./internal/limits | ^TestInboundUnconfirmedCaps$
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/limits | ^(TestInboundUnconfirmedCaps|TestInboundConfirm)$
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
@@ -118,7 +118,7 @@ M44     | internal/rtp/stream.go | guard:M44 — no SSRC switch | s/ && now\.Sub
 # Audit DOS-1 (ADR 0042): a known Call-ID exempts only in-dialog methods named by the edge's
 # own To tag, a repeated dialog header is never in-dialog, and known-dialog requests take
 # from a bucket of their own.
-M60     | internal/netguard/traffic.go | // guard:M60 | s/if nTo > 1 \|\| nFrom > 1 \|\| nCallID > 1 \|\| nCSeq > 1 \{/if false {/ | ./internal/netguard | ^(TestClassifySIP|TestClassifySIPKnown)$
+M60     | internal/netguard/traffic.go | // guard:M60 | s/if m\.nTo > 1 \|\| m\.nFrom > 1 \|\| m\.nCallID > 1 \|\| m\.nCSeq > 1 \{/if false {/ | ./internal/netguard | ^(TestClassifySIP|TestClassifySIPKnown)$
 M60     | internal/sip/handlers.go | // guard:M60 | s/case repeatedDialogHeader\(req\):/case false:/ | ./internal/sip | ^(TestSaneRefusesRepeatedDialogHeaders|TestRepeatedToHeaderNeverInDialog)$
 M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/netguard | ^TestClassifySIPKnown$
 M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/sip | ^TestKnownCallIDForgedToTagIsLimited$
@@ -126,8 +126,8 @@ M62     | internal/netguard/filter.go | // guard:M62 | s/ok = s\.known\.take\(f\
 
 # Audit DOS-2 and DOS-6 (ADR 0042): stray responses and oversized UDP datagrams are
 # dropped before parsing; sipgo's transaction failure lines carry no peer text.
-M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
-M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if datagram && !m\.branch \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if datagram && !m\.branch \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
 M63     | internal/sip/filter.go | // guard:M63 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
 M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/if txFailure\(r\) \{/if txFailure(r) \&\& false {/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$
 

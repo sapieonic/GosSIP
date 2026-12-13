@@ -97,11 +97,27 @@ var classifyCases = []struct {
 	{"stray CR", "INVITE sip:a@x SIP/2.0\rTo: <sip:a@x>;tag=1\r\n\r\n", TrafficNew},
 }
 
+// strayNeutral is what ClassifySIP, which does not depend on the transport, makes of the
+// classifyCases a datagram drops as stray.
+var strayNeutral = map[string]Traffic{"stray response behind a request": TrafficDialog}
+
+// classifyCases are datagrams (ClassifySIPDatagram); ClassifySIP sorts them the same,
+// except that it has no stray responses.
 func TestClassifySIP(t *testing.T) {
 	for _, tt := range classifyCases {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ClassifySIP([]byte(tt.in)); got != tt.want {
-				t.Errorf("ClassifySIP(%q) = %v, want %v", tt.in, got, tt.want)
+			if got := ClassifySIPDatagram([]byte(tt.in), nil); got != tt.want {
+				t.Errorf("ClassifySIPDatagram(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+			want := tt.want
+			if want == TrafficStray {
+				want = TrafficResponse
+				if k, ok := strayNeutral[tt.name]; ok {
+					want = k
+				}
+			}
+			if got := ClassifySIP([]byte(tt.in)); got != want {
+				t.Errorf("ClassifySIP(%q) = %v, want %v", tt.in, got, want)
 			}
 		})
 	}
@@ -109,7 +125,7 @@ func TestClassifySIP(t *testing.T) {
 
 func TestClassifySIPDoesNotAllocate(t *testing.T) {
 	in := []byte(msg("INVITE sip:a@x SIP/2.0", via, `To: "Bob" <sip:a@x;user=phone> ; tag = abc`, "From: <sip:b@y>;tag=9"))
-	if n := testing.AllocsPerRun(1000, func() { ClassifySIP(in) }); n != 0 {
+	if n := testing.AllocsPerRun(1000, func() { ClassifySIPDatagram(in, func(_, _ []byte) bool { return true }) }); n != 0 {
 		t.Fatalf("%v allocations", n)
 	}
 }

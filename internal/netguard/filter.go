@@ -26,7 +26,6 @@ const (
 	Allowed         Verdict = iota
 	DropUnknown             // source is not in the allowlist
 	DropRateLimited         // source is allowed but over its token bucket
-	DropStray               // source is allowed, the message is a response no transaction of ours can match (TrafficStray)
 )
 
 // String returns the reason label used in logs and metrics.
@@ -38,8 +37,6 @@ func (v Verdict) String() string {
 		return "unknown_source"
 	case DropRateLimited:
 		return "rate_limited"
-	case DropStray:
-		return "stray_response"
 	}
 	return "unknown"
 }
@@ -289,7 +286,12 @@ func normalizePrefix(p netip.Prefix) netip.Prefix {
 // limit. Use it where a packet is not being counted, for example to decide
 // whether to log.
 func (f *SourceFilter) Allowed(ip netip.Addr) bool {
-	return f.set.Load().contains(ip.WithZone("").Unmap())
+	return f.allowed(ip.WithZone("").Unmap())
+}
+
+// allowed is the allowlist lookup of Allowed and Check; ip is unzoned and unmapped.
+func (f *SourceFilter) allowed(ip netip.Addr) bool {
+	return f.set.Load().contains(ip) // guard:M2
 }
 
 // Allow is Check(ip, t, now) == Allowed.
@@ -299,19 +301,17 @@ func (f *SourceFilter) Allow(ip netip.Addr, t Traffic, now time.Time) bool {
 
 // Check decides on one packet (or one accepted connection) of kind t from
 // ip at now. Every kind, responses included, must come from an allowed
-// source. A stray response from an allowed source is dropped as DropStray.
-// An allowed source then takes one token from the bucket of t (responses
-// take none); without a token the packet is dropped as DropRateLimited.
+// source. An allowed source then takes one token from the bucket of t
+// (responses take none); without a token the packet is dropped as
+// DropRateLimited. t is never TrafficStray: the caller drops a stray
+// datagram itself.
 func (f *SourceFilter) Check(ip netip.Addr, t Traffic, now time.Time) Verdict {
 	ip = ip.WithZone("").Unmap()
-	if !f.set.Load().contains(ip) { // guard:M2
+	if !f.allowed(ip) {
 		return DropUnknown
 	}
-	switch t {
-	case TrafficResponse:
+	if t == TrafficResponse {
 		return Allowed
-	case TrafficStray:
-		return DropStray
 	}
 	ns := now.UnixNano()
 	f.mu.Lock()

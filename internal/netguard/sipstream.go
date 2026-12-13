@@ -104,7 +104,7 @@ func (s *SIPStream) feed(b []byte, charge func(Traffic) bool) bool {
 		if s.clen < 0 || s.skipped+end+s.clen > MaxSIPMessage || rest > len(b) {
 			return s.breakStream()
 		}
-		if !charge(classifyStream(buf[:end], s.Known)) { // never TrafficStray: see classifyStream
+		if !charge(classifyOne(buf[:end], s.Known)) { // never TrafficStray: see ClassifySIPDatagram
 			return false
 		}
 		s.body, s.skipped = s.clen, 0

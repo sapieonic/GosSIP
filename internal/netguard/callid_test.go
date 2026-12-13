@@ -126,12 +126,18 @@ func TestClassifySIPKnown(t *testing.T) {
 			if got := ClassifySIPKnown([]byte(tt.in), known); got != tt.want {
 				t.Fatalf("ClassifySIPKnown = %v, want %v", got, tt.want)
 			}
+			if got := ClassifySIPDatagram([]byte(tt.in), known); got != tt.want {
+				t.Fatalf("ClassifySIPDatagram = %v, want %v", got, tt.want)
+			}
 		})
 	}
 	// Without a lookup nothing changes.
 	for _, tt := range classifyCases {
-		if got := ClassifySIPKnown([]byte(tt.in), nil); got != tt.want {
-			t.Errorf("%s: ClassifySIPKnown(nil) = %v, want %v", tt.name, got, tt.want)
+		if got := ClassifySIPDatagram([]byte(tt.in), nil); got != tt.want {
+			t.Errorf("%s: ClassifySIPDatagram(nil) = %v, want %v", tt.name, got, tt.want)
+		}
+		if got, want := ClassifySIPKnown([]byte(tt.in), nil), ClassifySIP([]byte(tt.in)); got != want {
+			t.Errorf("%s: ClassifySIPKnown(nil) = %v, ClassifySIP %v", tt.name, got, want)
 		}
 	}
 }
