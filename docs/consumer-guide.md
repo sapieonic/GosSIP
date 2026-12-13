@@ -26,7 +26,7 @@ The operator configures your consumer in GosSIP (never through the API):
 | Callback secret (1 or 2) | Verifies callbacks, inbound offers and WebSocket upgrades. |
 | Default callback URL | Where callbacks go unless you override per call. |
 | Default inbound offer URL | Where inbound offers go unless a DID overrides it. |
-| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. The URL must also be in canonical form: its path percent-encoded exactly as it is sent (`%20`, not a space; `%C3%A9`, not `é`), with no `.`/`..` segments, no `;` path parameters, no backslash and no `%2F`, `%2E` or `%5C` in the path; otherwise it is `422 url_not_allowed` too (ADR 0041). The query is not restricted. |
+| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. The URL must also be in canonical form: its path percent-encoded exactly as it is sent (`%20`, not a space; `%C3%A9`, not `é`), with no `.`/`..` segments, no `;` path parameters, no backslash, no `%2F`, `%2E`, `%5C`, `%00` or full-width `.`, `/` or `\` in the path, and no segment ending in a dot or encoded white space (`a.`, `..%20`); otherwise it is `422 url_not_allowed` too (ADR 0041). The query is not restricted. |
 | Quotas | Reserved channels, maximum channels and CPS. |
 | Recording bucket, prefix, region | Where your recordings land. GosSIP's role needs `s3:PutObject` there. |
 | Control API base URL | A private address, for example `http://10.0.1.20:8080`. |

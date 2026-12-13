@@ -77,7 +77,11 @@ let one failing client lock the other out for good.
    allowlist refuses). Configuration applies the same rule to `CALLBACK_URL`,
    `INBOUND_OFFER_URL` and `ALLOWED_URL_PREFIXES` (exit 2, without echoing the value), and
    refuses two consumers whose allowlists name the same host and port. The query is not
-   restricted. Guard M52.
+   restricted. Guard M52. *(Amended after the second code review, 2026-12-13.)* A segment
+   is also refused when it ends in a dot or encoded white space (`..%20`, `...`, `a.`:
+   Windows and IIS trim them, so `..%20` is `..`), or holds a full-width `.`, `/` or `\`
+   (`%EF%BC%8E`, `%EF%BC%8F`, `%EF%BC%BC`, which Windows best-fit maps to ASCII) or an
+   encoded NUL. A segment may still start with dots (`.well-known`, `..x`).
 6. **Local-use NAT64 addresses are classified by their embedded IPv4.** For
    `64:ff9b:1::/48` (RFC 8215) the IPv4 address in the /96 form (RFC 6052), the one NAT64
    gateways use, is decoded; if it is not public, the address takes its class (link-local,

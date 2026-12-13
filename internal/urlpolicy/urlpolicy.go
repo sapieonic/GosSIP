@@ -76,8 +76,10 @@ func parseURL(s string) (prefix, bool) {
 //     signed is the URL the consumer receives;
 //   - no path segment is ambiguous: no "." or ".." segment (also percent-encoded), no ";"
 //     (path parameters: "..;" is ".." to Tomcat and Spring), no backslash, raw or "%5C"
-//     (a separator to IIS and some Node and Python servers), and no "%2F" or "%2E" (an
-//     encoded separator or dot that servers decode differently).
+//     (a separator to IIS and some Node and Python servers), no "%2F" or "%2E" (an
+//     encoded separator or dot that servers decode differently), no full-width '.', '/'
+//     or '\' or encoded NUL, and no trailing dot or encoded white space (Windows and IIS
+//     trim them: "..%20" is "..").
 //
 // The query is not checked: it is sent as written and never routes.
 func Canonical(s string) error {
@@ -135,8 +137,29 @@ func ambiguousSegment(seg string) string {
 		return "an encoded '/'"
 	case strings.Contains(lower, "%2e"):
 		return "an encoded '.'"
+	case strings.Contains(lower, "%ef%bc%8e"), strings.Contains(lower, "%ef%bc%8f"), strings.Contains(lower, "%ef%bc%bc"):
+		// Full-width '.', '/' and '' (U+FF0E, U+FF0F, U+FF3C), which best-fit mapping
+		// on Windows turns into their ASCII forms.
+		return "a full-width '.', '/' or '\\'"
+	case strings.Contains(lower, "%00"):
+		return "an encoded NUL"
+	case strings.HasSuffix(seg, "."), hasTrailingSpace(lower):
+		// Windows and IIS trim trailing dots and white space from a segment: "..%20" and
+		// "..." become "..", and "a." becomes "a".
+		return "a trailing dot or white space"
 	}
 	return ""
+}
+
+// hasTrailingSpace reports whether the lower-case escaped segment ends in an encoded
+// space, tab, line break, vertical tab or form feed.
+func hasTrailingSpace(lower string) bool {
+	for _, sp := range []string{"%20", "%09", "%0a", "%0b", "%0c", "%0d"} {
+		if strings.HasSuffix(lower, sp) {
+			return true
+		}
+	}
+	return false
 }
 
 // Authority returns the host and port the absolute URL s connects to, normalised as the
