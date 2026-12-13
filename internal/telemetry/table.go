@@ -96,6 +96,7 @@ const (
 	mRTPPacketsLost
 	mRTPJitter
 	mRTPForeignDrops
+	mRTPDTMFForeignSSRCDrops
 	mRTPInvalidDrops
 	mRTPUnderruns
 	mMediaWSDropped
@@ -212,6 +213,9 @@ var table = [numMetrics]Def{
 	mRTPForeignDrops: {"sip_rtp_foreign_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer},
 		"RTP packets dropped because they came from a source latching refused.", nil},
+	mRTPDTMFForeignSSRCDrops: {"sip_rtp_dtmf_foreign_ssrc_drops_total", Counter, "{packet}",
+		[]string{LabelConsumer},
+		"RFC 4733 telephone-event packets from the latched source dropped because their SSRC was not the call's audio SSRC (also in sip_rtp_foreign_drops_total); a steady rate means a gateway that sends DTMF as a separate RTP stream, whose digits are lost.", nil},
 	mRTPInvalidDrops: {"sip_rtp_invalid_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer},
 		"Packets on an RTP port dropped as invalid (not RTP, unknown payload type or size).", nil},

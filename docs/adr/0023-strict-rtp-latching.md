@@ -54,6 +54,26 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   packet gap satisfied.)* Residual: while a carrier with silence suppression sends nothing,
   a spoofer who already knows the latched address and port can still take over after 300 ms. Audio from another SSRC is still played (unchanged), and DTMF sent with an SSRC that
   never carries audio is dropped; RFC 4733 events normally share the audio stream's SSRC.
+- *(Amended after the second code review of the 2026-12 audit, D2.)* Once the current SSRC
+  has been silent for 300 ms, comfort noise and telephone-events from a new SSRC count
+  towards the 3-packet run as audio does. After a transfer or an SBC re-anchor the new stream
+  often carries only comfort noise, or nothing, until the caller presses a key; with audio
+  alone counting, the stream never moved and every digit was dropped for the rest of the
+  call. When the run completes on a telephone-event, that packet is the new stream's and is
+  used; the event's first packets before it are dropped, but RFC 4733 sends several packets
+  per key press and three end packets, so the digit arrives. While the current SSRC sends,
+  nothing else takes over (unchanged). This adds no new exposure: a spoofer who knows the
+  latched address could already take over a silent stream with three audio packets.
+  **Events under a separate SSRC while audio flows.** RFC 4733 §2.1 expects events to be
+  carried in the audio's RTP stream, sharing its SSRC, sequence numbers and timestamp base,
+  but a sender may carry them as a separate RTP stream with an SSRC of its own; that is legal.
+  GosSIP still drops them: from the latched address they cannot be told from a spoofer's.
+  They are now visible: each is counted in `sip_rtp_dtmf_foreign_ssrc_drops_total{consumer}`
+  (and still in `sip_rtp_foreign_drops_total`), and the first one of each call is logged at
+  warn ("telephone-event under another SSRC than the call's audio dropped", with both
+  SSRCs). The phase-0 spike records whether either trunk does this
+  (`docs/spike-checklist.md` §2.13); if one does, a per-trunk setting to accept events from
+  a second SSRC is the fix, which is an open question for the lead.
 - *(Amended in the 2026-12 security audit, finding VOIP-7.)* Each allocation takes a pair at
   random (crypto/rand) from the older half of the free queue instead of its head, so the order
   of ports cannot be learnt from earlier calls; a released pair still rests for at least half

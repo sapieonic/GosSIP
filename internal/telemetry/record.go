@@ -115,6 +115,12 @@ func (m *Metrics) RTPForeignDrops(consumer string, n int64) {
 	m.add(mRTPForeignDrops, n, consumer)
 }
 
+// RTPDTMFForeignSSRCDrops adds telephone-events dropped because their SSRC was not the
+// call's audio SSRC.
+func (m *Metrics) RTPDTMFForeignSSRCDrops(consumer string, n int64) {
+	m.add(mRTPDTMFForeignSSRCDrops, n, consumer)
+}
+
 // RTPInvalidDrops adds packets dropped as invalid on an RTP port.
 func (m *Metrics) RTPInvalidDrops(consumer string, n int64) {
 	m.add(mRTPInvalidDrops, n, consumer)

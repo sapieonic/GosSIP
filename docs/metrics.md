@@ -21,6 +21,7 @@ With `OTEL_ENABLED=true` the same metrics are also sent over OTLP. The **OTLP na
 | `sip_rtp_packets_lost_total` | `sip_rtp_packets_lost_total` | counter | `{packet}` | `consumer`, `trunk` | RTP packets lost on receive (RFC 3550 cumulative loss). |
 | `sip_rtp_jitter_seconds` | `sip_rtp_jitter_seconds` | histogram | `s` | `consumer`, `trunk` | RTP interarrival jitter samples (RFC 3550). |
 | `sip_rtp_foreign_drops_total` | `sip_rtp_foreign_drops_total` | counter | `{packet}` | `consumer` | RTP packets dropped because they came from a source latching refused. |
+| `sip_rtp_dtmf_foreign_ssrc_drops_total` | `sip_rtp_dtmf_foreign_ssrc_drops_total` | counter | `{packet}` | `consumer` | RFC 4733 telephone-event packets from the latched source dropped because their SSRC was not the call's audio SSRC (also in sip_rtp_foreign_drops_total); a steady rate means a gateway that sends DTMF as a separate RTP stream, whose digits are lost. |
 | `sip_rtp_invalid_drops_total` | `sip_rtp_invalid_drops_total` | counter | `{packet}` | `consumer` | Packets on an RTP port dropped as invalid (not RTP, unknown payload type or size). |
 | `sip_rtp_underruns_total` | `sip_rtp_underruns_total` | counter | `{frame}` | `consumer` | Silence frames played for lack of audio (jitter buffer underruns). |
 | `sip_media_ws_dropped_frames_total` | `sip_media_ws_dropped_frames_total` | counter | `{frame}` | `consumer`, `direction` | Media frames dropped (to_consumer: full WebSocket send queue, or no socket while reconnecting; to_trunk: full play-out queue). |

@@ -32,6 +32,7 @@ func touchAll(m *Metrics) {
 	m.RTPLost("acme", "t1", 2)
 	m.RTPJitter("acme", "t1", 0.004)
 	m.RTPForeignDrops("acme", 1)
+	m.RTPDTMFForeignSSRCDrops("acme", 1)
 	m.RTPInvalidDrops("acme", 1)
 	m.RTPUnderruns("acme", 3)
 	m.MediaWSDropped("acme", DirectionToConsumer, 4)
