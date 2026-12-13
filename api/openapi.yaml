@@ -21,11 +21,11 @@ info:
     * The API listens on a private address only. Tokens are compared in constant time.
     * **Failed authentication is throttled per source address** (IPv4 address or IPv6 /64).
       An address may present a wrong or malformed bearer token 20 times in a row and earns one
-      more attempt every 3 s. Over that budget, every request from the address that carries an
-      `Authorization` header gets `429 rate_limited` with `Retry-After` and
-      `details.reason = auth_failures`, before its token is checked. Requests that
-      authenticate never use the budget, so a correct client only ever waits `Retry-After`
-      when another client behind the same address keeps failing; fix that client's token.
+      more attempt every 3 s. Over that budget, a request from the address whose token fails
+      gets `429 rate_limited` with `Retry-After` and `details.reason = auth_failures` instead
+      of 401. A valid token is always accepted, whatever the budget, so a correct client is
+      never refused because another client behind the same address keeps failing; fix that
+      client's token.
 
     ## Isolation between consumers
     Every call, trunk and DID belongs to exactly one consumer. A consumer asking for another

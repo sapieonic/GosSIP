@@ -469,7 +469,7 @@ always has the same HTTP status.
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
-| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s); the token was not checked. Fix the client that fails, then retry after `retry_after_s`. |
+| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
 | `internal_error` | 500 | Bug. Retry once with the same key, then report. |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |

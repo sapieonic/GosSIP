@@ -113,8 +113,12 @@ func authResultFrom(ctx context.Context) *authResult {
 	return res
 }
 
-// check works out the authResult of r: throttling first (guard M50), then the constant-time
-// token comparison. Failures are charged to the request's source here, exactly once.
+// check works out the authResult of r. The token is always compared in constant time, and a
+// valid token is always accepted, even from a source over its failed-authentication budget,
+// so a failing neighbour behind the same address (a shared NAT) never locks out a correct
+// client (ADR 0041). Only a failure is throttled: within the budget it is a 401 and costs one
+// attempt; over the budget it is a 429 with Retry-After and costs nothing more. Failures are
+// charged to the request's source here, exactly once.
 func (a *authenticator) check(r *http.Request) *authResult {
 	token, present, wellFormed := bearerToken(r)
 	if !present {
@@ -123,22 +127,20 @@ func (a *authenticator) check(r *http.Request) *authResult {
 		}
 		return &authResult{reason: "missing_token", msg: "missing bearer token"}
 	}
-	src := sourceKey(r.RemoteAddr)
-	if a.limit != nil {
-		// guard:M50 — a source over its failed-authentication budget is refused before
-		// any token is compared (ADR 0041).
-		if ok, retry := a.limit.allow(src); !ok {
-			return &authResult{reason: "throttled", retryAfter: retry}
-		}
-	}
 	res := &authResult{reason: "malformed_header", msg: "malformed Authorization header"}
 	if wellFormed {
 		res = &authResult{reason: "invalid_token", msg: "invalid bearer token"}
 		res.principal, res.ok = a.identify(token)
 	}
-	if !res.ok && a.limit != nil {
-		a.limit.fail(src)
+	if res.ok || a.limit == nil {
+		return res
 	}
+	src := sourceKey(r.RemoteAddr)
+	// guard:M50 — a source over its failed-authentication budget gets 429, not another 401.
+	if ok, retry := a.limit.allow(src); !ok {
+		return &authResult{reason: "throttled", retryAfter: retry}
+	}
+	a.limit.fail(src)
 	return res
 }
 
@@ -156,7 +158,8 @@ func (a *authenticator) identifyMiddleware(next http.Handler) http.Handler {
 //     that is present but invalid → 401.
 //   - /v1/admin/*: admin token only.
 //   - everything else: consumer token only (the admin token does not identify a consumer).
-//   - a source over its failed-authentication budget → 429 rate_limited, token unchecked.
+//   - a token that fails from a source over its failed-authentication budget → 429
+//     rate_limited with Retry-After; a valid token is accepted whatever the budget.
 //
 // It uses the authResult of identifyMiddleware, or works it out when there is none.
 func (a *authenticator) middleware(next http.Handler) http.Handler {
