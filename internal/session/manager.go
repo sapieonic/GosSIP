@@ -44,6 +44,9 @@ type Consumer struct {
 	InboundOfferURL string
 	// Recording destination; an empty bucket means the consumer cannot record.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
+	// RecordingBucketOwner is the account id expected to own RecordingBucket; it is
+	// stored with each recording (empty: no expectation).
+	RecordingBucketOwner string
 }
 
 // ConsumersFromConfig builds the consumer table from the edge configuration.
@@ -53,6 +56,7 @@ func ConsumersFromConfig(cs map[core.ConsumerID]config.Consumer) map[core.Consum
 		out[id] = Consumer{
 			ID: id, Secrets: c.CallbackSecrets, InboundOfferURL: c.InboundOfferURL,
 			RecordingBucket: c.RecordingBucket, RecordingPrefix: c.RecordingPrefix, RecordingRegion: c.RecordingRegion,
+			RecordingBucketOwner: c.RecordingBucketOwner,
 		}
 	}
 	return out

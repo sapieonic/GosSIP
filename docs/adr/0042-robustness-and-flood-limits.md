@@ -185,6 +185,21 @@ should:
    trips a bug, sent at line rate, would otherwise write a full stack at ERROR for each one.
    `sip_panics_total` still counts every panic. Guard M54.
 
+10. **A recording keeps the bucket owner it started with** *(amended after the coverage
+    review, COV-2, 2026-12-13; amends the owner rule of ADR 0041).* The spool item stores
+    `bucket_owner` (the consumer's `RECORDING_BUCKET_OWNER` when the recording starts, `""`
+    when none) next to its bucket, region and key, and every upload of the item sends that
+    value as `ExpectedBucketOwner`. Before, the owner was looked up by bucket name in a table
+    built from the current configuration, so a recording spooled before the consumer's bucket
+    changed went out with no owner check, or with the owner of another consumer that now
+    names the old bucket. Items written by an older version (no `bucket_owner`) still use
+    that table, and the start-up scan logs one warning per item. An item whose bucket is no
+    longer the consumer's current bucket is neither refused nor re-targeted: during a planned
+    move its old bucket is still valid and owned by the same account, while refusing would
+    strand those recordings in `failed/`, and re-targeting could change region and the key
+    prefix the role allows. `docs/operations.md` section 8 gives the order for a bucket move.
+    Guard M58.
+
 ## Consequences
 
 - Normal traffic sees no change. A carrier that floods requests inside its own dialogs is
@@ -195,6 +210,11 @@ should:
   above their maximum at start-up (exit 2). `sip_unknown_source_drops_total` gains the reasons
   `stray_response` and `too_large`, which the existing `GossipUnknownSourceDropSpike` alert
   covers; `sip_panics_total` gains components with consumer `none`.
+- Recordings: the spool item gains `bucket_owner`; an older edge reading it ignores the
+  field and falls back to its owner table, so a rollback is safe. A recording spooled before
+  a bucket move and uploaded after it is refused (403, then `status: failed` after
+  `GOSSIP_RECORDING_MAX_SPOOL_AGE`) if its old bucket now belongs to another account, instead
+  of being stored there.
 - Consumers: no API change. A consumer that keeps more than 256 connections open to the
   control API from one address needs the per-IP cap raised.
 - Not done: a per-dialog bucket (one dialog cannot starve its siblings of the known bucket

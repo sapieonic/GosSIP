@@ -630,6 +630,7 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 	defer cancel()
 	err = u.o.Store.Put(actx, Object{
 		Location: it.Location(), ContentType: ContentType, Size: it.SizeBytes, SHA256: it.SHA256,
+		BucketOwner: it.BucketOwner,
 	}, f)
 	cancel()
 	closeFile()

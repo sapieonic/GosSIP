@@ -31,10 +31,12 @@ type S3Options struct {
 	// MaxAttempts is the SDK's own retry count per Put (default 1: the Uploader retries
 	// with its own back-off).
 	MaxAttempts int
-	// BucketOwners maps a bucket name to the AWS account id expected to own it. A Put to
-	// such a bucket sends it as ExpectedBucketOwner, so S3 answers 403 instead of storing
-	// the recording when the name now belongs to another account (deleted and re-created,
-	// or mistyped). Buckets not in the map are sent without an expectation.
+	// BucketOwners maps a bucket name to the AWS account id expected to own it. It is
+	// only used for an Object whose BucketOwner is nil (a recording spooled before the
+	// owner was stored with it): a Put to such a bucket sends the owner as
+	// ExpectedBucketOwner, so S3 answers 403 instead of storing the recording when the name
+	// now belongs to another account (deleted and re-created, or mistyped). Buckets not in
+	// the map are sent without an expectation.
 	BucketOwners map[string]string
 }
 
@@ -111,13 +113,25 @@ func (s *S3Store) Put(ctx context.Context, obj Object, body io.ReadSeeker) error
 	if err != nil {
 		return err
 	}
-	if owner := s.opts.BucketOwners[obj.Bucket]; owner != "" {
+	if owner := s.expectedOwner(obj); owner != "" {
 		in.ExpectedBucketOwner = aws.String(owner)
 	}
 	if _, err := s.client(obj.Region).PutObject(ctx, in); err != nil {
 		return fmt.Errorf("recording: S3 PutObject %s/%s: %w", obj.Bucket, obj.Key, err)
 	}
 	return nil
+}
+
+// expectedOwner returns the account id to send as ExpectedBucketOwner for obj: the owner
+// stored with the recording when it started, so a recording spooled before its consumer's
+// bucket changed is still checked against the account it was recorded for (audit COV-2).
+// Only an object without a stored owner falls back to the owner table, which reflects the
+// current configuration.
+func (s *S3Store) expectedOwner(obj Object) string {
+	if obj.BucketOwner != nil { // guard:M58
+		return *obj.BucketOwner
+	}
+	return s.opts.BucketOwners[obj.Bucket]
 }
 
 // Presign implements ObjectStore with a SigV4 presigned GetObject URL.

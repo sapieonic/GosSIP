@@ -264,7 +264,7 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) error { c.RecordingPrefix = v; return nil }},
 	{Var{Description: "AWS region of the recording bucket; required with RECORDING_BUCKET."}, "RECORDING_REGION",
 		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
-	{Var{Description: "12-digit AWS account id that owns the recording bucket; sent as the expected bucket owner on every upload, so S3 refuses it if the bucket name now belongs to another account. Optional; a bucket without it draws a start-up warning."}, "RECORDING_BUCKET_OWNER",
+	{Var{Description: "12-digit AWS account id that owns the recording bucket; stored with each recording when it starts and sent as the expected bucket owner on every upload of it, so S3 refuses it if the bucket name now belongs to another account. Optional; a bucket without it draws a start-up warning."}, "RECORDING_BUCKET_OWNER",
 		func(v string, _ *Config, c *Consumer) (err error) {
 			c.RecordingBucketOwner, err = parseAWSAccountID(v)
 			return

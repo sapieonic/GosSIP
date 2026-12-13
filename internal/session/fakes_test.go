@@ -723,7 +723,7 @@ func newRig(t *testing.T, mods ...func(*Config, *Deps)) *rig {
 		ExternalIP: netip.MustParseAddr("198.51.100.7"),
 		Consumers: map[core.ConsumerID]Consumer{
 			agency: {ID: agency, Secrets: []core.Secret{"s1"}, RecordingBucket: "agency-rec",
-				RecordingPrefix: "gossip/", RecordingRegion: "ap-south-1"},
+				RecordingPrefix: "gossip/", RecordingRegion: "ap-south-1", RecordingBucketOwner: "111122223333"},
 			voiceCore: {ID: voiceCore, Secrets: []core.Secret{"s2"}},
 		},
 	}

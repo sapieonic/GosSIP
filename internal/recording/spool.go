@@ -364,6 +364,11 @@ func (s *Spool) Scan() ([]SpoolItem, error) {
 			ok = true
 		}
 		if ok {
+			if it.ownerUnknown() && it.State != StateUploaded && it.State != StateFailed {
+				log.Warn("recording spool: item has no stored bucket owner (spooled before the upgrade); "+
+					"its upload uses the owner configured now for its bucket, if any",
+					"consumer", it.Consumer, "bucket", it.Bucket)
+			}
 			items = append(items, it)
 		}
 	}

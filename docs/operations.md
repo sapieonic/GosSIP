@@ -689,12 +689,32 @@ Rules:
   bucket that is deleted (or a name that is mistyped) can be created by anyone, who could then
   receive recordings. Guard against it twice:
   * set `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` to the 12-digit account id that owns the
-    bucket: every upload sends it as `ExpectedBucketOwner` and S3 answers 403 if another account
-    owns the bucket (the upload is retried and alerts like any failed upload). A bucket without
-    it draws a start-up warning. Presigned download URLs do not carry it (see ADR 0041);
+    bucket. It is stored with each recording when the recording starts, next to its bucket,
+    region and key, and every upload of that recording sends it as `ExpectedBucketOwner`, even
+    after the consumer's bucket or owner has changed; S3 answers 403 if another account owns
+    the bucket (the upload is retried and alerts like any failed upload). Recordings spooled
+    by a version before this rule have no stored owner: they are sent with the owner
+    configured now for their bucket, if any, and the start-up scan logs a warning for each
+    (`no stored bucket owner`). A bucket without an owner draws a start-up warning.
+    Presigned download URLs do not carry it (see ADR 0041 and ADR 0042);
   * add an `s3:ResourceAccount` condition to the instance role's S3 statement, listing the
     accounts that own the recording buckets, for example
-    `"Condition": {"StringEquals": {"s3:ResourceAccount": ["111122223333"]}}`.
+    `"Condition": {"StringEquals": {"s3:ResourceAccount": ["111122223333"]}}`. Treat it as
+    required, not optional: it is the guard that still holds when an owner was never set.
+* Changing a consumer's recording bucket. Recordings already in the spool keep the bucket,
+  region, key and owner they started with; they are never moved to the new bucket. So:
+  1. Create the new bucket and its bucket policy, and add it to the instance role (and to the
+     `s3:ResourceAccount` list if it is in another account) before changing
+     `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET` (and `_REGION`, `_PREFIX`, `_BUCKET_OWNER`).
+  2. Keep the old bucket, its bucket policy and the role's grant for it until the consumer's
+     spool is empty: no `<call_id>.json` for that consumer in the spool root
+     (`grep -l '"consumer":"<id>"' <spool>/*.json`), and `sip_recording_spool_files` has come
+     down. A recording can stay in the spool up to `GOSSIP_RECORDING_MAX_SPOOL_AGE`
+     (default 168 h) while uploads fail.
+  3. Only then delete the old bucket and remove its grant. Deleting it earlier sends the
+     remaining recordings to a name anyone can re-create; with the owner stored and
+     `s3:ResourceAccount` set they are refused (403) and end in `failed/` with a `recording`
+     callback `status: failed`, instead of reaching another account.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
 * The recording spool holds secrets too: each `<call_id>.json` (and each crash-recovery journal
   entry in `journal/`) stores the call's callback URLs, which may carry a consumer's token in
@@ -1271,7 +1291,7 @@ trips one fails its post-deploy smoke check (section 5): fix the variable, or ro
 | `GOSSIP_INBOUND_CPS_PER_TRUNK` | `10` | New inbound calls per second per trunk; above it 503 (ADR 0038). `0` disables. | Only a value outside 0–10000. |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | `20` | Inbound calls per trunk holding a channel before the ACK. `0` disables. | Only a value outside 0–100000. |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | `50` | The same, per consumer over all its trunks. `0` disables; with both at `0` start-up warns. | Only a value outside 0–100000. |
-| `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` | empty | 12-digit AWS account id sent as the expected bucket owner on every upload (section 8). Empty draws a start-up warning. | Yes: not exactly 12 digits; set without `RECORDING_BUCKET`; two consumers that share a bucket name different owners. |
+| `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` | empty | 12-digit AWS account id stored with each recording when it starts and sent as the expected bucket owner on every upload of it (section 8). Empty draws a start-up warning. | Yes: not exactly 12 digits; set without `RECORDING_BUCKET`; two consumers that share a bucket name different owners. |
 | `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` | empty (any number) | E.164 prefixes of the DIDs the consumer may claim (ADR 0039). With two or more consumers, each one without it draws a start-up warning. | Yes: an item that is not `+` and 1 to 15 digits. |
 
 **Changed variables.**
