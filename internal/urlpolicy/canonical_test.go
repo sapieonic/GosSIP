@@ -27,6 +27,18 @@ func TestAllowedRefusesAmbiguousOrNonCanonicalPaths(t *testing.T) {
 		"https://hooks.example/cb/café/x",
 		"https://hooks.example/cb/a b",
 		"https://hooks.example/cb/a|b",
+		// Windows and IIS trim trailing dots and white space from a segment, and map
+		// full-width characters to ASCII by best fit (review nit 9).
+		"https://hooks.example/cb/..%20/admin",
+		"https://hooks.example/cb/..%09/admin",
+		"https://hooks.example/cb/.../admin",
+		"https://hooks.example/cb/a./x",
+		"https://hooks.example/cb/x..",
+		"https://hooks.example/cb/a%20",
+		"https://hooks.example/cb/%EF%BC%8E%EF%BC%8E/admin",
+		"https://hooks.example/cb/a%ef%bc%8fb",
+		"https://hooks.example/cb/a%EF%BC%BCb",
+		"https://hooks.example/cb/a%00.json",
 	}
 	for _, raw := range refused {
 		if edgePolicy.Allowed(agency, raw, HTTP) {
@@ -41,7 +53,8 @@ func TestAllowedRefusesAmbiguousOrNonCanonicalPaths(t *testing.T) {
 		"https://hooks.example/cb/x",
 		"https://hooks.example/cb/caf%C3%A9/x",
 		"https://hooks.example/cb/a%20b",
-		"https://hooks.example/cb/v1.0/..x/x..",
+		"https://hooks.example/cb/v1.0/..x/.well-known/x.json",
+		"https://hooks.example/cb/a%20b/x",
 		"https://hooks.example/cb/x?q=a;b&c=..%5C",
 	} {
 		if !edgePolicy.Allowed(agency, raw, HTTP) {
