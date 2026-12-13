@@ -179,7 +179,9 @@ these files.
 The portal is an ordinary consumer, so the edge must know it. Copy the commented block at the
 end of `testportal.env.example` into `deploy/gossip.env`, uncomment it, and replace the
 domain. Keep the quotas small: the portal shares the edge's channels with every other
-consumer on the host.
+consumer on the host. While `testportal` is in `GOSSIP_CONSUMERS` the edge logs a start-up
+warning (ADR 0041), so an edge that still carries the portal after a test day is visible in
+its logs; remove the block when testing ends.
 
 ```sh
 GOSSIP_CONSUMERS=agency,voice-core,testportal      # the existing list, plus testportal

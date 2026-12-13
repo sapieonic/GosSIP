@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Bounds of GOSSIP_SESSION_EXPIRES: RFC 4028's smallest Min-SE, and the largest Min-SE
@@ -100,11 +102,15 @@ func (l *loader) readFileVariant(name string) (val string, set, handled bool) {
 	return val, true, true
 }
 
+// TestPortalConsumer is the consumer id the manual test portal uses (ADR 0031).
+const TestPortalConsumer core.ConsumerID = "testportal"
+
 // Warnings returns the configuration choices that are valid but risky in production, one
 // sentence each, for the start-up log: no edge-wide destination allowlist (toll fraud
 // with a leaked token), with two or more consumers a consumer without reserved channels
 // whose ceiling is the whole edge (it can starve the others), a recording bucket without
-// its expected owner account, and OTEL_* variables set while OTEL_ENABLED is not true
+// its expected owner account, a "testportal" consumer outside local development (ADR
+// 0041; the staging edge that runs the portal shows it too, on purpose), and OTEL_* variables set while OTEL_ENABLED is not true
 // (ADR 0032).
 func (c Config) Warnings() []string {
 	var out []string
@@ -113,6 +119,9 @@ func (c Config) Warnings() []string {
 	}
 	if len(c.AllowedDestinationPrefixes) == 0 {
 		out = append(out, Prefix+"ALLOWED_DESTINATION_PREFIXES is empty: any destination may be dialled on a trunk without allowed_prefixes; set it (for example +91) to limit toll fraud with a leaked token")
+	}
+	if _, ok := c.Consumers[TestPortalConsumer]; ok && !c.AllowPrivateExternalIP {
+		out = append(out, fmt.Sprintf("consumer %q is configured: the manual test portal belongs on a staging edge on test days only (docs/test-portal.md); remove it from %sCONSUMERS on a production edge", TestPortalConsumer, Prefix))
 	}
 	for _, id := range c.ConsumerIDs() {
 		if cons := c.Consumers[id]; cons.RecordingBucket != "" && cons.RecordingBucketOwner == "" {
