@@ -139,8 +139,9 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 		wg.Add(1)
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			defer core.Contain(m.log, core.ComponentRecovery, "panic recovering a crashed call") // audit DOS-7
 			span := m.startRecoverSpan(ctx, e, o.Link)
-			bye := m.recoverBye(ctx, e, o, span.SpanContext())
+			bye := m.safeRecoverBye(ctx, e, o, span.SpanContext())
 			pending := m.recoverCallback(e, restart, o.Recordings, span.SpanContext())
 			if span.IsRecording() {
 				span.SetAttributes(attribute.String("bye", bye.String()), attribute.Bool("recording_pending", pending))
@@ -210,6 +211,18 @@ func (b byeOutcome) String() string {
 		return "challenged"
 	}
 	return "failed"
+}
+
+// safeRecoverBye is recoverBye with a panic (in the journal record or the trunk's answer)
+// logged, counted (sip_panics_total{component="recovery"}) and taken as a failed BYE, so
+// the call's final callback still goes out (audit DOS-7, ADR 0042).
+func (m *Manager) safeRecoverBye(ctx context.Context, e journal.Entry, o RecoverOptions, sc trace.SpanContext) (out byeOutcome) {
+	defer func() {
+		if core.Contained(m.log, core.ComponentRecovery, "panic sending the BYE of a crashed call", recover()) != nil {
+			out = byeFailed
+		}
+	}()
+	return m.recoverBye(ctx, e, o, sc)
 }
 
 func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions, sc trace.SpanContext) byeOutcome {

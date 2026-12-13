@@ -181,22 +181,24 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
+| `GOSSIP_HTTP_MAX_CONNS` | `1024` | no | Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042). |
+| `GOSSIP_HTTP_MAX_CONNS_PER_IP` | `256` | no | Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool). |
 | `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). May instead be read from the file named by GOSSIP_ADMIN_TOKEN_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
 | `GOSSIP_INBOUND_CPS_PER_TRUNK` | `10` | no | New inbound calls per second accepted on each trunk (token bucket, burst max(1, rate)), separate from the trunk's outbound cps; above it an INVITE gets 503 with Retry-After (sip_limit_refusals_total limit inbound_trunk_cps); 0 disables (ADR 0038). |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | `20` | no | Most inbound calls per trunk that hold a channel before the caller's ACK (offered, or answered and not yet ACKed); more get 503 with Retry-After (limit inbound_unconfirmed_trunk), so spoofed INVITEs that never ACK cannot hold the channel pool; 0 disables (ADR 0038). |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | `50` | no | Most inbound calls per consumer, over all its trunks, that hold a channel before the caller's ACK; more get 503 with Retry-After (limit inbound_unconfirmed_consumer); 0 disables (ADR 0038). |
-| `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
-| `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
+| `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds, at most 60s). |
+| `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds, at most 30s). |
 | `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s). |
 | `GOSSIP_SHUTDOWN_CALLBACK_FLUSH` | `30s` | no | How long shutdown waits for queued callbacks to be delivered before dropping them (duration or seconds, at most 600s). |
-| `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds). |
+| `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds, at most 3600s). |
 | `GOSSIP_STREAM_RECONNECT_WINDOW` | `10s` | no | How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect). |
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
 | `GOSSIP_DIALOG_JOURNAL` | `true` | no | Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it. |
-| `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
-| `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
-| `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
+| `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds, at most 168h). |
+| `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds, at most 720h). |
+| `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds, at most 168h). |
 | `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
 | `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |

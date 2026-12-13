@@ -86,6 +86,12 @@ chose to put them:
 
 ## Consequences
 
+- *(Extended by ADR 0042, audit DOS-2.)* sipgo's transaction failure lines (`Client tx failed
+  to handle response`, `Server tx failed to handle request`) are reduced the same way (a fixed
+  error class, the method only) and limited by a limiter of their own; no other sipgo log
+  attribute keeps more than 256 bytes. The parse-failure limiter is process-wide, so a flood
+  from one source also hides other sources' parse-failure lines; `suppressed` and
+  `sip_parse_errors_total` still count them.
 - Operators lose the raw text of an unparseable message in the logs. To see one, capture it
   (`sngrep`, a pcap) while `sip_parse_errors_total` rises; the log line gives its size and kind.
 - An unparseable datagram still costs a parse: responses take no rate-limit token (the source

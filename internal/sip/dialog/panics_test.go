@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,5 +110,42 @@ func TestDialogPanicTwiceDropsIt(t *testing.T) {
 	}
 	if e.layer.HasCallID(od.CallID()) {
 		t.Fatal("dropped dialog still in the routing table")
+	}
+}
+
+// A panic in the inbound handler (the goroutine that routes a new call: Router.Route in
+// the app) answers the caller 500 and leaves the layer serving (audit DOS-7).
+func TestInboundHandlerPanicAnswers500(t *testing.T) {
+	t.Parallel()
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentInbound {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	e := newEnv(t, nil)
+	e.layer.SetInbound(func(*InboundDialog) { panic("injected inbound handler panic") })
+	r := newRawPeer(t, e)
+	inv := r.newInvite("panic-inbound@x", callerOffer())
+	r.send(inv)
+	for {
+		res := r.nextResponse()
+		if res.StatusCode < 200 {
+			continue
+		}
+		if res.StatusCode != 500 {
+			t.Fatalf("final %d, want 500", res.StatusCode)
+		}
+		break
+	}
+	if n.Load() != 1 {
+		t.Fatalf("%d inbound panics counted, want 1", n.Load())
+	}
+	ch := make(chan *InboundDialog, 1)
+	e.layer.SetInbound(func(i *InboundDialog) { ch <- i })
+	_, in := incoming(t, newRawPeer(t, e), ch, callerOffer())
+	if err := in.Reject(486, sip.Reason{}); err != nil {
+		t.Fatal(err)
 	}
 }

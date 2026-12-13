@@ -210,6 +210,8 @@ func (e *Error) render() *response {
 	}
 	if code == core.ErrUnauthorized {
 		h.Set("WWW-Authenticate", "Bearer")
+		// guard:M64 an unauthenticated client does not keep the connection (ADR 0042).
+		h.Set("Connection", "close")
 	}
 	body, err := encodeJSON(errorBody{Error: obj})
 	if err != nil { // cannot happen for these types; keep a valid body anyway

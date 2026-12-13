@@ -23,13 +23,22 @@ const (
 	TrafficResponse
 	// TrafficConn is a new TCP connection. It takes from the tight bucket.
 	TrafficConn
-	// TrafficKnown is an in-dialog or transaction-continuing request (ACK,
-	// CANCEL, or a To tag) whose Call-ID belongs to a dialog the edge knows
-	// (live or being set up); see ClassifySIPKnown. Like a response it must
-	// come from an allowed source but takes no token: forged in-dialog
-	// requests cannot drain a bucket that the trunk's real requests need. A
-	// request that could start a dialog never gets it.
+	// TrafficKnown is an in-dialog request (ACK, BYE, re-INVITE, UPDATE,
+	// INFO or PRACK) whose Call-ID and To tag name a dialog the edge holds
+	// (live or being set up, the To tag being the one the edge issued); see
+	// ClassifySIPKnown. It takes from a per-IP bucket of its own
+	// (Limits.KnownRate): a source that does not know the edge's tag cannot
+	// put anything in it, so forged requests cannot drain the bucket the
+	// trunk's real in-dialog requests need, and a source that does (the
+	// carrier) still cannot send unbounded work. A request that could start
+	// a dialog never gets it.
 	TrafficKnown
+	// TrafficStray is a response that cannot match a client transaction of
+	// the edge: its first Via has no RFC 3261 branch (magic cookie
+	// "z9hG4bK"). Every request the edge sends carries such a branch and a
+	// response echoes it, so dropping a stray response never drops a real
+	// one. It is always dropped (DropStray), before parsing.
+	TrafficStray
 )
 
 // String returns a short name for the kind.
@@ -45,6 +54,8 @@ func (t Traffic) String() string {
 		return "conn"
 	case TrafficKnown:
 		return "known_dialog"
+	case TrafficStray:
+		return "stray_response"
 	}
 	return "unknown"
 }
@@ -61,27 +72,40 @@ func (t Traffic) String() string {
 // about is limited tightly. It mirrors how sipgo tells requests from
 // responses (a start line whose third part is one token starting with
 // "sip" is a request, even if it begins with "SIP/2.0 "), and accepts only
-// the exact "SIP/2.0 " prefix as a response. ACK and CANCEL are always
+// the exact "SIP/2.0 " prefix as a response; a response whose first Via
+// carries no z9hG4bK branch is TrafficStray (it can match no transaction of
+// the edge). ACK and CANCEL are
 // TrafficDialog: they continue a transaction and never draw a response
 // that could amplify. BYE, PRACK, UPDATE, INFO and INVITE are TrafficDialog
-// only with a tag parameter on the first To header (RFC 3261 §12.2); a
-// forged tag merely moves the request to the larger bucket and draws a 481.
+// only with a tag parameter on their To header (RFC 3261 §12.2); a forged
+// tag merely moves the request to the larger bucket and draws a 481. A
+// request that repeats To, From, Call-ID or CSeq is always TrafficNew:
+// sipgo keeps the last of them, so the classifier will not guess which one
+// counts (the stack refuses such a request with 400).
 func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
 
 // ClassifySIPKnown is ClassifySIP with a dialog lookup (ADR 0007, lead
-// decision D4). When known is not nil, an in-dialog or transaction-continuing
-// request (ACK, CANCEL, or any request whose first To header carries a tag)
-// whose single Call-ID header (SIPCallID) known reports as a live or pending
-// dialog is TrafficKnown, and any other request that ClassifySIP would put in
-// the dialog bucket is TrafficNew: a spoofed source can then neither drain the
-// bucket a trunk's real in-dialog requests take from, nor get in-dialog
-// treatment for a dialog that does not exist. An out-of-dialog request (no To
-// tag: a new INVITE, OPTIONS, REGISTER, ...) always takes the tight bucket,
-// even with a live Call-ID: a source that knows one, or has just made one
-// known with its own INVITE, cannot send new calls at any rate (audit
-// VOIP-2). Responses and keep-alives are sorted as by ClassifySIP. known must
-// not retain its argument.
-func ClassifySIPKnown(b []byte, known func(callID []byte) bool) Traffic {
+// decision D4, amended by ADR 0042). known(callID, toTag) reports whether
+// the edge holds a dialog with that Call-ID whose local tag is toTag; with an
+// empty toTag, whether it holds any dialog with that Call-ID. When known is
+// not nil:
+//
+//   - an ACK, BYE, INVITE, UPDATE, INFO or PRACK with a single Call-ID
+//     (SIPCallID), a single To header whose tag known accepts, and no
+//     repeated From or CSeq is TrafficKnown;
+//   - a CANCEL, or an ACK without a To tag, whose Call-ID known accepts is
+//     TrafficDialog (neither names a dialog by tag);
+//   - any other request that ClassifySIP would put in the dialog bucket is
+//     TrafficNew.
+//
+// A spoofed source that does not know the edge's tag can then neither drain
+// the bucket a trunk's real in-dialog requests take from, nor get in-dialog
+// treatment for a dialog that does not exist. An out-of-dialog request (no
+// To tag: a new INVITE, OPTIONS, REGISTER, MESSAGE, NOTIFY, ...) always
+// takes the tight bucket, even with a live Call-ID (audits VOIP-2, DOS-1).
+// Responses and keep-alives are sorted as by ClassifySIP. known must not
+// retain its arguments.
+func ClassifySIPKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
 	worst := classifyKnown(b, known)
 	for {
 		b = skipCRLF(b)
@@ -98,9 +122,12 @@ func ClassifySIPKnown(b []byte, known func(callID []byte) bool) Traffic {
 	}
 }
 
-// rank orders kinds from the strictest (lowest) to the most lenient.
+// rank orders kinds from the strictest (lowest) to the most lenient. A stray
+// response is the strictest: it drops the whole datagram.
 func rank(t Traffic) int {
 	switch t {
+	case TrafficStray:
+		return -1
 	case TrafficDialog:
 		return 1
 	case TrafficKnown:
@@ -121,19 +148,38 @@ func stricter(a, b Traffic) Traffic {
 
 // classifyKnown sorts the message at the start of b, applying known as
 // ClassifySIPKnown describes.
-func classifyKnown(b []byte, known func([]byte) bool) Traffic {
+func classifyKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
 	k := classifyOne(b)
 	if known == nil || !isRequest(b) {
 		return k // no lookup, a response, a keep-alive or garbage
 	}
-	// guard:M41 a live Call-ID exempts only in-dialog requests from the bucket.
-	if id, ok := SIPCallID(b); ok && inDialog(b) && known(id) {
-		return TrafficKnown
+	line, rest := cutLine(skipCRLF(b))
+	method, _, _ := split3(line)
+	tag, exact, single := dialogHeaders(rest)
+	id, ok := SIPCallID(b)
+	if ok && single { // a repeated To/From/Call-ID/CSeq is never in-dialog
+		// guard:M41 a live Call-ID exempts only in-dialog requests from the bucket.
+		if len(tag) > 0 && exact && dialogMethod(method) {
+			// guard:M61 and only with the To tag the edge issued for that Call-ID.
+			if known(id, tag) {
+				return TrafficKnown
+			}
+		} else if (equalFold(method, "CANCEL") || equalFold(method, "ACK") && tag == nil) && known(id, nil) {
+			return TrafficDialog
+		}
 	}
 	if k == TrafficDialog {
 		return TrafficNew
 	}
 	return k
+}
+
+// dialogMethod reports whether a request with this method can belong to a
+// dialog the edge keeps (the methods the dialog layer handles, CANCEL
+// aside): ACK, BYE, INVITE (re-INVITE), UPDATE, INFO, PRACK.
+func dialogMethod(m []byte) bool {
+	return equalFold(m, "ACK") || equalFold(m, "BYE") || equalFold(m, "INVITE") ||
+		equalFold(m, "UPDATE") || equalFold(m, "INFO") || equalFold(m, "PRACK")
 }
 
 func skipCRLF(b []byte) []byte {
@@ -161,6 +207,9 @@ func classifyOne(b []byte) Traffic {
 		return classifyRequest(p0, rest)
 	}
 	if hasPrefix(line, "SIP/2.0 ") {
+		if !hasRFC3261Branch(rest) { // guard:M63 a response without our kind of branch is never parsed
+			return TrafficStray
+		}
 		return TrafficResponse
 	}
 	return TrafficNew
@@ -174,25 +223,80 @@ func isRequest(b []byte) bool {
 	return ok && isRequestTail(p2)
 }
 
-// inDialog reports whether the request at the start of b continues a
-// transaction (ACK, CANCEL) or names a dialog (a tag on its first To header,
-// RFC 3261 §12.2). Anything else is out of dialog.
-func inDialog(b []byte) bool {
-	line, rest := cutLine(skipCRLF(b))
-	method, _, ok := split3(line)
-	if !ok {
-		return false
+// hasRFC3261Branch reports whether the first Via header (or "v") of the
+// header section h carries, in its first hop, a branch parameter whose value
+// starts with the RFC 3261 magic cookie "z9hG4bK". It is lenient about
+// white space around ';' and '=' and about letter case, so a trunk that
+// rewrites the spelling of our Via is never caught: it errs towards keeping
+// a response. It does not allocate.
+func hasRFC3261Branch(h []byte) bool {
+	for len(h) > 0 {
+		line, rest := cutLine(h)
+		if len(line) == 0 {
+			return false // end of headers: no Via
+		}
+		end := len(h) - len(rest)
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			_, rest = cutLine(rest)
+			end = len(h) - len(rest)
+		}
+		if c := bytes.IndexByte(line, ':'); c > 0 {
+			if name := trimLWS(line[:c]); equalFold(name, "via") || equalFold(name, "v") {
+				return hopHasBranch(h[c+1 : end])
+			}
+		}
+		h = rest
 	}
-	return equalFold(method, "ACK") || equalFold(method, "CANCEL") || toHasTag(rest)
+	return false
+}
+
+// hopHasBranch looks for ";branch=z9hG4bK" in the first hop of a Via value
+// (up to the first comma).
+func hopHasBranch(v []byte) bool {
+	if i := bytes.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	for {
+		i := bytes.IndexByte(v, ';')
+		if i < 0 {
+			return false
+		}
+		v = skipLWS(v[i+1:])
+		if len(v) < len("branch") || !equalFold(v[:len("branch")], "branch") {
+			continue
+		}
+		p := skipLWS(v[len("branch"):])
+		if len(p) == 0 || p[0] != '=' {
+			continue
+		}
+		p = skipLWS(p[1:])
+		if len(p) >= len(magicCookie) && equalFold(p[:len(magicCookie)], magicCookie) {
+			return true
+		}
+	}
+}
+
+// magicCookie starts every branch of an RFC 3261 client (RFC 3261 §8.1.1.7).
+const magicCookie = "z9hG4bK"
+
+func skipLWS(v []byte) []byte {
+	for len(v) > 0 && isLWS(v[0]) {
+		v = v[1:]
+	}
+	return v
 }
 
 func classifyRequest(method, headers []byte) Traffic {
+	tag, _, single := dialogHeaders(headers)
+	if !single {
+		return TrafficNew
+	}
 	switch {
 	case equalFold(method, "ACK"), equalFold(method, "CANCEL"):
 		return TrafficDialog
 	case equalFold(method, "INVITE"), equalFold(method, "BYE"), equalFold(method, "PRACK"),
 		equalFold(method, "UPDATE"), equalFold(method, "INFO"):
-		if toHasTag(headers) {
+		if tag != nil {
 			return TrafficDialog
 		}
 	}
@@ -235,14 +339,20 @@ func isRequestTail(p2 []byte) bool {
 	return string(p2[:3]) == "sip" || string(p2[:3]) == "SIP"
 }
 
-// toHasTag reports whether the first To header in the header section h
-// carries a tag parameter. Header lines end in CRLF; lines starting with SP
-// or HT continue the previous header; an empty line ends the section.
-func toHasTag(h []byte) bool {
+// dialogHeaders scans the header section h for the headers that identify a
+// dialog. tag is the To header's tag value (nil when it has none, see
+// tagParam) and exact reports that sipgo reads the same value. single is
+// false when To, From, Call-ID or CSeq appears more than once, in any
+// spelling (sipgo keeps the last; the stack refuses such a request, see
+// sip.Stack's sanity checks): the caller must not treat such a request as
+// in-dialog. Header lines end in CRLF; lines starting with SP or HT continue
+// the previous header; an empty line ends the section. It does not allocate.
+func dialogHeaders(h []byte) (tag []byte, exact, single bool) {
+	var nTo, nFrom, nCallID, nCSeq int
 	for len(h) > 0 {
 		line, rest := cutLine(h)
 		if len(line) == 0 {
-			return false // end of headers
+			break // end of headers
 		}
 		end := len(h) - len(rest) // header with its continuation lines
 		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
@@ -250,27 +360,37 @@ func toHasTag(h []byte) bool {
 			end = len(h) - len(rest)
 		}
 		if c := bytes.IndexByte(line, ':'); c > 0 {
-			name := trimLWS(line[:c])
-			if equalFold(name, "to") || equalFold(name, "t") {
-				start := c + 1
-				return hasTagParam(h[start:end])
+			switch name := trimLWS(line[:c]); {
+			case equalFold(name, "to"), equalFold(name, "t"):
+				nTo++
+				tag, exact = tagParam(h[c+1 : end])
+			case equalFold(name, "from"), equalFold(name, "f"):
+				nFrom++
+			case equalFold(name, "call-id"), equalFold(name, "i"):
+				nCallID++
+			case equalFold(name, "cseq"):
+				nCSeq++
 			}
 		}
 		h = rest
 	}
-	return false
+	if nTo > 1 || nFrom > 1 || nCallID > 1 || nCSeq > 1 { // guard:M60 a repeated dialog header is never in-dialog
+		return nil, false, false
+	}
+	return tag, exact, true
 }
 
-// hasTagParam scans a name-addr or addr-spec header value for a "tag" header
-// parameter with a non-empty value. Parameters inside <...> belong to the URI
+// tagParam scans a name-addr or addr-spec header value for a "tag" header
+// parameter with a non-empty value and returns that value, or nil. Parameters inside <...> belong to the URI
 // and quoted strings are skipped. The match is at least as strict as sipgo's:
 // the name is lower-case "tag" right after ';' and right before '=' (sipgo
 // does not see "TAG", "; tag" or "tag ="), and, as in sipgo, the last tag
 // parameter wins, so "tag=abc;tag=" has no tag (threat model §7.2). A tag sipgo
-// would not see never moves a request to the dialog bucket.
-func hasTagParam(v []byte) bool {
+// would not see never moves a request to the dialog bucket. exact reports
+// that sipgo reads exactly tag as the value: false when white space follows
+// the value before a further parameter ("tag=abc ;x=1" is "abc " to sipgo).
+func tagParam(v []byte) (tag []byte, exact bool) {
 	inQuote, inAngle := false, false
-	found, ok := false, false
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		switch {
@@ -295,38 +415,42 @@ func hasTagParam(v []byte) bool {
 				continue // another parameter, such as tagx
 			}
 			// A tag parameter; only "tag=<value>" can hold a tag, any other
-			// spelling counts as an empty one.
-			found = true
-			ok = len(rest) > len(tagName) && rest[len(tagName)] == '=' && isTagValue(rest[len(tagName)+1:])
+			// spelling counts as an empty one. The last one wins.
+			tag, exact = nil, false
+			if len(rest) > len(tagName) && rest[len(tagName)] == '=' {
+				tag, exact = tagValue(rest[len(tagName)+1:])
+			}
 		}
 	}
-	return found && ok
+	return tag, exact
 }
 
 var tagName = []byte("tag")
 
-// isTagValue reports whether v starts with a non-empty token that ends the
+// tagValue returns the non-empty token at the start of v if it ends the
 // parameter: at the end, at ';', or at white space followed only by white
-// space up to the next ';' or the end. sipgo keeps everything up to the next
-// ';' as the value ("abc x" for "tag=abc x"); such a value is not taken as a
-// tag here.
-func isTagValue(v []byte) bool {
+// space up to the next ';' or the end; otherwise nil. sipgo keeps everything
+// up to the next ';' as the value ("abc x" for "tag=abc x"); such a value is
+// not taken as a tag here. exact is false when white space comes before a
+// further ';' (sipgo trims white space only at the end of the header).
+func tagValue(v []byte) (tag []byte, exact bool) {
 	n := 0
 	for n < len(v) && isTokenChar(v[n]) {
 		n++
 	}
 	if n == 0 {
-		return false
+		return nil, false
 	}
-	for ; n < len(v); n++ {
+	tag, exact = v[:n], true
+	for i := n; i < len(v); i++ {
 		switch {
-		case v[n] == ';':
-			return true
-		case !isLWS(v[n]):
-			return false
+		case v[i] == ';':
+			return tag, i == n
+		case !isLWS(v[i]):
+			return nil, false
 		}
 	}
-	return true
+	return tag, true
 }
 
 func isLWS(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }

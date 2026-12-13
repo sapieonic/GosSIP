@@ -136,3 +136,13 @@ func TestIntegerBoundaries(t *testing.T) {
 		})
 	}
 }
+
+// TestEveryDurationHasDocumentedMaximum: no duration variable is open-ended; each says
+// "at most …", which TestDurationBoundaries then enforces (audit DOS-5).
+func TestEveryDurationHasDocumentedMaximum(t *testing.T) {
+	for _, v := range Describe() {
+		if strings.Contains(v.Description, "duration or seconds") && atMost.FindStringSubmatch(v.Description) == nil {
+			t.Errorf("%s has no documented maximum", v.Name)
+		}
+	}
+}

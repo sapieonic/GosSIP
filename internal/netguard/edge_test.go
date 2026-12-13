@@ -34,7 +34,7 @@ func TestSIPStreamContentLengthForms(t *testing.T) {
 				hdr = "content-LENGTH: 3"
 				tt.body, tt.want, tt.ok = "abc", []Traffic{R, N}, true
 			}
-			got, ok := completed("SIP/2.0 200 OK\r\n" + hdr + "\r\n\r\n" + tt.body + sInvite)
+			got, ok := completed("SIP/2.0 200 OK\r\n" + via + "\r\n" + hdr + "\r\n\r\n" + tt.body + sInvite)
 			if ok != tt.ok || !slices.Equal(got, tt.want) {
 				t.Fatalf("got %v ok=%v, want %v ok=%v", got, ok, tt.want, tt.ok)
 			}
@@ -46,7 +46,7 @@ func TestTrafficStringAll(t *testing.T) {
 	t.Parallel()
 	for k, want := range map[Traffic]string{
 		TrafficNew: "new", TrafficDialog: "dialog", TrafficResponse: "response",
-		TrafficConn: "conn", TrafficKnown: "known_dialog", Traffic(99): "unknown",
+		TrafficConn: "conn", TrafficKnown: "known_dialog", TrafficStray: "stray_response", Traffic(99): "unknown",
 	} {
 		if got := k.String(); got != want {
 			t.Errorf("%d: %q, want %q", k, got, want)

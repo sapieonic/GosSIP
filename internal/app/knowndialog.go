@@ -11,28 +11,29 @@ import (
 // layer that answers it, so the answer is bound once the layer exists; until then every
 // Call-ID is unknown.
 type lateKnownDialog struct {
-	f atomic.Pointer[func(callID string) bool]
+	f atomic.Pointer[func(callID, localTag string) bool]
 }
 
-func (l *lateKnownDialog) set(f func(callID string) bool) {
+func (l *lateKnownDialog) set(f func(callID, localTag string) bool) {
 	if f != nil {
 		l.f.Store(&f)
 	}
 }
 
-// known reports whether callID belongs to a live or pending dialog. It runs on a transport
-// read goroutine and only loads a pointer before calling the layer.
-func (l *lateKnownDialog) known(callID string) bool {
+// known reports whether the layer holds a live or pending dialog with this Call-ID and
+// local tag (any local tag when localTag is empty). It runs on a transport read goroutine
+// and only loads a pointer before calling the layer.
+func (l *lateKnownDialog) known(callID, localTag string) bool {
 	f := l.f.Load()
-	return f != nil && (*f)(callID)
+	return f != nil && (*f)(callID, localTag)
 }
 
-// knownDialogOf returns the layer's Call-ID lookup (dialog.Layer.HasCallID).
-func knownDialogOf(layer *dialog.Layer) func(callID string) bool {
+// knownDialogOf returns the layer's dialog lookup (dialog.Layer.Known).
+func knownDialogOf(layer *dialog.Layer) func(callID, localTag string) bool {
 	if layer == nil {
 		return nil
 	}
-	return layer.HasCallID
+	return layer.Known
 }
 
 // lateConnInUse is the SIP stack's ConnInUse hook, bound to the dialog layer like

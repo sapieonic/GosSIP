@@ -25,7 +25,7 @@ type SIPStream struct {
 	// Known, when set, sorts every message as ClassifySIPKnown does: an
 	// in-dialog request of a known dialog is charged as TrafficKnown, any other
 	// in-dialog-looking request as TrafficNew. Set it before the first Feed.
-	Known func(callID []byte) bool
+	Known func(callID, toTag []byte) bool
 
 	carry   []byte // the current message from its first byte (CRLFs skipped) while its header section is incomplete
 	off     int    // offset in carry of the first header line not yet parsed (0: start line not parsed)

@@ -35,6 +35,16 @@ const MaxUDPMessage = 65000 - 200
 
 func init() { siplib.UDPMTUSize = MaxUDPMessage + 200 }
 
+// MaxUDPReceive is the UDP receive limit: a datagram of this size or more is
+// dropped before parsing and reported as ReasonTooLarge. sipgo reads every
+// UDP datagram into a buffer of siplib.TransportBufferReadSize (32 KiB), so
+// the kernel silently cuts a longer one to exactly that size; the edge does
+// not raise the buffer because sipgo uses the same size for every TCP
+// connection's read buffer (ADR 0042). The edge itself sends UDP messages up
+// to MaxUDPMessage; a trunk must read those, the edge never needs to read
+// its own.
+var MaxUDPReceive = int(siplib.TransportBufferReadSize)
+
 // Stack is the edge's SIP endpoint. Create it with New, attach handlers with
 // Handle, then Start it. It is safe for concurrent use.
 type Stack struct {
@@ -54,8 +64,8 @@ type Stack struct {
 	udpAddr netip.AddrPort // bound
 	tcpAddr netip.AddrPort // bound
 
-	known     func(callID []byte) bool   // cfg.KnownDialog on bytes; nil without it
-	handlers  [8]atomic.Pointer[Handler] // indexed like Methods
+	known     func(callID, toTag []byte) bool // cfg.KnownDialog on bytes; nil without it
+	handlers  [8]atomic.Pointer[Handler]      // indexed like Methods
 	unhandled atomic.Pointer[func(*siplib.Response)]
 
 	startOnce sync.Once
@@ -82,7 +92,7 @@ func New(cfg Config) (*Stack, error) {
 		done:    make(chan struct{}),
 	}
 	if kd := cfg.KnownDialog; kd != nil {
-		s.known = func(id []byte) bool { return kd(string(id)) }
+		s.known = func(id, tag []byte) bool { return kd(string(id), string(tag)) }
 		s.streams.known = s.known
 	}
 	if err := s.listen(); err != nil {

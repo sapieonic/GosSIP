@@ -19,6 +19,14 @@ const (
 	ComponentRecorder  = "recorder"  // a recording's writer
 	ComponentInbound   = "inbound"   // an inbound offer request
 	ComponentDialog    = "dialog"    // a SIP dialog's state machine, transaction readers or sender
+
+	// Goroutines that handle network or disk input outside a call's own goroutines
+	// (audit DOS-7, ADR 0042). They count through SetPanicCounter.
+	ComponentSIP      = "sip"      // the SIP stack: read filter, request dispatcher, unmatched responses
+	ComponentTrunks   = "trunks"   // a trunk's OPTIONS/REGISTER probe or its probe loop
+	ComponentRegister = "register" // a trunk's REGISTER loop
+	ComponentRecovery = "recovery" // boot recovery of a crashed call (journal)
+	ComponentUploader = "uploader" // a recording upload attempt
 )
 
 // PanicError is a panic recovered at the entry of a per-call goroutine. The goroutine
@@ -41,13 +49,63 @@ func NewPanicError(component string, v any) *PanicError {
 
 func (e *PanicError) Error() string { return fmt.Sprintf("panic in %s: %v", e.Component, e.Value) }
 
-// Log writes the panic with its stack at error level.
+// maxPanicText is the most bytes of a panic value a log line keeps: a value built from
+// network input must not copy that input into the log in full.
+const maxPanicText = 256
+
+// Log writes the panic with its stack at error level. The panic value is cut to
+// maxPanicText bytes.
 func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	if log == nil {
 		return
 	}
-	args = append(args, "component", e.Component, "panic", fmt.Sprint(e.Value), "stack", string(e.Stack))
+	v := fmt.Sprint(e.Value)
+	if len(v) > maxPanicText {
+		v = v[:maxPanicText] + "…"
+	}
+	args = append(args, "component", e.Component, "panic", v, "stack", string(e.Stack))
 	log.Error(msg, args...)
+}
+
+// panicCounter is the process-wide counter of panics contained outside a call
+// (sip_panics_total with consumer none); see SetPanicCounter.
+var panicCounter atomic.Pointer[func(component string)]
+
+// SetPanicCounter sets the function that counts panics contained by Contain and
+// PanicError.CountProcess, outside any consumer's call. Process-wide; nil removes it.
+func SetPanicCounter(f func(component string)) {
+	if f == nil {
+		panicCounter.Store(nil)
+		return
+	}
+	panicCounter.Store(&f)
+}
+
+// CountProcess counts e once with the process-wide counter (SetPanicCounter).
+func (e *PanicError) CountProcess() {
+	if f := panicCounter.Load(); f != nil {
+		e.Count(*f)
+	}
+}
+
+// Contained logs and counts a recovered panic of a goroutine that serves no single call
+// (CountProcess). It returns the PanicError for the caller's own recovery (an answer, a
+// failed outcome), or nil when v is nil.
+func Contained(log *slog.Logger, component, msg string, v any) *PanicError {
+	if v == nil {
+		return nil
+	}
+	pe := NewPanicError(component, v)
+	pe.Log(log, msg)
+	pe.CountProcess()
+	return pe
+}
+
+// Contain is deferred directly at the top of such a goroutine: it recovers a panic, logs
+// it and counts it, and the goroutine returns. Use Contained inside a deferred function
+// that has more to do.
+func Contain(log *slog.Logger, component, msg string) {
+	Contained(log, component, msg, recover()) // Contain is the deferred function itself, so recover works here
 }
 
 // Count calls count once per panic, however many places see the error.

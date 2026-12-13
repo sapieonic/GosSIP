@@ -22,11 +22,24 @@ var classifyCases = []struct {
 	{"200 OK", msg("SIP/2.0 200 OK", via, "To: <sip:b@x>;tag=1"), TrafficResponse},
 	{"100 Trying", msg("SIP/2.0 100 Trying", via), TrafficResponse},
 	{"183 multiword reason", msg("SIP/2.0 183 Session Progress", via), TrafficResponse},
-	{"response after crlf", "\r\n" + msg("SIP/2.0 180 Ringing"), TrafficResponse},
+	{"response after crlf", "\r\n" + msg("SIP/2.0 180 Ringing", via), TrafficResponse},
 	{"lower-case version is not trusted", msg("sip/2.0 200 OK"), TrafficNew},
 	{"response-looking request", msg("SIP/2.0 200 SIP/2.0"), TrafficNew},
 	{"response-looking request sip", msg("SIP/2.0 200 sip"), TrafficNew},
-	{"response without crlf", "SIP/2.0 200 OK", TrafficResponse},
+	{"response without crlf", "SIP/2.0 200 OK\r\n" + via, TrafficResponse},
+	// A response no client transaction of the edge can match is stray (audit DOS-2): its
+	// first Via has no RFC 3261 branch. The check is lenient about spelling.
+	{"response without headers", "SIP/2.0 200 OK", TrafficStray},
+	{"response without Via", msg("SIP/2.0 200 OK", "Call-ID: x"), TrafficStray},
+	{"response Via without branch", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 203.0.113.5:5060"), TrafficStray},
+	{"response RFC 2543 branch", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 203.0.113.5;branch=1234"), TrafficStray},
+	{"response cookie in another param", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 203.0.113.5;received=z9hG4bK1"), TrafficStray},
+	{"response branch only in a later hop", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 1.2.3.4, SIP/2.0/UDP 5.6.7.8;branch=z9hG4bK2"), TrafficStray},
+	{"response branch only in a later Via", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 1.2.3.4", via), TrafficStray},
+	{"response branch with spaces", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 1.2.3.4 ; BRANCH = Z9HG4BKabc"), TrafficResponse},
+	{"response compact Via", msg("SIP/2.0 200 OK", "v: SIP/2.0/UDP 1.2.3.4;rport=5;branch=z9hG4bKabc"), TrafficResponse},
+	{"response folded Via", msg("SIP/2.0 200 OK", "Via: SIP/2.0/UDP 1.2.3.4", " ;branch=z9hG4bKabc"), TrafficResponse},
+	{"stray response behind a request", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "Content-Length: 0") + msg("SIP/2.0 200 OK"), TrafficStray},
 	{"response missing reason", msg("SIP/2.0 200"), TrafficNew},
 
 	{"new INVITE", msg("INVITE sip:a@x SIP/2.0", via, "To: <sip:a@x>", "From: <sip:b@y>;tag=9"), TrafficNew},
@@ -55,6 +68,14 @@ var classifyCases = []struct {
 	{"tagx param", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tagx=1"), TrafficNew},
 	{"From tag only", msg("INVITE sip:a@x SIP/2.0", "From: <sip:b@y>;tag=9", "To: <sip:a@x>"), TrafficNew},
 	{"second To ignored", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>", "To: <sip:a@x>;tag=1"), TrafficNew},
+	// A request with a repeated To, From, Call-ID or CSeq header is never in-dialog: sipgo keeps
+	// the last of them, the classifier would have to guess which one counts (audit DOS-1).
+	{"two To headers, first tagged", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "To: <sip:a@x>"), TrafficNew},
+	{"two To headers, both tagged", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "t: <sip:a@x>;tag=2"), TrafficNew},
+	{"repeated From", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "From: <sip:b@y>;tag=9", "f: <sip:c@y>;tag=8"), TrafficNew},
+	{"repeated CSeq", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "CSeq: 2 BYE", "CSeq: 3 BYE"), TrafficNew},
+	{"repeated Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "Call-ID: a", "i: b"), TrafficNew},
+	{"repeated To on ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "To: <sip:a@x>"), TrafficNew},
 	{"tag in body", "INVITE sip:a@x SIP/2.0\r\nTo: <sip:a@x>\r\n\r\nTo: <sip:a@x>;tag=1\r\n", TrafficNew},
 	{"Totally not To", msg("INVITE sip:a@x SIP/2.0", "Tox: <sip:a@x>;tag=1"), TrafficNew},
 	{"bare LF lines", "INVITE sip:a@x SIP/2.0\nTo: <sip:a@x>;tag=1\n\n", TrafficNew},
@@ -140,11 +161,8 @@ func FuzzClassifySIP(f *testing.F) {
 	})
 }
 
-func parse(b []byte) (m siplib.Message, err error) {
-	defer func() {
-		if recover() != nil {
-			m, err = nil, nil
-		}
-	}()
+// parse runs sipgo's datagram parser. It does not recover: sipgo's UDP read loop has no
+// recover either, so the fuzz targets must fail on a sipgo panic (audit DOS-7).
+func parse(b []byte) (siplib.Message, error) {
 	return siplib.ParseMessage(b)
 }

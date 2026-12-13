@@ -118,6 +118,22 @@ func (l *Layer) HasCallID(callID string) bool {
 	return l.callIDs[callID] > 0
 }
 
+// Known reports whether the routing table holds a dialog with this Call-ID
+// whose local tag is localTag (the To tag of a request the peer sends in
+// it); with an empty localTag, whether it holds any dialog with this Call-ID
+// (HasCallID). Like HasCallID it only takes a read lock and a map lookup, so
+// the SIP stack's read filter may call it for every packet
+// (sip.Config.KnownDialog).
+func (l *Layer) Known(callID, localTag string) bool {
+	if localTag == "" {
+		return l.HasCallID(callID)
+	}
+	if callID == "" {
+		return false
+	}
+	return l.lookup(callID, localTag) != nil
+}
+
 // ConnInUse reports whether a dialog in the routing table, lingering ones
 // included, runs over TCP with remote as its peer address (the trunk
 // address an outbound INVITE went to, or the source of an inbound one). It

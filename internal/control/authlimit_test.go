@@ -103,3 +103,37 @@ func TestAuthLimiterBoundedAndKeyed(t *testing.T) {
 		t.Fatal("not allowed after one refill interval")
 	}
 }
+
+// Unauthenticated answers, a 401 and the 429 of a source over its failed-authentication
+// budget, ask the client to close the connection; an authenticated error does not
+// (audit DOS-3, ADR 0042). The handler is called directly: an HTTP client strips the
+// hop-by-hop Connection header.
+func TestUnauthenticatedAnswersCloseTheConnection(t *testing.T) {
+	h := newHarness(t)
+	call := func(token, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "10.0.7.10:40312"
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.srv.Handler().ServeHTTP(w, req)
+		return w
+	}
+	for i := range authFailureBurst {
+		w := call("guess-"+strconv.Itoa(i)+"-0123456789abcdef0123456789", "/v1/trunks")
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Connection") != "close" {
+			t.Fatalf("bad token: %d, Connection %q", w.Code, w.Header().Get("Connection"))
+		}
+	}
+	w := call("guess-over-budget-0123456789abcdef0123456789", "/v1/trunks")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Connection") != "close" {
+		t.Fatalf("over budget: %d, Connection %q", w.Code, w.Header().Get("Connection"))
+	}
+	h2 := newHarness(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/trunks/no-such-trunk", nil)
+	req.Header.Set("Authorization", "Bearer "+tokVoice)
+	w = httptest.NewRecorder()
+	h2.srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || w.Header().Get("Connection") == "close" {
+		t.Fatalf("authenticated 404: %d, Connection %q", w.Code, w.Header().Get("Connection"))
+	}
+}

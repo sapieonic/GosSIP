@@ -3,6 +3,7 @@ package register
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -347,4 +348,32 @@ func TestStartSpread(t *testing.T) {
 	}
 	r.clock.Advance(2 * time.Second)
 	r.waitSends(t, 1)
+}
+
+// A panic while sending a REGISTER (it parses the registrar's challenge and Expires) is
+// contained: the attempt counts as failed, the loop retries and registers (audit DOS-7).
+func TestRegisterPanicIsAFailedAttempt(t *testing.T) {
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentRegister {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	r := newRig(t, nil)
+	r.sender.mu.Lock()
+	r.sender.panics = 1
+	r.sender.mu.Unlock()
+	r.reg.put(target(1, 300*time.Second))
+	r.mgr.Kick()
+	r.waitSends(t, 1)
+	deadline := time.Now().Add(3 * time.Second)
+	for r.sender.count() < 2 && time.Now().Before(deadline) {
+		r.clock.Advance(time.Minute) // past the retry delay
+		time.Sleep(time.Millisecond)
+	}
+	r.waitState(t, trunks.RegistrationRegistered)
+	if n.Load() != 1 {
+		t.Fatalf("%d register panics counted, want 1", n.Load())
+	}
 }

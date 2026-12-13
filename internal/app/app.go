@@ -275,6 +275,9 @@ func (a *App) buildSIP() error {
 	a.onUndo(func() { _ = stack.Close() })
 	// Process-wide, like sipgo's package-level logger that carries the TCP lines.
 	sip.OnParseFailure(a.metrics.SIPParseError)
+	// Panics contained on goroutines that serve no single call (the SIP stack, probes,
+	// REGISTER loops, boot recovery, uploads; ADR 0042) count with consumer none.
+	core.SetPanicCounter(func(component string) { a.metrics.Panic(telemetry.ConsumerNone, component) })
 	dcfg := a.opts.Dialog
 	dcfg.Logger = a.log
 	if dcfg.SessionExpires == 0 && cfg.SessionExpires > 0 {
@@ -549,12 +552,14 @@ func (a *App) buildControl() error {
 	if err != nil {
 		return fmt.Errorf("app: control listener: %w", err)
 	}
+	a.controlLn = newLimitListener(a.controlLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
 	ctl := a.controlLn
 	a.onUndo(func() { _ = ctl.Close() })
 	a.opsLn, err = lc.Listen(context.Background(), "tcp", a.cfg.OpsAddr.String())
 	if err != nil {
 		return fmt.Errorf("app: ops listener: %w", err)
 	}
+	a.opsLn = newLimitListener(a.opsLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)
