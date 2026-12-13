@@ -586,6 +586,12 @@ or TCP connection; a request handler's request gets `500`; an unmatched response
 control API's server outside its handlers) still stops the process, and the crash journal
 (section 5) recovers its calls.
 
+**Panic lines are limited** (ADR 0042, red team RT-03): a packet that trips a bug could be
+sent at line rate, and each line carries a full stack. Across the process at most 10 panic
+lines are written at once, then 1 a second; the next line written carries `suppressed`, the
+number dropped since the last one. `sip_panics_total` still counts every panic, so the
+`GossipPanics` alert is unaffected; when it fires with few lines, read `suppressed`.
+
 ## 7. Logs
 
 GosSIP writes JSON lines (`log/slog`) to standard output; Docker keeps them with rotation

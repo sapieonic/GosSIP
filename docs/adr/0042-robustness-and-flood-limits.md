@@ -129,6 +129,12 @@ should:
    real stack over UDP and TCP, the whole control API, the journal and spool readers and BYE
    records built from the journal.
 
+   *(Amended after the red-team review, RT-03, 2026-12-13.)* Panic log lines, in a call or
+   outside one, are limited across the process to a burst of 10, then 1 a second, as parse
+   failure lines are (ADR 0040); the next line written carries `suppressed`. A packet that
+   trips a bug, sent at line rate, would otherwise write a full stack at ERROR for each one.
+   `sip_panics_total` still counts every panic. Guard M54.
+
 ## Consequences
 
 - Normal traffic sees no change. A carrier that floods requests inside its own dialogs is

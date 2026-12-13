@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Components of a per-call goroutine, as reported in PanicError.Component and the
@@ -53,10 +55,50 @@ func (e *PanicError) Error() string { return fmt.Sprintf("panic in %s: %v", e.Co
 // network input must not copy that input into the log in full.
 const maxPanicText = 256
 
-// Log writes the panic with its stack at error level. The panic value is cut to
-// maxPanicText bytes.
+// Panic log lines are limited across the process (red team RT-03, ADR 0042): a packet that
+// trips a bug, sent at line rate, would otherwise write a full stack at error level for each
+// one. A burst of panicLogBurst lines, then panicLogPerSecond a second; the next line logged
+// carries suppressed, the number dropped since the last one. Counting is not limited.
+const (
+	panicLogBurst     = 10
+	panicLogPerSecond = 1.0
+)
+
+var panicLog = struct {
+	mu         sync.Mutex
+	tokens     float64
+	last       time.Time
+	suppressed int
+}{}
+
+// allowPanicLog reports whether a panic line may be written now, and how many were
+// suppressed before it.
+func allowPanicLog(now time.Time) (ok bool, suppressed int) {
+	panicLog.mu.Lock()
+	defer panicLog.mu.Unlock()
+	if panicLog.last.IsZero() {
+		panicLog.tokens = panicLogBurst
+	} else if d := now.Sub(panicLog.last); d > 0 {
+		panicLog.tokens = min(panicLogBurst, panicLog.tokens+d.Seconds()*panicLogPerSecond)
+	}
+	panicLog.last = now
+	if panicLog.tokens < 1 { // guard:M54 — panic lines are rate-limited
+		panicLog.suppressed++
+		return false, 0
+	}
+	panicLog.tokens--
+	suppressed, panicLog.suppressed = panicLog.suppressed, 0
+	return true, suppressed
+}
+
+// Log writes the panic with its stack at error level, within the process-wide panic log
+// limit. The panic value is cut to maxPanicText bytes.
 func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	if log == nil {
+		return
+	}
+	ok, suppressed := allowPanicLog(time.Now())
+	if !ok {
 		return
 	}
 	v := fmt.Sprint(e.Value)
@@ -64,6 +106,9 @@ func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 		v = v[:maxPanicText] + "…"
 	}
 	args = append(args, "component", e.Component, "panic", v, "stack", string(e.Stack))
+	if suppressed > 0 {
+		args = append(args, "suppressed", suppressed)
+	}
 	log.Error(msg, args...)
 }
 
