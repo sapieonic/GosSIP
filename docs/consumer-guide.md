@@ -27,9 +27,23 @@ The operator configures your consumer in GosSIP (never through the API):
 | Default callback URL | Where callbacks go unless you override per call. |
 | Default inbound offer URL | Where inbound offers go unless a DID overrides it. |
 | Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. The URL must also be in canonical form: its path percent-encoded exactly as it is sent (`%20`, not a space; `%C3%A9`, not `é`), with no `.`/`..` segments, no `;` path parameters, no backslash, no `%2F`, `%2E`, `%5C`, `%00` or full-width `.`, `/` or `\` in the path, and no segment ending in a dot or encoded white space (`a.`, `..%20`); otherwise it is `422 url_not_allowed` too (ADR 0041). The query is not restricted. |
+| Your own host and port | No two consumers may have allowed URL prefixes on the same host and port: the edge refuses to start if they do (ADR 0041). If you share an API gateway with another consumer, you need your own host name on it (or your own port), and all your callback, offer and stream URLs must use it. |
 | Quotas | Reserved channels, maximum channels and CPS. |
 | Recording bucket, prefix, region | Where your recordings land. GosSIP's role needs `s3:PutObject` there. |
 | Control API base URL | A private address, for example `http://10.0.1.20:8080`. |
+
+**BREAKING in the 2026-12 security audit release** (for some deployments; the API contract is
+unchanged):
+
+* **Shared host and port.** If your allowed URL prefixes name the same host and port as
+  another consumer's (for example both behind one API gateway), the edge no longer starts.
+  You and the operator must move your URLs to a host name or port of your own (row "Your own
+  host and port" above) before that release is deployed.
+* **Stricter URL paths.** A URL whose path has a segment ending in a dot or encoded white
+  space (`a.`, `..%20`, `x%09`), an encoded NUL (`%00`) or a full-width `.`, `/` or `\` is
+  now `422 url_not_allowed`. Check the stream, callback and offer URLs you pass; rename any
+  path segment that ends in a dot. The operator's configured URLs follow the same rule (the
+  edge refuses to start otherwise).
 
 ## 2. Mapping to your existing carrier shape
 

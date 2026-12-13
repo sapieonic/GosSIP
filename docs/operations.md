@@ -1325,7 +1325,7 @@ trips one fails its post-deploy smoke check (section 5): fix the variable, or ro
 | `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES`, `_CALLBACK_URL`, `_INBOUND_OFFER_URL` | URLs must be in canonical form: percent-encoded as sent, no `.` or `..` segments, no `;`, backslash, `%2F`, `%2E` or `%5C` in the path (ADR 0041). | Yes; the error shows the URL without userinfo, query or fragment. Rewrite it in canonical form. |
 | `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | No two consumers may list the same host and port (see below). | Yes. |
 
-**Two consumers on one host and port now stop start-up.** If two consumers' allowed URL
+**BREAKING for deployments: two consumers on one host and port now stop start-up.** If two consumers' allowed URL
 prefixes name the same host and port, for example both behind
 `https://gateway.internal:443/…`, the edge refuses to start with
 
@@ -1340,6 +1340,15 @@ edge (ADR 0041). There is no override. Give each consumer its own host name (for
 if it routes by host) or its own port, update the consumers' callback, offer and stream URLs
 to match, then deploy. Hosts are compared without regard to case, with the scheme's default
 port filled in, so `host` and `HOST:443` are the same for `https`.
+
+**BREAKING for some URLs: stricter path rule.** Since the second code review of the audit, a
+URL path segment that ends in a dot or encoded white space (`a.`, `..%20`, `x%09`), an
+encoded NUL (`%00`) or a full-width `.`, `/` or `\` (`%EF%BC%8E`, `%EF%BC%8F`, `%EF%BC%BC`) is
+refused (ADR 0041; Windows and IIS servers trim or map them, so the allowlist could be
+bypassed). Operators: check every `CALLBACK_URL`, `INBOUND_OFFER_URL` and
+`ALLOWED_URL_PREFIXES` before deploying; such a value stops start-up (exit 2). Consumers: a
+stream, callback or offer URL of that shape is now `422 url_not_allowed`; tell them before the
+release (`docs/consumer-guide.md` §1).
 
 **New start-up warnings** (the edge starts; fix them before go-live): a recording bucket
 without `RECORDING_BUCKET_OWNER`; with two or more consumers, a consumer without
