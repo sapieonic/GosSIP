@@ -126,5 +126,11 @@ M62     | internal/netguard/filter.go | // guard:M62 | s/ok = s\.known\.take\(f\
 # dropped before parsing; sipgo's transaction failure lines carry no peer text.
 M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
 M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
-M64     | internal/sip/filter.go | // guard:M64 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
+M63     | internal/sip/filter.go | // guard:M63 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
 M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/; ok \{ \/\/ guard:M65/; ok \&\& false { \/\/ guard:M65/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$
+
+# Audit DOS-3 (ADR 0042): connection caps on the control and ops servers, and an
+# unauthenticated client does not keep its connection.
+M64     | internal/app/connlimit.go | // guard:M64 | s/if l\.acquire\(ip\) \{/if true {/ | ./internal/app | ^(TestLimitListenerTotalCapAndRelease|TestHTTPConnectionsCappedPerIP)$
+M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/control | ^TestUnauthenticatedAnswersCloseTheConnection$
+M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/app | ^TestUnauthenticatedResponseClosesConnection$

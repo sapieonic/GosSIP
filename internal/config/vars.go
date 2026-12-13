@@ -118,6 +118,10 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
 	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Ops listen address for /metrics and /healthz (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS", "1024", "Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042).", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConns, err = parseInt(v, 1, 100000); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS_PER_IP", "256", "Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool).", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConnsPerIP, err = parseInt(v, 1, 100000); return }},
 	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
 		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
 	{Var{Prefix + "GLOBAL_CHANNELS", "100", "Ceiling of simultaneous calls on the edge.", false},
@@ -134,10 +138,16 @@ var globalVars = []globalVar{
 			c.InboundUnconfirmedPerConsumer, err = parseInt(v, 0, 100000)
 			return
 		}},
-	{Var{Prefix + "DIAL_RESPONSE_TIMEOUT", "4s", "How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.DialResponseTimeout, err = parseDuration(v); return }},
-	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.OfferBudget, err = parseDuration(v); return }},
+	{Var{Prefix + "DIAL_RESPONSE_TIMEOUT", "4s", "How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds, at most 60s).", false},
+		func(v string, c *Config) (err error) {
+			c.DialResponseTimeout, err = parseDurationMax(v, maxDialResponseTimeout)
+			return
+		}},
+	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds, at most 30s).", false},
+		func(v string, c *Config) (err error) {
+			c.OfferBudget, err = parseDurationMax(v, maxOfferBudget)
+			return
+		}},
 	{Var{Prefix + "DRAIN_DEADLINE", "600s", "Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s).", false},
 		func(v string, c *Config) (err error) {
 			c.DrainDeadline, err = parseDurationMax(v, MaxDrainDeadline)
@@ -148,8 +158,11 @@ var globalVars = []globalVar{
 			c.ShutdownCallbackFlush, err = parseDurationMax(v, maxShutdownCallbackFlush)
 			return
 		}},
-	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.NoRTPTimeout, err = parseDuration(v); return }},
+	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds, at most 3600s).", false},
+		func(v string, c *Config) (err error) {
+			c.NoRTPTimeout, err = parseDurationMax(v, maxNoRTPTimeout)
+			return
+		}},
 	{Var{Prefix + "STREAM_RECONNECT_WINDOW", "10s", "How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect).", false},
 		func(v string, c *Config) (err error) {
 			c.StreamReconnectWindow, err = parseDurationOrZero(v, maxStreamReconnectWindow)
@@ -159,15 +172,21 @@ var globalVars = []globalVar{
 		func(v string, c *Config) error { c.SpoolDir = v; return nil }},
 	{Var{Prefix + "DIALOG_JOURNAL", "true", "Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it.", false},
 		func(v string, c *Config) (err error) { c.DialogJournal, err = parseBool(v); return }},
-	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds).", false},
+	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds, at most 168h).", false},
 		func(v string, c *Config) (err error) {
 			c.RecordingPresignTTL, err = parseDurationMax(v, maxPresignTTL)
 			return
 		}},
-	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.RecordingMaxSpoolAge, err = parseDuration(v); return }},
-	{Var{Prefix + "CALL_RETENTION", "24h", "How long GET /v1/calls/{id} still finds an ended call (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.CallRetention, err = parseDuration(v); return }},
+	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds, at most 720h).", false},
+		func(v string, c *Config) (err error) {
+			c.RecordingMaxSpoolAge, err = parseDurationMax(v, maxRecordingMaxSpoolAge)
+			return
+		}},
+	{Var{Prefix + "CALL_RETENTION", "24h", "How long GET /v1/calls/{id} still finds an ended call (duration or seconds, at most 168h).", false},
+		func(v string, c *Config) (err error) {
+			c.CallRetention, err = parseDurationMax(v, maxCallRetention)
+			return
+		}},
 	{Var{Prefix + "ENDED_CALLS_PER_CONSUMER", "200000", "Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early.", false},
 		func(v string, c *Config) (err error) { c.EndedCallsPerConsumer, err = parseInt(v, 1, 10000000); return }},
 	{Var{Prefix + "IDEMPOTENCY_KEYS_PER_CONSUMER", "100000", "Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early.", false},

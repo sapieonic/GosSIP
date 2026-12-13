@@ -63,7 +63,7 @@ func (s *Stack) dropped(ip netip.Addr, t Transport, reason string) {
 func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, error) {
 	ip := addrOf(p.RemoteAddr)
 	if p.Transport == string(UDP) {
-		if len(data) >= MaxUDPReceive { // guard:M64 a datagram sipgo may have cut is never parsed
+		if len(data) >= MaxUDPReceive { // guard:M63 a datagram sipgo may have cut is never parsed
 			if s.check(ip, netguard.TrafficNew, UDP) {
 				s.dropped(ip, UDP, ReasonTooLarge)
 			}

@@ -82,7 +82,7 @@ func TestHTTPConnectionsCappedPerIP(t *testing.T) {
 	a := startApp(t, nil)
 	for _, base := range []string{a.ControlURL(), a.OpsURL()} {
 		addr := strings.TrimPrefix(base, "http://")
-		const n = httpPerIPCap + 40
+		const n = defaultHTTPMaxConnsPerIP + 40
 		conns := make([]net.Conn, 0, n)
 		for range n {
 			c, err := net.Dial("tcp", addr)
@@ -100,8 +100,8 @@ func TestHTTPConnectionsCappedPerIP(t *testing.T) {
 		for _, c := range conns {
 			_ = c.Close()
 		}
-		if closed < n-httpPerIPCap {
-			t.Errorf("%s: %d of %d idle connections from one IP closed, want at least %d", base, closed, n, n-httpPerIPCap)
+		if closed < n-defaultHTTPMaxConnsPerIP {
+			t.Errorf("%s: %d of %d idle connections from one IP closed, want at least %d", base, closed, n, n-defaultHTTPMaxConnsPerIP)
 		}
 	}
 }
@@ -115,6 +115,3 @@ func TestControlWriteTimeoutSaturates(t *testing.T) {
 		}
 	}
 }
-
-// httpPerIPCap is the default per-IP connection cap of the control and ops servers.
-const httpPerIPCap = 256

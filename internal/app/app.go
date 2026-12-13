@@ -549,12 +549,14 @@ func (a *App) buildControl() error {
 	if err != nil {
 		return fmt.Errorf("app: control listener: %w", err)
 	}
+	a.controlLn = newLimitListener(a.controlLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
 	ctl := a.controlLn
 	a.onUndo(func() { _ = ctl.Close() })
 	a.opsLn, err = lc.Listen(context.Background(), "tcp", a.cfg.OpsAddr.String())
 	if err != nil {
 		return fmt.Errorf("app: ops listener: %w", err)
 	}
+	a.opsLn = newLimitListener(a.opsLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)

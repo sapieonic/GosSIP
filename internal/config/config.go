@@ -62,6 +62,10 @@ type Config struct {
 	ControlAddr netip.AddrPort
 	// OpsAddr serves /metrics and /healthz; always private.
 	OpsAddr netip.AddrPort
+	// HTTPMaxConns and HTTPMaxConnsPerIP bound the connections the control and the ops
+	// server each keep open, in total and per client IP (ADR 0042). 0 means the app's
+	// default (1024 and 256).
+	HTTPMaxConns, HTTPMaxConnsPerIP int
 	// AdminToken authorises /v1/admin/* and the admin view of /v1/health.
 	AdminToken core.Secret
 	// GlobalChannels is the ceiling of simultaneous calls on the edge.

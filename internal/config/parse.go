@@ -162,6 +162,16 @@ const (
 // maxStreamReconnectWindow caps GOSSIP_STREAM_RECONNECT_WINDOW.
 const maxStreamReconnectWindow = 300 * time.Second
 
+// Caps of the durations that had none (audit DOS-5, ADR 0042): far above any sensible
+// value, low enough that nothing derived from them can overflow.
+const (
+	maxDialResponseTimeout  = 60 * time.Second
+	maxOfferBudget          = 30 * time.Second
+	maxNoRTPTimeout         = time.Hour
+	maxRecordingMaxSpoolAge = 720 * time.Hour
+	maxCallRetention        = 168 * time.Hour
+)
+
 // parseDurationOrZero is parseDurationMax that also accepts zero ("0", "0s").
 func parseDurationOrZero(v string, maxD time.Duration) (time.Duration, error) {
 	if d, err := time.ParseDuration(v); err == nil && d == 0 {

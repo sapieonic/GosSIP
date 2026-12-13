@@ -171,6 +171,7 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 		}
 		if res.retryAfter > 0 {
 			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, res.reason)
+			w.Header().Set("Connection", "close") // as for a 401 (ADR 0042)
 			writeError(w, r, &Error{Code: core.ErrRateLimited, RetryAfterS: res.retryAfter,
 				Message: "too many failed authentications from this address",
 				Details: map[string]any{"reason": "auth_failures"}})
