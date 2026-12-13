@@ -86,7 +86,7 @@ M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | 
 M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$
 
 # -- Control API hardening (ADR 0041, audit 2026-12 group C)
-M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.allow\(src\); !ok \{/if ok, retry := a.limit.allow(src); false \&\& !ok {/ | ./internal/control | ^(TestAuthFailuresThrottledPerSource|TestAuthValidTokenAcceptedWhileNeighbourFails)$
+M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.charge\(src\); !ok \{/if ok, retry := a.limit.charge(src); false \&\& !ok {/ | ./internal/control | ^(TestAuthFailuresThrottledPerSource|TestAuthValidTokenAcceptedWhileNeighbourFails)$
 M51     | internal/config/load.go | // guard:M51 | s/if other, dup := tokens\[sec\.Reveal\(\)\]; dup \{/if other, dup := tokens[sec.Reveal()]; false \&\& dup {/ | ./internal/config | ^TestSecretsNotReusedAcrossRoles$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/urlpolicy | ^TestAllowedRefusesAmbiguousOrNonCanonicalPaths$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/config | ^TestConsumerURLsCanonical$
@@ -140,3 +140,4 @@ M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "c
 # Second code review of the 2026-12 audit (ADR 0042 amendments).
 M55     | internal/session/call_inbound.go | // guard:M55 | s/if owned \{ \/\/ guard:M55/if owned || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
 M56     | internal/contract/location.go | // guard:M56 | s/if !isIndex\(name\) && /if false \&\& !isIndex(name) \&\& / | ./internal/contract | ^TestErrorLocationHidesClientChosenKeys$
+M57     | internal/control/authlimit.go | // guard:M57 | s/if vb == nil \|\| t > vt \|\| t == vt && b\.at\.Before\(vb\.at\) \{/if vb == nil || t < vt {/ | ./internal/control | ^TestAuthLimiterEvictionKeepsThrottledSources$

@@ -67,8 +67,9 @@ func (b *authBucket) refill(now time.Time) float64 {
 	return math.Min(t, authFailureBurst)
 }
 
-// allow reports whether a failure from src may still be answered 401 (and charged). When it may not, retryAfter is the
-// whole seconds until it earns its next attempt (at least 1).
+// allow reports whether a failure from src may still be answered 401, without charging it.
+// When it may not, retryAfter is the whole seconds until it earns its next attempt (at
+// least 1). The authenticator uses charge, which checks and charges in one step.
 func (l *authLimiter) allow(src netip.Prefix) (ok bool, retryAfter int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -84,8 +85,11 @@ func (l *authLimiter) allow(src netip.Prefix) (ok bool, retryAfter int) {
 	return false, max(1, int(math.Ceil(wait.Seconds())))
 }
 
-// fail takes one attempt from src's budget.
-func (l *authLimiter) fail(src netip.Prefix) {
+// charge checks and takes one attempt from src's budget in one step, so concurrent
+// failures from one source cannot all pass the check before any is charged (review nit
+// 12). It reports whether the failure may be answered 401; when it may not, nothing is
+// taken and retryAfter is the whole seconds until src earns its next attempt (at least 1).
+func (l *authLimiter) charge(src netip.Prefix) (ok bool, retryAfter int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -97,22 +101,40 @@ func (l *authLimiter) fail(src netip.Prefix) {
 		b = &authBucket{tokens: authFailureBurst, at: now}
 		l.sources[src] = b
 	}
-	b.tokens, b.at = max(b.refill(now)-1, 0), now
+	t := b.refill(now)
+	if t < 1 {
+		wait := time.Duration((1 - t) * float64(authFailureRefill))
+		return false, max(1, int(math.Ceil(wait.Seconds())))
+	}
+	b.tokens, b.at = t-1, now
+	return true, 0
 }
 
+// fail takes one attempt from src's budget, if it has one.
+func (l *authLimiter) fail(src netip.Prefix) { _, _ = l.charge(src) }
+
 // evict makes room for one source: it drops every source whose budget is full again (they
-// hold no state), and if none is, an arbitrary one (callers hold mu).
+// hold no state), and if none is, the one closest to a full budget, the least recent
+// failure among equals. A throttled source is forgotten last, so failing from many other
+// addresses does not reset its budget (review nit 12). Callers hold mu.
 func (l *authLimiter) evict(now time.Time) {
+	var (
+		victim netip.Prefix
+		vb     *authBucket
+		vt     float64
+	)
 	for k, b := range l.sources {
-		if b.refill(now) >= authFailureBurst {
+		t := b.refill(now)
+		if t >= authFailureBurst {
 			delete(l.sources, k)
+			continue
+		}
+		// guard:M57 — evict the source closest to a full budget, never a throttled one first
+		if vb == nil || t > vt || t == vt && b.at.Before(vb.at) {
+			victim, vb, vt = k, b, t
 		}
 	}
-	if len(l.sources) < authLimiterMaxSources {
-		return
-	}
-	for k := range l.sources {
-		delete(l.sources, k)
-		return
+	if len(l.sources) >= authLimiterMaxSources && vb != nil {
+		delete(l.sources, victim)
 	}
 }

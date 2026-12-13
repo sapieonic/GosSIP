@@ -48,6 +48,12 @@ let one failing client lock the other out for good.
    more random characters, so guessing one online is infeasible whatever the rate; the
    throttle bounds the noise, log volume and CPU that a failing client costs, and availability
    for correct clients matters more than slowing a guesser who cannot win. Guard M50.
+   *(Amended after the second code review, 2026-12-13.)* The check and the charge are one
+   step under the limiter's lock, so concurrent bad tokens from one source cannot all pass
+   the check first. When the limiter holds 4096 sources it forgets, after those whose
+   budget is full again, the source closest to a full budget (the least recent failure
+   among equals), so a throttled source is forgotten last and a client cannot reset its
+   budget by failing from many other addresses. Guard M57.
 
    *Revised after review (2026-12-13):* the first version refused every request from an
    over-budget address before comparing its token, so a failing neighbour behind a shared NAT

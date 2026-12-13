@@ -137,10 +137,9 @@ func (a *authenticator) check(r *http.Request) *authResult {
 	}
 	src := sourceKey(r.RemoteAddr)
 	// guard:M50 — a source over its failed-authentication budget gets 429, not another 401.
-	if ok, retry := a.limit.allow(src); !ok {
+	if ok, retry := a.limit.charge(src); !ok {
 		return &authResult{reason: "throttled", retryAfter: retry}
 	}
-	a.limit.fail(src)
 	return res
 }
 
