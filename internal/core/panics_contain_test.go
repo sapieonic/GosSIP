@@ -98,3 +98,36 @@ func TestPanicLogCutsOnRuneBoundary(t *testing.T) {
 		t.Fatalf("cut value holds a broken rune: %q", got)
 	}
 }
+
+// Guard returns f's result, or onPanic's for a panic in f, which it logs and counts once.
+func TestGuardRecoversIntoAResult(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]int{}
+	SetPanicCounter(func(c string) { mu.Lock(); got[c]++; mu.Unlock() })
+	t.Cleanup(func() { SetPanicCounter(nil) })
+	log := slog.New(slog.DiscardHandler)
+	onPanic := func(pe *PanicError) string { return "recovered: " + pe.Component }
+	if r := Guard(log, ComponentTrunks, "x", onPanic, func() string { return "ok" }); r != "ok" || got[ComponentTrunks] != 0 {
+		t.Fatalf("no panic: %q, counted %v", r, got)
+	}
+	if r := Guard(log, ComponentTrunks, "x", onPanic, func() string { panic("boom") }); r != "recovered: trunks" || got[ComponentTrunks] != 1 {
+		t.Fatalf("panic: %q, counted %v", r, got)
+	}
+}
+
+// Go contains a panic in its goroutine and runs done after the panic is counted.
+func TestGoContainsAndThenRunsDone(t *testing.T) {
+	var mu sync.Mutex
+	counted := 0
+	SetPanicCounter(func(string) { mu.Lock(); counted++; mu.Unlock() })
+	t.Cleanup(func() { SetPanicCounter(nil) })
+	done := make(chan int)
+	Go(slog.New(slog.DiscardHandler), ComponentRegister, "x", func() { panic("boom") }, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		done <- counted
+	})
+	if n := <-done; n != 1 {
+		t.Fatalf("done ran with %d panics counted, want 1", n)
+	}
+}

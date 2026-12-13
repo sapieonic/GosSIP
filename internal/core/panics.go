@@ -130,6 +130,33 @@ func Contain(log *slog.Logger, component, msg string) {
 	_ = Contained(log, component, msg, recover()) // Contain is the deferred function itself, so recover works here
 }
 
+// Guard runs f and returns its result. A panic in f is logged and counted like Contained,
+// and Guard returns onPanic's result for it instead: the caller's own recovery (a failed
+// attempt, an error outcome).
+func Guard[T any](log *slog.Logger, component, msg string, onPanic func(*PanicError) T, f func() T) (out T) {
+	defer func() {
+		// recover is called directly by this deferred function, so it stops the panic.
+		if pe := Contained(log, component, msg, recover()); pe != nil {
+			out = onPanic(pe)
+		}
+	}()
+	return f()
+}
+
+// Go runs f in a new goroutine that contains a panic in it (Contain): logged, counted,
+// and the goroutine returns. done, when not nil, runs last, panic or not: it marks the
+// goroutine finished (a WaitGroup's Done), so whoever waits for it also waits for the
+// panic to be logged and counted.
+func Go(log *slog.Logger, component, msg string, f func(), done func()) {
+	go func() {
+		if done != nil {
+			defer done()
+		}
+		defer Contain(log, component, msg)
+		f()
+	}()
+}
+
 // Count calls count once per panic, however many places see the error.
 func (e *PanicError) Count(count func(component string)) {
 	if count != nil && e.counted.CompareAndSwap(false, true) {

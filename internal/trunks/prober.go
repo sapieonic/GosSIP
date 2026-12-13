@@ -64,7 +64,9 @@ func (r *Registry) startLocked(rec *record) {
 		return
 	}
 	r.wg.Add(1)
-	go r.loop(rec.ctx, rec.key, rec.gen, rec.settings.Options.Interval)
+	core.Go(r.log, core.ComponentTrunks, "panic in a trunk probe loop", func() { // audit DOS-7
+		r.loop(rec.ctx, rec.key, rec.gen, rec.settings.Options.Interval)
+	}, r.wg.Done)
 }
 
 // stopLocked stops a record's loop and cancels its probes in progress.
@@ -77,8 +79,6 @@ func (r *Registry) stopLocked(rec *record) {
 
 // loop probes one generation of one trunk until its context ends.
 func (r *Registry) loop(ctx context.Context, key core.TrunkKey, gen uint64, interval time.Duration) {
-	defer r.wg.Done()
-	defer core.Contain(r.log, core.ComponentTrunks, "panic in a trunk probe loop") // audit DOS-7
 	first := true
 	for {
 		wait := r.cfg.Jitter(interval, first)
@@ -167,13 +167,10 @@ func (r *Registry) fly(rec *record, target Target, f *flight) {
 // probe runs one probe. A panic in it (it parses the trunk's response) is logged, counted
 // (sip_panics_total{component="trunks"}) and makes the probe an error, so the flight still
 // completes and the trunk's loop goes on (audit DOS-7, ADR 0042).
-func (r *Registry) probe(ctx context.Context, target Target, kind ProbeKind) (out Outcome) {
-	defer func() {
-		if pe := core.Contained(r.log, core.ComponentTrunks, "panic in a trunk probe", recover()); pe != nil {
-			out = Outcome{Result: ResultError, Err: pe}
-		}
-	}()
-	return r.cfg.Prober.Probe(ctx, target, kind)
+func (r *Registry) probe(ctx context.Context, target Target, kind ProbeKind) Outcome {
+	return core.Guard(r.log, core.ComponentTrunks, "panic in a trunk probe",
+		func(pe *core.PanicError) Outcome { return Outcome{Result: ResultError, Err: pe} },
+		func() Outcome { return r.cfg.Prober.Probe(ctx, target, kind) })
 }
 
 // Check probes consumer c's trunk id now, with one OPTIONS, or one REGISTER

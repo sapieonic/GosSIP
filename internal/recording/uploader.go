@@ -574,13 +574,10 @@ func (u *Uploader) settle(r result) {
 // (sip_panics_total{component="uploader"}) and taken as a failed attempt (audit DOS-7, ADR
 // 0042). Without it the panic would end the process, and a lost result would leave Run
 // waiting for it. attempt's own defers close the WAV file and end the span.
-func (u *Uploader) safeAttempt(ctx context.Context, it SpoolItem) (r result) {
-	defer func() {
-		if core.Contained(u.log, core.ComponentUploader, "panic in a recording upload attempt", recover()) != nil {
-			r = u.afterPanic(it)
-		}
-	}()
-	return u.attempt(ctx, it)
+func (u *Uploader) safeAttempt(ctx context.Context, it SpoolItem) result {
+	return core.Guard(u.log, core.ComponentUploader, "panic in a recording upload attempt",
+		func(*core.PanicError) result { return u.afterPanic(it) },
+		func() result { return u.attempt(ctx, it) })
 }
 
 // errUploadPanic stands for a panic in an upload attempt in the item's metadata and the

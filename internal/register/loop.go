@@ -46,11 +46,8 @@ func (l *loop) target() trunks.Target { return l.binding.Target }
 
 // run registers until the loop is stopped, then removes the binding. prev,
 // when not nil, is the previous generation's loop: wait for it to finish
-// unregistering first.
+// unregistering first. The manager closes l.done after it.
 func (l *loop) run(ctx context.Context, prev <-chan struct{}, startDelay time.Duration) {
-	defer l.m.wg.Done()
-	defer close(l.done)
-	defer core.Contain(l.m.log, core.ComponentRegister, "panic in a REGISTER loop") // audit DOS-7
 	if prev != nil {
 		select {
 		case <-prev:
@@ -206,11 +203,8 @@ func (l *loop) unregister(ctx context.Context) {
 // send sends one REGISTER. A panic in it (it parses the registrar's challenge, Expires and
 // Min-Expires) is logged, counted (sip_panics_total{component="register"}) and makes the
 // attempt a failure, which the loop retries with back-off (audit DOS-7, ADR 0042).
-func (l *loop) send(ctx context.Context) (res Result) {
-	defer func() {
-		if pe := core.Contained(l.m.log, core.ComponentRegister, "panic sending a REGISTER", recover()); pe != nil {
-			res = Result{Err: pe}
-		}
-	}()
-	return l.m.cfg.Sender.Send(ctx, l.binding, l.expires)
+func (l *loop) send(ctx context.Context) Result {
+	return core.Guard(l.m.log, core.ComponentRegister, "panic sending a REGISTER",
+		func(pe *core.PanicError) Result { return Result{Err: pe} },
+		func() Result { return l.m.cfg.Sender.Send(ctx, l.binding, l.expires) })
 }
