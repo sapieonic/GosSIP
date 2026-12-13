@@ -65,7 +65,9 @@ func FormatNumber(e164 string, f NumberFormat, cc string) string {
 // and for numbers that a national format cannot carry unchanged: with country code 91,
 // +910441234567 is written "00441234567" in national_0, which reads back as the
 // international number +441234567, and +9100441234567 likewise in national (ADR 0037).
-// No valid number is refused: a national significant number never starts with 0.
+// It is also false for real numbers whose national significant number starts with 0
+// (Italy +39 0…, Côte d'Ivoire +225 0…), which a national format cannot write
+// unambiguously; such numbers need an e164_* format.
 func DialString(e164 string, f NumberFormat, cc string) (string, bool) {
 	s := FormatNumber(e164, f, cc)
 	back, ok := ParseNumber(s, f, cc)

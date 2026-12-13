@@ -19,8 +19,11 @@ trunk as `00441234567`, which the carrier dials as the international number +44 
 reachable, and a compromised consumer can choose the trunk format itself. The same shape on
 `from` presented a foreign caller id past `allowed_caller_ids`.
 
-No real number has this shape: a national significant number never starts with 0 (0 is the
-trunk prefix and 00 the international prefix in India's plan, as in most).
+In India's plan, and in most others, no real number has this shape: 0 is the trunk prefix and
+00 the international prefix, so a national significant number never starts with 0. That is
+not true everywhere: Italian geographic numbers keep their 0 after the country code
+(+39 06…), and so do Côte d'Ivoire's ten-digit numbers since 2021 (+225 0…). A national
+format cannot write such a number in a way that reads back unambiguously.
 
 ## Decision
 
@@ -39,7 +42,14 @@ trunk prefix and 00 the international prefix in India's plan, as in most).
 ## Consequences
 
 - The allowlists now hold for what is dialled, not only for the string checked.
-- Consumer-visible only for numbers that do not exist; not breaking. The error is
+- Consumer-visible for numbers that do not exist and, on `national` and `national_0` trunks,
+  for real numbers whose national significant number starts with 0 (Italy +39 0…, Côte
+  d'Ivoire +225 0…). Those are refused because the national format cannot represent them
+  unambiguously; they can be dialled on an `e164_plus` or `e164_digits` trunk, which a
+  trunk to such a country must use. The deployment's own country (+91) has no such numbers,
+  so nothing it dials today is affected; not breaking. *(Corrected after review,
+  2026-12-13: the first version said no real number starts with 0 after the country code.)*
+  The error is
   `invalid_request`, like `caller_id_not_allowed`, because the request is malformed for the
   trunk rather than a policy refusal.
 - The contract pattern still accepts such numbers; a tighter pattern needs a table of country

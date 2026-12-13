@@ -70,9 +70,12 @@ Content-Type: application/json
 Numbers are E.164 with `+`; GosSIP rewrites them to the trunk's `number_format` on the wire.
 A `to` or `from` that the format would turn into a different number is refused with `400
 invalid_request`, `details.field` `to` or `from`, `details.problem:
-number_not_dialable_on_trunk`, and nothing is sent. Only numbers that do not exist are affected:
-on a `national_0` or `national` trunk with country code 91, `+910441234567` or `+9100441234567`
-would be written `00441234567`, which the carrier dials as the international number +44….
+number_not_dialable_on_trunk`, and nothing is sent. On a `national_0` or `national` trunk with
+country code 91, `+910441234567` or `+9100441234567` would be written `00441234567`, which the
+carrier dials as the international number +44…. Real numbers whose national part starts with 0
+after the country code (Italy +39 06…, Côte d'Ivoire +225 0…) are refused the same way on
+`national` and `national_0` trunks, because those formats cannot represent them unambiguously;
+dial them on a trunk with an `e164_plus` or `e164_digits` format.
 
 The request **blocks** until the first SIP 1xx (usually 100 Trying, well under a second), a final
 response, or about 4 s:
