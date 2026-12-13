@@ -43,6 +43,14 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	counted := 0
 	SetPanicCounter(func(string) { mu.Lock(); counted++; mu.Unlock() })
 	t.Cleanup(func() { SetPanicCounter(nil) })
+	// A fake clock, from a fresh burst: the test does not depend on the machine's speed.
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	panicLogNow = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	t.Cleanup(func() { panicLogNow = time.Now })
+	panicLog.mu.Lock()
+	panicLog.last, panicLog.suppressed = time.Time{}, 0
+	panicLog.mu.Unlock()
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	const flood = 200
@@ -52,11 +60,13 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	if counted != flood {
 		t.Fatalf("counted %d of %d panics", counted, flood)
 	}
-	if n := strings.Count(buf.String(), "\n"); n > 20 {
-		t.Fatalf("%d panic lines logged for a flood of %d", n, flood)
+	if n := strings.Count(buf.String(), "\n"); n != panicLogBurst {
+		t.Fatalf("%d panic lines logged for a flood of %d, want the burst of %d", n, flood, panicLogBurst)
 	}
 	buf.Reset()
-	time.Sleep(1100 * time.Millisecond) // earns one line back
+	clockMu.Lock()
+	now = now.Add(1100 * time.Millisecond) // earns one line back
+	clockMu.Unlock()
 	_ = Contained(log, ComponentSIP, "contained", "bad packet")
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {

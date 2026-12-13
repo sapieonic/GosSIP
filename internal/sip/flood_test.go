@@ -53,7 +53,11 @@ func TestStrayResponsesDroppedBeforeParsing(t *testing.T) {
 	if got := dropsWith(s, "stray_response"); got != want {
 		t.Fatalf("%d of %d stray responses dropped as stray_response", got, want)
 	}
-	time.Sleep(100 * time.Millisecond)
+	// Barrier instead of a sleep: sipgo reads a UDP socket on one loop, so once a later
+	// request is answered every stray datagram before it has been through the read path,
+	// and any line it caused has been written.
+	p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr()}))
+	p.mustResponse(200)
 	if n := logBytes.Load(); n > 20_000 {
 		t.Fatalf("%d stray responses of 30 kB produced %d log bytes", want, n)
 	}

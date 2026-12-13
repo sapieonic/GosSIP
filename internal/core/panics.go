@@ -72,6 +72,9 @@ var panicLog = struct {
 	suppressed int
 }{}
 
+// panicLogNow is the panic log limiter's clock; tests replace it.
+var panicLogNow = time.Now
+
 // allowPanicLog reports whether a panic line may be written now, and how many were
 // suppressed before it.
 func allowPanicLog(now time.Time) (ok bool, suppressed int) {
@@ -98,7 +101,7 @@ func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	if log == nil {
 		return
 	}
-	ok, suppressed := allowPanicLog(time.Now())
+	ok, suppressed := allowPanicLog(panicLogNow())
 	if !ok {
 		return
 	}

@@ -210,8 +210,9 @@ func TestKnownCallIDDoesNotExemptNewInvites(t *testing.T) {
 	for range 30 {
 		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "INVITE", from: p.addr(), callID: "live-1"}))
 	}
-	waitFor(t, "new INVITEs limited", func() bool { return dropsWith(s, "rate_limited") >= 25 })
-	time.Sleep(100 * time.Millisecond)
+	// Every INVITE is either dropped by the filter or reaches the handler: wait until all
+	// 30 are accounted for, so the check below cannot run before a late one passes.
+	waitFor(t, "every INVITE dropped or handled", func() bool { return dropsWith(s, "rate_limited")+int(got.Load()) >= 30 })
 	if n := got.Load(); n > 5 {
 		t.Fatalf("%d new INVITEs with a live Call-ID passed a bucket of 5", n)
 	}

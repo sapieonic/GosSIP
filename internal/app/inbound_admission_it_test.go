@@ -55,7 +55,30 @@ func TestSpoofedInvitesCannotStarveOtherConsumer(t *testing.T) {
 		}
 		_ = c.Close() // the spoofer never sees our replies
 	}
-	time.Sleep(2500 * time.Millisecond) // offers answered "stream"; our 200s are never ACKed
+	// Wait until the edge has decided every spoofed INVITE: each one is either refused by
+	// inbound admission or a live call whose offer the consumer answered "stream" (its 200
+	// is never ACKed, so it keeps its channel). A fixed sleep could let the dial below run
+	// before slow offers took their channels and pass without the cap.
+	offers := func() int {
+		n := 0
+		for _, ev := range e.agency.Events("") {
+			if ev.Offer {
+				n++
+			}
+		}
+		return n
+	}
+	refused := func() int {
+		n := 0.0
+		for _, limit := range []string{"inbound_unconfirmed_trunk", "inbound_unconfirmed_consumer"} {
+			n += max(value(e.scrape(), "sip_limit_refusals_total", `limit="`+limit+`"`), 0)
+		}
+		return int(n)
+	}
+	itEventually(t, 10*time.Second, "every spoofed INVITE answered or refused", func() bool {
+		o := offers()
+		return o+refused() == 4 && e.app.Calls().Active() == o
+	})
 
 	e.tr.SetScript("+919800000301", simtrunk.Answer(0))
 	code, ec, b := raw(t, vc, "POST", "/v1/calls", itDialReq(e.voice, "carrier", "+919800000301", "v"), nil)
