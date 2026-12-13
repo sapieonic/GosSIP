@@ -37,17 +37,14 @@ func TestStrayResponsesDroppedBeforeParsing(t *testing.T) {
 		"Via: SIP/2.0/UDP 1.2.3.4, SIP/2.0/UDP 5.6.7.8;branch=z9hG4bK2\r\n", // only a later hop
 	}
 	const per = 60
+	want := per * len(shapes)
 	for i := range per {
 		for j, via := range shapes {
 			p.send(s.LocalAddr(UDP), fmt.Sprintf("SIP/2.0 200 %s\r\n%sFrom: <sip:a@b>;tag=1\r\nTo: <sip:a@b>;tag=2\r\n"+
 				"Call-ID: stray-%d-%d\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n", reason, via, i, j))
 		}
-		time.Sleep(200 * time.Microsecond)
-	}
-	want := per * len(shapes)
-	deadline := time.Now().Add(3 * time.Second)
-	for dropsWith(s, "stray_response") < want && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+		// One round at a time, so the socket buffer never overflows on a loaded machine.
+		waitFor(t, "stray responses dropped", func() bool { return dropsWith(s, "stray_response") >= (i+1)*len(shapes) })
 	}
 	if got := dropsWith(s, "stray_response"); got != want {
 		t.Fatalf("%d of %d stray responses dropped as stray_response", got, want)
@@ -109,8 +106,16 @@ func TestUDPDatagramOverReceiveLimitDropped(t *testing.T) {
 	pad := func(n int) string { return "X-Pad: " + strings.Repeat("a", n) + "\r\n" }
 	p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), extra: pad(20000)}))
 	p.mustResponse(200)
-	p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), extra: pad(40000)}))
-	waitFor(t, "too_large drop", func() bool { return dropsWith(s, "too_large") == 1 })
+	big := buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), extra: pad(40000)})
+	for range 5 { // a loaded kernel may drop a datagram this size before the edge reads it
+		p.send(s.LocalAddr(UDP), big)
+		if waitUntil(500*time.Millisecond, func() bool { return dropsWith(s, "too_large") >= 1 }) {
+			break
+		}
+	}
+	if dropsWith(s, "too_large") < 1 {
+		t.Fatal("no too_large drop")
+	}
 	if m, _ := p.recv(200 * time.Millisecond); m != nil {
 		t.Fatalf("a 40 kB datagram was answered: %v", m)
 	}
@@ -133,4 +138,16 @@ func TestStrayResponseFromUnknownSourceIsUnknown(t *testing.T) {
 	if n := dropsWith(s, "stray_response"); n != 0 {
 		t.Fatalf("%d stray_response drops from an unknown source", n)
 	}
+}
+
+// waitUntil polls cond for up to d.
+func waitUntil(d time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return true
 }
