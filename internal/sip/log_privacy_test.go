@@ -3,6 +3,7 @@ package sip
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
@@ -55,11 +56,8 @@ var malformedLeaks = []string{malformedCaller, "Jane Caller", "198.51.100.7", "+
 func freshParseFailureLog(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		for _, p := range []*parseFailureLog{&parseFailures, &txFailures} {
-			p.mu.Lock()
-			p.last, p.tokens, p.suppressed = time.Time{}, 0, 0
-			p.mu.Unlock()
-		}
+		parseFailures.Reset()
+		txFailures.Reset()
 	}
 	reset()
 	t.Cleanup(reset)
@@ -188,34 +186,35 @@ func TestLogHandlerParseFailuresRateLimited(t *testing.T) {
 // The limiter refills at its rate, puts the number of lines it dropped on the next one,
 // and tells OnParseFailure about every failure, logged or not.
 func TestParseFailureLogRefillsAndCounts(t *testing.T) {
-	var p parseFailureLog
+	freshParseFailureLog(t)
 	n := 0
-	f := func() { n++ }
-	p.hook.Store(&f)
-	t0 := time.Unix(1_700_000_000, 0)
-	logged := 0
-	for range 100 {
-		r := slog.NewRecord(t0, slog.LevelWarn, "failed to parse", 0)
-		if p.allow(t0, &r) {
-			logged++
+	OnParseFailure(func() { n++ })
+	t.Cleanup(func() { OnParseFailure(nil) })
+	var buf bytes.Buffer
+	h := NewLogHandler(slog.NewJSONHandler(&buf, nil))
+	// The limiter runs on the records' own times, so the test needs no clock.
+	failure := func(at time.Time) {
+		r := slog.NewRecord(at, slog.LevelError, "failed to parse", 0)
+		r.AddAttrs(slog.String("data", "SIP/2.0 200 OK\r\nx"), slog.Any("error", io.ErrUnexpectedEOF))
+		if err := h.Handle(context.Background(), r); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if logged != parseLogBurst || n != 100 {
+	t0 := time.Unix(1_700_000_000, 0)
+	for range 100 {
+		failure(t0)
+	}
+	if logged := strings.Count(buf.String(), "\n"); logged != parseLogBurst || n != 100 {
 		t.Fatalf("burst: logged %d of 100 (want %d), hook told %d", logged, parseLogBurst, n)
 	}
-	r := slog.NewRecord(t0, slog.LevelWarn, "failed to parse", 0)
-	if !p.allow(t0.Add(time.Second), &r) {
-		t.Fatal("no line a second later")
+	buf.Reset()
+	failure(t0.Add(time.Second))
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("no line a second later: %q", buf.String())
 	}
-	var suppressed int64
-	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == "suppressed" {
-			suppressed = a.Value.Int64()
-		}
-		return true
-	})
-	if suppressed != 100-parseLogBurst {
-		t.Errorf("suppressed = %d, want %d", suppressed, 100-parseLogBurst)
+	if s, _ := line["suppressed"].(float64); s != 100-parseLogBurst {
+		t.Errorf("suppressed = %v, want %d", line["suppressed"], 100-parseLogBurst)
 	}
 }
 

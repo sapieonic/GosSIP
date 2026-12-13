@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Export-health bookkeeping (ADR 0032 §6–7, docs/telemetry-design.md §4).
@@ -279,11 +281,7 @@ func (o *OTel) redact(s string) string {
 	if i := strings.Index(s, "body: "); i >= 0 {
 		start := i + len("body: ")
 		if len(s)-start > maxBodyExcerpt {
-			end := start + maxBodyExcerpt
-			for end > start && !utf8.RuneStart(s[end]) {
-				end--
-			}
-			s = s[:end] + "…"
+			s = s[:start] + core.TruncateUTF8(s[start:], maxBodyExcerpt) + "…"
 		}
 	}
 	return s

@@ -92,9 +92,9 @@ M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguous
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/config | ^TestConsumerURLsCanonical$
 
 # -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
-M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok && false { / | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
-M53     | internal/sip/log.go | guard:M53 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
-M54     | internal/core/panics.go | guard:M54 — panic lines are rate-limited | s/if panicLog\.tokens < 1 \{/if false {/ | ./internal/core | ^TestContainedPanicLogIsRateLimited$
+M45     | internal/sip/log.go | guard:M45 — no raw message | s/; hasRaw \|\| reasonLine \{/; (hasRaw || reasonLine) \&\& false {/ | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
+M53     | internal/sip/log.go | guard:M53 — parse failure lines are rate-limited | s/; !ok \{/; !ok \&\& false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M54     | internal/core/panics.go | guard:M54 — panic lines are rate-limited | s/if !ok \{/if !ok \&\& false {/ | ./internal/core | ^TestContainedPanicLogIsRateLimited$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
 M49     | internal/session/trace.go | guard:M49 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
@@ -129,7 +129,7 @@ M62     | internal/netguard/filter.go | // guard:M62 | s/ok = s\.known\.take\(f\
 M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
 M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
 M63     | internal/sip/filter.go | // guard:M63 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
-M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/; ok \{ \/\/ guard:M65/; ok \&\& false { \/\/ guard:M65/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$
+M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/if txFailure\(r\) \{/if txFailure(r) \&\& false {/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$
 
 # Audit DOS-3 (ADR 0042): connection caps on the control and ops servers, and an
 # unauthenticated client does not keep its connection.

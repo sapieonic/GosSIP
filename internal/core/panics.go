@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
-	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 )
 
 // Components of a per-call goroutine, as reported in PanicError.Component and the
@@ -65,35 +63,10 @@ const (
 	panicLogPerSecond = 1.0
 )
 
-var panicLog = struct {
-	mu         sync.Mutex
-	tokens     float64
-	last       time.Time
-	suppressed int
-}{}
+var panicLog = LogLimiter{Burst: panicLogBurst, PerSecond: panicLogPerSecond}
 
 // panicLogNow is the panic log limiter's clock; tests replace it.
 var panicLogNow = time.Now
-
-// allowPanicLog reports whether a panic line may be written now, and how many were
-// suppressed before it.
-func allowPanicLog(now time.Time) (ok bool, suppressed int) {
-	panicLog.mu.Lock()
-	defer panicLog.mu.Unlock()
-	if panicLog.last.IsZero() {
-		panicLog.tokens = panicLogBurst
-	} else if d := now.Sub(panicLog.last); d > 0 {
-		panicLog.tokens = min(panicLogBurst, panicLog.tokens+d.Seconds()*panicLogPerSecond)
-	}
-	panicLog.last = now
-	if panicLog.tokens < 1 { // guard:M54 — panic lines are rate-limited
-		panicLog.suppressed++
-		return false, 0
-	}
-	panicLog.tokens--
-	suppressed, panicLog.suppressed = panicLog.suppressed, 0
-	return true, suppressed
-}
 
 // Log writes the panic with its stack at error level, within the process-wide panic log
 // limit. The panic value is cut to at most maxPanicText bytes, on a rune boundary.
@@ -101,17 +74,13 @@ func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	if log == nil {
 		return
 	}
-	ok, suppressed := allowPanicLog(panicLogNow())
-	if !ok {
+	ok, suppressed := panicLog.Allow(panicLogNow())
+	if !ok { // guard:M54 — panic lines are rate-limited
 		return
 	}
 	v := fmt.Sprint(e.Value)
-	if len(v) > maxPanicText {
-		n := maxPanicText
-		for n > 0 && !utf8.RuneStart(v[n]) {
-			n-- // cut on a rune boundary: the line stays valid UTF-8
-		}
-		v = v[:n] + "…"
+	if cut := TruncateUTF8(v, maxPanicText); len(cut) < len(v) {
+		v = cut + "…"
 	}
 	args = append(args, "component", e.Component, "panic", v, "stack", string(e.Stack))
 	if suppressed > 0 {

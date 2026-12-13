@@ -8,12 +8,12 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // noisyMessages are sipgo log messages that show up during normal operation
@@ -59,16 +59,26 @@ func (f noiseFilter) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (f noiseFilter) Handle(ctx context.Context, r slog.Record) error {
-	if out, raw, ok := reduceRaw(r); ok { // guard:M45 — no raw message
-		r = out
-		if raw && !parseFailures.allow(time.Now(), &r) {
+	// Whether a reduced record is logged at all is decided before it is built, so a
+	// flood of dropped lines costs little.
+	if hasRaw, reasonLine := rawRecord(r); hasRaw || reasonLine { // guard:M45 — no raw message
+		suppressed := 0
+		if hasRaw {
+			if h := parseFailureHook.Load(); h != nil {
+				(*h)() // every parse failure is counted, logged or not
+			}
+			var ok bool
+			if ok, suppressed = parseFailures.Allow(recordTime(r)); !ok { // guard:M53 — parse failure lines are rate-limited
+				return nil
+			}
+		}
+		r = withSuppressed(reduceRaw(r, hasRaw), suppressed)
+	} else if txFailure(r) { // guard:M65 — no peer text in a transaction failure
+		ok, suppressed := txFailures.Allow(recordTime(r))
+		if !ok {
 			return nil
 		}
-	} else if out, ok := reduceTx(r); ok { // guard:M65 — no peer text in a transaction failure
-		r = out
-		if !txFailures.allow(time.Now(), &r) {
-			return nil
-		}
+		r = withSuppressed(reduceTx(r), suppressed)
 	} else if demote(r) {
 		r.Level = slog.LevelDebug
 	}
@@ -76,6 +86,23 @@ func (f noiseFilter) Handle(ctx context.Context, r slog.Record) error {
 		return nil
 	}
 	return f.h.Handle(ctx, capValues(r))
+}
+
+// recordTime is the time the rate limits use for r: its own, or now for a record built
+// without one.
+func recordTime(r slog.Record) time.Time {
+	if r.Time.IsZero() {
+		return time.Now()
+	}
+	return r.Time
+}
+
+// withSuppressed adds the number of lines a limiter dropped before r, if any.
+func withSuppressed(r slog.Record, n int) slog.Record {
+	if n > 0 {
+		r.AddAttrs(slog.Int("suppressed", n))
+	}
+	return r
 }
 
 // maxLogValue is the most bytes of one attribute value a sipgo record keeps
@@ -124,11 +151,7 @@ func capped(v slog.Value) (string, bool) {
 	if len(s) <= maxLogValue {
 		return "", false
 	}
-	n := maxLogValue
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…(" + strconv.Itoa(len(s)) + " bytes)", true
+	return core.TruncateUTF8(s, maxLogValue) + "…(" + strconv.Itoa(len(s)) + " bytes)", true
 }
 
 // txFailureMessages are sipgo's transaction-layer lines for a message it
@@ -140,15 +163,17 @@ var txFailureMessages = map[string]struct{}{
 	"Server tx failed to handle request":  {},
 }
 
+// txFailure reports whether r is a transaction-failure line (txFailureMessages).
+func txFailure(r slog.Record) bool {
+	_, ok := txFailureMessages[r.Message]
+	return ok && r.Level >= slog.LevelWarn
+}
+
 // reduceTx rebuilds a transaction-failure record: Warn, its error reduced to a
 // fixed class (txErrorClass), its request start line to the method, its
-// other attributes kept (they are capped later). ok is false for any other
-// record.
-func reduceTx(r slog.Record) (out slog.Record, ok bool) {
-	if _, ok := txFailureMessages[r.Message]; !ok || r.Level < slog.LevelWarn {
-		return r, false
-	}
-	out = slog.NewRecord(r.Time, slog.LevelWarn, r.Message, r.PC)
+// other attributes kept (they are capped later).
+func reduceTx(r slog.Record) slog.Record {
+	out := slog.NewRecord(r.Time, slog.LevelWarn, r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		switch a.Key {
 		case "error":
@@ -161,7 +186,7 @@ func reduceTx(r slog.Record) (out slog.Record, ok bool) {
 		out.AddAttrs(a)
 		return true
 	})
-	return out, true
+	return out
 }
 
 // txErrorClass maps a sipgo transaction-layer error to a fixed word. It
@@ -235,28 +260,28 @@ var reasonKeyMessages = map[string]struct{}{
 	"Failed to send stateless 400 for malformed request": {},
 }
 
-// reduceRaw rebuilds a record that carries a raw SIP message or a parse error
-// so that no part of the message survives: the message becomes "bytes" (its
-// length) and "kind" (request, response or other), and "error"/"reason"
-// become a fixed class (parseErrorClass), because sipgo's parse errors quote
-// header values. The raw text can hold numbers, display names,
-// P-Asserted-Identity, SDP addresses and DTMF bodies, and an unparseable
-// message is attacker-shaped input. raw reports that r carried a message (a
-// parse failure); ok is false for every record left unchanged.
-func reduceRaw(r slog.Record) (out slog.Record, raw, ok bool) {
-	_, reasonLine := reasonKeyMessages[r.Message]
-	hasRaw := false
+// rawRecord reports whether r carries a raw SIP message (rawMessageKey, a parse
+// failure) or is a line whose "reason" is a parse error (reasonKeyMessages). Such
+// records are rebuilt by reduceRaw before they are logged.
+func rawRecord(r slog.Record) (hasRaw, reasonLine bool) {
+	_, reasonLine = reasonKeyMessages[r.Message]
 	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == rawMessageKey {
-			hasRaw = true
-			return false
-		}
-		return true
+		hasRaw = a.Key == rawMessageKey
+		return !hasRaw
 	})
-	if !hasRaw && !reasonLine {
-		return r, false, false
-	}
-	out = slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	return hasRaw, reasonLine
+}
+
+// reduceRaw rebuilds a record that carries a raw SIP message or a parse error
+// (rawRecord) so that no part of the message survives: the message becomes
+// "bytes" (its length) and "kind" (request, response or other), and
+// "error"/"reason" become a fixed class (parseErrorClass), because sipgo's
+// parse errors quote header values. The raw text can hold numbers, display
+// names, P-Asserted-Identity, SDP addresses and DTMF bodies, and an
+// unparseable message is attacker-shaped input. hasRaw reports that r carries
+// a message (a parse failure): it is logged at Warn with nothing else.
+func reduceRaw(r slog.Record, hasRaw bool) slog.Record {
+	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 	if hasRaw {
 		out.Level = slog.LevelWarn
 	}
@@ -279,7 +304,7 @@ func reduceRaw(r slog.Record) (out slog.Record, raw, ok bool) {
 		}
 		return true
 	})
-	return out, hasRaw, true
+	return out
 }
 
 // messageKind sorts a raw message by its first bytes without copying any of them.
@@ -337,54 +362,23 @@ const (
 	parseLogPerSecond = 2
 )
 
-var parseFailures parseFailureLog
+var parseFailures = core.LogLimiter{Burst: parseLogBurst, PerSecond: parseLogPerSecond}
 
 // txFailures limits transaction-failure lines (reduceTx) like parse
 // failures, with a limiter of its own so one kind of flood does not hide the
 // other.
-var txFailures parseFailureLog
+var txFailures = core.LogLimiter{Burst: parseLogBurst, PerSecond: parseLogPerSecond}
+
+// parseFailureHook is told about every parse failure (OnParseFailure).
+var parseFailureHook atomic.Pointer[func()]
 
 // OnParseFailure sets the function told about every SIP message sipgo could
 // not parse, logged or not (sip_parse_errors_total). Process-wide, like
 // SetLibraryLogger; nil removes it.
 func OnParseFailure(f func()) {
 	if f == nil {
-		parseFailures.hook.Store(nil)
+		parseFailureHook.Store(nil)
 		return
 	}
-	parseFailures.hook.Store(&f)
-}
-
-type parseFailureLog struct {
-	hook       atomic.Pointer[func()]
-	mu         sync.Mutex
-	tokens     float64
-	last       time.Time
-	suppressed int
-}
-
-// allow counts one parse failure and reports whether its line may be logged,
-// adding the suppressed count to r when it may.
-func (p *parseFailureLog) allow(now time.Time, r *slog.Record) bool {
-	if h := p.hook.Load(); h != nil {
-		(*h)()
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.last.IsZero() {
-		p.tokens = parseLogBurst
-	} else if d := now.Sub(p.last); d > 0 {
-		p.tokens = min(parseLogBurst, p.tokens+d.Seconds()*parseLogPerSecond)
-	}
-	p.last = now
-	if p.tokens < 1 { // guard:M53 — parse failure lines are rate-limited
-		p.suppressed++
-		return false
-	}
-	p.tokens--
-	if p.suppressed > 0 {
-		r.AddAttrs(slog.Int("suppressed", p.suppressed))
-		p.suppressed = 0
-	}
-	return true
+	parseFailureHook.Store(&f)
 }

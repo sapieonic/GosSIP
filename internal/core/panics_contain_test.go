@@ -48,9 +48,7 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	panicLogNow = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
 	t.Cleanup(func() { panicLogNow = time.Now })
-	panicLog.mu.Lock()
-	panicLog.last, panicLog.suppressed = time.Time{}, 0
-	panicLog.mu.Unlock()
+	panicLog.Reset()
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	const flood = 200
@@ -83,9 +81,7 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 // A panic value cut for the log is cut on a rune boundary, so the line stays valid UTF-8
 // (review nit 7).
 func TestPanicLogCutsOnRuneBoundary(t *testing.T) {
-	panicLog.mu.Lock()
-	panicLog.last, panicLog.suppressed = time.Time{}, 0 // a fresh burst
-	panicLog.mu.Unlock()
+	panicLog.Reset() // a fresh burst
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	v := strings.Repeat("a", maxPanicText-1) + strings.Repeat("é", 10)
