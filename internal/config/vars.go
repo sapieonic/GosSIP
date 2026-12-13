@@ -191,9 +191,9 @@ var globalVars = []globalVar{
 }
 
 var consumerVars = []consumerVar{
-	{Var{Description: "Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "TOKENS",
+	{Var{Description: "Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters, unique across consumers, the admin token and every callback secret.", Required: true}, "TOKENS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.Tokens, err = parseSecrets(v); return }},
-	{Var{Description: "Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "CALLBACK_SECRETS",
+	{Var{Description: "Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters, each different from every token and every other consumer's callback secret.", Required: true}, "CALLBACK_SECRETS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.CallbackSecrets, err = parseSecrets(v); return }},
 	{Var{Description: "Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS).", Required: true}, "CALLBACK_URL",
 		func(v string, cfg *Config, c *Consumer) (err error) {

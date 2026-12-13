@@ -167,7 +167,7 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 	l.validateOTel(cfg)
 
 	sumReserved := 0
-	tokens := map[string]string{} // token value → variable that holds it
+	tokens := map[string]string{} // secret value (token or callback secret) → variable that holds it
 	if !cfg.AdminToken.IsZero() {
 		tokens[cfg.AdminToken.Reveal()] = Prefix + "ADMIN_TOKEN"
 	}
@@ -195,6 +195,21 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 		}
 		if c.RecordingBucket != "" && c.RecordingRegion == "" {
 			l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
+		}
+	}
+	// A callback secret is a signing key given to one consumer team: it must not
+	// equal any token (which would hand that team a control or the admin token) or another
+	// consumer's callback secret (which would let one consumer sign as the other). Checked
+	// after every token is known, so the error names the callback variable. ADR 0041.
+	for _, id := range ids {
+		secVar := ConsumerVarName(id, "CALLBACK_SECRETS")
+		for _, sec := range cfg.Consumers[id].CallbackSecrets {
+			// guard:M51 — no secret value is held by two variables.
+			if other, dup := tokens[sec.Reveal()]; dup {
+				l.addf(secVar, "a secret is also used by %s; every secret value must be unique", other)
+				continue
+			}
+			tokens[sec.Reveal()] = secVar
 		}
 	}
 	if cfg.GlobalChannels > 0 && sumReserved > cfg.GlobalChannels {

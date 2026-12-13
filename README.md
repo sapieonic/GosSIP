@@ -216,8 +216,8 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `OTEL_TRACES_EXPORTER` | `otlp` | no | Traces exporter: otlp or none. |
 | `OTEL_METRICS_EXPORTER` | `otlp` | no | Metrics exporter: otlp or none (the Prometheus page on GOSSIP_OPS_ADDR stays either way). |
 | `OTEL_LOGS_EXPORTER` | `otlp` | no | Logs exporter: otlp or none (ADR 0033; turn one path off when a host agent also ships stdout). |
-| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
-| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters, unique across consumers, the admin token and every callback secret. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters, each different from every token and every other consumer's callback secret. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |
 | `GOSSIP_CONSUMER_<ID>_INBOUND_OFFER_URL` | — | no | Default inbound offer URL; empty when the consumer takes no inbound calls. |
 | `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. |
