@@ -76,6 +76,15 @@ should:
    `sip.WithRandomBranch`, and answer a challenge with `sip.DoDigest` instead of sipgo's
    `DoDigestAuth`. `TestNoSIPTagOrBranchFromMathRand` refuses the sipgo generators outside
    `test/`.
+
+   *(Amended after the second code review, D6, 2026-12-13.)* The same holds for the ULIDs
+   in the edge's ids (`boot_`, `call_`, `str_`, `evt_`, and the local part of our SIP
+   Call-ID): `core.NewULID` draws 80 fresh bits from `crypto/rand` for every id. It used a
+   monotonic reader, which makes an id made in the same millisecond as another the previous
+   one plus a random value below 2^32, so one observed id (the public boot id, a Call-ID a
+   carrier sees) narrowed its neighbours to 2^32 guesses. Ids made in the same millisecond
+   no longer sort in the order they were made; nothing relied on that (lists sort by time,
+   ids only break ties, and the API promises no order of ids).
 3. **A repeated To, From, Call-ID or CSeq is never in-dialog and is refused.** The read filter
    treats such a request as new (sipgo keeps the last of each header, the filter will not
    guess which one counts), and the stack answers it `400 Repeated Header` (an ACK gets no
