@@ -24,7 +24,10 @@ resource (`service.name`, `service.version`, `service.instance.id` = boot id,
 Span names are a closed set. Attribute keys are the log field names (ADR 0034 §5). All spans
 use the instrumentation scope `github.com/sapieonic/gossip`. One value differs from its log
 field: span `sip_call_id` is the Call-ID's local part only, the text before the first `@`, at
-most 64 bytes of printable UTF-8 (ADR 0036 item 5); log lines keep the full Call-ID.
+most 64 bytes of printable UTF-8 (ADR 0036 item 5), for our own (outbound) Call-IDs, and a
+fingerprint (`h-` and 16 letters a-p, HMAC-SHA256 under a per-process key) for a trunk's
+(inbound) Call-ID or a local part with seven digits in a row (ADR 0040); log lines keep the
+full Call-ID.
 
 ### 2.1 Spans
 
@@ -34,7 +37,7 @@ most 64 bytes of printable UTF-8 (ADR 0036 item 5); log lines keep the full Call
 | `call` (outbound) | INTERNAL | the `POST /v1/calls` span | `Manager.Dial` registers the call (after limits, before INVITE) | `finish` / `endPre1xx` | start: `call_id`, `sip_call_id` (local part), `consumer`, `trunk_id`, `direction`, `to_masked`, `from_masked`; end: see §2.3 | `internal/session` |
 | `call` (inbound) | SERVER | root | `AcceptInbound` | `finish` | as outbound plus `did_masked` | `internal/session` |
 | `sip.invite` (outbound) | CLIENT | `call` | INVITE handed to the dialog layer | 2xx ACKed, final non-2xx, `Canceled`, transport error or dial timeout | `sip_call_id` (local part), `sip_status` (final), `q850`, `transport` (udp/tcp) | `internal/session` |
-| `sip.invite` (inbound) | SERVER | `call` | `AcceptInbound` | our final response ACKed / sent (refusal) | `sip_call_id` (local part), `sip_status` (what we sent) | `internal/session` |
+| `sip.invite` (inbound) | SERVER | `call` | `AcceptInbound` | our final response ACKed / sent (refusal) | `sip_call_id` (fingerprint), `sip_status` (what we sent) | `internal/session` |
 | `sip.invite` (router refusal) | SERVER | root, at most 5/s (bursts of 20) | `inbound.Router.Route` | refusal sent | `consumer` (or `none`), `trunk_id` (or `none`), `result` (`no_trunk`, `no_did`, `draining`, a limit), `sip_status`, `did_masked` | `internal/inbound` |
 | `inbound.offer` | CLIENT | `call` | each offer POST attempt | response or failure | `attempt`, `outcome` (`answered`, `invalid`, `refused`, `timeout`, `error`), `http.response.status_code`, `server.address` | `internal/callbacks` |
 | `callback.deliver` | CLIENT | the call's span context (carried with the event and in the outbox) or root | each attempt | response or failure | `event`, `call_id`, `consumer`, `attempt`, `outcome` (`delivered`, `retry`, `dropped`), `reason`, `http.response.status_code`, `server.address` | `internal/callbacks` |

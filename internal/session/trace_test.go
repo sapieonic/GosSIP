@@ -130,7 +130,7 @@ func spansOf(t *testing.T, rec *tracetest.SpanRecorder, id string, v CallView, p
 	if a[attrStatus].AsString() != string(v.Status) || a[attrReason].AsString() != string(v.Reason) ||
 		a["ended_by"].AsString() != string(v.EndedBy) || a["answered"].AsBool() != v.Answered ||
 		a[attrConsumer].AsString() != string(agency) || a[attrTrunkID].AsString() != trunkID ||
-		a[attrDirection].AsString() != string(v.Direction) || a[attrSIPCallID].AsString() != spanCallID(v.SIPCallID) {
+		a[attrDirection].AsString() != string(v.Direction) || a[attrSIPCallID].AsString() != spanCallID(v.SIPCallID, v.Direction) {
 		t.Errorf("call attributes %v, view %+v", ct.call.Attributes(), v)
 	}
 	if a[attrToMasked].AsString() != telemetry.MaskE164(v.To) || a[attrFromMasked].AsString() != telemetry.MaskE164(v.From) {
@@ -153,8 +153,9 @@ func spansOf(t *testing.T, rec *tracetest.SpanRecorder, id string, v CallView, p
 	return ct
 }
 
-// idKeys hold ids whose ULID or hex may contain digit runs.
-var idKeys = []attribute.Key{attrCallID, attrSIPCallID, attrStreamID}
+// idKeys hold ids whose ULID or hex may contain digit runs. sip_call_id is not one: it
+// never holds seven digits in a row (spanCallID, ADR 0040).
+var idKeys = []attribute.Key{attrCallID, attrStreamID}
 
 // checkNoPersonalData fails if a span name, attribute or event attribute holds a
 // telephone number or an IP address (ADR 0036; spancheck.NoPersonalData).
@@ -245,8 +246,9 @@ func TestNoPhoneNumberInSpans(t *testing.T) {
 	}
 }
 
-// TestSpanCallID: span attributes get the Call-ID's local part only, bounded and printable;
-// log lines and the call view keep the full value.
+// TestSpanCallID: span attributes get our own Call-ID's local part only, bounded and
+// printable, and a fingerprint of a trunk's (inbound) Call-ID; log lines and the call
+// view keep the full value.
 func TestSpanCallID(t *testing.T) {
 	long := strings.Repeat("a", 100)
 	for in, want := range map[string]string{
@@ -258,10 +260,20 @@ func TestSpanCallID(t *testing.T) {
 		"bad\x00\xff\nid@[2001:db8::1]": "bad???id",
 		strings.Repeat("é", 40):         strings.Repeat("é", 32),
 	} {
-		got := spanCallID(in)
+		got := spanCallID(in, core.DirectionOutbound)
 		if got != want || len(got) > 64 || !utf8.ValidString(got) {
 			t.Errorf("spanCallID(%q) = %q, want %q", in, got, want)
 		}
+	}
+	// Seven digits in a row in our own Call-ID (possible in a ULID): fingerprinted too.
+	if got := spanCallID("01JF1234567ZV@198.51.100.7", core.DirectionOutbound); !strings.HasPrefix(got, "h-") {
+		t.Errorf("outbound local part with a digit run on the span: %q", got)
+	}
+	fp := spanCallID("in-call-1@203.0.113.9", core.DirectionInbound)
+	if len(fp) != 18 || !strings.HasPrefix(fp, "h-") || strings.ContainsAny(fp, "0123456789") ||
+		fp != spanCallID("in-call-1@203.0.113.9", core.DirectionInbound) ||
+		fp == spanCallID("in-call-2@203.0.113.9", core.DirectionInbound) {
+		t.Errorf("inbound fingerprint %q is not a stable, digit-free value per Call-ID", fp)
 	}
 
 	rec := tracetest.NewSpanRecorder()
@@ -280,8 +292,8 @@ func TestSpanCallID(t *testing.T) {
 	v := r.waitEnded(oc.ev.CallID)
 	ct := spansOf(t, rec, oc.ev.CallID, v, trace.SpanContext{})
 	for _, s := range []sdktrace.ReadOnlySpan{ct.call, ct.invite} {
-		if got := attrsOf(s.Attributes())[attrSIPCallID].AsString(); got != "in-call-1" {
-			t.Errorf("%s sip_call_id %q, want in-call-1", s.Name(), got)
+		if got := attrsOf(s.Attributes())[attrSIPCallID].AsString(); got != fp {
+			t.Errorf("%s sip_call_id %q, want the fingerprint %q", s.Name(), got, fp)
 		}
 	}
 	mu.Lock()

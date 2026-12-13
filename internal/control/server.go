@@ -157,8 +157,7 @@ func (s *Server) build() http.Handler {
 	api.HandlerWithOptions(si, api.StdHTTPServerOptions{
 		BaseRouter: mux,
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			s.writeError(w, r, &Error{Code: core.ErrInvalidRequest, Message: "invalid parameter",
-				Details: map[string]any{"field": "parameter", "problem": err.Error()}, Err: err})
+			s.writeError(w, r, invalidParameter(err))
 		},
 	})
 	validate := s.opts.Validator.Middleware(func(w http.ResponseWriter, r *http.Request, e *contract.Error) {

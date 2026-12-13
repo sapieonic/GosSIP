@@ -182,6 +182,12 @@ func (m *Metrics) UnknownSourceDrop(reason, transport string) {
 	m.add(mUnknownSourceDrops, 1, ConsumerNone, transport, reason)
 }
 
+// SIPParseError counts a SIP message from an allowed source that could not be
+// parsed. The consumer label is ConsumerNone.
+func (m *Metrics) SIPParseError() {
+	m.add(mParseErrors, 1, ConsumerNone)
+}
+
 // CallbackDelivered counts a delivered callback and records its queue-to-2xx
 // time.
 func (m *Metrics) CallbackDelivered(consumer, event string, seconds float64) {

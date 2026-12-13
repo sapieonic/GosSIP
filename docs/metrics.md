@@ -33,6 +33,7 @@ With `OTEL_ENABLED=true` the same metrics are also sent over OTLP. The **OTLP na
 | `sip_recording_spool_files` | `sip_recording_spool_files` | gauge | `{file}` | `consumer` | Recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_recording_spool_bytes` | `sip_recording_spool_bytes` | gauge | `By` | `consumer` | Bytes of recordings waiting in the local spool (consumer is always none: one total for the process). |
 | `sip_unknown_source_drops_total` | `sip_unknown_source_drops_total` | counter | `{packet}` | `consumer`, `transport`, `reason` | SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections). |
+| `sip_parse_errors_total` | `sip_parse_errors_total` | counter | `{message}` | `consumer` | SIP messages from allowed sources that could not be parsed (consumer is always none). Each is logged without its content, at most a few lines a second (ADR 0040). |
 | `sip_callbacks_delivered_total` | `sip_callbacks_delivered_total` | counter | `{callback}` | `consumer`, `event` | Callbacks the consumer acknowledged with 2xx. |
 | `sip_callback_delivery_seconds` | `sip_callback_delivery_seconds` | histogram | `s` | `consumer`, `event` | Time from queueing a callback to its successful delivery, retries included. |
 | `sip_callbacks_retried_total` | `sip_callbacks_retried_total` | counter | `{attempt}` | `consumer`, `event`, `reason` | Callback attempts that failed and will be retried. |

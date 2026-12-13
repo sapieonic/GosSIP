@@ -243,6 +243,13 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	}
 	defer func() { _ = stranger.Close() }()
 	_, _ = stranger.Dial(ctx, simtrunk.DialOptions{Target: e.sipTarget(), To: "+918000000001"})
+	// A message from the trunk's address that cannot be parsed (sip_parse_errors_total).
+	garbage, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, net.UDPAddrFromAddrPort(e.app.SIPAddr("UDP")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = garbage.Write([]byte("OPTIONS sip:x@127.0.0.1 SIP/2.0\r\nCSeq: x OPTIONS\r\n\r\n"))
+	_ = garbage.Close()
 
 	// Trunk health and REGISTER: a probed trunk (up) and a registering trunk whose
 	// registrar does not accept REGISTER.
@@ -260,6 +267,7 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	}
 	// These are process-wide or source-filter samples: consumer is always none.
 	want["sip_unknown_source_drops_total"] = `consumer="none"`
+	want["sip_parse_errors_total"] = `consumer="none"`
 	want["sip_drain_state"] = `consumer="none"`
 	// The spool gauges are a process-wide total.
 	want["sip_recording_spool_files"] = `consumer="none"`

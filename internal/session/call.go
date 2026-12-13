@@ -204,10 +204,11 @@ func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer
 }
 
 // setSIPCallID sets the SIP Call-ID and adds it to every later log line of the call. Its
-// spans get only the part before the '@' (spanCallID, ADR 0036).
+// spans get the local part of our own Call-ID, or a fingerprint of the trunk's
+// (spanCallID, ADR 0040).
 func (c *call) setSIPCallID(id string) {
 	c.sipCallID = id
-	c.spanSIPCallID = spanCallID(id)
+	c.spanSIPCallID = spanCallID(id, c.dir)
 	c.log = c.logBase.With("sip_call_id", id)
 	if c.spanRec {
 		c.span.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID))

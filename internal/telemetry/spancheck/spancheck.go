@@ -1,6 +1,7 @@
 // Package spancheck holds the checks, shared by the tests of every package that makes
-// spans, that no personal data reaches a span (ADR 0036): no telephone number and no IP
-// address in a span name, an event name, a span attribute or an event attribute.
+// spans, that no personal data reaches a span (ADR 0036, ADR 0040): no telephone number
+// and no IP address in a span name, the status description, an event name, a span, event
+// or link attribute, or the resource.
 package spancheck
 
 import (
@@ -16,10 +17,12 @@ import (
 // digitRun is a telephone number: 7 or more digits in a row.
 var digitRun = regexp.MustCompile(`[0-9]{7,}`)
 
-// NoPersonalData fails t if a span name, event name or string attribute value of spans (or
-// of their events) holds a telephone number (a run of 7 or more digits) or an IP address.
-// Values of idKeys (ULIDs, hex ids) are exempt from the digit check only: an id must never
-// carry an address either.
+// NoPersonalData fails t if a span name, status description, event name or string
+// attribute value of spans (of the span, its events, its links or its resource) holds a
+// telephone number (a run of 7 or more digits) or an IP address. Values of idKeys
+// (ULIDs, hex ids) are exempt from the digit check only: an id must never carry an
+// address either. Non-string attributes are not checked (a number attribute is a count
+// or a code, never a telephone number on these spans).
 func NoPersonalData(t testing.TB, spans []sdktrace.ReadOnlySpan, idKeys ...attribute.Key) {
 	t.Helper()
 	ids := make(map[attribute.Key]bool, len(idKeys))
@@ -52,24 +55,33 @@ func NoPersonalData(t testing.TB, spans []sdktrace.ReadOnlySpan, idKeys ...attri
 	}
 	for _, s := range spans {
 		text("span name", s.Name(), false)
+		text(s.Name()+": status description", s.Status().Description, false)
 		check(s.Name()+": attribute", s.Attributes())
 		for _, e := range s.Events() {
 			text(s.Name()+": event name", e.Name, false)
 			check(s.Name()+": event "+e.Name, e.Attributes)
 		}
+		for _, l := range s.Links() {
+			check(s.Name()+": link attribute", l.Attributes)
+		}
+		if r := s.Resource(); r != nil {
+			check(s.Name()+": resource", r.Attributes())
+		}
 	}
 }
 
 // HasIP reports whether s holds an IPv4 or IPv6 address: s itself, or one of its parts
-// split at the separators of SIP and URL syntax (@ / ; , = < > " ' and white space), each
-// alone, with a port (host:port, [v6]:port) or in brackets.
+// split at the separators of SIP and URL syntax (@ / ; , = < > " ' and white space) and
+// at '-' and '_', which carriers use to join an address to other text in a Call-ID
+// ("198.51.100.7_5060_abc"); each part alone, with a port (host:port, [v6]:port) or in
+// brackets.
 func HasIP(s string) bool {
 	if isAddr(s) {
 		return true
 	}
 	parts := strings.FieldsFunc(s, func(r rune) bool {
 		switch r {
-		case '@', '/', ';', ',', '=', '<', '>', '"', '\'', ' ', '\t', '\n', '\r':
+		case '@', '/', ';', ',', '=', '<', '>', '"', '\'', ' ', '\t', '\n', '\r', '-', '_':
 			return true
 		}
 		return false

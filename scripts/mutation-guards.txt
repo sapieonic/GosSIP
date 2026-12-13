@@ -90,3 +90,13 @@ M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.
 M51     | internal/config/load.go | // guard:M51 | s/if other, dup := tokens\[sec\.Reveal\(\)\]; dup \{/if other, dup := tokens[sec.Reveal()]; false \&\& dup {/ | ./internal/config | ^TestSecretsNotReusedAcrossRoles$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/urlpolicy | ^TestAllowedRefusesAmbiguousOrNonCanonicalPaths$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/config | ^TestConsumerURLsCanonical$
+
+# -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
+M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok && false { / | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
+M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
+M46     | internal/session/trace.go | guard:M46 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
+M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
+M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
+M45     | internal/control/middleware.go | guard:M45 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$

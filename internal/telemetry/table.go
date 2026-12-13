@@ -108,6 +108,7 @@ const (
 	mRecordingSpoolFiles
 	mRecordingSpoolBytes
 	mUnknownSourceDrops
+	mParseErrors
 	mCallbacksDelivered
 	mCallbackDeliverySeconds
 	mCallbacksRetried
@@ -247,6 +248,9 @@ var table = [numMetrics]Def{
 	mUnknownSourceDrops: {"sip_unknown_source_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer, LabelTransport, LabelReason},
 		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections).", nil},
+	mParseErrors: {"sip_parse_errors_total", Counter, "{message}",
+		[]string{LabelConsumer},
+		"SIP messages from allowed sources that could not be parsed (consumer is always none). Each is logged without its content, at most a few lines a second (ADR 0040).", nil},
 	mCallbacksDelivered: {"sip_callbacks_delivered_total", Counter, "{callback}",
 		[]string{LabelConsumer, LabelEvent},
 		"Callbacks the consumer acknowledged with 2xx.", nil},

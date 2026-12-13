@@ -10,6 +10,7 @@ import (
 	validator "github.com/pb33f/libopenapi-validator"
 	"github.com/pb33f/libopenapi-validator/config"
 	verrors "github.com/pb33f/libopenapi-validator/errors"
+	"github.com/pb33f/libopenapi-validator/helpers"
 	"github.com/pb33f/libopenapi-validator/schema_validation"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 
@@ -126,11 +127,18 @@ func fromValidatorErrors(subject string, errs []*verrors.ValidationError) *Error
 			if loc != "" {
 				loc = ve.ValidationSubType + " " + loc
 			}
+			rule := RuleInvalid
+			switch {
+			case ve.ValidationType == helpers.PathValidation && ve.ParameterName == "":
+				rule, loc = RuleUnknownPath, "path"
+			case ve.ValidationSubType == helpers.RequestBodyContentType:
+				rule = RuleContentType
+			}
 			reason := ve.Message
 			if ve.Reason != "" && ve.Reason != ve.Message {
 				reason += ": " + ve.Reason
 			}
-			e.Violations = append(e.Violations, Violation{Location: loc, Reason: reason})
+			e.Violations = append(e.Violations, Violation{Location: loc, Rule: rule, Reason: reason})
 			continue
 		}
 		for _, f := range ve.SchemaValidationErrors {
@@ -145,7 +153,11 @@ func fromValidatorErrors(subject string, errs []*verrors.ValidationError) *Error
 				// A parameter's own schema failed (minimum, pattern, …): name the parameter.
 				loc = ve.ValidationSubType + " " + ve.ParameterName
 			}
-			e.Violations = append(e.Violations, Violation{Location: loc, Reason: f.Reason})
+			rule := RuleInvalid
+			if kl := f.KeywordLocation; kl != "" {
+				rule = ruleWord(kl[strings.LastIndexByte(kl, '/')+1:])
+			}
+			e.Violations = append(e.Violations, Violation{Location: loc, Rule: rule, Reason: f.Reason})
 		}
 	}
 	return e

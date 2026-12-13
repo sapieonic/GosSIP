@@ -220,8 +220,8 @@ func checkErr(t *testing.T, err error, want string) {
 	if err == nil {
 		t.Fatalf("no error, want one containing %q", want)
 	}
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("error %q does not contain %q", err.Error(), want)
+	if !strings.Contains(Detail(err), want) {
+		t.Fatalf("error %q does not contain %q", Detail(err), want)
 	}
 }
 
