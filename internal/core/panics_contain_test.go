@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Contain, deferred directly, recovers, logs (the panic value cut short) and counts once
@@ -66,5 +67,28 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	}
 	if counted != flood+1 {
 		t.Fatalf("counted %d", counted)
+	}
+}
+
+// A panic value cut for the log is cut on a rune boundary, so the line stays valid UTF-8
+// (review nit 7).
+func TestPanicLogCutsOnRuneBoundary(t *testing.T) {
+	panicLog.mu.Lock()
+	panicLog.last, panicLog.suppressed = time.Time{}, 0 // a fresh burst
+	panicLog.mu.Unlock()
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	v := strings.Repeat("a", maxPanicText-1) + strings.Repeat("é", 10)
+	NewPanicError(ComponentSIP, v).Log(log, "contained")
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("no line: %q", buf.String())
+	}
+	got, _ := line["panic"].(string)
+	if want := strings.Repeat("a", maxPanicText-1) + "…"; got != want {
+		t.Fatalf("panic value %q, want %q", got, want)
+	}
+	if strings.ContainsRune(got, utf8.RuneError) {
+		t.Fatalf("cut value holds a broken rune: %q", got)
 	}
 }
