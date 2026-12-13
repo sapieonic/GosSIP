@@ -46,6 +46,10 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   packet of the current SSRC in between, so a spoofer interleaved with the real stream never
   does. Audio from another SSRC is still played (unchanged), and DTMF sent with an SSRC that
   never carries audio is dropped; RFC 4733 events normally share the audio stream's SSRC.
+- *(Amended in the 2026-12 security audit, finding VOIP-7.)* Each allocation takes a pair at
+  random (crypto/rand) from the older half of the free queue instead of its head, so the order
+  of ports cannot be learnt from earlier calls; a released pair still rests for at least half
+  the free pairs' worth of allocations before reuse (PA-5's reason for releasing to the tail).
 
 ## Consequences
 

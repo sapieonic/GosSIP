@@ -157,3 +157,20 @@ func TestPortPoolOrderNotPredictable(t *testing.T) {
 		t.Errorf("predicted %d of %d later RTP ports from one observed cycle", hits, p.Size())
 	}
 }
+
+// A released pair rests: with n pairs free it is not handed out again for at least n/2
+// allocations, so late packets of a finished call do not reach the next one (PA-5).
+func TestPortPoolReleasedPairRests(t *testing.T) {
+	p, _ := NewPortPool(10000, 10199) // 100 pairs
+	for round := range 200 {
+		a, _ := p.Allocate()
+		p.Release(a) // now the newest of 100 free pairs
+		for i := range 49 {
+			pr, _ := p.Allocate()
+			if pr == a {
+				t.Fatalf("round %d: released pair reused after %d allocations", round, i)
+			}
+			p.Release(pr)
+		}
+	}
+}
