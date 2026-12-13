@@ -142,6 +142,28 @@ func TestSIPStreamStopsOnRefusal(t *testing.T) {
 	}
 }
 
+// A stream cannot be spoofed blind, so the stray-response check (a UDP guard) does not
+// apply to it: a response without a z9hG4bK branch on a TCP connection is charged as a
+// response and the connection, with every dialog signalled on it, is kept (review D3).
+// Requests behind it are still charged.
+func TestSIPStreamStrayResponseKeepsStream(t *testing.T) {
+	stray := "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP 192.0.2.1;branch=1234\r\n" +
+		"From: <sip:a@b>;tag=1\r\nTo: <sip:c@d>;tag=2\r\nCall-ID: x\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+	s := SIPStream{Known: knownSet("live-1")}
+	var got []Traffic
+	charge := func(k Traffic) bool { got = append(got, k); return k != TrafficStray }
+	if !s.Feed([]byte(stray), charge) {
+		t.Fatal("one stray response failed the stream")
+	}
+	if !s.Feed([]byte(stray+sInvite+byeKnown), charge) {
+		t.Fatal("stream failed after a stray response")
+	}
+	want := []Traffic{TrafficResponse, TrafficResponse, TrafficNew, TrafficKnown}
+	if !slices.Equal(got, want) {
+		t.Fatalf("charged %v, want %v", got, want)
+	}
+}
+
 func TestClassifySIPPipelined(t *testing.T) {
 	for _, tt := range []struct {
 		name string

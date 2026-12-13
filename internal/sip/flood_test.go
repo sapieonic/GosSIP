@@ -1,14 +1,18 @@
 package sip
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	siplib "github.com/emiago/sipgo/sip"
 
 	"github.com/sapieonic/gossip/internal/netguard"
 )
@@ -150,4 +154,34 @@ func waitUntil(d time.Duration, cond func() bool) bool {
 		time.Sleep(2 * time.Millisecond)
 	}
 	return true
+}
+
+// Over TCP a response without an RFC 3261 branch (an SBC that rewrote our Via, say) is
+// parsed and ignored like any unmatched response: a stream cannot be spoofed blind, so
+// the stray check, a UDP guard, must not close the connection and every dialog on it
+// (review D3, ADR 0042).
+func TestTCPStrayResponseKeepsConnection(t *testing.T) {
+	s := newTestStack(t, nil)
+	c := dialTCP(t, loopback, s.LocalAddr(TCP))
+	r := bufio.NewReader(c)
+	from := c.LocalAddr().(*net.TCPAddr).AddrPort()
+	writeString(t, c, buildRequest(reqOpts{method: "OPTIONS", transport: "TCP", from: from}))
+	if _, err := readStreamMessage(r); err != nil {
+		t.Fatalf("first OPTIONS: %v", err)
+	}
+	writeString(t, c, "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=1234\r\n"+
+		"From: <sip:a@b>;tag=1\r\nTo: <sip:c@d>;tag=2\r\nCall-ID: stray-tcp\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n")
+	for i := range 3 {
+		writeString(t, c, buildRequest(reqOpts{method: "OPTIONS", transport: "TCP", from: from, cseq: 2 + i}))
+		m, err := readStreamMessage(r)
+		if err != nil {
+			t.Fatalf("OPTIONS %d after a stray response: %v", i, err)
+		}
+		if res, ok := m.(*siplib.Response); !ok || res.StatusCode != 200 {
+			t.Fatalf("OPTIONS %d after a stray response: got %v", i, m)
+		}
+	}
+	if n := len(s.drops.snapshot()); n != 0 {
+		t.Fatalf("%d drops on the connection: %+v", n, s.drops.snapshot())
+	}
 }
