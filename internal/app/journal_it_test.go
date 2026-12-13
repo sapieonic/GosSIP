@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/journal"
+	"github.com/sapieonic/gossip/internal/sip"
+	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
 
@@ -144,5 +149,67 @@ func TestDialogJournalRecovery(t *testing.T) {
 	if code, _, b := raw(t, a.agency.Control(bEdge.app.ControlURL()), "GET", "/v1/calls/"+id, nil, nil); code != 200 ||
 		!strings.Contains(string(b), `"edge_restart"`) {
 		t.Fatalf("GET on B: %d %s", code, b)
+	}
+}
+
+// TestDialogJournalRecoveryReappliesCallTimeRules (audit COV-1): the journal is not
+// trusted beyond its shape. An entry that names a BYE destination no trunk could have (a
+// documentation address here; link-local, private or the edge's own addresses alike) or a
+// per-call callback URL outside the consumer's current allowed prefixes (narrowed across
+// the crash, or written by someone else) is recovered without them: no BYE is sent and
+// the source filter is not opened for that address, and the final hangup goes to the
+// consumer's configured callback URL instead of the stored one.
+func TestDialogJournalRecoveryReappliesCallTimeRules(t *testing.T) {
+	t.Parallel()
+	voice := itConsumer(t, itVoice) // its URL is not under agency's prefixes
+	id := "call_" + core.NewULID()
+	t0 := time.Now().Add(-time.Minute).UTC()
+	e := journal.Entry{
+		Version: 1, CallID: id, Consumer: itAgency, Direction: core.DirectionOutbound, TrunkID: "t1",
+		To: "+919800000301", From: "+918000000000", SIPCallID: "sip-" + id, Codec: "pcma",
+		CallbackURLs: callbacks.CallbackURLs{Hangup: voice.CallbackURL()},
+		NextSequence: 3, CreatedAt: t0, RingingAt: t0.Add(time.Second), AnsweredAt: t0.Add(2 * time.Second),
+		SavedAt: t0.Add(2 * time.Second),
+		Dialog: dialog.Record{
+			CallID: "sip-" + id, LocalTag: "lt", RemoteTag: "rt",
+			LocalURI: "sip:+918000000000@127.0.0.1", RemoteURI: "sip:+919800000301@192.0.2.10",
+			RemoteTarget: "sip:trunk@192.0.2.10:5060", CSeq: 1<<20 + 1, Transport: sip.UDP,
+			Dest: netip.MustParseAddrPort("192.0.2.10:5060"),
+		},
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(spool, journal.SubDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spool, journal.SubDir, id+".json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	edge := newITEdge(t, itConfig{
+		cfg: func(c *config.Config) {
+			c.SpoolDir = spool
+			c.DialogJournal = true
+		},
+		opts: func(o *Options) { o.Logger = slog.New(slog.NewJSONHandler(logs, nil)) },
+	})
+	h, err := edge.agency.WaitHangup(itCtx(t, 10*time.Second), id)
+	if err != nil {
+		t.Fatalf("no hangup at the consumer's configured callback URL: %v\n%s", err, logs.String())
+	}
+	if h.Fields["reason"] != "edge_restart" || h.Sequence != 3 {
+		t.Fatalf("hangup %s", h.Body)
+	}
+	if len(voice.Events(id)) != 0 {
+		t.Error("the hangup went to the stored URL outside agency's prefixes")
+	}
+	if !strings.Contains(logs.String(), `"bye_skipped":1`) {
+		t.Errorf("BYE to a non-public journal destination was not skipped:\n%s", logs.String())
+	}
+	if got := journalFiles(t, spool); len(got) != 0 {
+		t.Fatalf("journal after recovery: %v", got)
 	}
 }
