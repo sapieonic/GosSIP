@@ -100,6 +100,7 @@ type Stats struct {
 	Lost                  int64         // RFC 3550 cumulative loss of the current source
 	Jitter                time.Duration // RFC 3550 interarrival jitter
 	ForeignDrops          uint64        // packets from a source latching (or the address policy) refused
+	DTMFForeignSSRCDrops  uint64        // telephone-events from the latched source under another SSRC than the call's audio (also in ForeignDrops)
 	RemoteRefused         uint64        // SDP addresses refused by the address policy (nothing is sent to them)
 	InvalidDrops          uint64        // not RTP, wrong version, unknown payload type or size
 	Late, Duplicates      uint64

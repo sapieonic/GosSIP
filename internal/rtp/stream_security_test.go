@@ -1,7 +1,10 @@
 package rtp
 
 import (
+	"bytes"
+	"log/slog"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,4 +268,113 @@ func TestStreamCarrierSSRCSwitchDeliversDTMFAfterSettling(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("digit from the carrier's new SSRC not delivered after it settled")
 	}
+}
+
+// digitPackets returns the RFC 4733 packets of one key press of digit d: five updates
+// every 20 ms, then the three end packets, all with sequence numbers from seq on and one
+// RTP timestamp.
+func digitPackets(d byte, seq uint16, ts, ssrc uint32) [][]byte {
+	var out [][]byte
+	for i := range 8 {
+		dur := uint16(160 * (min(i, 5) + 1))
+		flags := byte(10)
+		if i >= 5 {
+			flags |= 0x80 // end
+		}
+		out = append(out, rawRTP(101, seq+uint16(i), ts, ssrc, []byte{d, flags, byte(dur >> 8), byte(dur)}))
+	}
+	return out
+}
+
+func expectDigit(t *testing.T, s *Stream, want byte, what string) {
+	t.Helper()
+	select {
+	case d := <-s.DTMF():
+		if d.Digit != want {
+			t.Fatalf("%s: digit %v, want %c", what, d, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("%s: digit not delivered", what)
+	}
+}
+
+// After a carrier SSRC switch the new stream may carry only comfort noise until the caller
+// presses a key (an IVR after a transfer or an SBC re-anchor). Once the old SSRC has been
+// silent for ssrcSwitchSilence, comfort noise from the new SSRC moves the stream, and the
+// digit is delivered (review D2, ADR 0023).
+func TestStreamSSRCSwitchOnComfortNoiseDeliversDTMF(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	for i := range 10 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), 0x1111, make([]byte, 160)), trunk, at(20*i))
+	}
+	// The old SSRC stops at 180 ms; the new one sends comfort noise every 200 ms for 2 s.
+	for i := range 10 {
+		s.handleRTP(rawRTP(PayloadTypeCN, uint16(3000+i), uint32(50000+i*1600), 0x2222, []byte{40}), trunk, at(400+200*i))
+	}
+	for i, p := range digitPackets(3, 3010, 70000, 0x2222) {
+		s.handleRTP(p, trunk, at(2500+20*i))
+	}
+	expectDigit(t, s, '3', "digit from the new SSRC after comfort noise only")
+}
+
+// The new SSRC may send nothing at all before the key press (silence suppression without
+// comfort noise). With the old SSRC long silent, the event's own packets move the stream,
+// and the key press is still delivered (review D2, ADR 0023).
+func TestStreamSSRCSwitchOnDTMFAloneDeliversDigit(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	for i := range 10 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), 0x1111, make([]byte, 160)), trunk, at(20*i))
+	}
+	for i, p := range digitPackets(7, 3000, 70000, 0x2222) {
+		s.handleRTP(p, trunk, at(2500+20*i))
+	}
+	expectDigit(t, s, '7', "digit from a new SSRC that sent nothing before it")
+}
+
+// While the call's audio SSRC is alive, telephone-events under another SSRC are dropped,
+// even a whole key press (a gateway that sends events as a separate RTP stream, or a
+// spoofer forging the trunk's media address). Comfort noise and events never move the
+// stream while the current SSRC sends. The drops are counted in Stats.DTMFForeignSSRCDrops
+// and logged once per stream at warn, so an operator sees such a gateway (review D2, ADR 0023).
+func TestStreamDTMFUnderOtherSSRCWhileAudioFlowsIsDroppedVisibly(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	var logs bytes.Buffer
+	s := newStream(withDefaults(Config{Clock: newFakeClock(),
+		Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	press := digitPackets(5, 7000, 8000, 0x2222)
+	press2 := digitPackets(6, 7008, 9600, 0x2222)
+	cn := 0
+	for i := range 60 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), 0x1111, make([]byte, 160)), trunk, at(20*i))
+		switch {
+		case i >= 10 && i < 18:
+			s.handleRTP(press[i-10], trunk, at(20*i+10))
+		case i >= 30 && i < 38:
+			s.handleRTP(press2[i-30], trunk, at(20*i+10))
+		case i >= 40:
+			s.handleRTP(rawRTP(PayloadTypeCN, uint16(9000+cn), uint32(90000+cn*160), 0x3333, []byte{40}), trunk, at(20*i+10))
+			cn++
+		}
+	}
+	select {
+	case d := <-s.DTMF():
+		t.Fatalf("digit %v under another SSRC delivered while the audio SSRC was alive", d)
+	default:
+	}
+	if got := s.Stats().DTMFForeignSSRCDrops; got != 16 {
+		t.Fatalf("DTMFForeignSSRCDrops = %d, want 16", got)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("%d warn lines, want 1:\n%s", n, logs.String())
+	}
+	// The audio SSRC's own digits still arrive.
+	for i, p := range digitPackets(1, 60, 9600, 0x1111) {
+		s.handleRTP(p, trunk, at(1200+5*i))
+	}
+	expectDigit(t, s, '1', "digit from the audio SSRC")
 }
