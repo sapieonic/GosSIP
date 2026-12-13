@@ -2,9 +2,9 @@ package rtp
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/big"
 	"sync"
 )
 
@@ -19,7 +19,7 @@ type Pair struct {
 
 // PortPool hands out RTP/RTCP port pairs from a configured range (PA-5).
 // Free pairs wait in a queue in release order (shuffled with crypto/rand at
-// start). Allocate takes a pair chosen with crypto/rand from the older half
+// start; allocation reorders only its older half). Allocate takes a pair chosen with crypto/rand from the older half
 // of the queue, so the next port cannot be predicted from earlier ones (audit
 // VOIP-7, ADR 0043), while every released pair rests for at least half the free pairs'
 // worth of allocations before it can be reused: late packets of a finished
@@ -66,12 +66,21 @@ func shuffle(s []int) error {
 	return nil
 }
 
+// randIntn returns a uniform random int in [0, n) from crypto/rand, n > 0.
 func randIntn(n int) (int, error) {
-	j, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
-	if err != nil {
-		return 0, err
+	m := uint64(n)
+	// 2^64 mod m: the values below it are rejected, so the rest is a whole number of
+	// cycles of m and v % m is unbiased.
+	reject := -m % m
+	var b [8]byte
+	for {
+		if _, err := rand.Read(b[:]); err != nil {
+			return 0, err
+		}
+		if v := binary.LittleEndian.Uint64(b[:]); v >= reject {
+			return int(v % m), nil
+		}
 	}
-	return int(j.Int64()), nil
 }
 
 // Allocate takes a random pair from the older half of the free queue (the
@@ -88,8 +97,11 @@ func (p *PortPool) Allocate() (Pair, error) {
 		// crypto/rand does not fail on supported platforms; fall back to the oldest pair.
 		i = 0
 	}
-	port := p.free[i]
-	p.free = append(p.free[:i], p.free[i+1:]...)
+	// Swap the chosen pair with the oldest and pop it: the oldest moves into the older
+	// half, which the newer half (the resting pairs) never reaches before it is due.
+	p.free[0], p.free[i] = p.free[i], p.free[0]
+	port := p.free[0]
+	p.free = p.free[1:]
 	p.inUse[port] = true
 	return Pair{RTP: port, RTCP: port + 1}, nil
 }
