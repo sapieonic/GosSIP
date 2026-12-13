@@ -329,7 +329,7 @@ func (l *Layer) checkInvite(req *siplib.Request) (*siplib.Response, IncomingCall
 func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransaction, info IncomingCall) *dialog {
 	d := &dialog{
 		l:          l,
-		key:        dialogKey{callID: info.CallID, localTag: siplib.GenerateTagN(16)},
+		key:        dialogKey{callID: info.CallID, localTag: core.NewSIPTag()},
 		transport:  info.Transport,
 		target:     Target{Addrs: []netip.Addr{info.Source.Addr()}, Transport: info.Transport},
 		dest:       info.Source,

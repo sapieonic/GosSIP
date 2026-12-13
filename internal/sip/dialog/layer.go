@@ -11,6 +11,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 )
@@ -271,7 +272,7 @@ func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
 	}
 	d := &dialog{
 		l:          l,
-		key:        dialogKey{callID: callID, localTag: siplib.GenerateTagN(16)},
+		key:        dialogKey{callID: callID, localTag: core.NewSIPTag()},
 		transport:  t.Transport,
 		target:     t,
 		dest:       netip.AddrPortFrom(t.Addrs[0].Unmap(), uint16(port)),

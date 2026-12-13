@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // CallerIDHeader is where a trunk wants the caller ID
@@ -49,7 +51,7 @@ func SetCallerID(req *siplib.Request, h CallerIDHeader, user, host string) {
 			Address: siplib.Uri{Scheme: "sip", User: user, Host: host},
 			Params:  siplib.NewParams(),
 		}
-		f.Params.Add("tag", siplib.GenerateTagN(16))
+		f.Params.Add("tag", core.NewSIPTag())
 		req.AppendHeader(f)
 	}
 	name := ""

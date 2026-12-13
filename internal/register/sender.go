@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emiago/sipgo"
 	siplib "github.com/emiago/sipgo/sip"
 	"github.com/icholy/digest"
 
@@ -114,7 +113,7 @@ func (s *SIPSender) Send(ctx context.Context, b *Binding, expires time.Duration)
 		b.authorize(req)
 	}
 
-	res, err := cli.Do(ctx, req)
+	res, err := cli.Do(ctx, req, sip.WithRandomBranch)
 	if err != nil {
 		return failure(err)
 	}
@@ -127,10 +126,7 @@ func (s *SIPSender) Send(ctx context.Context, b *Binding, expires time.Duration)
 		if _, err := sip.CheckRealm(res, t.Auth.Realm); err != nil {
 			return Result{Status: res.StatusCode, AuthFailed: true, Err: err}
 		}
-		res, err = cli.DoDigestAuth(ctx, req, res, sipgo.DigestAuth{
-			Username: t.Auth.Username,
-			Password: t.Auth.Password.Reveal(),
-		})
+		res, err = sip.DoDigest(ctx, cli, req, res, t.Auth.Username, t.Auth.Password.Reveal())
 		if err != nil {
 			return failure(err)
 		}

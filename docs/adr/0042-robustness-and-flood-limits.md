@@ -49,10 +49,20 @@ should:
 2. **Requests of a known dialog take from a bucket of their own**, per source IP
    (`netguard.Limits.KnownRate` 2000/s, `KnownBurst` 4000), not from none. ADR 0007 exempted
    them so that forged requests could not drain the bucket a trunk's real in-dialog requests
-   need. Item 1 keeps that property: a source that does not know the edge's random 16-character
-   tag cannot put anything in this bucket, and one that does (the carrier, or an observer on
+   need. Item 1 keeps that property: a source that does not know the edge's random tag cannot
+   put anything in this bucket, and one that does (the carrier, or an observer on
    the signalling path) can already end the call with a BYE. The rate is twenty times the
    tight bucket, far above a carrier's real in-dialog traffic. Guard M62.
+
+   *(Amended after the red-team review, RT-02, 2026-12-13.)* That holds only if the tag cannot
+   be predicted. sipgo's `GenerateTagN` and `GenerateBranchN`, and the Via that its
+   `Client.Do` and `DoDigestAuth` add, draw from process-global `math/rand`, whose output can
+   be predicted from enough observed values. Every tag the edge issues now comes from
+   `core.NewSIPTag` and every Via branch from `core.NewSIPBranch` (`crypto/rand`, 130 bits;
+   branches keep the `z9hG4bK` cookie). Probes and REGISTER send through `Client.Do` with
+   `sip.WithRandomBranch`, and answer a challenge with `sip.DoDigest` instead of sipgo's
+   `DoDigestAuth`. `TestNoSIPTagOrBranchFromMathRand` refuses the sipgo generators outside
+   `test/`.
 3. **A repeated To, From, Call-ID or CSeq is never in-dialog and is refused.** The read filter
    treats such a request as new (sipgo keeps the last of each header, the filter will not
    guess which one counts), and the stack answers it `400 Repeated Header` (an ACK gets no
