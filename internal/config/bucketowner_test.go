@@ -46,7 +46,8 @@ func TestRecordingBucketOwner(t *testing.T) {
 	if cerr != nil {
 		t.Fatal(cerr)
 	}
-	if ws := cfg.Warnings(); len(ws) != 0 {
-		t.Errorf("owner set, still warns: %q", ws)
+	// Other warnings (for example the DID ranges of ADR 0039) are not this test's concern.
+	if slices.ContainsFunc(cfg.Warnings(), func(w string) bool { return strings.Contains(w, "RECORDING_BUCKET_OWNER") }) {
+		t.Errorf("owner set, still warns about it: %q", cfg.Warnings())
 	}
 }
