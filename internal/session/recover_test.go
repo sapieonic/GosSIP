@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
@@ -554,5 +557,73 @@ func TestRecoverPanicIsAFailedBye(t *testing.T) {
 	}
 	if !slices.Equal(done, []string{e.CallID}) {
 		t.Fatalf("done %v", done)
+	}
+}
+
+// TestRecoverChecksJournalDestinations (audit COV-1): a journal entry's BYE destination is
+// checked as a trunk address is at call time. A refused Dest skips the BYE (the final
+// callback still goes out); a refused Redial is dropped and the BYE goes to Dest. A valid
+// destination gets its BYE even though no trunk is configured and the consumer is gone:
+// ending the carrier leg is the point of the journal.
+func TestRecoverChecksJournalDestinations(t *testing.T) {
+	base := crashedCall(t, baseReq())
+	refused := netip.MustParseAddr("192.0.2.66")
+	problem := func(a netip.Addr) string {
+		if a == refused {
+			return "reserved"
+		}
+		return ""
+	}
+
+	r := newRig(t)
+	bad := base
+	bad.Dialog.Dest = netip.AddrPortFrom(refused, 5060)
+	b := &fakeByer{}
+	rep := r.m.RecoverDialogs(recoverCtx(t), []journal.Entry{bad}, RecoverOptions{Byer: b, DestProblem: problem})
+	if rep != (RecoverReport{Calls: 1, ByeSkipped: 1}) || len(b.attempts()) != 0 {
+		t.Fatalf("refused dest: report %+v, BYEs %+v", rep, b.attempts())
+	}
+	if h := r.oneHangup(bad.CallID); h.Reason != core.ReasonEdgeRestart {
+		t.Fatalf("hangup %+v", h.Outcome)
+	}
+
+	r = newRig(t)
+	redial := base
+	redial.Consumer = "gone"
+	redial.Dialog.Redial = netip.AddrPortFrom(refused, 5070)
+	b = &fakeByer{}
+	rep = r.m.RecoverDialogs(recoverCtx(t), []journal.Entry{redial}, RecoverOptions{Byer: b, DestProblem: problem})
+	at := b.attempts()
+	if rep.ByeOK != 1 || len(at) != 1 || at[0].Dest != base.Dialog.Dest || at[0].Redial.IsValid() {
+		t.Fatalf("valid dest, refused redial, consumer gone: report %+v, BYEs %+v", rep, at)
+	}
+}
+
+// allowOnly is a URLChecker that accepts URLs starting with one prefix, for one consumer.
+type allowOnly struct {
+	consumer core.ConsumerID
+	prefix   string
+}
+
+func (a allowOnly) Allowed(c core.ConsumerID, raw string, _ urlpolicy.Kind) bool {
+	return c == a.consumer && strings.HasPrefix(raw, a.prefix)
+}
+
+// TestRecoverDropsCallbackURLsNoLongerAllowed (audit COV-1): the per-call callback URLs
+// stored in a journal entry must pass the consumer's allowed prefixes as they are at the
+// restart. One that does not is dropped (its events go to the consumer's configured URL);
+// the others are kept.
+func TestRecoverDropsCallbackURLsNoLongerAllowed(t *testing.T) {
+	e := crashedCall(t, baseReq())
+	e.CallbackURLs = callbacks.CallbackURLs{
+		Hangup:    "https://agency.internal/hangup",
+		Recording: "https://old.agency.example/recording",
+	}
+	r := newRig(t, func(_ *Config, d *Deps) { d.URLs = allowOnly{agency, "https://agency.internal/"} })
+	r.m.RecoverDialogs(recoverCtx(t), []journal.Entry{e}, RecoverOptions{Byer: &fakeByer{}})
+	r.oneHangup(e.CallID)
+	want := callbacks.CallbackURLs{Hangup: "https://agency.internal/hangup"}
+	if got := r.cbs.begun[e.CallID].URLs; got != want {
+		t.Fatalf("recovered callback URLs %+v, want %+v", got, want)
 	}
 }

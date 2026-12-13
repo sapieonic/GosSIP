@@ -145,9 +145,12 @@ type App struct {
 	bootID    string
 	startedAt time.Time
 
-	metrics     *telemetry.Metrics
-	ownMetric   bool
-	filter      *netguard.SourceFilter
+	metrics   *telemetry.Metrics
+	ownMetric bool
+	filter    *netguard.SourceFilter
+	// trunkGuard classifies trunk addresses (trunk hosts, inbound sources, and the
+	// destinations of recovered BYEs).
+	trunkGuard  trunks.HostGuard
 	stack       *sip.Stack
 	layer       *dialog.Layer
 	ports       *rtp.PortPool
@@ -376,6 +379,7 @@ func (a *App) buildTrunks() error {
 		}
 		guard = pg
 	}
+	a.trunkGuard = guard
 	// The registry and the DID table need each other (DELETE of a trunk that DIDs use;
 	// a DID's trunk must exist), and the register manager needs the registry while the
 	// registry's hooks kick the manager: late-bound through these two.

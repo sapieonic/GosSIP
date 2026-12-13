@@ -168,7 +168,7 @@ func TestDialogJournalRecoveryReappliesCallTimeRules(t *testing.T) {
 		Version: 1, CallID: id, Consumer: itAgency, Direction: core.DirectionOutbound, TrunkID: "t1",
 		To: "+919800000301", From: "+918000000000", SIPCallID: "sip-" + id, Codec: "pcma",
 		CallbackURLs: callbacks.CallbackURLs{Hangup: voice.CallbackURL()},
-		NextSequence: 3, CreatedAt: t0, RingingAt: t0.Add(time.Second), AnsweredAt: t0.Add(2 * time.Second),
+		NextSequence: 1, CreatedAt: t0, RingingAt: t0.Add(time.Second), AnsweredAt: t0.Add(2 * time.Second),
 		SavedAt: t0.Add(2 * time.Second),
 		Dialog: dialog.Record{
 			CallID: "sip-" + id, LocalTag: "lt", RemoteTag: "rt",
@@ -200,7 +200,7 @@ func TestDialogJournalRecoveryReappliesCallTimeRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no hangup at the consumer's configured callback URL: %v\n%s", err, logs.String())
 	}
-	if h.Fields["reason"] != "edge_restart" || h.Sequence != 3 {
+	if h.Fields["reason"] != "edge_restart" || h.Sequence != 1 {
 		t.Fatalf("hangup %s", h.Body)
 	}
 	if len(voice.Events(id)) != 0 {

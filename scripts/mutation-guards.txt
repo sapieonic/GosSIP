@@ -145,3 +145,7 @@ M57     | internal/control/authlimit.go | // guard:M57 | s/if vb == nil \|\| t >
 # Coverage review of the 2026-12 audit (ADR 0042 items 10 to 12).
 M58     | internal/recording/s3store.go | // guard:M58 | s/if obj\.BucketOwner != nil \{/if false {/ | ./internal/recording | ^TestSpooledRecordingKeepsItsBucketOwner$
 M58     | internal/recording/recorder.go | // guard:M58 | s/BucketOwner:  &owner,/BucketOwner:  func() *string { _ = owner; return nil }(),/ | ./internal/recording | ^TestSpoolStartStoresBucketOwner$
+M59     | internal/session/recover.go | // guard:M59 | s/if o\.DestProblem != nil \{/if false {/ | ./internal/session | ^TestRecoverChecksJournalDestinations$
+M59     | internal/session/recover.go | // guard:M59 | s/if o\.DestProblem != nil \{/if false {/ | ./internal/app | ^TestDialogJournalRecoveryReappliesCallTimeRules$
+M66     | internal/session/recover.go | // guard:M66 | s/if m\.d\.URLs == nil \|\| !m\.d\.URLs\.Allowed\(e\.Consumer, \*f, urlpolicy\.HTTP\) \{/if false {/ | ./internal/session | ^TestRecoverDropsCallbackURLsNoLongerAllowed$
+M66     | internal/session/recover.go | // guard:M66 | s/if m\.d\.URLs == nil \|\| !m\.d\.URLs\.Allowed\(e\.Consumer, \*f, urlpolicy\.HTTP\) \{/if false {/ | ./internal/app | ^TestDialogJournalRecoveryReappliesCallTimeRules$

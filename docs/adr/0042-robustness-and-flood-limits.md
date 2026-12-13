@@ -199,6 +199,21 @@ should:
     strand those recordings in `failed/`, and re-targeting could change region and the key
     prefix the role allows. `docs/operations.md` section 8 gives the order for a bucket move.
     Guard M58.
+11. **Crash recovery re-applies the call-time rules to journal entries** *(amended after the
+    coverage review, COV-1, 2026-12-13; amends ADR 0030).* Journal entries are checked for
+    their shape only when they are read, and they outlive configuration changes. Before a
+    recovered call's BYE, its destination (and the redial address of an inbound TCP call) is
+    classified with the trunk guard (`trunks.HostGuard.DestinationProblem`, the same rule
+    as for a resolved trunk host: public only, never the edge's own addresses, with
+    loopback and private ones allowed only under `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS`). A
+    refused destination gets no BYE and is not let through the source filter (reported as
+    `bye_skipped`); a refused redial address is dropped. Each stored per-call callback URL
+    must pass the consumer's current allowed prefixes (`urlpolicy`, as at call time), or it
+    is dropped and that event goes to the consumer's configured URL; a removed consumer's
+    callback is dropped by the dispatcher, as before. A deleted trunk or removed consumer
+    does not stop the BYE: ending the carrier leg is the journal's purpose, and no trunk is
+    configured at that moment anyway. Signing journal entries was not done: the key would
+    sit with the same uid as the journal. Guards M59 and M66.
 
 ## Consequences
 

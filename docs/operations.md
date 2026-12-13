@@ -420,7 +420,7 @@ recording uploader resumes, the edge:
    `recording_pending: true` when the spool holds the call's recording, whose `recording`
    callback then follows with the next `sequence`. `GET /v1/calls/{id}` returns the outcome;
 4. deletes the journal entry, and logs `recovered calls of the previous run` with `bye_ok`,
-   `bye_refused`, `bye_challenged`, `bye_failed` and `recordings_pending`. The whole recovery is bounded to 30 s;
+   `bye_refused`, `bye_challenged`, `bye_failed`, `bye_skipped` and `recordings_pending`. The whole recovery is bounded to 30 s;
    entries not reached stay for the next start. A `bye_failed` or `bye_challenged` call may
    still be up at the carrier: check it with the carrier if it matters.
 
@@ -448,6 +448,17 @@ Limits:
   (`bye_refused`), and the consumer gets the `hangup` late.
 * With `GOSSIP_DIALOG_JOURNAL=false` nothing new is journaled, but entries an earlier run left
   are still recovered at start-up.
+
+Entries are trusted for their shape only, and the call-time rules are applied again before
+anything is sent (ADR 0042): a BYE destination that is not an address a trunk can have
+(not public, or one of the edge's own addresses; loopback and private addresses only with
+`GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS`) gets no BYE and is not let through the source filter
+(`recovered call: journal BYE destination is not an address a trunk can have`, counted as
+`bye_skipped`), and a stored per-call callback URL that the consumer's current
+`ALLOWED_URL_PREFIXES` no longer accept is dropped, so that event goes to the consumer's
+configured `CALLBACK_URL` (`stored callback URL outside the consumer's allowed prefixes`). A
+trunk deleted or a consumer removed since the crash does not stop the BYE; a removed
+consumer's callback is dropped by the dispatcher as usual.
 
 Corrupt entries (a torn write, a disk error) are renamed to `<name>.corrupt`, logged at error
 level and not recovered; delete them once looked at. The journal holds call ids, numbers and

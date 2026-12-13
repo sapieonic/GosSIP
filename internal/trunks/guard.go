@@ -19,6 +19,11 @@ type HostGuard interface {
 	// SourceProblem returns "" when p may be an inbound source, otherwise a
 	// netguard.Problem* value saying why not.
 	SourceProblem(p netip.Prefix) string
+	// DestinationProblem returns "" when a may be a SIP destination (an address
+	// ResolveHost could have pinned, or an inbound source could have), otherwise a
+	// netguard.Problem* value saying why not. Crash recovery checks journal entries
+	// with it before sending their BYEs (audit COV-1).
+	DestinationProblem(a netip.Addr) string
 }
 
 // PublicGuard accepts public addresses only: private, CGNAT, ULA, loopback,
@@ -91,6 +96,16 @@ func (g PublicGuard) ResolveHost(ctx context.Context, host string) ([]netip.Addr
 		return nil, &netguard.HostError{Host: host, Addresses: addrs, Problem: netguard.ProblemNoAddresses}
 	}
 	return v4, nil
+}
+
+// DestinationProblem implements HostGuard with the classification ResolveHost
+// applies to each resolved address.
+func (g PublicGuard) DestinationProblem(a netip.Addr) string {
+	a = a.WithZone("").Unmap()
+	if g.accepted(a) {
+		return ""
+	}
+	return netguard.ClassifyOwn(a, g.Own).Problem()
 }
 
 // SourceProblem implements HostGuard: no address of p may be unacceptable,
