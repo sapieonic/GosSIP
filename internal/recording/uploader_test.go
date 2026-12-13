@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -376,4 +377,36 @@ func TestBackoff(t *testing.T) {
 	if got := u.backoff(100); got != DefaultMaxBackoff/2 {
 		t.Errorf("backoff(100) = %v", got)
 	}
+}
+
+// panicStore panics on its first n Puts, then stores (audit DOS-7).
+type panicStore struct {
+	*MemStore
+	n atomic.Int32
+}
+
+func (s *panicStore) Put(ctx context.Context, obj Object, body io.ReadSeeker) error {
+	if s.n.Add(-1) >= 0 {
+		panic("injected upload panic")
+	}
+	return s.MemStore.Put(ctx, obj, body)
+}
+
+// A panic in an upload attempt (it reads the spool and talks to S3) is contained: the
+// attempt is retried like a failed one, and the recording is uploaded (audit DOS-7).
+func TestUploaderPanicIsRetried(t *testing.T) {
+	var ps *panicStore
+	e := newUploaderEnv(t, t.TempDir(), newFakeClock(), func(o *UploaderOptions) {
+		ps = &panicStore{MemStore: o.Store.(*MemStore)}
+		ps.n.Store(2)
+		o.Store = ps
+	})
+	it := recordCall(t, e.spool, e.clk, testMeta(testCallA), 50)
+	it.NextSequence = 5
+	if err := e.up.Enqueue(it); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	ev := e.sink.wait(t)
+	checkUploaded(t, e, ev, it, 5)
 }

@@ -429,3 +429,26 @@ func TestDefaultJitter(t *testing.T) {
 		t.Fatal("degenerate intervals")
 	}
 }
+
+// A panic in a probe (it reads the trunk's response) is contained: the probe counts as an
+// error, the registry keeps serving and the next probe runs (audit DOS-7).
+func TestProbePanicIsAnError(t *testing.T) {
+	rig := newProbeRig(t)
+	spec := validSpec()
+	spec.Options = &OptionsSpec{Enabled: ptr(false)}
+	mustPut(t, rig.r, agency, "main", spec)
+	rig.prober.mu.Lock()
+	rig.prober.panics = 1
+	rig.prober.mu.Unlock()
+	res, err := rig.r.Check(context.Background(), agency, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Result != ResultError {
+		t.Fatalf("check after a probe panic: %+v", res)
+	}
+	res, err = rig.r.Check(context.Background(), agency, "main")
+	if err != nil || res.Result != ResultOK {
+		t.Fatalf("next check: %+v, %v", res, err)
+	}
+}

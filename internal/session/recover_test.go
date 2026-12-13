@@ -521,3 +521,31 @@ func TestRecoverCancelled(t *testing.T) {
 		t.Fatalf("report %+v done %d", rep, done.Load())
 	}
 }
+
+// panicByer panics on every BYE (audit DOS-7).
+type panicByer struct{}
+
+func (panicByer) ByeFromRecord(context.Context, dialog.Record, sip.Reason) error {
+	panic("injected BYE panic")
+}
+
+// A panic while recovering one crashed call (it reads the journal record and parses the
+// trunk's answer) is contained: that BYE counts as failed, the call's final callback still
+// goes out and recovery finishes (audit DOS-7).
+func TestRecoverPanicIsAFailedBye(t *testing.T) {
+	e := crashedCall(t, baseReq())
+	r := newRig(t)
+	var done []string
+	rep := r.m.RecoverDialogs(recoverCtx(t), []journal.Entry{e}, RecoverOptions{
+		Byer: panicByer{}, Done: func(id string) { done = append(done, id) },
+	})
+	if rep.Calls != 1 || rep.ByeFailed != 1 {
+		t.Fatalf("report %+v", rep)
+	}
+	if h := r.oneHangup(e.CallID); h.Reason != core.ReasonEdgeRestart {
+		t.Fatalf("hangup %+v", h.Outcome)
+	}
+	if !slices.Equal(done, []string{e.CallID}) {
+		t.Fatalf("done %v", done)
+	}
+}

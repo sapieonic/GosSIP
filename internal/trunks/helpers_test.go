@@ -170,6 +170,7 @@ type fakeProber struct {
 	outcomes []Outcome // consumed in order; when empty, ok
 	calls    []probeCall
 	gate     chan struct{}
+	panics   int // the next panics probes panic (audit DOS-7)
 }
 
 type probeCall struct {
@@ -186,6 +187,11 @@ func (p *fakeProber) script(o ...Outcome) {
 func (p *fakeProber) Probe(ctx context.Context, t Target, kind ProbeKind) Outcome {
 	p.mu.Lock()
 	p.calls = append(p.calls, probeCall{t, kind})
+	if p.panics > 0 {
+		p.panics--
+		p.mu.Unlock()
+		panic("injected probe panic")
+	}
 	gate := p.gate
 	o := Outcome{Result: ResultOK, SIPStatus: 200, RTT: 23 * time.Millisecond}
 	if len(p.outcomes) > 0 {

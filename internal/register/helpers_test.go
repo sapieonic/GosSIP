@@ -169,6 +169,7 @@ type fakeSender struct {
 	mu     sync.Mutex
 	script []Result
 	sent   []sentReq
+	panics int // the next panics sends panic (audit DOS-7)
 }
 
 type sentReq struct {
@@ -188,6 +189,10 @@ func (s *fakeSender) Send(_ context.Context, b *Binding, expires time.Duration) 
 	defer s.mu.Unlock()
 	b.CSeq++
 	s.sent = append(s.sent, sentReq{gen: b.Target.Generation, callID: b.CallID, expires: expires})
+	if s.panics > 0 {
+		s.panics--
+		panic("injected REGISTER panic")
+	}
 	if len(s.script) == 0 || expires == 0 {
 		return Result{Status: 200, Granted: expires}
 	}
