@@ -161,11 +161,8 @@ func FuzzClassifySIP(f *testing.F) {
 	})
 }
 
-func parse(b []byte) (m siplib.Message, err error) {
-	defer func() {
-		if recover() != nil {
-			m, err = nil, nil
-		}
-	}()
+// parse runs sipgo's datagram parser. It does not recover: sipgo's UDP read loop has no
+// recover either, so the fuzz targets must fail on a sipgo panic (audit DOS-7).
+func parse(b []byte) (siplib.Message, error) {
 	return siplib.ParseMessage(b)
 }

@@ -205,12 +205,10 @@ func FuzzSIPStream(f *testing.F) {
 	})
 }
 
-func parseStream(par *siplib.ParserStream, b []byte, cb func(siplib.Message)) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = errors.New("sipgo panicked")
-		}
-	}()
+// parseStream runs sipgo's stream parser. It does not recover: sipgo's TCP read loop has
+// no recover either, so a panic there would stop the edge, and the fuzz target must fail
+// on it (audit DOS-7).
+func parseStream(par *siplib.ParserStream, b []byte, cb func(siplib.Message)) error {
 	return par.ParseSIPStream(b, cb)
 }
 
