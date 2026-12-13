@@ -132,7 +132,7 @@ func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
 		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 		c.Filter = f
 		c.Now = func() time.Time { return now }
-		c.KnownDialog = func(id string) bool { return id == "live-1" }
+		c.KnownDialog = knownDialog("live-1", "x")
 	})
 	p := newUDPPeer(t, loopback)
 	for range 20 {
@@ -161,7 +161,7 @@ func TestKnownCallIDDoesNotExemptNewInvites(t *testing.T) {
 		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 		c.Filter = f
 		c.Now = func() time.Time { return now } // no refill during the test
-		c.KnownDialog = func(id string) bool { return id == "live-1" }
+		c.KnownDialog = knownDialog("live-1", "x")
 	})
 	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
 		got.Add(1)
@@ -232,6 +232,11 @@ func TestReadTimeoutLogDemoted(t *testing.T) {
 	}
 }
 
+// knownDialog is a Config.KnownDialog that holds one dialog, callID with local tag tag.
+func knownDialog(callID, tag string) func(string, string) bool {
+	return func(id, t string) bool { return id == callID && (t == "" || t == tag) }
+}
+
 // answeredFinal counts the final responses p receives until it has been quiet for a while.
 func answeredFinal(p *udpPeer) (n int, codes map[int]int) {
 	codes = map[int]int{}
@@ -259,7 +264,7 @@ func TestKnownCallIDForgedToTagIsLimited(t *testing.T) {
 				f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 				c.Filter = f
 				c.Now = func() time.Time { return now } // no refill
-				c.KnownDialog = func(id string) bool { return id == "live-1" }
+				c.KnownDialog = knownDialog("live-1", "x")
 			})
 			p := newUDPPeer(t, loopback)
 			const n = 60
@@ -286,7 +291,7 @@ func TestRepeatedToHeaderNeverInDialog(t *testing.T) {
 		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 		c.Filter = f
 		c.Now = func() time.Time { return now }
-		c.KnownDialog = func(id string) bool { return id == "live-1" }
+		c.KnownDialog = knownDialog("live-1", "x")
 	})
 	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
 		reached.Add(1)

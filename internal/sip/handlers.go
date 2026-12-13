@@ -103,15 +103,18 @@ func (s *Stack) dispatcher(i int) Handler {
 	}
 }
 
-// sane applies the cheap request checks of PA-9 that sipgo does not: the
-// CSeq method must equal the request method, and Max-Forwards must not be 0.
-// sipgo itself answers 400 when Via or CSeq is missing.
+// sane applies the cheap request checks of PA-9 that sipgo does not: To,
+// From, Call-ID and CSeq must each appear exactly once, the CSeq method must
+// equal the request method, and Max-Forwards must not be 0. sipgo itself
+// answers 400 when Via or CSeq is missing.
 func (s *Stack) sane(req *siplib.Request, tx siplib.ServerTransaction) bool {
 	reason := ""
 	code := 400
 	switch {
 	case req.From() == nil, req.To() == nil, req.CallID() == nil:
 		reason = "Missing Mandatory Header"
+	case repeatedDialogHeader(req): // guard:M60 sipgo keeps the last; the read filter will not guess
+		reason = "Repeated Header"
 	case req.CSeq() == nil || req.CSeq().MethodName != req.Method:
 		reason = "CSeq Method Mismatch"
 	case req.MaxForwards() != nil && req.MaxForwards().Val() == 0 && !req.IsAck():
@@ -123,6 +126,27 @@ func (s *Stack) sane(req *siplib.Request, tx siplib.ServerTransaction) bool {
 		s.respond(tx, siplib.NewResponseFromRequest(req, code, reason, nil))
 	}
 	return false
+}
+
+// repeatedDialogHeader reports whether req has more than one To, From,
+// Call-ID or CSeq header. sipgo keeps the last of each, so the read filter
+// (netguard.ClassifySIPKnown) never treats such a request as in-dialog and
+// the stack refuses it (audit DOS-1).
+func repeatedDialogHeader(req *siplib.Request) bool {
+	var to, from, callID, cseq int
+	for _, h := range req.Headers() {
+		switch h.(type) {
+		case *siplib.ToHeader:
+			to++
+		case *siplib.FromHeader:
+			from++
+		case *siplib.CallIDHeader:
+			callID++
+		case *siplib.CSeqHeader:
+			cseq++
+		}
+	}
+	return to > 1 || from > 1 || callID > 1 || cseq > 1
 }
 
 func (s *Stack) defaultHandler(req *siplib.Request, tx siplib.ServerTransaction) {

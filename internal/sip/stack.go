@@ -54,8 +54,8 @@ type Stack struct {
 	udpAddr netip.AddrPort // bound
 	tcpAddr netip.AddrPort // bound
 
-	known     func(callID []byte) bool   // cfg.KnownDialog on bytes; nil without it
-	handlers  [8]atomic.Pointer[Handler] // indexed like Methods
+	known     func(callID, toTag []byte) bool // cfg.KnownDialog on bytes; nil without it
+	handlers  [8]atomic.Pointer[Handler]      // indexed like Methods
 	unhandled atomic.Pointer[func(*siplib.Response)]
 
 	startOnce sync.Once
@@ -82,7 +82,7 @@ func New(cfg Config) (*Stack, error) {
 		done:    make(chan struct{}),
 	}
 	if kd := cfg.KnownDialog; kd != nil {
-		s.known = func(id []byte) bool { return kd(string(id)) }
+		s.known = func(id, tag []byte) bool { return kd(string(id), string(tag)) }
 		s.streams.known = s.known
 	}
 	if err := s.listen(); err != nil {

@@ -116,7 +116,7 @@ const streamIdleTTL = 5 * time.Minute
 
 // tcpStreams maps open TCP connections to their framing state.
 type tcpStreams struct {
-	known     func([]byte) bool // SIPStream.Known of new states; set before use
+	known     func(callID, toTag []byte) bool // SIPStream.Known of new states; set before use
 	mu        sync.Mutex
 	m         map[streamKey]*tcpStream
 	lastSweep time.Time

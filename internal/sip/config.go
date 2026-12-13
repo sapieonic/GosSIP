@@ -84,15 +84,18 @@ type Config struct {
 	// TCPWriteTimeout bounds one TCP write. Default 5 s.
 	TCPWriteTimeout time.Duration
 
-	// KnownDialog reports whether callID belongs to a live or pending dialog
-	// (dialog.Layer.HasCallID). When set, requests of a known dialog pass the
-	// source filter without taking a rate-limit token, and in-dialog-looking
-	// requests of an unknown dialog take from the tight per-IP bucket, so a
-	// spoofed source cannot starve a trunk's real in-dialog requests (ADR
-	// 0007). It runs on a transport read goroutine: it must be fast and must
-	// not block or call into the Stack. Optional; nil keeps the plain
-	// netguard.ClassifySIP split.
-	KnownDialog func(callID string) bool
+	// KnownDialog reports whether the edge holds a live or pending dialog
+	// with this Call-ID whose local tag (the To tag of a request the peer
+	// sends in it) is localTag; with an empty localTag, whether it holds any
+	// dialog with this Call-ID (dialog.Layer.Known). When set, in-dialog
+	// requests of a known dialog take from their own per-IP bucket
+	// (netguard.Limits.KnownRate), and in-dialog-looking requests of an
+	// unknown dialog take from the tight per-IP bucket, so a spoofed source
+	// that does not know the edge's tags cannot starve a trunk's real
+	// in-dialog requests (ADRs 0007, 0042). It runs on a transport read
+	// goroutine: it must be fast and must not block or call into the Stack.
+	// Optional; nil keeps the plain netguard.ClassifySIP split.
+	KnownDialog func(callID, localTag string) bool
 
 	// TCPIdleTimeout closes a TCP connection, accepted or dialled, on which
 	// nothing has been read for this long (sipgo's ReadTimeout), unless

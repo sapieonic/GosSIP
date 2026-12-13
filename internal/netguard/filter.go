@@ -53,12 +53,15 @@ func (v Verdict) String() string {
 // own client transactions, and dropping them is what tears down live
 // calls. See ClassifySIP.
 //
-// With a dialog lookup (ClassifySIPKnown, ADR 0007), in-dialog requests of a
-// dialog the edge knows are not counted either (TrafficKnown; a new INVITE or
-// other out-of-dialog request is counted whatever its Call-ID) and in-dialog-looking
-// requests of an unknown dialog take from the tight bucket, so a spoofed
-// source cannot starve a trunk's real in-dialog requests; the large bucket
-// is then left to keep-alives and partial TCP reads.
+// With a dialog lookup (ClassifySIPKnown, ADRs 0007 and 0042), in-dialog
+// requests of a dialog the edge holds, named by its Call-ID and the To tag
+// the edge issued, take from a third bucket of their own (KnownRate,
+// KnownBurst: TrafficKnown; a new INVITE or other out-of-dialog request is
+// counted in the tight one whatever its Call-ID), and in-dialog-looking
+// requests of an unknown dialog take from the tight bucket. A spoofed source
+// that does not know the edge's tags can put nothing in the known bucket, so
+// it cannot starve a trunk's real in-dialog requests; the large bucket is
+// then left to keep-alives, partial TCP reads and CANCELs.
 //
 // The defaults suit a dialler or AI-call platform where one carrier IP (a
 // shared SBC) carries many consumers' calls: 100 new requests/s with a
@@ -69,6 +72,8 @@ type Limits struct {
 	Burst       int     // bucket size for new requests; default 200
 	DialogRate  float64 // in-dialog requests per second per source IP; default 1000
 	DialogBurst int     // bucket size for in-dialog requests; default 2000
+	KnownRate   float64 // requests of a known dialog (TrafficKnown) per second per source IP; default 2000
+	KnownBurst  int     // bucket size for requests of a known dialog; default 4000
 	MaxTracked  int     // per-IP buckets kept; default 65536 (beyond it, one shared pair)
 }
 
@@ -84,6 +89,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.DialogBurst <= 0 {
 		l.DialogBurst = 2000
+	}
+	if l.KnownRate <= 0 {
+		l.KnownRate = 2000
+	}
+	if l.KnownBurst <= 0 {
+		l.KnownBurst = 4000
 	}
 	if l.MaxTracked <= 0 {
 		l.MaxTracked = 1 << 16
@@ -101,6 +112,7 @@ type SourceFilter struct {
 	lim       Limits
 	newReq    rate
 	dialogReq rate
+	knownReq  rate
 
 	set atomic.Pointer[allowSet]
 
@@ -193,13 +205,15 @@ func (b *bucket) take(r rate, ns int64) bool {
 
 // source holds the buckets of one source IP.
 type source struct {
-	newReq, dialog bucket
+	newReq, dialog, known bucket
 }
 
 func (s *source) idle(f *SourceFilter, ns int64) bool {
 	s.newReq.refill(f.newReq, ns)
 	s.dialog.refill(f.dialogReq, ns)
-	return s.newReq.tokens >= f.newReq.burst && s.dialog.tokens >= f.dialogReq.burst
+	s.known.refill(f.knownReq, ns)
+	return s.newReq.tokens >= f.newReq.burst && s.dialog.tokens >= f.dialogReq.burst &&
+		s.known.tokens >= f.knownReq.burst
 }
 
 // NewSourceFilter returns a filter that allows nothing until Update is called.
@@ -209,6 +223,7 @@ func NewSourceFilter(l Limits) *SourceFilter {
 		lim:       l,
 		newReq:    rate{burst: float64(l.Burst), perNano: l.Rate / float64(time.Second)},
 		dialogReq: rate{burst: float64(l.DialogBurst), perNano: l.DialogRate / float64(time.Second)},
+		knownReq:  rate{burst: float64(l.KnownBurst), perNano: l.KnownRate / float64(time.Second)},
 		buckets:   make(map[netip.Addr]*source),
 	}
 	f.set.Store(&allowSet{})
@@ -220,6 +235,7 @@ func (f *SourceFilter) fullSource(ns int64) source {
 	return source{
 		newReq: bucket{tokens: f.newReq.burst, last: ns},
 		dialog: bucket{tokens: f.dialogReq.burst, last: ns},
+		known:  bucket{tokens: f.knownReq.burst, last: ns},
 	}
 }
 
@@ -281,14 +297,14 @@ func (f *SourceFilter) Allow(ip netip.Addr, t Traffic, now time.Time) bool {
 // Check decides on one packet (or one accepted connection) of kind t from
 // ip at now. Every kind, responses included, must come from an allowed
 // source. An allowed source then takes one token from the bucket of t
-// (responses and requests of a known dialog take none); without a token the
-// packet is dropped as DropRateLimited.
+// (responses take none); without a token the packet is dropped as
+// DropRateLimited.
 func (f *SourceFilter) Check(ip netip.Addr, t Traffic, now time.Time) Verdict {
 	ip = ip.WithZone("").Unmap()
 	if !f.set.Load().contains(ip) { // guard:M2
 		return DropUnknown
 	}
-	if t == TrafficResponse || t == TrafficKnown {
+	if t == TrafficResponse {
 		return Allowed
 	}
 	ns := now.UnixNano()
@@ -298,9 +314,12 @@ func (f *SourceFilter) Check(ip netip.Addr, t Traffic, now time.Time) Verdict {
 		s = f.newSource(ip, ns)
 	}
 	var ok bool
-	if t == TrafficDialog {
+	switch t {
+	case TrafficDialog:
 		ok = s.dialog.take(f.dialogReq, ns)
-	} else {
+	case TrafficKnown: // guard:M62 a known dialog's requests take from their own bucket
+		ok = s.known.take(f.knownReq, ns)
+	default:
 		ok = s.newReq.take(f.newReq, ns)
 	}
 	f.mu.Unlock()
