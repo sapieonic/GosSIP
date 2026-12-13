@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -136,7 +135,7 @@ type Options struct {
 }
 
 // NewBootID returns a new boot id: "boot_" followed by a ULID (ADR 0003).
-func NewBootID() string { return "boot_" + ulid.Make().String() }
+func NewBootID() string { return "boot_" + core.NewULID() }
 
 // App is the whole edge. Build it with New, then Start and Stop it once each.
 type App struct {

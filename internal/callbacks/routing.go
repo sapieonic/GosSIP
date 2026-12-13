@@ -1,13 +1,11 @@
 package callbacks
 
 import (
-	"github.com/oklog/ulid/v2"
-
 	"github.com/sapieonic/gossip/internal/core"
 )
 
 // NewEventID returns a new event id: "evt_" followed by a ULID.
-func NewEventID() string { return "evt_" + ulid.Make().String() }
+func NewEventID() string { return "evt_" + core.NewULID() }
 
 // CallbackURLs are the per-call URL overrides from the dial request or the inbound offer
 // answer (common.json#/$defs/CallbackUrls). Empty fields are unset.

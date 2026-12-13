@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -265,8 +264,8 @@ func (m *Manager) Close() {
 	m.bg.Wait()
 }
 
-func newCallID() string   { return "call_" + ulid.Make().String() }
-func newStreamID() string { return "str_" + ulid.Make().String() }
+func newCallID() string   { return "call_" + core.NewULID() }
+func newStreamID() string { return "str_" + core.NewULID() }
 
 // lookup returns the consumer's call and its actor (nil once ended); another consumer's
 // call is not found (ADR 0019), nor is one that ended Retention ago or was evicted.

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/oklog/ulid/v2"
 )
 
 // The ULID package's default entropy is math/rand seeded with the start time (a 31-bit
@@ -59,5 +61,25 @@ func TestNoULIDFromDefaultEntropy(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// NewULID gives valid, unique ids that sort in issue order, from crypto/rand entropy rather
+// than the library's default.
+func TestNewULID(t *testing.T) {
+	if ulidEntropy == ulid.DefaultEntropy() {
+		t.Fatal("NewULID uses the library's math/rand entropy")
+	}
+	prev := ""
+	seen := map[string]bool{}
+	for range 10000 {
+		s := NewULID()
+		if _, err := ulid.ParseStrict(s); err != nil {
+			t.Fatalf("%q: %v", s, err)
+		}
+		if seen[s] || s <= prev {
+			t.Fatalf("%q after %q: not unique and increasing", s, prev)
+		}
+		seen[s], prev = true, s
 	}
 }
