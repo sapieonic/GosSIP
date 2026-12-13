@@ -194,6 +194,21 @@ func (l *Layer) unregister(d *dialog) {
 	l.mu.Unlock()
 }
 
+// KnownBytes is Known on the bytes of a datagram, for the SIP stack's read filter
+// (sip.Config.KnownDialog): the map lookups convert the bytes without allocating, so the
+// per-packet check costs no garbage. It does not retain its arguments.
+func (l *Layer) KnownBytes(callID, localTag []byte) bool {
+	if len(callID) == 0 {
+		return false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if len(localTag) == 0 {
+		return l.callIDs[string(callID)] > 0
+	}
+	return l.table[dialogKey{callID: string(callID), localTag: string(localTag)}] != nil
+}
+
 func (l *Layer) lookup(callID, localTag string) *dialog {
 	l.mu.RLock()
 	defer l.mu.RUnlock()

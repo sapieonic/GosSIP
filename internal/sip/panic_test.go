@@ -56,8 +56,8 @@ func TestUnhandledResponsePanicContained(t *testing.T) {
 func TestReadFilterPanicDropsOnlyThatDatagram(t *testing.T) {
 	n := countPanics(t, core.ComponentSIP)
 	s := newTestStack(t, func(c *Config) {
-		c.KnownDialog = func(id, _ string) bool {
-			if id == "boom" {
+		c.KnownDialog = func(id, _ []byte) bool {
+			if string(id) == "boom" {
 				panic("injected read filter panic")
 			}
 			return false

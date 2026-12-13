@@ -270,8 +270,8 @@ func TestReadTimeoutLogDemoted(t *testing.T) {
 }
 
 // knownDialog is a Config.KnownDialog that holds one dialog, callID with local tag tag.
-func knownDialog(callID, tag string) func(string, string) bool {
-	return func(id, t string) bool { return id == callID && (t == "" || t == tag) }
+func knownDialog(callID, tag string) func(id, localTag []byte) bool {
+	return func(id, t []byte) bool { return string(id) == callID && (len(t) == 0 || string(t) == tag) }
 }
 
 // answeredFinal counts the final responses p receives until it has been quiet for a while.

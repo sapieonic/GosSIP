@@ -7,11 +7,12 @@ import (
 
 func TestLateKnownDialog(t *testing.T) {
 	var l lateKnownDialog
-	if l.known("a", "t") {
+	b := func(s string) []byte { return []byte(s) }
+	if l.known(b("a"), b("t")) {
 		t.Error("known before the layer is bound")
 	}
-	l.set(func(id, tag string) bool { return id == "a" && tag == "t" })
-	if !l.known("a", "t") || l.known("b", "t") || l.known("a", "u") {
+	l.set(func(id, tag []byte) bool { return string(id) == "a" && string(tag) == "t" })
+	if !l.known(b("a"), b("t")) || l.known(b("b"), b("t")) || l.known(b("a"), b("u")) {
 		t.Error("lookup not delegated")
 	}
 }
@@ -27,7 +28,7 @@ func TestKnownDialogBoundToLayer(t *testing.T) {
 	if a.knownDialog.f.Load() == nil {
 		t.Fatal("KnownDialog not bound to the dialog layer")
 	}
-	if a.knownDialog.known("no-such-call-id@example", "") || a.knownDialog.known("no-such-call-id@example", "tag") {
+	if id := []byte("no-such-call-id@example"); a.knownDialog.known(id, nil) || a.knownDialog.known(id, []byte("tag")) {
 		t.Error("unknown Call-ID reported as known")
 	}
 	if a.connInUse.l.Load() != a.layer {

@@ -93,15 +93,17 @@ type Config struct {
 	// KnownDialog reports whether the edge holds a live or pending dialog
 	// with this Call-ID whose local tag (the To tag of a request the peer
 	// sends in it) is localTag; with an empty localTag, whether it holds any
-	// dialog with this Call-ID (dialog.Layer.Known). When set, in-dialog
+	// dialog with this Call-ID (dialog.Layer.KnownBytes). When set, in-dialog
 	// requests of a known dialog take from their own per-IP bucket
 	// (netguard.Limits.KnownRate), and in-dialog-looking requests of an
 	// unknown dialog take from the tight per-IP bucket, so a spoofed source
 	// that does not know the edge's tags cannot starve a trunk's real
 	// in-dialog requests (ADRs 0007, 0042). It runs on a transport read
 	// goroutine: it must be fast and must not block or call into the Stack.
+	// It gets the bytes of the datagram, so a lookup needs no allocation
+	// (dialog.Layer.KnownBytes); it must not retain or change them.
 	// Optional; nil keeps the plain netguard.ClassifySIP split.
-	KnownDialog func(callID, localTag string) bool
+	KnownDialog func(callID, localTag []byte) bool
 
 	// TCPIdleTimeout closes a TCP connection, accepted or dialled, on which
 	// nothing has been read for this long (sipgo's ReadTimeout), unless

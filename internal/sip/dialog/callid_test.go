@@ -60,6 +60,13 @@ func TestKnownByCallIDAndLocalTag(t *testing.T) {
 	if e.layer.Known(od.CallID(), "forged") || e.layer.Known("", od.LocalTag()) || e.layer.Known("nope", "") {
 		t.Error("dialog known by a tag or Call-ID the edge did not issue")
 	}
+	// KnownBytes, the read filter's form, gives the same answers.
+	b := func(s string) []byte { return []byte(s) }
+	if !e.layer.KnownBytes(b(od.CallID()), b(od.LocalTag())) || !e.layer.KnownBytes(b(od.CallID()), nil) ||
+		e.layer.KnownBytes(b(od.CallID()), b("forged")) || e.layer.KnownBytes(nil, b(od.LocalTag())) ||
+		e.layer.KnownBytes(b("nope"), nil) {
+		t.Error("KnownBytes disagrees with Known")
+	}
 	p.nextInvite().send(486, "Busy Here", nil)
 	expect[Failed](t, od)
 
