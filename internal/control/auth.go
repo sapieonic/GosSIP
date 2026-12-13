@@ -160,21 +160,21 @@ func (a *authenticator) identifyMiddleware(next http.Handler) http.Handler {
 //   - a token that fails from a source over its failed-authentication budget → 429
 //     rate_limited with Retry-After; a valid token is accepted whatever the budget.
 //
-// It uses the authResult of identifyMiddleware, or works it out when there is none.
+// It enforces the authResult of identifyMiddleware, which must run before it.
 func (a *authenticator) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fail := func(reason, msg string) {
+		refuse := func(reason string, e *Error) {
 			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, reason)
-			writeError(w, r, errUnauthorised(msg))
+			writeError(w, r, e)
 		}
+		fail := func(reason, msg string) { refuse(reason, errUnauthorised(msg)) }
 		res := authResultFrom(r.Context())
 		if res == nil {
-			res = a.check(r)
+			panic("control: auth middleware without identifyMiddleware")
 		}
 		if res.retryAfter > 0 {
-			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, res.reason)
 			w.Header().Set("Connection", "close") // as for a 401 (ADR 0042)
-			writeError(w, r, &Error{Code: core.ErrRateLimited, RetryAfterS: res.retryAfter,
+			refuse(res.reason, &Error{Code: core.ErrRateLimited, RetryAfterS: res.retryAfter,
 				Message: "too many failed authentications from this address",
 				Details: map[string]any{"reason": "auth_failures"}})
 			return
