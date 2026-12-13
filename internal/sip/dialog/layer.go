@@ -27,7 +27,7 @@ type Layer struct {
 
 	mu      sync.RWMutex
 	table   map[dialogKey]*dialog
-	callIDs map[string]int         // live entries of table per Call-ID (HasCallID)
+	callIDs map[string]int         // live entries of table per Call-ID (KnownBytes)
 	tcpUse  map[netip.AddrPort]int // TCP entries of table per peer (ConnInUse)
 	closed  bool
 	inbound atomic.Pointer[InboundHandler]
@@ -104,37 +104,6 @@ func (l *Layer) Len() int {
 	return len(l.table)
 }
 
-// HasCallID reports whether a dialog with this Call-ID is in the routing
-// table: an outbound call from Invite on, an inbound one from the moment
-// its INVITE passed the layer's checks (before Accept), answered or not,
-// until it leaves the table after its linger time. It only takes a read
-// lock and a map lookup, so the SIP stack's read filter may call it for
-// every packet (sip.Config.KnownDialog).
-func (l *Layer) HasCallID(callID string) bool {
-	if callID == "" {
-		return false
-	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.callIDs[callID] > 0
-}
-
-// Known reports whether the routing table holds a dialog with this Call-ID
-// whose local tag is localTag (the To tag of a request the peer sends in
-// it); with an empty localTag, whether it holds any dialog with this Call-ID
-// (HasCallID). Like HasCallID it only takes a read lock and a map lookup, so
-// the SIP stack's read filter may call it for every packet
-// (sip.Config.KnownDialog).
-func (l *Layer) Known(callID, localTag string) bool {
-	if localTag == "" {
-		return l.HasCallID(callID)
-	}
-	if callID == "" {
-		return false
-	}
-	return l.lookup(callID, localTag) != nil
-}
-
 // ConnInUse reports whether a dialog in the routing table, lingering ones
 // included, runs over TCP with remote as its peer address (the trunk
 // address an outbound INVITE went to, or the source of an inbound one). It
@@ -194,9 +163,13 @@ func (l *Layer) unregister(d *dialog) {
 	l.mu.Unlock()
 }
 
-// KnownBytes is Known on the bytes of a datagram, for the SIP stack's read filter
-// (sip.Config.KnownDialog): the map lookups convert the bytes without allocating, so the
-// per-packet check costs no garbage. It does not retain its arguments.
+// KnownBytes reports whether the routing table holds a dialog with this Call-ID whose
+// local tag is localTag (the To tag of a request the peer sends in it); with an empty
+// localTag, whether it holds any dialog with this Call-ID: an outbound call from Invite on,
+// an inbound one from the moment its INVITE passed the layer's checks (before Accept),
+// answered or not, until it leaves the table after its linger time. It is the SIP stack's
+// per-packet lookup (sip.Config.KnownDialog): a read lock and a map lookup on the bytes of
+// the datagram, converted without allocating. It does not retain its arguments.
 func (l *Layer) KnownBytes(callID, localTag []byte) bool {
 	if len(callID) == 0 {
 		return false

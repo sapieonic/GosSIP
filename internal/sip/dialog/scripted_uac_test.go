@@ -89,7 +89,7 @@ func TestScriptedInviteNotSent(t *testing.T) {
 	if !errors.Is(err, errDial) {
 		t.Fatalf("Invite = %v", err)
 	}
-	if l.Len() != 0 || l.HasCallID("") {
+	if l.Len() != 0 || known(l, "") {
 		t.Errorf("dialog left in the table: %d", l.Len())
 	}
 }

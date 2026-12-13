@@ -39,7 +39,7 @@ should:
 ## Decision
 
 1. **A known dialog is named by its Call-ID and the edge's own tag** (amends ADR 0007, D4).
-   `sip.Config.KnownDialog` takes the Call-ID and the local tag (`dialog.Layer.Known`). Only an
+   `sip.Config.KnownDialog` takes the Call-ID and the local tag (`dialog.Layer.KnownBytes`). Only an
    ACK, BYE, INVITE (re-INVITE), UPDATE, INFO or PRACK, the methods the dialog layer handles,
    whose single To header carries exactly the tag the edge issued for that Call-ID (its From
    tag on an outbound call, the To tag of its responses on an inbound one) is `known_dialog`.

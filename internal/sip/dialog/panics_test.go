@@ -108,7 +108,7 @@ func TestDialogPanicTwiceDropsIt(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("dialog still running after a second panic")
 	}
-	if e.layer.HasCallID(od.CallID()) {
+	if known(e.layer, od.CallID()) {
 		t.Fatal("dropped dialog still in the routing table")
 	}
 }

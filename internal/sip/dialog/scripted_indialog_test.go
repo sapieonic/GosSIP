@@ -903,7 +903,7 @@ func TestScriptedRequestsAfterEnd(t *testing.T) {
 	if c := h.status(fuzzRequest("BYE", "BYE", 10, "", "")); c != 481 {
 		t.Errorf("BYE after linger answered %d", c)
 	}
-	if h.l.HasCallID(fuzzCallID) {
-		t.Error("HasCallID after linger")
+	if known(h.l, fuzzCallID) {
+		t.Error("Call-ID known after linger")
 	}
 }
