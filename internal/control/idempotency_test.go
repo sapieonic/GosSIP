@@ -257,3 +257,23 @@ func TestBodyHashCanonicalNumbers(t *testing.T) {
 		}
 	}
 }
+
+// TestIdempotencyEmptyKeyRefused: an Idempotency-Key header that is present but empty (or
+// only white space, which the server trims to empty) is a 400 invalid_request, not "no
+// key": the contract's pattern is 1–255 characters, and a client that sends an empty key by
+// mistake must not silently lose its retry protection and dial twice.
+func TestIdempotencyEmptyKeyRefused(t *testing.T) {
+	h := newHarness(t)
+	for _, key := range []string{"", "   ", "\t"} {
+		for range 2 {
+			r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, key)
+			expectError(t, r, http.StatusBadRequest, core.ErrInvalidRequest)
+			if d := r.errDetails(t); d["field"] != idemKeyHeader || d["problem"] != "pattern" {
+				t.Errorf("key %q: details %v", key, d)
+			}
+		}
+	}
+	if n := h.calls.dialCount(); n != 0 {
+		t.Errorf("an empty Idempotency-Key reached Dial %d times", n)
+	}
+}
