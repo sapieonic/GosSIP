@@ -255,6 +255,14 @@ func (m *Metrics) add(i id, n int64, values ...string) {
 	m.counters[i].Add(context.Background(), n, metric.WithAttributeSet(attrs(i, values)))
 }
 
+// addSet is add with an attribute set built beforehand.
+func (m *Metrics) addSet(i id, n int64, set attribute.Set) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.counters[i].Add(context.Background(), n, metric.WithAttributeSet(set))
+}
+
 func (m *Metrics) addUpDown(i id, n int64, values ...string) {
 	if m == nil || n == 0 {
 		return

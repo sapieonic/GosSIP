@@ -3,6 +3,8 @@ package telemetry
 import (
 	"runtime"
 	"strconv"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Label values used by more than one caller.
@@ -185,14 +187,33 @@ func (m *Metrics) RecordingSpool(consumer string, files, bytes int64) {
 // UnknownSourceDrop counts a SIP packet or connection the source filter
 // dropped. The consumer label is ConsumerNone; the source IP is not a label.
 func (m *Metrics) UnknownSourceDrop(reason, transport string) {
+	if set, ok := dropAttrs[[2]string{transport, reason}]; ok {
+		m.addSet(mUnknownSourceDrops, 1, set)
+		return
+	}
 	m.add(mUnknownSourceDrops, 1, ConsumerNone, transport, reason)
 }
 
 // SIPParseError counts a SIP message from an allowed source that could not be
 // parsed. The consumer label is ConsumerNone.
 func (m *Metrics) SIPParseError() {
-	m.add(mParseErrors, 1, ConsumerNone)
+	m.addSet(mParseErrors, 1, parseErrorAttrs)
 }
+
+// The attribute sets of the counters a flood can drive at line rate (a drop per packet, a
+// parse error per datagram), built once rather than per event.
+var (
+	parseErrorAttrs = attrs(mParseErrors, []string{ConsumerNone})
+	dropAttrs       = func() map[[2]string]attribute.Set {
+		sets := map[[2]string]attribute.Set{}
+		for _, t := range []string{"udp", "tcp"} {
+			for _, r := range []string{"unknown_source", "rate_limited", "stray_response", "too_large", "too_many_connections"} {
+				sets[[2]string{t, r}] = attrs(mUnknownSourceDrops, []string{ConsumerNone, t, r})
+			}
+		}
+		return sets
+	}()
+)
 
 // CallbackDelivered counts a delivered callback and records its queue-to-2xx
 // time.
