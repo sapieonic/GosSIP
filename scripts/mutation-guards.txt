@@ -111,7 +111,8 @@ M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls pe
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
 M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$
 M43     | internal/dids/table.go | // guard:M43 | s/len\(prefixes\) > 0 && !hasPrefix/false \&\& !hasPrefix/ | ./internal/dids | ^TestDIDPrefixes$
-M44     | internal/rtp/stream.go | // guard:M44 | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$
+M44     | internal/rtp/stream.go | guard:M44 DTMF only | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$
+M44     | internal/rtp/stream.go | guard:M44 — no SSRC switch | s/ && now\.Sub\(s\.streamSSRCAt\) >= ssrcSwitchSilence \{/ {/ | ./internal/rtp | ^(TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF)$
 
 # Audit DOS-1 (ADR 0042): a known Call-ID exempts only in-dialog methods named by the edge's
 # own To tag, a repeated dialog header is never in-dialog, and known-dialog requests take

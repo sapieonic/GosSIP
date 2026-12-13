@@ -176,11 +176,12 @@ func TestStreamDTMFOnlyFromTheAudioSSRC(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("digit from the audio SSRC not delivered")
 	}
-	// The carrier switches SSRC: audio from the latched source moves the stream identity.
-	for i := range 3 {
+	// The carrier switches SSRC: the old one stops, and once it has been silent for
+	// ssrcSwitchSilence the new SSRC's audio moves the stream identity.
+	for i := range 20 {
 		s.handleRTP(rawRTP(8, uint16(100+i), uint32(5000+i*160), newSSRC, make([]byte, 160)), trunk, at(300+20*i))
 	}
-	s.handleRTP(rawRTP(101, 103, 6000, newSSRC, digit(2)), trunk, at(400))
+	s.handleRTP(rawRTP(101, 120, 9000, newSSRC, digit(2)), trunk, at(700))
 	select {
 	case d := <-s.DTMF():
 		if d.Digit != '2' {
