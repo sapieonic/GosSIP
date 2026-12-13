@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // Error lists every configuration problem found by Load.
@@ -212,8 +214,34 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 			tokens[sec.Reveal()] = secVar
 		}
 	}
+	l.validateSharedHosts(cfg, ids)
 	if cfg.GlobalChannels > 0 && sumReserved > cfg.GlobalChannels {
 		l.addf(Prefix+"CONSUMER_<ID>_RESERVED_CHANNELS", "sum of reservations (%d) exceeds GOSSIP_GLOBAL_CHANNELS (%d)",
 			sumReserved, cfg.GlobalChannels)
+	}
+}
+
+// validateSharedHosts refuses two consumers whose allowed URL prefixes name the same host
+// and port (ADR 0041). The allowlist compares paths, but a server routes paths its own way:
+// on a shared host, one consumer could be handed a URL that the server routes to the other
+// consumer's endpoint, signed by the edge.
+func (l *loader) validateSharedHosts(cfg *Config, ids []core.ConsumerID) {
+	owner := map[string]string{} // host:port → variable of the consumer that lists it
+	for _, id := range ids {
+		v := ConsumerVarName(id, "ALLOWED_URL_PREFIXES")
+		mine := map[string]bool{}
+		for _, pre := range cfg.Consumers[id].AllowedURLPrefixes {
+			host, port, ok := urlpolicy.Authority(pre)
+			k := net.JoinHostPort(host, port)
+			if !ok || mine[k] {
+				continue
+			}
+			mine[k] = true
+			if other, dup := owner[k]; dup {
+				l.addf(v, "%s is also allowed for %s; consumers must not share a host and port", k, other)
+				continue
+			}
+			owner[k] = v
+		}
 	}
 }

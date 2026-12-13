@@ -26,7 +26,7 @@ The operator configures your consumer in GosSIP (never through the API):
 | Callback secret (1 or 2) | Verifies callbacks, inbound offers and WebSocket upgrades. |
 | Default callback URL | Where callbacks go unless you override per call. |
 | Default inbound offer URL | Where inbound offers go unless a DID overrides it. |
-| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. |
+| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. The URL must also be in canonical form: its path percent-encoded exactly as it is sent (`%20`, not a space; `%C3%A9`, not `é`), with no `.`/`..` segments, no `;` path parameters, no backslash and no `%2F`, `%2E` or `%5C` in the path; otherwise it is `422 url_not_allowed` too (ADR 0041). The query is not restricted. |
 | Quotas | Reserved channels, maximum channels and CPS. |
 | Recording bucket, prefix, region | Where your recordings land. GosSIP's role needs `s3:PutObject` there. |
 | Control API base URL | A private address, for example `http://10.0.1.20:8080`. |
@@ -449,7 +449,7 @@ always has the same HTTP status.
 | `idempotency_conflict` | 409 | See section 4. |
 | `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
-| `url_not_allowed` | 422 | A URL is outside your allowed prefixes. Ask the operator. |
+| `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
 | `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s); the token was not checked. Fix the client that fails, then retry after `retry_after_s`. |
 | `internal_error` | 500 | Bug. Retry once with the same key, then report. |

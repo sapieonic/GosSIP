@@ -56,7 +56,7 @@ info:
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
-    | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes. |
+    | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes, or its path is not canonical: not percent-encoded exactly as it would be sent, or with a `.`/`..` segment, a `;` path parameter, a backslash, or `%2F`, `%2E` or `%5C`. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
     | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
     | `internal_error` | 500 | Bug or unexpected failure in the edge. |

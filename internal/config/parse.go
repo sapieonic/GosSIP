@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // MinSecretLen is the minimum length of every token and signing secret
@@ -261,6 +262,10 @@ func parseURL(v string, insecure bool, schemes []string) (string, error) {
 	}
 	if u.Fragment != "" {
 		return "", fmt.Errorf("%q must not have a fragment", v)
+	}
+	// The value itself is not echoed: a refused URL may carry a token in its query.
+	if err := urlpolicy.Canonical(v); err != nil {
+		return "", fmt.Errorf("URL is not canonical: %w (ADR 0041)", err)
 	}
 	allowed := make([]string, 0, 2*len(schemes))
 	for _, s := range schemes {

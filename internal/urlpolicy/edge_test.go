@@ -59,7 +59,7 @@ func TestAllowedEdgeCases(t *testing.T) {
 		{"https://hooks.example/cb%2F..%2Fadmin", HTTP, false},
 		{"https://hooks.example/cb/%2e%2E/admin", HTTP, false},
 		{"https://hooks.example/cb/..%2Fadmin", HTTP, false}, // decodes to a dot segment: refused
-		{"https://enc.example/a%2Fb/x", HTTP, true},
+		{"https://enc.example/a%2Fb/x", HTTP, false}, // an encoded "/" is ambiguous: refused, and so is the prefix (ADR 0041)
 		{"https://enc.example/a/b/x", HTTP, false},
 		{"https://hooks.example/cb/%zz", HTTP, false},
 		// IPv6 literals

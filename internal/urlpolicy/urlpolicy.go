@@ -4,6 +4,7 @@
 package urlpolicy
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 
@@ -42,10 +43,14 @@ func defaultPort(scheme string) string {
 }
 
 // parseURL parses s into its comparable parts. It refuses what the allowlist cannot compare
-// safely: relative or opaque URLs, userinfo, fragments, empty hosts and dot segments.
+// safely: relative or opaque URLs, userinfo, fragments, empty hosts, and paths that are not
+// canonical (see Canonical).
 func parseURL(s string) (prefix, bool) {
 	u, err := url.Parse(s)
 	if err != nil || u.Opaque != "" || u.User != nil || u.Fragment != "" || strings.Contains(s, "#") {
+		return prefix{}, false
+	}
+	if canonicalPath(s, u) != nil {
 		return prefix{}, false
 	}
 	scheme := strings.ToLower(u.Scheme)
@@ -61,12 +66,85 @@ func parseURL(s string) (prefix, bool) {
 	if p == "" {
 		p = "/"
 	}
-	for _, seg := range strings.Split(u.Path, "/") {
-		if seg == "." || seg == ".." {
-			return prefix{}, false
+	return prefix{scheme: scheme, host: strings.TrimSuffix(host, "."), port: port, path: p}, true
+}
+
+// Canonical reports why the absolute URL s is not in the canonical form the edge accepts for
+// a consumer URL (ADR 0041), or nil:
+//   - its path is sent on the wire exactly as written: Go would not re-escape it (a raw
+//     space, non-ASCII or other character that must be percent-encoded), so the URL that is
+//     signed is the URL the consumer receives;
+//   - no path segment is ambiguous: no "." or ".." segment (also percent-encoded), no ";"
+//     (path parameters: "..;" is ".." to Tomcat and Spring), no backslash, raw or "%5C"
+//     (a separator to IIS and some Node and Python servers), and no "%2F" or "%2E" (an
+//     encoded separator or dot that servers decode differently).
+//
+// The query is not checked: it is sent as written and never routes.
+func Canonical(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return errors.New("is not an absolute URL")
+	}
+	return canonicalPath(s, u)
+}
+
+// canonicalPath checks the path of s, which parsed as u.
+func canonicalPath(s string, u *url.URL) error {
+	if u.EscapedPath() != rawPath(s) {
+		return errors.New("path is not percent-encoded as it would be sent (encode spaces, non-ASCII and reserved characters)")
+	}
+	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+		// guard:M52 — refuse path segments that servers normalise to another path.
+		if why := ambiguousSegment(seg); why != "" {
+			return errors.New("path has an ambiguous segment: " + why)
 		}
 	}
-	return prefix{scheme: scheme, host: strings.TrimSuffix(host, "."), port: port, path: p}, true
+	return nil
+}
+
+// rawPath is the path of the absolute URL s as written: from the end of the authority to the
+// query or fragment.
+func rawPath(s string) string {
+	i := strings.Index(s, "://")
+	if i < 0 {
+		return ""
+	}
+	rest := s[i+3:]
+	j := strings.IndexAny(rest, "/?#")
+	if j < 0 || rest[j] != '/' {
+		return ""
+	}
+	rest = rest[j:]
+	if k := strings.IndexAny(rest, "?#"); k >= 0 {
+		rest = rest[:k]
+	}
+	return rest
+}
+
+// ambiguousSegment says why the escaped path segment seg is ambiguous, or "".
+func ambiguousSegment(seg string) string {
+	lower := strings.ToLower(seg)
+	switch {
+	case seg == "." || seg == "..":
+		return "a dot segment"
+	case strings.Contains(seg, ";"):
+		return "a ';' path parameter"
+	case strings.Contains(seg, `\`) || strings.Contains(lower, "%5c"):
+		return "a backslash"
+	case strings.Contains(lower, "%2f"):
+		return "an encoded '/'"
+	case strings.Contains(lower, "%2e"):
+		return "an encoded '.'"
+	}
+	return ""
+}
+
+// Authority returns the host and port the absolute URL s connects to, normalised as the
+// allowlist compares them (lower case, no trailing dot, the scheme's default port filled
+// in), or false when s is not a URL the allowlist accepts.
+func Authority(s string) (host, port string, ok bool) {
+	p, ok := parseURL(s)
+	return p.host, p.port, ok
 }
 
 // New builds a policy from each consumer's allowed prefixes. Entries that cannot be parsed

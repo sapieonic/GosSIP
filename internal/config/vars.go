@@ -205,7 +205,7 @@ var consumerVars = []consumerVar{
 			c.InboundOfferURL, err = parseURL(v, cfg.AllowInsecureURLs, httpSchemes)
 			return
 		}},
-	{Var{Description: "Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with.", Required: true}, "ALLOWED_URL_PREFIXES",
+	{Var{Description: "Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. Paths must be canonical (percent-encoded as sent; no dot segments, ';', backslash, %2F, %2E or %5C), and no two consumers may list the same host and port.", Required: true}, "ALLOWED_URL_PREFIXES",
 		func(v string, cfg *Config, c *Consumer) (err error) {
 			c.AllowedURLPrefixes, err = parseURLPrefixes(v, cfg.AllowInsecureURLs)
 			return

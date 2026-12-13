@@ -220,7 +220,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters, each different from every token and every other consumer's callback secret. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |
 | `GOSSIP_CONSUMER_<ID>_INBOUND_OFFER_URL` | — | no | Default inbound offer URL; empty when the consumer takes no inbound calls. |
-| `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. |
+| `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. Paths must be canonical (percent-encoded as sent; no dot segments, ';', backslash, %2F, %2E or %5C), and no two consumers may list the same host and port. |
 | `GOSSIP_CONSUMER_<ID>_RESERVED_CHANNELS` | `0` | no | Channels always available to this consumer; the sum over consumers must not exceed GOSSIP_GLOBAL_CHANNELS. |
 | `GOSSIP_CONSUMER_<ID>_MAX_CHANNELS` | `GOSSIP_GLOBAL_CHANNELS` | no | Ceiling of simultaneous calls for this consumer (reserved plus shared pool). |
 | `GOSSIP_CONSUMER_<ID>_CPS` | `5` | no | New outbound calls per second for this consumer (token bucket, burst max(1, CPS)). |
