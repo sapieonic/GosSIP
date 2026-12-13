@@ -41,8 +41,9 @@ addresses (SSRF).
   OPTIONS keep-alive must not take from the tight bucket); such requests take from
   a per-IP bucket of their own (2000/s, burst 4000) instead of none. A CANCEL, or an ACK
   without a To tag, of a live Call-ID takes from the dialog bucket. A request that repeats To,
-  From, Call-ID or CSeq is never in-dialog and is answered 400. A response whose first Via has
-  no `z9hG4bK` branch is dropped before parsing (`stray_response`); a UDP datagram of 32 KiB or
+  From, Call-ID or CSeq is never in-dialog and is answered 400. A UDP response whose first Via
+  has no `z9hG4bK` branch is dropped before parsing (`stray_response`; over TCP it is parsed
+  and ignored); a UDP datagram of 32 KiB or
   more is dropped (`too_large`).
 - **TCP connection bounds.** A SIP TCP connection idle for `GOSSIP_SIP_TCP_IDLE_TIMEOUT` (10 min)
   is closed; an accepted one that has not sent a complete header section within

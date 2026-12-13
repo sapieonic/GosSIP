@@ -82,8 +82,9 @@ many were dropped before it. A steady rate means a carrier sends something broke
 with `sngrep` to see what); a burst can be a spoofer forging a trunk's address.
 
 Two kinds of message from an allowed source are dropped before parsing and counted in
-`sip_unknown_source_drops_total` (ADR 0042): a response whose first Via has no RFC 3261 branch
-(`z9hG4bK`), which can match nothing the edge sent (`reason="stray_response"`), and a UDP
+`sip_unknown_source_drops_total` (ADR 0042): a UDP response whose first Via has no RFC 3261
+branch (`z9hG4bK`), which can match nothing the edge sent (`reason="stray_response"`; over TCP
+such a response is parsed and ignored, and the connection is kept), and a UDP
 datagram of 32 KiB (32 768 bytes) or more (`reason="too_large"`; see section 12). sipgo's
 `Client tx failed to handle response` and `Server tx failed to handle request` lines are
 logged at `warn` with a fixed `error` class and the `method` only, and limited like parse
