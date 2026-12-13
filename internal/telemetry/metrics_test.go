@@ -33,6 +33,7 @@ func touchAll(m *Metrics) {
 	m.RTPJitter("acme", "t1", 0.004)
 	m.RTPForeignDrops("acme", 1)
 	m.RTPDTMFForeignSSRCDrops("acme", 1)
+	m.HTTPConnectionRefused(HTTPServerControl, HTTPRefusedPerIP)
 	m.RTPInvalidDrops("acme", 1)
 	m.RTPUnderruns("acme", 3)
 	m.MediaWSDropped("acme", DirectionToConsumer, 4)

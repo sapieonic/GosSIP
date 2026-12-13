@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
 // Defaults of the connection caps of the control and ops servers (ADR 0042), each server
@@ -26,6 +28,9 @@ const (
 type limitListener struct {
 	net.Listener
 	max, perIP int
+	// refused, when set, is called with the cap (telemetry.HTTPRefusedPerIP or
+	// HTTPRefusedTotal) of each connection closed at accept, so operators see them.
+	refused func(reason string)
 
 	mu    sync.Mutex
 	open  map[netip.Addr]int
@@ -59,10 +64,14 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		}
 		delay = 0
 		ip := remoteIP(c)
-		if l.acquire(ip) { // guard:M64 a client IP cannot hold every connection slot
+		over := l.acquire(ip)
+		if over == "" { // guard:M64 a client IP cannot hold every connection slot
 			return &limitedConn{Conn: c, l: l, ip: ip}, nil
 		}
 		_ = c.Close()
+		if l.refused != nil {
+			l.refused(over)
+		}
 	}
 }
 
@@ -73,15 +82,20 @@ func remoteIP(c net.Conn) netip.Addr {
 	return netip.Addr{}
 }
 
-func (l *limitListener) acquire(ip netip.Addr) bool {
+// acquire takes a slot for ip, or returns the cap that refuses it (telemetry.HTTPRefusedTotal
+// or HTTPRefusedPerIP).
+func (l *limitListener) acquire(ip netip.Addr) (over string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.total >= l.max || l.open[ip] >= l.perIP {
-		return false
+	switch {
+	case l.total >= l.max:
+		return telemetry.HTTPRefusedTotal
+	case l.open[ip] >= l.perIP:
+		return telemetry.HTTPRefusedPerIP
 	}
 	l.open[ip]++
 	l.total++
-	return true
+	return ""
 }
 
 func (l *limitListener) release(ip netip.Addr) {

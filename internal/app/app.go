@@ -552,14 +552,18 @@ func (a *App) buildControl() error {
 	if err != nil {
 		return fmt.Errorf("app: control listener: %w", err)
 	}
-	a.controlLn = newLimitListener(a.controlLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	cl := newLimitListener(a.controlLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	cl.refused = func(reason string) { a.metrics.HTTPConnectionRefused(telemetry.HTTPServerControl, reason) }
+	a.controlLn = cl
 	ctl := a.controlLn
 	a.onUndo(func() { _ = ctl.Close() })
 	a.opsLn, err = lc.Listen(context.Background(), "tcp", a.cfg.OpsAddr.String())
 	if err != nil {
 		return fmt.Errorf("app: ops listener: %w", err)
 	}
-	a.opsLn = newLimitListener(a.opsLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	ol := newLimitListener(a.opsLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	ol.refused = func(reason string) { a.metrics.HTTPConnectionRefused(telemetry.HTTPServerOps, reason) }
+	a.opsLn = ol
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)

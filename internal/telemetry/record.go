@@ -336,3 +336,18 @@ func (m *Metrics) SetInventory(inv Inventory) {
 func (m *Metrics) Panic(consumer, component string) {
 	m.add(mPanics, 1, consumer, component)
 }
+
+// HTTP servers and the reasons HTTPConnectionRefused takes.
+const (
+	HTTPServerControl = "control"
+	HTTPServerOps     = "ops"
+	HTTPRefusedPerIP  = "per_ip"
+	HTTPRefusedTotal  = "total"
+)
+
+// HTTPConnectionRefused counts a connection the control or ops server (HTTPServerControl,
+// HTTPServerOps) closed at accept over a cap (HTTPRefusedPerIP, HTTPRefusedTotal). The
+// consumer label is ConsumerNone.
+func (m *Metrics) HTTPConnectionRefused(server, reason string) {
+	m.add(mHTTPConnsRefused, 1, ConsumerNone, server, reason)
+}

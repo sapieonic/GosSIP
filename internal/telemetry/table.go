@@ -127,6 +127,7 @@ const (
 	mDIDs
 	mBuildInfo
 	mPanics
+	mHTTPConnsRefused
 	// Call setup and media quality (design §3.1).
 	mPostDialDelay
 	mAnswerDelay
@@ -305,7 +306,10 @@ var table = [numMetrics]Def{
 		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
 	mPanics: {"sip_panics_total", Counter, "{panic}",
 		[]string{LabelConsumer, LabelComponent},
-		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound; the call ends with internal_error, or for callbacks and recorder only the event or recording is lost) or, with consumer none, on a goroutine that serves no single call (component sip: that request gets 500 or that datagram is dropped; inbound: the new call gets 500; trunks: the probe counts as an error; register: the attempt fails and is retried; recovery: that BYE counts as failed; uploader: the attempt is retried).", nil},
+		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound; the call ends with internal_error, or for callbacks and recorder only the event or recording is lost) or, with consumer none, on a goroutine that serves no single call (component sip: that request gets 500 or that datagram is dropped; inbound: the new call gets 500; trunks: the probe counts as an error; register: the attempt fails and is retried; recovery: that BYE counts as failed; uploader: the attempt counts as failed and is retried, or given up at the maximum spool age).", nil},
+	mHTTPConnsRefused: {"sip_http_connections_refused_total", Counter, "{connection}",
+		[]string{LabelConsumer, LabelComponent, LabelReason},
+		"Connections the control or ops HTTP server (component control or ops) closed at accept because they would exceed a cap: reason per_ip (GOSSIP_HTTP_MAX_CONNS_PER_IP) or total (GOSSIP_HTTP_MAX_CONNS); consumer is always none. A steady per_ip rate is often consumers behind one NAT address sharing the per-IP cap.", nil},
 	mPostDialDelay: {"sip_post_dial_delay_seconds", Histogram, "s",
 		[]string{LabelConsumer, LabelTrunk},
 		"Outbound calls: time from sending the INVITE to the first 180 or 183 (post-dial delay), once per call that rang.", postDialBuckets},

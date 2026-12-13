@@ -136,7 +136,11 @@ should:
    `Connection: close`, so a client without a valid token does not keep its connection for the
    idle timeout. Guard M64. *(Amended after the second code review, 2026-12-13.)* Both
    variables accept at most 16384, so the two servers at their caps never use more than half
-   of the 65 536 descriptors (they accepted up to 100 000).
+   of the 65 536 descriptors (they accepted up to 100 000). A connection closed at accept is
+   counted in `sip_http_connections_refused_total{component="control"|"ops",
+   reason="per_ip"|"total"}`: a client that had already written its request sees a reset
+   that looks like a network fault, so the operator needs to see it (two consumers behind
+   one NAT address share the per-IP cap).
 8. **Every duration variable has a maximum.** `GOSSIP_DIAL_RESPONSE_TIMEOUT` at most 60s,
    `GOSSIP_OFFER_BUDGET` 30s, `GOSSIP_NO_RTP_TIMEOUT` 3600s, `GOSSIP_RECORDING_MAX_SPOOL_AGE`
    720h, `GOSSIP_CALL_RETENTION` 168h (`GOSSIP_RECORDING_PRESIGN_TTL`'s existing 168h is now

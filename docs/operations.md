@@ -934,6 +934,9 @@ and `GOSSIP_HTTP_MAX_CONNS_PER_IP` (256) from one client IP; more are closed at 
 headers are limited to 64 KiB. A `401` (and the `429` of the failed-authentication throttle)
 closes the connection. Raise the per-IP cap if a consumer keeps more connections open (about
 its calls per second times `GOSSIP_DIAL_RESPONSE_TIMEOUT`, plus its keep-alive pool).
+Connections closed at accept are counted in `sip_http_connections_refused_total` (`component`
+control or ops, `reason` per_ip or total); any per_ip count on the control server means a
+consumer, or two consumers behind one NAT address, needs the per-IP cap raised.
 
 **SIP over TCP.** Connections are bounded so a client cannot exhaust file descriptors:
 
