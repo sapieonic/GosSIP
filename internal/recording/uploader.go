@@ -590,30 +590,31 @@ var errUploadPanic = errors.New("recording upload: panic in the upload attempt")
 // callback, it is retried after the back-off. A panic again while giving up leaves the
 // item to that retry (it is marked failed on disk by then, so the retry sends the
 // callback).
-func (u *Uploader) afterPanic(it SpoolItem) (r result) {
+func (u *Uploader) afterPanic(it SpoolItem) result {
 	now := u.o.Clock.Now()
-	if it.State != StateUploaded && it.State != StateFailed {
-		it.Attempts++
-		if it.FirstFailureAt.IsZero() {
-			it.FirstFailureAt = now
-		}
-		it.LastError = errUploadPanic.Error()
+	if it.State == StateUploaded || it.State == StateFailed {
+		// Only its callback is left to send: retry that.
+		return result{item: it, outcome: outcomeRetry, due: now.Add(u.backoff(max(it.Attempts, 1)))}
 	}
-	r = result{item: it, outcome: outcomeRetry, due: now.Add(u.backoff(max(it.Attempts, 1)))}
-	if it.State == StateUploaded || it.State == StateFailed || it.age(now) < u.o.MaxSpoolAge {
-		if it.State != StateUploaded && it.State != StateFailed {
-			if serr := u.o.Spool.save(it); serr != nil {
-				u.log.Error("recording upload: saving metadata", "call_id", it.CallID, "error", serr)
-			}
-		}
-		return r
+	it.Attempts++
+	if it.FirstFailureAt.IsZero() {
+		it.FirstFailureAt = now
 	}
-	defer func() {
-		_ = core.Contained(u.log, core.ComponentUploader, "panic giving up a recording upload", recover())
-	}()
-	u.log.Error("recording upload: giving up after maximum spool age", "call_id", it.CallID,
-		"attempts", it.Attempts, "age", it.age(now), "error", errUploadPanic)
-	return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, errUploadPanic), callTrace(it))
+	it.LastError = errUploadPanic.Error()
+	retry := result{item: it, outcome: outcomeRetry, due: now.Add(u.backoff(it.Attempts))}
+	if it.age(now) < u.o.MaxSpoolAge {
+		if serr := u.o.Spool.save(it); serr != nil {
+			u.log.Error("recording upload: saving metadata", "call_id", it.CallID, "error", serr)
+		}
+		return retry
+	}
+	return core.Guard(u.log, core.ComponentUploader, "panic giving up a recording upload",
+		func(*core.PanicError) result { return retry },
+		func() result {
+			u.log.Error("recording upload: giving up after maximum spool age", "call_id", it.CallID,
+				"attempts", it.Attempts, "age", it.age(now), "error", errUploadPanic)
+			return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, errUploadPanic), callTrace(it))
+		})
 }
 
 // attempt makes one upload attempt for it, or emits the recording callback of an item
@@ -632,40 +633,13 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		log.Error("recording upload: audio file missing, giving up", "error", err)
 		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err), callSC)
 	}
-	// A panic below (in the store, say) must not leak the file or the span (review D4):
-	// both are released here whatever happens, and at once on the normal path.
-	fileOpen := true
-	closeFile := func() {
-		if fileOpen {
-			fileOpen = false
-			_ = f.Close()
-		}
-	}
-	defer closeFile()
-	sctx, span := u.startUploadSpan(ctx, it, callSC)
-	spanOpen := true
-	defer func() {
-		if spanOpen {
-			endUploadSpan(span, errUploadPanic, false)
-		}
-	}()
 	start := u.o.Clock.Now()
-	actx, cancel := context.WithTimeout(sctx, u.o.AttemptTimeout)
-	defer cancel()
-	err = u.o.Store.Put(actx, Object{
-		Location: it.Location(), ContentType: ContentType, Size: it.SizeBytes, SHA256: it.SHA256,
-		BucketOwner: it.BucketOwner,
-	}, f)
-	cancel()
-	closeFile()
+	sc, err := u.put(ctx, it, f, callSC)
 	now := u.o.Clock.Now()
 	cancelled := err != nil && ctx.Err() != nil
-	spanOpen = false
-	endUploadSpan(span, err, cancelled)
 	if ob, ok := u.o.Observer.(UploadAttemptObserver); ok && !cancelled {
 		ob.UploadAttempt(it, err == nil, max(now.Sub(start), 0))
 	}
-	sc := span.SpanContext()
 	if !sc.IsValid() {
 		sc = callSC
 	}
@@ -710,6 +684,24 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		u.o.Observer.Uploaded(it, attempts, it.age(now))
 	}
 	return u.emitCallback(it, sc)
+}
+
+// put stores the item's audio from f, in one attempt under its recording.upload span, and
+// returns that span's context. f is closed and the span ended when it returns, even on a
+// panic (in the store, say: review D4); the span then records errUploadPanic.
+func (u *Uploader) put(ctx context.Context, it SpoolItem, f *os.File, callSC trace.SpanContext) (trace.SpanContext, error) {
+	defer func() { _ = f.Close() }()
+	sctx, span := u.startUploadSpan(ctx, it, callSC)
+	spanErr, cancelled := errUploadPanic, false
+	defer func() { endUploadSpan(span, spanErr, cancelled) }()
+	actx, cancel := context.WithTimeout(sctx, u.o.AttemptTimeout)
+	defer cancel()
+	err := u.o.Store.Put(actx, Object{
+		Location: it.Location(), ContentType: ContentType, Size: it.SizeBytes, SHA256: it.SHA256,
+		BucketOwner: it.BucketOwner,
+	}, f)
+	spanErr, cancelled = err, err != nil && ctx.Err() != nil
+	return span.SpanContext(), err
 }
 
 // startUploadSpan starts the recording.upload CLIENT span of one attempt: a child of the
