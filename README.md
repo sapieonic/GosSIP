@@ -175,7 +175,10 @@ the `!` in the PR title: the `!` of an individual commit does not survive the sq
   version `vX.Y.Z` and publishes a GitHub release with notes grouped by type. A breaking
   change bumps the major version, `feat` the minor, and every other type the patch. When
   merges land faster than CI runs, the newest merge releases them together under one
-  version. `make build` and `make docker` take the version from `git describe --tags`.
+  version. `make build` and `make docker` stamp the version from `git describe --tags`
+  (`make print-version`); a plain `go build` falls back to the version Go records from the
+  checkout. The binary reports it on every log line, in `gossip_build_info{version}`, as the
+  OTel resource's `service.version` and in `GET /v1/health`.
 
 ## Configuration
 

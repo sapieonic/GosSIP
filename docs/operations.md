@@ -585,7 +585,13 @@ line is stored twice. Records sent over OTLP carry the same attributes as the JS
 as nested maps, durations as `10m0s`); the severity number follows the level (`DEBUG` 5,
 `INFO` 9, `WARN` 13, `ERROR` 17).
 
-Every line has `time`, `level` and `msg`. Fields to search on:
+Every line has `time`, `level`, `msg` and `version`: the build version, the same value as
+`gossip_build_info{version}`, `GET /v1/health` and the OTLP resource's `service.version`. A
+release is `vX.Y.Z`; a build of a later commit reads like `v1.2.3-4-g02a831b` (`git describe`,
+`-dirty` with uncommitted changes); a binary built without `make` reports what the Go
+toolchain recorded from the checkout, or `dev` outside one. Filter by release on either path
+(`| json | version="v1.2.3"` on stdout lines, the `version` attribute on OTLP records).
+Fields to search on:
 
 | Field | Where |
 |---|---|
@@ -595,7 +601,7 @@ Every line has `time`, `level` and `msg`. Fields to search on:
 | `trunk_id` | the trunk id on call lines (session, inbound), matching the API field name |
 | `sip_call_id` | every call line once the Call-ID is known (outbound: from the first line; inbound: from `inbound call routed`), and SIP-level lines; matches the `Call-ID` header in `sngrep` |
 | `request_id` | control API lines; also returned as `X-Request-Id` |
-| `version`, `external_ip`, `sip_udp_port`, `sip_tcp_port`, `rtp_ports`, `control_addr`, `ops_addr`, `global_channels`, `session_expires`, `allowed_destination_prefixes`, `consumers` (each with `reserved_channels`, `max_channels`, `cps`) | the `starting` line; risky settings follow as `WARN` lines (development switches, no destination allowlist, a consumer that can take every channel) |
+| `external_ip`, `sip_udp_port`, `sip_tcp_port`, `rtp_ports`, `control_addr`, `ops_addr`, `global_channels`, `session_expires`, `allowed_destination_prefixes`, `consumers` (each with `reserved_channels`, `max_channels`, `cps`) | the `starting` line; risky settings follow as `WARN` lines (development switches, no destination allowlist, a consumer that can take every channel) |
 | `error` | the failure, on every warning or error line that has one |
 | `trace_id`, `span_id` | every line made inside a span (lower-case hex, sampled or not): the request's span on control API lines, the call's span on every call line. Absent when OpenTelemetry is off. Over OTLP they are the record's own trace fields |
 

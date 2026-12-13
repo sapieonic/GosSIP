@@ -11,13 +11,17 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/app"
+	"github.com/sapieonic/gossip/internal/buildinfo"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
-// version is set at build time with -ldflags "-X main.version=…".
-var version = "dev"
+// version is set at build time with -ldflags "-X main.version=…" (Makefile, deploy/Dockerfile:
+// `git describe --tags`); main falls back to the version the toolchain recorded
+// (internal/buildinfo). It is on every log line, in gossip_build_info, in the OTel resource
+// (service.version) and in GET /v1/health.
+var version = buildinfo.Dev
 
 // Exit codes.
 const (
@@ -39,6 +43,7 @@ func stopWait(cfg config.Config) time.Duration {
 }
 
 func main() {
+	version = buildinfo.Version(version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	code := run(ctx, os.LookupEnv, os.Stdout, os.Stderr)
 	stop()
@@ -68,11 +73,10 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		logOut = nil        // ADR 0033: OTLP only, a host agent does not read standard output
 		warnStderr = stderr // ADR 0033 §6: the OTLP log path may be the one failing
 	}
-	log := telemetry.NewLogger(telemetry.LogOptions{Stdout: logOut, Level: cfg.LogLevel, OTel: otl})
+	log := telemetry.NewLogger(telemetry.LogOptions{Stdout: logOut, Level: cfg.LogLevel, OTel: otl, Version: version})
 	sip.SetLibraryLogger(log)
 	otl.SetWarnLogger(log, warnStderr)
 	log.Info("starting", append([]any{
-		"version", version,
 		"external_ip", cfg.ExternalIP,
 		"sip_udp_port", cfg.SIPPortUDP,
 		"sip_tcp_port", cfg.SIPPortTCP,
