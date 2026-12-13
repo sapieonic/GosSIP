@@ -29,12 +29,17 @@ const (
 	agencyTok = "agency-token-0123456789abcdefghijklmno"
 )
 
+// testHTTPMaxConnsPerIP is GOSSIP_HTTP_MAX_CONNS_PER_IP's default, the per-IP connection
+// cap of the test app's control and ops servers.
+const testHTTPMaxConnsPerIP = 256
+
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
 	return config.Config{
 		ExternalIP: lo, BindIP: lo,
 		RTPPorts:    config.PortRange{Min: 46000, Max: 46099},
 		ControlAddr: netip.AddrPortFrom(lo, 0), OpsAddr: netip.AddrPortFrom(lo, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: testHTTPMaxConnsPerIP,
 		AdminToken: adminTok, GlobalChannels: 10,
 		DialResponseTimeout: time.Second, OfferBudget: time.Second, DrainDeadline: time.Second,
 		NoRTPTimeout: 5 * time.Second, SpoolDir: t.TempDir(), RecordingPresignTTL: time.Minute,

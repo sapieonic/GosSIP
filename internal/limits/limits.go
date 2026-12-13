@@ -13,16 +13,6 @@ import (
 // DefaultMaxCPSWait is how long AcquireOutbound waits for CPS tokens.
 const DefaultMaxCPSWait = time.Second
 
-// Inbound admission defaults (ADR 0038). They are far above what real inbound traffic
-// needs (a call is unconfirmed only from its INVITE to the caller's ACK, normally well
-// under the 4 s offer budget) and bound what spoofed INVITEs that are never ACKed can
-// hold.
-const (
-	DefaultInboundTrunkCPS            = 10
-	DefaultInboundUnconfirmedTrunk    = 20
-	DefaultInboundUnconfirmedConsumer = 50
-)
-
 // Limits is what the session and inbound packages use.
 type Limits interface {
 	// AcquireOutbound takes a channel and a CPS token from both the consumer
@@ -60,23 +50,12 @@ type Config struct {
 	// MaxCPSWait defaults to DefaultMaxCPSWait.
 	MaxCPSWait time.Duration
 	// InboundTrunkCPS is each trunk's inbound call rate (token bucket, burst max(1, rate)),
-	// separate from the trunk's outbound cps; 0 means DefaultInboundTrunkCPS, negative no
-	// limit.
+	// separate from the trunk's outbound cps; 0 means no limit (ADR 0038). The defaults
+	// are the configuration's (internal/config).
 	InboundTrunkCPS float64
 	// InboundUnconfirmedTrunk and InboundUnconfirmedConsumer cap the inbound calls not yet
-	// confirmed by an ACK, per trunk and per consumer; 0 means the default, negative no cap.
+	// confirmed by an ACK, per trunk and per consumer; 0 means no cap.
 	InboundUnconfirmedTrunk, InboundUnconfirmedConsumer int
-}
-
-// orDefault returns v, def when v is 0, and 0 (no limit) when v is negative.
-func orDefault[T int | float64](v, def T) T {
-	switch {
-	case v == 0:
-		return def
-	case v < 0:
-		return 0
-	}
-	return v
 }
 
 // Trunk carries a trunk's identity and its current limits. MaxChannels ≤ 0
@@ -131,9 +110,9 @@ func New(cfg Config) (*Limiter, error) {
 	l := &Limiter{
 		clock:            cfg.Clock,
 		maxWait:          cfg.MaxCPSWait,
-		inCPS:            orDefault(cfg.InboundTrunkCPS, DefaultInboundTrunkCPS),
-		inUnconfTrunk:    orDefault(cfg.InboundUnconfirmedTrunk, DefaultInboundUnconfirmedTrunk),
-		inUnconfConsumer: orDefault(cfg.InboundUnconfirmedConsumer, DefaultInboundUnconfirmedConsumer),
+		inCPS:            cfg.InboundTrunkCPS,
+		inUnconfTrunk:    cfg.InboundUnconfirmedTrunk,
+		inUnconfConsumer: cfg.InboundUnconfirmedConsumer,
 		global:           cfg.GlobalChannels,
 		consumers:        make(map[core.ConsumerID]*consumerState, len(cfg.Consumers)),
 		trunks:           map[core.TrunkKey]*trunkState{},

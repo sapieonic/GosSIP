@@ -123,9 +123,10 @@ func runChildEdge() int {
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
 		SIPPortUDP: spec.SIPPort, SIPPortTCP: spec.SIPPort,
-		RTPPorts:              config.PortRange{Min: spec.RTPMin, Max: spec.RTPMax},
-		ControlAddr:           netip.AddrPortFrom(loopback, 0),
-		OpsAddr:               netip.AddrPortFrom(loopback, 0),
+		RTPPorts:     config.PortRange{Min: spec.RTPMin, Max: spec.RTPMax},
+		ControlAddr:  netip.AddrPortFrom(loopback, 0),
+		OpsAddr:      netip.AddrPortFrom(loopback, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: 256, // the configuration defaults
 		AdminToken:            adminTok,
 		GlobalChannels:        channels,
 		DialResponseTimeout:   2 * time.Second,

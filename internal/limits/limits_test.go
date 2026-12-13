@@ -394,8 +394,7 @@ func TestConsumerAtMaxNeverBlocksReservation(t *testing.T) {
 				quotas[id] = ConsumerQuota{Reserved: 0, Max: 1}
 			}
 		}
-		l, err := New(Config{GlobalChannels: global, Consumers: quotas, Clock: newFakeClock(),
-			InboundTrunkCPS: -1, InboundUnconfirmedTrunk: -1, InboundUnconfirmedConsumer: -1}) // channel model only (ADR 0038 caps: inbound_test.go)
+		l, err := New(Config{GlobalChannels: global, Consumers: quotas, Clock: newFakeClock()}) // no inbound caps: channel model only (ADR 0038 caps: inbound_test.go)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}

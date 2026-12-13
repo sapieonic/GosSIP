@@ -365,9 +365,9 @@ func (a *App) buildTrunks() error {
 		quotas[id] = limits.ConsumerQuota{Reserved: c.ReservedChannels, Max: c.MaxChannels, CPS: c.CPS}
 	}
 	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas,
-		InboundTrunkCPS:            offIfZero(cfg.InboundCPSPerTrunk),
-		InboundUnconfirmedTrunk:    offIfZero(cfg.InboundUnconfirmedPerTrunk),
-		InboundUnconfirmedConsumer: offIfZero(cfg.InboundUnconfirmedPerConsumer)})
+		InboundTrunkCPS:            cfg.InboundCPSPerTrunk,
+		InboundUnconfirmedTrunk:    cfg.InboundUnconfirmedPerTrunk,
+		InboundUnconfirmedConsumer: cfg.InboundUnconfirmedPerConsumer})
 	if err != nil {
 		return err
 	}
@@ -825,13 +825,4 @@ func bucketOwners(cfg config.Config) map[string]string {
 		}
 	}
 	return m
-}
-
-// offIfZero maps a configuration value where 0 disables a limit to limits.Config, where 0
-// means the default and a negative value disables it.
-func offIfZero[T int | float64](v T) T {
-	if v == 0 {
-		return -1
-	}
-	return v
 }

@@ -7,11 +7,25 @@ import (
 	"github.com/sapieonic/gossip/internal/core"
 )
 
+// newInboundLimiter is newLimiter with the inbound admission caps of the configuration's
+// defaults (ADR 0038): 10 calls a second per trunk, 20 unconfirmed per trunk, 50 per
+// consumer.
+func newInboundLimiter(t *testing.T, global int, q map[core.ConsumerID]ConsumerQuota) (*Limiter, *fakeClock) {
+	t.Helper()
+	clk := newFakeClock()
+	l, err := New(Config{GlobalChannels: global, Consumers: q, Clock: clk,
+		InboundTrunkCPS: 10, InboundUnconfirmedTrunk: 20, InboundUnconfirmedConsumer: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l, clk
+}
+
 // Inbound INVITEs take a token from the trunk's inbound call-rate bucket (audit VOIP-3,
-// ADR 0038): by default 10 per second per trunk, refused at once (no wait) above it. A
+// ADR 0038): here 10 per second per trunk, refused at once (no wait) above it. A
 // spoofed flood on one trunk cannot take channels faster than that.
 func TestInboundTrunkCPS(t *testing.T) {
-	l, clk := newLimiter(t, 100, map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 5}})
+	l, clk := newInboundLimiter(t, 100, map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 5}})
 	tr := trunk(agency, "t", 0, 0)
 	other := trunk(agency, "other", 0, 0)
 	ok := 0
@@ -36,10 +50,10 @@ func TestInboundTrunkCPS(t *testing.T) {
 }
 
 // Inbound calls that are not yet confirmed (offered, or answered but not ACKed) are capped
-// per trunk (default 20) and per consumer (default 50), so INVITEs from a spoofed source
+// per trunk (here 20) and per consumer (here 50), so INVITEs from a spoofed source
 // that never ACKs cannot hold more channels than that (audit VOIP-3, ADR 0038).
 func TestInboundUnconfirmedCaps(t *testing.T) {
-	l, clk := newLimiter(t, 200, map[core.ConsumerID]ConsumerQuota{agency: {0, 200, 5}, voice: {0, 200, 5}})
+	l, clk := newInboundLimiter(t, 200, map[core.ConsumerID]ConsumerQuota{agency: {0, 200, 5}, voice: {0, 200, 5}})
 	acquire := func(c core.ConsumerID, tr Trunk) error {
 		clk.Advance(200 * time.Millisecond) // stay inside the call rate
 		_, err := l.AcquireInbound(c, tr)
@@ -108,7 +122,7 @@ func TestInboundConfirm(t *testing.T) {
 	o.Release()
 
 	off, err := New(Config{GlobalChannels: 100, Consumers: map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 5}},
-		Clock: newFakeClock(), InboundTrunkCPS: -1, InboundUnconfirmedTrunk: -1, InboundUnconfirmedConsumer: -1})
+		Clock: newFakeClock()}) // 0: no inbound caps
 	if err != nil {
 		t.Fatal(err)
 	}

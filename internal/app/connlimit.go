@@ -10,18 +10,9 @@ import (
 	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
-// Defaults of the connection caps of the control and ops servers (ADR 0042), each server
-// separately. Two of them together stay far below the process's file descriptor limit
-// (65536 in the deployment), which RTP sockets, SIP TCP, media WebSockets and the spool
-// share, and far above a consumer's keep-alive pool plus its concurrent POST /v1/calls
-// (its calls per second times the dial response timeout).
-const (
-	defaultHTTPMaxConns      = 1024
-	defaultHTTPMaxConnsPerIP = 256
-)
-
 // limitListener closes, at accept, a connection that would take its client IP over perIP
-// open connections or the listener over max. Unlike golang.org/x/net/netutil's
+// open connections or the listener over max (ADR 0042; 0 means no cap, the values come
+// from GOSSIP_HTTP_MAX_CONNS and GOSSIP_HTTP_MAX_CONNS_PER_IP). Unlike golang.org/x/net/netutil's
 // LimitListener it never blocks Accept: one client holding every slot cannot leave
 // another's connection waiting in the backlog, and the per-IP cap keeps it from holding
 // them all in the first place.
@@ -38,12 +29,6 @@ type limitListener struct {
 }
 
 func newLimitListener(ln net.Listener, maxConns, perIP int) *limitListener {
-	if maxConns <= 0 {
-		maxConns = defaultHTTPMaxConns
-	}
-	if perIP <= 0 {
-		perIP = defaultHTTPMaxConnsPerIP
-	}
 	return &limitListener{Listener: ln, max: maxConns, perIP: perIP, open: make(map[netip.Addr]int)}
 }
 
@@ -88,9 +73,9 @@ func (l *limitListener) acquire(ip netip.Addr) (over string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
-	case l.total >= l.max:
+	case l.max > 0 && l.total >= l.max:
 		return telemetry.HTTPRefusedTotal
-	case l.open[ip] >= l.perIP:
+	case l.perIP > 0 && l.open[ip] >= l.perIP:
 		return telemetry.HTTPRefusedPerIP
 	}
 	l.open[ip]++
