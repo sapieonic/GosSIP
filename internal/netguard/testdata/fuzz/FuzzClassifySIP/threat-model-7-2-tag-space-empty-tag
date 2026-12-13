@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("INVITE :00 SIP\r\nTo: <sip:00>;tag=0 ;tag=\r\n\r\n")

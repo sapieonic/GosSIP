@@ -75,6 +75,14 @@ func TestClassifySIPKnown(t *testing.T) {
 		{"unknown ACK", msg("ACK sip:a@x SIP/2.0", "Call-ID: gone"), TrafficNew},
 		{"known CANCEL", msg("CANCEL sip:a@x SIP/2.0", "Call-ID: live-1"), TrafficKnown},
 		{"new INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: fresh"), TrafficNew},
+		// A live Call-ID exempts only in-dialog requests (VOIP-2): anything that could start
+		// a dialog or is out of dialog takes the tight bucket whatever its Call-ID.
+		{"new INVITE reusing a live Call-ID", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"OPTIONS reusing a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"REGISTER reusing a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"BYE without To tag reusing a live Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"known re-INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficKnown},
 		{"duplicate Call-ID never known", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "Call-ID: x"), TrafficNew},
 		{"response untouched", msg("SIP/2.0 200 OK", "Call-ID: x"), TrafficResponse},
 		{"keep-alive untouched", "\r\n\r\n", TrafficDialog},
@@ -282,6 +290,16 @@ func FuzzClassifySIPKnown(f *testing.F) {
 		}
 		if h := req.CallID(); h == nil || h.Value() != string(seen) {
 			t.Fatalf("known Call-ID %q, sipgo parsed %v", seen, h)
+		}
+		// Only an in-dialog or transaction-continuing request skips the bucket (VOIP-2).
+		switch req.Method {
+		case siplib.ACK, siplib.CANCEL:
+			return
+		}
+		if to := req.To(); to == nil {
+			t.Fatalf("known %s without To", req.Method)
+		} else if tag, _ := to.Params.Get("tag"); tag == "" {
+			t.Fatalf("known %s, sipgo sees no To tag in %q", req.Method, to.Value())
 		}
 	})
 }
