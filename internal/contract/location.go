@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"strings"
-	"sync"
 
 	"go.yaml.in/yaml/v4"
 
@@ -16,8 +15,14 @@ import (
 const hiddenKey = "*"
 
 // propertyNames is every name under a "properties" object in the embedded contract (the
-// OpenAPI document and the JSON Schemas). It is built once, on first use.
-var propertyNames = sync.OnceValue(func() map[string]bool {
+// OpenAPI document and the JSON Schemas), read once when the package loads (a few
+// milliseconds) rather than in the first Error call.
+var propertyNames = loadPropertyNames()
+
+// pointerUnescape decodes a JSON pointer segment (RFC 6901).
+var pointerUnescape = strings.NewReplacer("~1", "/", "~0", "~")
+
+func loadPropertyNames() map[string]bool {
 	names := map[string]bool{}
 	var walk func(v any)
 	walk = func(v any) {
@@ -59,34 +64,42 @@ var propertyNames = sync.OnceValue(func() map[string]bool {
 		return nil
 	})
 	return names
-})
+}
 
 // safeLocation is loc with every segment of a JSON pointer ("/a/b") or a JSONPath
 // ("$.a.b") that is neither an array index nor a property name of the contract replaced by
 // hiddenKey (review nit 10, ADR 0040): such a segment is a key the client chose. Other
 // locations ("header X", "query limit", "path") name parts of the contract and are kept.
 func safeLocation(loc string) string {
-	var sep, rest, prefix string
+	var sep byte
+	var prefix string
 	switch {
 	case strings.HasPrefix(loc, "/"):
-		sep, prefix, rest = "/", "/", loc[1:]
+		sep, prefix = '/', "/"
 	case strings.HasPrefix(loc, "$."):
-		sep, prefix, rest = ".", "$.", loc[2:]
+		sep, prefix = '.', "$."
 	default:
 		return loc
 	}
-	parts := strings.Split(rest, sep)
-	unescape := strings.NewReplacer("~1", "/", "~0", "~")
-	for i, p := range parts {
+	var b strings.Builder
+	b.Grow(len(loc))
+	b.WriteString(prefix)
+	first := true
+	for p := range strings.SplitSeq(loc[len(prefix):], string(sep)) {
+		if !first {
+			b.WriteByte(sep)
+		}
+		first = false
 		name := p
-		if sep == "/" {
-			name = unescape.Replace(p)
+		if sep == '/' && strings.IndexByte(p, '~') >= 0 {
+			name = pointerUnescape.Replace(p)
 		}
-		if !isIndex(name) && !propertyNames()[name] { // guard:M56 — no client-chosen key in a logged location
-			parts[i] = hiddenKey
+		if !isIndex(name) && !propertyNames[name] { // guard:M56 — no client-chosen key in a logged location
+			p = hiddenKey
 		}
+		b.WriteString(p)
 	}
-	return prefix + strings.Join(parts, sep)
+	return b.String()
 }
 
 func isIndex(s string) bool {
