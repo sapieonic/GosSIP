@@ -307,6 +307,10 @@ Out of scope:
 
 ### 7.1 Unauthenticated `traceparent` (production-readiness to-do; ADR 0035 item 6)
 
+**Status: fixed** in the 2026-12 audit (CRYPTO-2, commit e906176, ADR 0041): only an
+authenticated caller's `traceparent` parents its span; any other request gets a new root span
+with the incoming context as a link. The text below describes the issue as found.
+
 The control API's tracing middleware runs before authentication (chain order in
 `internal/control/server.go:165-178`) and extracts `traceparent`/`tracestate` from every
 request (`internal/control/tracing.go:37`). Any client that reaches :8080 can choose the
@@ -322,6 +326,9 @@ confusion only). It matters once an operator lowers `OTEL_TRACES_SAMPLER_ARG`. R
 root with a span link for unauthenticated requests.
 
 ### 7.2 `FuzzClassifySIP` finding (To tag followed by white space)
+
+**Status: fixed** in the 2026-12 audit (VOIP-5/DOS-4, commit a09bd79; repeated To headers
+DOS-1, commit 8cd92ab, ADR 0042). The text below describes the issue as found.
 
 `FuzzClassifySIP` (`internal/netguard/traffic_test.go:100`) checks that whenever
 `ClassifySIP` puts a request in the dialog bucket, sipgo also sees a non-empty To tag. The
@@ -350,6 +357,25 @@ large dialog bucket instead of the tight one. In the running edge the lookup is 
 latent bypass if `KnownDialog` is ever nil. Fix options: treat white space after the tag
 value as "not a clean tag" unless only LWS remains before the end of the header, and treat a
 repeated `tag` parameter as no tag; add both shapes to `classifyCases`.
+
+### 7.3 Accepted findings of the 2026-12 audit
+
+Findings the audit (`docs/security/audit-2026-12.md`) did not fix, with the reason. Revisit
+each when its condition changes.
+
+| Id | Finding | Why accepted | Revisit when |
+|---|---|---|---|
+| API-4 | Egress allows private addresses on the allowlisted host and port | By design: consumers live in the VPC; the allowlist pins host and port, and TLS checks the name | a consumer is hosted outside the VPC |
+| API-5 | The portal trusts `X-Forwarded-For` from its unix socket | Only Caddy (root) and the portal mount the socket volume, which is root-only on the host | the socket is shared with anything else |
+| API-6 | The boot id is on every response, 401s included, and on `/v1/health` | Restarts are visible from the VPC anyway; consumers need the boot id; DID squatting is closed by ADR 0039 ranges | — |
+| API-9 | Token comparison reveals the token length | Tokens are at least 32 random characters | shorter tokens are allowed |
+| CRYPTO-4 | The media WebSocket upgrade is not bound to a call | A property of signing v1; consumers must share one replay cache across replicas (`api/signing.md` §5) | signing v2 |
+| CRYPTO-8 | `GOSSIP_CONSUMER_CA_FILE` adds to the public roots | Needed for S3 and OTLP on the same client; matters only for names a public CA would certify | consumers move to a private PKI only |
+| DOS-2 (rest) | A forged response with a valid `z9hG4bK` branch is still parsed, without a token | sipgo does not expose its client transactions; dropping real responses kills calls (ADR 0007, 0042) | sipgo offers a transaction lookup |
+| DOS-7 (rest) | A panic inside sipgo's own read loop stops the process | Needs an upstream change; 34 fuzz targets found none | sipgo adds recover |
+| PRIV-4 | Recordings in the spool's `failed/` folder are never deleted automatically | Kept on purpose for the manual runbook; needs a retention decision (open question) | the product owner sets a retention |
+| INFRA-2, INFRA-4 | Actions and the Go build image are pinned by tag, not by SHA or digest | Dependabot added; pins could not be resolved from the audit session; CI has read-only tokens and no secrets | before CI gets secrets or pushes images |
+| INFRA-5, INFRA-6 | No workflow linter in CI; govulncheck not run in the audit session | Not available offline; CI runs govulncheck | — |
 
 ## 8. Hunt list (index)
 
