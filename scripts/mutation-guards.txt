@@ -136,3 +136,6 @@ M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction fail
 M64     | internal/app/connlimit.go | // guard:M64 | s/if l\.acquire\(ip\) \{/if true {/ | ./internal/app | ^(TestLimitListenerTotalCapAndRelease|TestHTTPConnectionsCappedPerIP)$
 M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/control | ^TestUnauthenticatedAnswersCloseTheConnection$
 M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/app | ^TestUnauthenticatedResponseClosesConnection$
+
+# Second code review of the 2026-12 audit (ADR 0042 amendments).
+M55     | internal/session/call_inbound.go | // guard:M55 | s/if owned \{ \/\/ guard:M55/if owned || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$

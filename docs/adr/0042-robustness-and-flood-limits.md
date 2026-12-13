@@ -159,8 +159,10 @@ should:
    a failed attempt: the attempt counts, the metadata is saved with a fixed `last_error`
    (never the panic value), and at the maximum spool age the item gives up and the failed
    recording callback goes out; before, it was retried for ever and leaked a file
-   descriptor each time. An inbound INVITE whose handling panics after a channel lease and an
-   RTP port pair were taken releases both (see item 10).
+   descriptor each time. `AcceptInbound` holds the channel lease (with its unconfirmed-call
+   slot, ADR 0038) and the RTP port pair until the call's actor runs; a panic before then,
+   which the inbound router contains and answers `500`, now releases both (and the call's
+   registry entry, if it was made). Guard M55.
 
    *(Amended after the red-team review, RT-03, 2026-12-13.)* Panic log lines, in a call or
    outside one, are limited across the process to a burst of 10, then 1 a second, as parse
