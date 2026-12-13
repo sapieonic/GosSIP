@@ -5,6 +5,8 @@ import (
 
 	"github.com/emiago/sipgo"
 	siplib "github.com/emiago/sipgo/sip"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Handler handles one request in its own goroutine (sipgo runs one per
@@ -69,6 +71,8 @@ func (s *Stack) OnUnhandledResponse(f func(*siplib.Response)) {
 }
 
 func (s *Stack) unhandledResponse(r *siplib.Response) {
+	// sipgo runs this on its own goroutine, with no recover (audit DOS-7).
+	defer core.Contain(s.log, core.ComponentSIP, "panic handling an unmatched SIP response")
 	if f := s.unhandled.Load(); f != nil {
 		(*f)(r)
 		return
@@ -92,6 +96,7 @@ func (s *Stack) registerHandlers() {
 
 func (s *Stack) dispatcher(i int) Handler {
 	return func(req *siplib.Request, tx siplib.ServerTransaction) {
+		defer s.recoverRequest(req, tx)
 		if !s.sane(req, tx) {
 			return
 		}
@@ -101,6 +106,20 @@ func (s *Stack) dispatcher(i int) Handler {
 		}
 		s.defaultHandler(req, tx)
 	}
+}
+
+// recoverRequest is deferred by the dispatcher, which sipgo runs on a goroutine of its own
+// with no recover: a panic in a handler (the dialog layer, the inbound checks) is logged
+// without the message, counted (sip_panics_total{component="sip"}) and answered 500,
+// unless that request is an ACK or already has a final answer; the stack serves on (audit
+// DOS-7, ADR 0042).
+func (s *Stack) recoverRequest(req *siplib.Request, tx siplib.ServerTransaction) {
+	pe := core.Contained(s.log, core.ComponentSIP, "panic handling a SIP request", recover())
+	if pe == nil || req.IsAck() {
+		return
+	}
+	defer func() { _ = recover() }() // building or sending the 500 must not panic again
+	s.respond(tx, siplib.NewResponseFromRequest(req, 500, "Server Internal Error", nil))
 }
 
 // sane applies the cheap request checks of PA-9 that sipgo does not: To,

@@ -395,6 +395,13 @@ func (s *panicStore) Put(ctx context.Context, obj Object, body io.ReadSeeker) er
 // A panic in an upload attempt (it reads the spool and talks to S3) is contained: the
 // attempt is retried like a failed one, and the recording is uploaded (audit DOS-7).
 func TestUploaderPanicIsRetried(t *testing.T) {
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentUploader {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
 	var ps *panicStore
 	e := newUploaderEnv(t, t.TempDir(), newFakeClock(), func(o *UploaderOptions) {
 		ps = &panicStore{MemStore: o.Store.(*MemStore)}
@@ -409,4 +416,7 @@ func TestUploaderPanicIsRetried(t *testing.T) {
 	e.run(t)
 	ev := e.sink.wait(t)
 	checkUploaded(t, e, ev, it, 5)
+	if n.Load() != 2 {
+		t.Fatalf("%d upload panics counted, want 2", n.Load())
+	}
 }

@@ -301,7 +301,7 @@ var table = [numMetrics]Def{
 		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
 	mPanics: {"sip_panics_total", Counter, "{panic}",
 		[]string{LabelConsumer, LabelComponent},
-		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
+		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound; the call ends with internal_error, or for callbacks and recorder only the event or recording is lost) or, with consumer none, on a goroutine that serves no single call (component sip: that request gets 500 or that datagram is dropped; inbound: the new call gets 500; trunks: the probe counts as an error; register: the attempt fails and is retried; recovery: that BYE counts as failed; uploader: the attempt is retried).", nil},
 	mPostDialDelay: {"sip_post_dial_delay_seconds", Histogram, "s",
 		[]string{LabelConsumer, LabelTrunk},
 		"Outbound calls: time from sending the INVITE to the first 180 or 183 (post-dial delay), once per call that rang.", postDialBuckets},

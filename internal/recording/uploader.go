@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
 )
 
@@ -461,7 +462,7 @@ func (u *Uploader) Run(ctx context.Context) error {
 			}
 			e.inFlight = true
 			inFlight++
-			go func(it SpoolItem) { results <- u.attempt(actx, it) }(e.item)
+			go func(it SpoolItem) { results <- u.safeAttempt(actx, it) }(e.item)
 		}
 		var sleepDone chan struct{}
 		cancelSleep := func() {}
@@ -540,6 +541,20 @@ func (u *Uploader) settle(r result) {
 	if r.outcome == outcomeDone || r.outcome == outcomeCallback {
 		u.reportSize()
 	}
+}
+
+// safeAttempt is attempt with a panic (reading the spool, talking to S3) logged, counted
+// (sip_panics_total{component="uploader"}) and taken as a failed attempt, retried after
+// the back-off like any other (audit DOS-7, ADR 0042). Without it the panic would end the
+// process, and a lost result would leave Run waiting for it.
+func (u *Uploader) safeAttempt(ctx context.Context, it SpoolItem) (r result) {
+	defer func() {
+		if core.Contained(u.log, core.ComponentUploader, "panic in a recording upload attempt", recover()) != nil {
+			it.Attempts++
+			r = result{item: it, outcome: outcomeRetry, due: u.o.Clock.Now().Add(u.backoff(it.Attempts))}
+		}
+	}()
+	return u.attempt(ctx, it)
 }
 
 // attempt makes one upload attempt for it, or emits the recording callback of an item

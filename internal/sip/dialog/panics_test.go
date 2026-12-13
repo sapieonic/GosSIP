@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,6 +117,13 @@ func TestDialogPanicTwiceDropsIt(t *testing.T) {
 // the app) answers the caller 500 and leaves the layer serving (audit DOS-7).
 func TestInboundHandlerPanicAnswers500(t *testing.T) {
 	t.Parallel()
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentInbound {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
 	e := newEnv(t, nil)
 	e.layer.SetInbound(func(*InboundDialog) { panic("injected inbound handler panic") })
 	r := newRawPeer(t, e)
@@ -130,6 +138,9 @@ func TestInboundHandlerPanicAnswers500(t *testing.T) {
 			t.Fatalf("final %d, want 500", res.StatusCode)
 		}
 		break
+	}
+	if n.Load() != 1 {
+		t.Fatalf("%d inbound panics counted, want 1", n.Load())
 	}
 	ch := make(chan *InboundDialog, 1)
 	e.layer.SetInbound(func(i *InboundDialog) { ch <- i })

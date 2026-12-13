@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -433,6 +434,13 @@ func TestDefaultJitter(t *testing.T) {
 // A panic in a probe (it reads the trunk's response) is contained: the probe counts as an
 // error, the registry keeps serving and the next probe runs (audit DOS-7).
 func TestProbePanicIsAnError(t *testing.T) {
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentTrunks {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
 	rig := newProbeRig(t)
 	spec := validSpec()
 	spec.Options = &OptionsSpec{Enabled: ptr(false)}
@@ -444,8 +452,8 @@ func TestProbePanicIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Result != ResultError {
-		t.Fatalf("check after a probe panic: %+v", res)
+	if res.Result != ResultError || n.Load() != 1 {
+		t.Fatalf("check after a probe panic: %+v, %d counted", res, n.Load())
 	}
 	res, err = rig.r.Check(context.Background(), agency, "main")
 	if err != nil || res.Result != ResultOK {

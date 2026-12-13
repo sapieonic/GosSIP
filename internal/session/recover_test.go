@@ -533,14 +533,21 @@ func (panicByer) ByeFromRecord(context.Context, dialog.Record, sip.Reason) error
 // trunk's answer) is contained: that BYE counts as failed, the call's final callback still
 // goes out and recovery finishes (audit DOS-7).
 func TestRecoverPanicIsAFailedBye(t *testing.T) {
+	var n atomic.Int32
+	core.SetPanicCounter(func(c string) {
+		if c == core.ComponentRecovery {
+			n.Add(1)
+		}
+	})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
 	e := crashedCall(t, baseReq())
 	r := newRig(t)
 	var done []string
 	rep := r.m.RecoverDialogs(recoverCtx(t), []journal.Entry{e}, RecoverOptions{
 		Byer: panicByer{}, Done: func(id string) { done = append(done, id) },
 	})
-	if rep.Calls != 1 || rep.ByeFailed != 1 {
-		t.Fatalf("report %+v", rep)
+	if rep.Calls != 1 || rep.ByeFailed != 1 || n.Load() != 1 {
+		t.Fatalf("report %+v, %d panics counted", rep, n.Load())
 	}
 	if h := r.oneHangup(e.CallID); h.Reason != core.ReasonEdgeRestart {
 		t.Fatalf("hangup %+v", h.Outcome)

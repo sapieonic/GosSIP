@@ -275,6 +275,9 @@ func (a *App) buildSIP() error {
 	a.onUndo(func() { _ = stack.Close() })
 	// Process-wide, like sipgo's package-level logger that carries the TCP lines.
 	sip.OnParseFailure(a.metrics.SIPParseError)
+	// Panics contained on goroutines that serve no single call (the SIP stack, probes,
+	// REGISTER loops, boot recovery, uploads; ADR 0042) count with consumer none.
+	core.SetPanicCounter(func(component string) { a.metrics.Panic(telemetry.ConsumerNone, component) })
 	dcfg := a.opts.Dialog
 	dcfg.Logger = a.log
 	if dcfg.SessionExpires == 0 && cfg.SessionExpires > 0 {

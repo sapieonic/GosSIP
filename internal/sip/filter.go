@@ -10,6 +10,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/netguard"
 )
 
@@ -60,7 +61,21 @@ func (s *Stack) dropped(ip netip.Addr, t Transport, reason string) {
 // segment boundaries. A dropped UDP datagram is discarded silently; a
 // dropped TCP read closes the connection, because a byte stream cannot skip
 // a chunk and stay framed.
-func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, error) {
+func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) (out []byte, err error) {
+	// It runs on sipgo's read loop, with no recover: a panic would stop all SIP on that
+	// transport. A panic drops the datagram, or closes the TCP connection (audit DOS-7).
+	defer func() {
+		if core.Contained(s.log, core.ComponentSIP, "panic in the SIP read filter", recover()) != nil {
+			out, err = nil, nil
+			if p.Transport != string(UDP) {
+				// The framing state may be half-updated (and its lock held): forget it.
+				if key, ok := streamKeyOf(p.LocalAddr, p.RemoteAddr); ok {
+					s.streams.forget(key)
+				}
+				err = errDropped
+			}
+		}
+	}()
 	ip := addrOf(p.RemoteAddr)
 	if p.Transport == string(UDP) {
 		if len(data) >= MaxUDPReceive { // guard:M63 a datagram sipgo may have cut is never parsed
