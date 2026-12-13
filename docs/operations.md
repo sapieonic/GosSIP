@@ -501,7 +501,7 @@ How the rules are written so they can fire:
 | `GossipTrunkHealthUnknown` | `sum by (instance, consumer) (sip_trunks{state="unknown"}) > 0` | 15m | info | Trunks with OPTIONS disabled (or not answered yet) have no `sip_trunk_up` series, so `GossipTrunkDown` cannot fire for them. Enable OPTIONS on every production trunk. |
 | `GossipRegisterFailures` | `sum by (instance, consumer, trunk, reason) (increase(sip_register_failures_total[30m])) > 0` | 0m | warn | Wrong credentials or realm (`reason="auth"`, retried only every 10 min), or the registrar is down or refusing (`timeout`, `rejected`, `error`). One failure in 30 min is enough: retries are too sparse for a higher threshold. |
 | `GossipNotRegistered` | `sip_registration_state < 2` | 10m | page | `sip_registration_state` is 0 (failed) or stuck at 1 (registering): the trunk will not route inbound calls to us once its binding expires. See `GossipRegisterFailures` for the reason and `GET /v1/trunks/{id}` for `last_sip_status` and `last_error`. |
-| `GossipCallsRefusedByLimits` | `sum by (instance, consumer, limit) (rate(sip_limit_refusals_total[5m])) > 0` | 5m | warn | Calls keep being refused by `limit`: `consumer_channels`/`consumer_cps` (the consumer's quota), `trunk_channels`/`trunk_cps` (the trunk's), `global_channels` (the host's ceiling), `rtp_ports`/`system_resources` (the host ran out of RTP ports or file descriptors; see `GossipOutOfRTPPortsOrFileDescriptors`) or `trunk_down`. Raise the limit, or the consumer must slow down. |
+| `GossipCallsRefusedByLimits` | `sum by (instance, consumer, limit) (rate(sip_limit_refusals_total[5m])) > 0` | 5m | warn | Calls keep being refused by `limit`: `consumer_channels`/`consumer_cps` (the consumer's quota), `trunk_channels`/`trunk_cps` (the trunk's), `global_channels` (the host's ceiling), `rtp_ports`/`system_resources` (the host ran out of RTP ports or file descriptors; see `GossipOutOfRTPPortsOrFileDescriptors`), `trunk_down`, or for inbound INVITEs `inbound_trunk_cps`/`inbound_unconfirmed_trunk`/`inbound_unconfirmed_consumer` (see "Channel quotas", inbound admission: a sustained rate with no answered calls suggests spoofed INVITEs). Raise the limit, or the consumer must slow down. |
 | `GossipOutOfRTPPortsOrFileDescriptors` | `sum by (instance, consumer, limit) (increase(sip_limit_refusals_total{limit=~"rtp_ports\|system_resources"}[5m])) > 0` | 0m | page | Calls are refused `503 capacity_exceeded` (outbound dials and inbound INVITEs) because the RTP port range is used up (`rtp_ports`: `GOSSIP_RTP_PORTS` must hold at least `GOSSIP_GLOBAL_CHANNELS` pairs, so ports leaked or another process holds them) or the process is out of file descriptors or socket buffers (`system_resources`: see `GossipFileDescriptorsNearLimit`, raise `ulimit -n`, look for leaked sockets). |
 | `GossipDialsRefused` | `sum by (instance, consumer, code) (rate(sip_control_requests_total{route="POST /v1/calls",code=~"429\|503"}[5m])) > 0` | 5m | warn | What consumers see: `POST /v1/calls` answered 429 (quota, CPS) or 503 (capacity, draining, trunk down). Read with `GossipCallsRefusedByLimits` for the reason. |
 | `GossipCarrierFailures` | `( sum by (instance, consumer, trunk) (rate(sip_final_responses_total{direction="outbound",code=~"5.."}[10m])) / sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) ) > 0.2 and sum by (instance, consumer, trunk) (rate(sip_invites_total{direction="outbound"}[10m])) > 0.05` | 10m | warn | Over 20 % of our INVITEs on a trunk get a 5xx from it (congestion, `carrier_congestion`; or the trunk refusing calls), with at least one call every 20 s so a few failures do not page. `direction="outbound"` counts only responses the trunk sent; responses we send to inbound calls are `direction="inbound"`. |
@@ -751,6 +751,25 @@ For example, 200 channels shared by a dialler and a voice bot: `AGENCY_RESERVED_
 `AGENCY_MAX_CHANNELS=150`, `VOICE_CORE_RESERVED_CHANNELS=40`, `VOICE_CORE_MAX_CHANNELS=140`
 (as in `gossip.env.example`): each always gets its reservation, and the 100 unreserved channels
 are shared up to each ceiling.
+
+**Inbound admission (ADR 0038).** An inbound call takes its channel at the INVITE, before the
+caller has shown it can receive our replies: a spoofer who forges a carrier's address can send
+INVITEs for a public DID and never ACK our 200, and each would hold a channel for the offer and
+up to 32 s of ACK wait. Three edge-wide limits bound this; they refuse with SIP 503 and
+`Retry-After: 1`, counted in `sip_limit_refusals_total{limit}`:
+
+| Setting | Default | Limit label |
+|---|---|---|
+| `GOSSIP_INBOUND_CPS_PER_TRUNK` | 10 new inbound calls per second per trunk (burst 10), separate from the trunk's outbound `cps` | `inbound_trunk_cps` |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | 20 calls per trunk between INVITE and ACK | `inbound_unconfirmed_trunk` |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | 50 such calls per consumer over all its trunks | `inbound_unconfirmed_consumer` |
+
+A real call is unconfirmed only from its INVITE to the ACK of our 200, normally well under the
+offer budget (`GOSSIP_OFFER_BUDGET`, 4 s), so the defaults leave room for about 5 inbound calls
+per second per trunk even with a slow consumer. Raise them for a trunk with more inbound
+traffic than that; do not set them to 0 on an edge reachable from the internet. The caps apply
+on top of reservations: a consumer below its reservation can still be refused by them, so a
+flood aimed at one consumer's DIDs does not reach the other consumer's channels.
 
 ### Recording spool and `failed/`
 

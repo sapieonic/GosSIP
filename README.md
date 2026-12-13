@@ -183,6 +183,9 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
 | `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). May instead be read from the file named by GOSSIP_ADMIN_TOKEN_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
+| `GOSSIP_INBOUND_CPS_PER_TRUNK` | `10` | no | New inbound calls per second accepted on each trunk (token bucket, burst max(1, rate)), separate from the trunk's outbound cps; above it an INVITE gets 503 with Retry-After (sip_limit_refusals_total limit inbound_trunk_cps); 0 disables (ADR 0038). |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | `20` | no | Most inbound calls per trunk that hold a channel before the caller's ACK (offered, or answered and not yet ACKed); more get 503 with Retry-After (limit inbound_unconfirmed_trunk), so spoofed INVITEs that never ACK cannot hold the channel pool; 0 disables (ADR 0038). |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | `50` | no | Most inbound calls per consumer, over all its trunks, that hold a channel before the caller's ACK; more get 503 with Retry-After (limit inbound_unconfirmed_consumer); 0 disables (ADR 0038). |
 | `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
 | `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
 | `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s). |

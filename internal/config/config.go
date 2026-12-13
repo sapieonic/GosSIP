@@ -66,6 +66,12 @@ type Config struct {
 	AdminToken core.Secret
 	// GlobalChannels is the ceiling of simultaneous calls on the edge.
 	GlobalChannels int
+	// InboundCPSPerTrunk is each trunk's inbound call rate, and InboundUnconfirmedPerTrunk
+	// and InboundUnconfirmedPerConsumer cap the inbound calls not yet confirmed by an ACK
+	// (ADR 0038); 0 disables each. Load sets the defaults (10, 20, 50); the zero Config has
+	// them off.
+	InboundCPSPerTrunk                                        float64
+	InboundUnconfirmedPerTrunk, InboundUnconfirmedPerConsumer int
 
 	// DialResponseTimeout is how long POST /v1/calls waits for a first 1xx.
 	DialResponseTimeout time.Duration

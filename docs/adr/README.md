@@ -6,14 +6,14 @@ Decision, Consequences and References. Every ADR's References either cite the re
 library choices also cite `docs/research/library-evaluation.md` §n.
 
 ADRs 0001–0014 record the agreed decisions of the product brief (§2); they are not re-opened.
-ADRs 0015–0037 record choices made since, from the research notes and lead and product
+ADRs 0015–0038 record choices made since, from the research notes and lead and product
 decisions.
 
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
 
-All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12; 0037 on 2026-12-13, from the security audit); 0025
-and 0002 are partially superseded (by 0027 and 0029).
+All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12; 0037–0038 on 2026-12-13, from the security audit); 0025,
+0002 and 0021 are partially superseded (by 0027, 0029 and 0038).
 
 | ADR | Title |
 |---|---|
@@ -37,7 +37,7 @@ and 0002 are partially superseded (by 0027 and 0029).
 | [0018](0018-failure-mapping-precedence.md) | Failure mapping: precedence of local causes, Q.850 and SIP codes |
 | [0019](0019-consumer-scoped-ids-and-404.md) | Consumer-scoped ids; 404 across consumers; DID conflict is 409 |
 | [0020](0020-call-actor-concurrency.md) | One goroutine per call owns the call state |
-| [0021](0021-channel-quota-model.md) | Channel quotas: reserved, shared and maximum |
+| [0021](0021-channel-quota-model.md) | Channel quotas: reserved, shared and maximum (inbound part superseded by 0038) |
 | [0022](0022-consumer-url-allowlist.md) | Consumer URLs must match configured prefixes |
 | [0023](0023-strict-rtp-latching.md) | Strict symmetric RTP latching |
 | [0024](0024-session-timers.md) | Session timers: ask to be refreshed, refresh if a trunk insists |
@@ -54,3 +54,4 @@ and 0002 are partially superseded (by 0027 and 0029).
 | [0035](0035-trace-sampling.md) | Trace sampling: parent-based ratio, every call by default |
 | [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses |
 | [0037](0037-dial-string-must-read-back.md) | The dial string must read back as the checked number |
+| [0038](0038-inbound-admission.md) | Inbound admission: a call rate per trunk and a cap on calls not yet ACKed |

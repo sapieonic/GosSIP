@@ -256,7 +256,9 @@ rules:
     description: >-
       Calls keep being refused by limit: consumer_channels or consumer_cps (the consumer's
       quota), trunk_channels or trunk_cps (the trunk's), global_channels (the host's ceiling),
-      rtp_ports or system_resources (the host ran out), or trunk_down. Raise the limit, or the
+      rtp_ports or system_resources (the host ran out), trunk_down, or for inbound INVITEs
+      inbound_trunk_cps, inbound_unconfirmed_trunk or inbound_unconfirmed_consumer (ADR 0038:
+      a burst of INVITEs that are not ACKed may be spoofed). Raise the limit, or the
       consumer must slow down.
     runbook: docs/operations.md#channel-quotas
 

@@ -273,7 +273,7 @@ var table = [numMetrics]Def{
 		"Requests that reused an Idempotency-Key (replayed, conflict, in_progress).", nil},
 	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelLimit},
-		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
+		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports, system_resources; inbound only: inbound_trunk_cps, inbound_unconfirmed_trunk, inbound_unconfirmed_consumer), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
 	mDIDPuts: {"sip_did_puts_total", Counter, "{request}",
 		[]string{LabelConsumer, LabelResult},
 		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration.", nil},

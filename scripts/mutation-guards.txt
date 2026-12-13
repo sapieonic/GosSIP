@@ -90,3 +90,7 @@ M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/trunks | ^TestDialableKeepsAllowedNumbersInsideTheAllowlist$
 M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/netguard | ^TestClassifySIPKnown$
 M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per consumer | s/l\.inUnconfConsumer > 0 && /false \&\& / | ./internal/limits | ^TestInboundUnconfirmedCaps$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/limits | ^(TestInboundUnconfirmedCaps|TestInboundConfirm)$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
+M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$

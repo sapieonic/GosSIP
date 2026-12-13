@@ -41,7 +41,7 @@ type TrunkSource interface {
 // Limiter takes the channel and CPS lease of a call (*limits.Limiter).
 type Limiter interface {
 	AcquireOutbound(ctx context.Context, c core.ConsumerID, t limits.Trunk) (limits.Lease, error)
-	AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.Lease, error)
+	AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.InboundLease, error)
 }
 
 // Dialog is one outbound SIP dialog (*dialog.OutboundDialog).

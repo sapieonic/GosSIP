@@ -331,6 +331,11 @@ func (c *call) onEvent(ev dialog.Event) {
 		return
 	}
 	c.inviteEvent(ev)
+	if _, ok := ev.(dialog.Answered); ok && c.in2 != nil {
+		// The caller's ACK of our 200: the call is confirmed and no longer counts against
+		// the unconfirmed inbound caps (ADR 0038).
+		c.in2.lease.Confirm()
+	}
 	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
 		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
 		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).

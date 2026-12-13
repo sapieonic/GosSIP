@@ -103,7 +103,8 @@ func (l *loader) readFileVariant(name string) (val string, set, handled bool) {
 // Warnings returns the configuration choices that are valid but risky in production, one
 // sentence each, for the start-up log: no edge-wide destination allowlist (toll fraud
 // with a leaked token), with two or more consumers a consumer without reserved channels
-// whose ceiling is the whole edge (it can starve the others), and OTEL_* variables set
+// whose ceiling is the whole edge (it can starve the others), no cap on inbound calls that
+// are not yet ACKed (spoofed INVITEs can hold the pool), and OTEL_* variables set
 // while OTEL_ENABLED is not true (ADR 0032).
 func (c Config) Warnings() []string {
 	var out []string
@@ -117,10 +118,13 @@ func (c Config) Warnings() []string {
 		for _, id := range c.ConsumerIDs() {
 			cons := c.Consumers[id]
 			if cons.ReservedChannels == 0 && cons.MaxChannels >= c.GlobalChannels {
-				out = append(out, fmt.Sprintf("%s is 0 and %s equals %sGLOBAL_CHANNELS (%d): one consumer can take every channel and starve the others; set a reservation or a lower ceiling (docs/operations.md, \"Channel quotas\")",
+				out = append(out, fmt.Sprintf("%s is 0 and %s equals %sGLOBAL_CHANNELS (%d): one consumer can take every channel and starve the others, and so can spoofed inbound INVITEs for its DIDs that are never ACKed (each holds a channel for up to 36 s, bounded only by GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK and _PER_CONSUMER); set a reservation or a lower ceiling (docs/operations.md, \"Channel quotas\")",
 					ConsumerVarName(id, "RESERVED_CHANNELS"), ConsumerVarName(id, "MAX_CHANNELS"), Prefix, c.GlobalChannels))
 			}
 		}
+	}
+	if c.InboundUnconfirmedPerTrunk == 0 && c.InboundUnconfirmedPerConsumer == 0 {
+		out = append(out, Prefix+"INBOUND_UNCONFIRMED_PER_TRUNK and "+Prefix+"INBOUND_UNCONFIRMED_PER_CONSUMER are 0: INVITEs from a spoofed trunk address that are never ACKed can hold every channel of the edge for up to 36 s each (ADR 0038)")
 	}
 	return out
 }

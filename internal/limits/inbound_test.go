@@ -66,3 +66,55 @@ func TestInboundUnconfirmedCaps(t *testing.T) {
 		t.Fatalf("the other consumer's inbound call refused: %v", err)
 	}
 }
+
+// Confirm (the caller's ACK) frees the unconfirmed slot but keeps the channel; Release
+// frees both, once, whether or not the call was confirmed. Disabled caps admit freely.
+func TestInboundConfirm(t *testing.T) {
+	l, err := New(Config{GlobalChannels: 10, Consumers: map[core.ConsumerID]ConsumerQuota{agency: {0, 10, 5}},
+		Clock: newFakeClock(), InboundTrunkCPS: 100, InboundUnconfirmedTrunk: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := trunk(agency, "t", 0, 0)
+	a, _ := l.AcquireInbound(agency, tr)
+	b, _ := l.AcquireInbound(agency, tr)
+	if _, err := l.AcquireInbound(agency, tr); limitOf(err) != LimitInboundUnconfirmedTrunk {
+		t.Fatalf("third unconfirmed: %v", err)
+	}
+	a.Confirm()
+	a.Confirm()
+	if l.UnconfirmedInbound(agency) != 1 || l.Active() != 2 {
+		t.Fatalf("after Confirm: unconfirmed %d, active %d", l.UnconfirmedInbound(agency), l.Active())
+	}
+	c, err := l.AcquireInbound(agency, tr)
+	if err != nil {
+		t.Fatalf("after Confirm: %v", err)
+	}
+	a.Release()
+	b.Release()
+	b.Confirm() // after Release: nothing
+	c.Release()
+	c.Release()
+	if l.UnconfirmedInbound(agency) != 0 || l.Active() != 0 || l.TrunkActive(tr.Key) != 0 {
+		t.Fatalf("not back to zero: unconfirmed %d, active %d", l.UnconfirmedInbound(agency), l.Active())
+	}
+	o, err := l.AcquireOutbound(t.Context(), agency, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.UnconfirmedInbound(agency) != 0 {
+		t.Fatal("an outbound call counted as unconfirmed inbound")
+	}
+	o.Release()
+
+	off, err := New(Config{GlobalChannels: 100, Consumers: map[core.ConsumerID]ConsumerQuota{agency: {0, 100, 5}},
+		Clock: newFakeClock(), InboundTrunkCPS: -1, InboundUnconfirmedTrunk: -1, InboundUnconfirmedConsumer: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		if _, err := off.AcquireInbound(agency, tr); err != nil {
+			t.Fatalf("caps off: call %d refused: %v", i+1, err)
+		}
+	}
+}

@@ -355,7 +355,10 @@ func (a *App) buildTrunks() error {
 	for id, c := range cfg.Consumers {
 		quotas[id] = limits.ConsumerQuota{Reserved: c.ReservedChannels, Max: c.MaxChannels, CPS: c.CPS}
 	}
-	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas})
+	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas,
+		InboundTrunkCPS:            offIfZero(cfg.InboundCPSPerTrunk),
+		InboundUnconfirmedTrunk:    offIfZero(cfg.InboundUnconfirmedPerTrunk),
+		InboundUnconfirmedConsumer: offIfZero(cfg.InboundUnconfirmedPerConsumer)})
 	if err != nil {
 		return err
 	}
@@ -788,4 +791,13 @@ func (a *App) rtpConfig() rtp.Config {
 // countPanic counts panics a component contains itself (sip_panics_total).
 func (a *App) countPanic(component string) func(core.ConsumerID) {
 	return func(c core.ConsumerID) { a.metrics.Panic(string(c), component) }
+}
+
+// offIfZero maps a configuration value where 0 disables a limit to limits.Config, where 0
+// means the default and a negative value disables it.
+func offIfZero[T int | float64](v T) T {
+	if v == 0 {
+		return -1
+	}
+	return v
 }
