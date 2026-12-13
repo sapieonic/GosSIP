@@ -11,11 +11,21 @@ import (
 	"github.com/sapieonic/gossip/internal/core"
 )
 
-// WithRandomBranch is a sipgo client option for Client.Do: sipgo builds the missing headers
-// as it does by default, then the top Via's branch is replaced by one from
+// Do sends req over t in a new client transaction and returns its final response. sipgo
+// builds the missing headers as it does by default, but the top Via's branch comes from
 // core.NewSIPBranch, because sipgo draws its branches from math/rand (red team RT-02,
-// ADR 0042). Pass it on every Do of a request that has no Via of its own.
-func WithRandomBranch(c *sipgo.Client, req *siplib.Request) error {
+// ADR 0042).
+func (s *Stack) Do(ctx context.Context, t Transport, req *siplib.Request) (*siplib.Response, error) {
+	c := s.Client(t)
+	if c == nil {
+		return nil, fmt.Errorf("sip: no client for transport %q", t)
+	}
+	return c.Do(ctx, req, withRandomBranch)
+}
+
+// withRandomBranch is the sipgo client option of Do: sipgo builds the missing headers,
+// then the top Via's branch is replaced by one from core.NewSIPBranch.
+func withRandomBranch(c *sipgo.Client, req *siplib.Request) error {
 	if err := sipgo.ClientRequestBuild(c, req); err != nil {
 		return err
 	}
@@ -25,11 +35,11 @@ func WithRandomBranch(c *sipgo.Client, req *siplib.Request) error {
 	return nil
 }
 
-// DoDigest answers the 401 or 407 challenge res to req with digest credentials and sends
-// req again in a new transaction, with CSeq + 1 and a fresh Via, as sipgo's DoDigestAuth
-// does, but with a branch from crypto/rand (WithRandomBranch). It returns the final
+// DoDigest answers the 401 or 407 challenge res to req, sent with Do over t, with digest
+// credentials and sends req again in a new transaction, with CSeq + 1 and a fresh Via, as
+// sipgo's DoDigestAuth does, but with a branch from crypto/rand. It returns the final
 // response.
-func DoDigest(ctx context.Context, c *sipgo.Client, req *siplib.Request, res *siplib.Response, username, password string) (*siplib.Response, error) {
+func (s *Stack) DoDigest(ctx context.Context, t Transport, req *siplib.Request, res *siplib.Response, username, password string) (*siplib.Response, error) {
 	chal, err := Challenge(res)
 	if err != nil {
 		return nil, err
@@ -54,5 +64,5 @@ func DoDigest(ctx context.Context, c *sipgo.Client, req *siplib.Request, res *si
 		cseq.SeqNo++
 	}
 	req.RemoveHeader("Via")
-	return c.Do(ctx, req, WithRandomBranch)
+	return s.Do(ctx, t, req)
 }

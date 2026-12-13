@@ -72,10 +72,11 @@ should:
    `Client.Do` and `DoDigestAuth` add, draw from process-global `math/rand`, whose output can
    be predicted from enough observed values. Every tag the edge issues now comes from
    `core.NewSIPTag` and every Via branch from `core.NewSIPBranch` (`crypto/rand`, 130 bits;
-   branches keep the `z9hG4bK` cookie). Probes and REGISTER send through `Client.Do` with
-   `sip.WithRandomBranch`, and answer a challenge with `sip.DoDigest` instead of sipgo's
-   `DoDigestAuth`. The linter (forbidigo, `.golangci.yml`) refuses the sipgo generators
-   outside `test/`, and `core.TestNoSIPDoWithoutRandomBranch` a `Do` without an option.
+   branches keep the `z9hG4bK` cookie). Probes and REGISTER send through `sip.Stack.Do`, which
+   replaces sipgo's branch, and answer a challenge with `sip.Stack.DoDigest` instead of
+   sipgo's `DoDigestAuth`. The linter (forbidigo, `.golangci.yml`) refuses the sipgo
+   generators and sipgo's `Client.Do` outside `test/` (`Client.Do` is allowed only inside
+   `sip.Stack.Do`).
 
    *(Amended after the second code review, D6, 2026-12-13.)* The same holds for the ULIDs
    in the edge's ids (`boot_`, `call_`, `str_`, `evt_`, and the local part of our SIP

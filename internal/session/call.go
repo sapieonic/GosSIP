@@ -176,7 +176,7 @@ func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer
 		state:     core.StateDialing,
 		dir:       dir,
 		createdAt: now,
-		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
+		sipCallID: strings.ToLower(core.NewULID()) + "@" + m.cfg.ExternalIP.String(),
 		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID, req.TrunkID),
 	}
 	c.ringTimeout = req.RingTimeout
@@ -214,8 +214,6 @@ func (c *call) setSIPCallID(id string) {
 		c.span.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID))
 	}
 }
-
-func ulid16() string { return strings.TrimPrefix(newCallID(), "call_") }
 
 // releaseResources frees what Dial took before the actor started (registration refused):
 // result is why, on the call span that ends here.

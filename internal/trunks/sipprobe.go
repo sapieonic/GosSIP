@@ -3,11 +3,9 @@ package trunks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
-	"github.com/emiago/sipgo"
 	siplib "github.com/emiago/sipgo/sip"
 
 	"github.com/sapieonic/gossip/internal/core"
@@ -25,7 +23,8 @@ var errNoAddress = errors.New("trunks: no pinned address")
 // SIPStack is what SIPProber needs from the SIP stack; *sip.Stack
 // implements it.
 type SIPStack interface {
-	Client(t sip.Transport) *sipgo.Client
+	Do(ctx context.Context, t sip.Transport, req *siplib.Request) (*siplib.Response, error)
+	DoDigest(ctx context.Context, t sip.Transport, req *siplib.Request, res *siplib.Response, username, password string) (*siplib.Response, error)
 	Contact(t sip.Transport, user string) *siplib.ContactHeader
 }
 
@@ -61,21 +60,17 @@ func (p *SIPProber) Probe(ctx context.Context, t Target, kind ProbeKind) Outcome
 	if len(t.Addresses) == 0 {
 		return Outcome{Result: ResultError, Err: errNoAddress}
 	}
-	cli := p.stack.Client(t.Transport)
-	if cli == nil {
-		return Outcome{Result: ResultError, Err: fmt.Errorf("trunks: no client for transport %q", t.Transport)}
-	}
 	req := p.build(t, kind)
 
 	start := time.Now()
-	res, err := cli.Do(ctx, req, sip.WithRandomBranch)
+	res, err := p.stack.Do(ctx, t.Transport, req)
 	if err != nil {
 		return failure(err)
 	}
 	if (res.StatusCode == 401 || res.StatusCode == 407) && t.Auth.Username != "" && !t.Auth.Password.IsZero() {
 		if _, rerr := sip.CheckRealm(res, t.Auth.Realm); rerr == nil {
 			start = time.Now()
-			res2, err := sip.DoDigest(ctx, cli, req, res, t.Auth.Username, t.Auth.Password.Reveal())
+			res2, err := p.stack.DoDigest(ctx, t.Transport, req, res, t.Auth.Username, t.Auth.Password.Reveal())
 			if err != nil {
 				return failure(err)
 			}

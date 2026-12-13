@@ -21,10 +21,9 @@ linters:
   settings:
     # Generators that draw from math/rand where the edge needs unguessable values (audit
     # VOIP-8, red team RT-02). Every id comes from core.NewULID, every SIP tag and Via
-    # branch from core.NewSIPTag and core.NewSIPBranch (crypto/rand); a request sent with
-    # sipgo's Client.Do passes sip.WithRandomBranch (checked by
-    # core.TestNoSIPDoWithoutRandomBranch). Tests may use all of them, and code under test/
-    # (the simulated trunk) the sipgo generators (see exclusions).
+    # branch from core.NewSIPTag and core.NewSIPBranch (crypto/rand); a request is sent
+    # with sip.Stack.Do, the one caller of sipgo's Client.Do. Tests may use all of them, and
+    # code under test/ (the simulated trunk) the sipgo generators (see exclusions).
     forbidigo:
       analyze-types: true
       forbid:
@@ -36,10 +35,13 @@ linters:
           msg: "sipgo-random: uses math/rand; use core.NewSIPTag or core.NewSIPBranch (red team RT-02)"
         - pattern: ^(sipgo\.)?(\*?Client\.)?(DoDigestAuth|TransactionDigestAuth)$
           pkg: ^github\.com/emiago/sipgo$
-          msg: "sipgo-random: adds a Via branch from math/rand; use sip.DoDigest (red team RT-02)"
+          msg: "sipgo-random: adds a Via branch from math/rand; use sip.Stack.DoDigest (red team RT-02)"
+        - pattern: ^(sipgo\.)?(\*?Client\.)?Do$
+          pkg: ^github\.com/emiago/sipgo$
+          msg: "sipgo-random: Client.Do adds a Via branch from math/rand; use sip.Stack.Do (red team RT-02)"
         - pattern: ^sipgo\.ClientRequestAddVia$
           pkg: ^github\.com/emiago/sipgo$
-          msg: "sipgo-random: adds a Via branch from math/rand; use sip.WithRandomBranch (red team RT-02)"
+          msg: "sipgo-random: adds a Via branch from math/rand; use sip.Stack.Do (red team RT-02)"
     misspell:
       locale: UK
     gosec:
@@ -69,6 +71,9 @@ linters:
       - path: ^test/
         linters: [forbidigo]
         text: sipgo-random
+      - path: ^internal/sip/branch\.go$
+        linters: [forbidigo]
+        text: Client\.Do adds
 formatters:
   enable:
     - gofmt
