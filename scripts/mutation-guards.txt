@@ -138,7 +138,7 @@ M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "c
 M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/app | ^TestUnauthenticatedResponseClosesConnection$
 
 # Second code review of the 2026-12 audit (ADR 0042 amendments).
-M55     | internal/session/call_inbound.go | // guard:M55 | s/if owned \{ \/\/ guard:M55/if owned || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
+M55     | internal/session/call_inbound.go | // guard:M55 | s/if handedOver \{ \/\/ guard:M55/if handedOver || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
 M56     | internal/contract/location.go | // guard:M56 | s/if !isIndex\(name\) && /if false \&\& !isIndex(name) \&\& / | ./internal/contract | ^TestErrorLocationHidesClientChosenKeys$
 M57     | internal/control/authlimit.go | // guard:M57 | s/cmp\.Compare\(y\.tokens, x\.tokens\)/cmp.Compare(x.tokens, y.tokens)/ | ./internal/control | ^TestAuthLimiterEvictionKeepsThrottledSources$
 

@@ -125,37 +125,36 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	// Until the call's actor runs, AcceptInbound owns the lease and the port pair: a panic
-	// before then (contained by the router, which answers 500) must release them, or a
-	// crafted INVITE that trips a bug here at line rate would use up the channel pool and
-	// the inbound unconfirmed-call cap (review D5, ADR 0042).
+	// Until the call's actor runs, AcceptInbound owns the lease and the port pair: a
+	// refusal below, or a panic (contained by the router, which answers 500), releases them
+	// here, or a crafted INVITE that trips a bug here at line rate would use up the channel
+	// pool and the inbound unconfirmed-call cap (review D5, ADR 0042). Lease.Release and
+	// releaseResources are safe to call once more.
 	var (
 		stream     MediaStream
 		cl         *call
 		registered bool
-		owned      bool
+		handedOver bool
+		released   = "internal_error" // the call span's result when released here
 	)
 	defer func() {
-		if owned { // guard:M55 a panic before the actor owns them releases the lease and ports
+		if handedOver { // guard:M55 a panic before the actor owns them releases the lease and ports
 			return
 		}
-		switch {
-		case cl != nil:
-			cl.releaseResources("internal_error")
+		if cl != nil {
+			cl.releaseResources(released)
 			if registered {
 				m.retire(cl.e)
 			}
-		default:
-			if stream != nil {
-				_ = stream.Close()
-			}
-			lease.Release()
+			return
 		}
-	}()
-	stream, err = m.d.Streams.Allocate()
-	if err != nil {
-		owned = true // nothing to hand over: released here
+		if stream != nil {
+			_ = stream.Close()
+		}
 		lease.Release()
+	}()
+	st, err := m.d.Streams.Allocate()
+	if err != nil {
 		refused("capacity_exceeded")
 		if l, ok := resourceLimit(err); ok {
 			m.d.Metrics.LimitRefusal(string(c), string(l))
@@ -166,6 +165,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
+	stream = st
 	cl = m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
 	cl.did = r.DID.Number
 	if cl.spanRec {
@@ -178,8 +178,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.in2 = &inboundState{dlg: d, route: r, lease: lease, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
-		owned = true // released here
-		cl.releaseResources("draining")
+		released = "draining"
 		refused("draining")
 		reject(503, m.retryAfter())
 		return
@@ -188,7 +187,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.startInvite(trace.SpanKindServer)
 	cl.event("sip.invite.sent")
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionInbound), 1)
-	owned = true // the actor owns the lease, the ports and the registry entry from here
+	handedOver = true // the actor owns the lease, the ports and the registry entry from here
 	go cl.run()
 }
 
