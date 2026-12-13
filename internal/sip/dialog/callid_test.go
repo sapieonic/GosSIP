@@ -45,3 +45,33 @@ func TestHasCallID(t *testing.T) {
 		t.Error("ended inbound dialog still reported")
 	}
 }
+
+// Known answers by Call-ID and the edge's own tag (the To tag of the peer's in-dialog
+// requests): the local From tag of an outbound call, the To tag the edge put on its
+// responses to an inbound one (audit DOS-1).
+func TestKnownByCallIDAndLocalTag(t *testing.T) {
+	t.Parallel()
+	e, ch := inboundEnv(t, nil)
+	p := newPeer(t, e, sip.UDP)
+	od := e.invite(e.target(p.addr, sip.UDP))
+	if !e.layer.Known(od.CallID(), od.LocalTag()) || !e.layer.Known(od.CallID(), "") {
+		t.Error("outbound dialog not known by its local tag")
+	}
+	if e.layer.Known(od.CallID(), "forged") || e.layer.Known("", od.LocalTag()) || e.layer.Known("nope", "") {
+		t.Error("dialog known by a tag or Call-ID the edge did not issue")
+	}
+	p.nextInvite().send(486, "Busy Here", nil)
+	expect[Failed](t, od)
+
+	r := newRawPeer(t, e)
+	inv, in := incoming(t, r, ch, callerOffer())
+	if !e.layer.Known(inv.CallID().Value(), in.LocalTag()) {
+		t.Error("pending inbound dialog not known by its local tag")
+	}
+	if tag, _ := inv.From().Params.Get("tag"); e.layer.Known(inv.CallID().Value(), tag) {
+		t.Error("inbound dialog known by the caller's own tag")
+	}
+	if err := in.Reject(486, sip.Reason{}); err != nil {
+		t.Fatal(err)
+	}
+}
