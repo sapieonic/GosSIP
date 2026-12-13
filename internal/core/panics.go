@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Components of a per-call goroutine, as reported in PanicError.Component and the
@@ -92,7 +93,7 @@ func allowPanicLog(now time.Time) (ok bool, suppressed int) {
 }
 
 // Log writes the panic with its stack at error level, within the process-wide panic log
-// limit. The panic value is cut to maxPanicText bytes.
+// limit. The panic value is cut to at most maxPanicText bytes, on a rune boundary.
 func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	if log == nil {
 		return
@@ -103,7 +104,11 @@ func (e *PanicError) Log(log *slog.Logger, msg string, args ...any) {
 	}
 	v := fmt.Sprint(e.Value)
 	if len(v) > maxPanicText {
-		v = v[:maxPanicText] + "…"
+		n := maxPanicText
+		for n > 0 && !utf8.RuneStart(v[n]) {
+			n-- // cut on a rune boundary: the line stays valid UTF-8
+		}
+		v = v[:n] + "…"
 	}
 	args = append(args, "component", e.Component, "panic", v, "stack", string(e.Stack))
 	if suppressed > 0 {
