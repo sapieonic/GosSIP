@@ -45,8 +45,12 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
+      # The input goes through the environment, never into the script text, so a
+      # dispatcher cannot inject shell (audit INFRA-1).
       - name: soak (tag soak)
-        run: make soak SOAK_DURATION=${{ inputs.soak_duration || '10m' }}
+        env:
+          SOAK_DURATION: ${{ inputs.soak_duration || '10m' }}
+        run: make soak SOAK_DURATION="$SOAK_DURATION"
 
   # OTLP overhead (ADR 0032 §8): telemetry off / on / collector down at 200 live calls.
   # Shared runners are too noisy for the 5 % CPU budget to gate anything, so the run only

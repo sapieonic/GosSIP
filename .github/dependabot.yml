@@ -1,0 +1,19 @@
+# Keeps third-party pins fresh (security audit 2026-12, INFRA-2/INFRA-4): GitHub Actions,
+# Go modules and the Docker base images. Updates arrive as pull requests and go through CI.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
