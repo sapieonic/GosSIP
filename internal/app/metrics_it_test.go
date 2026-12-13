@@ -282,6 +282,11 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	// Only a bug produces a panic: its series are checked where one is injected
 	// (internal/session, callbacks, recording, rtp and ws panic tests).
 	delete(want, "sip_panics_total")
+	// A gateway sending DTMF under its own SSRC, and a client over an HTTP connection cap,
+	// are checked where they are produced: rtp's TestStreamDTMFUnderOtherSSRCWhileAudioFlows
+	// IsDroppedVisibly with adapters' TestRTPReporterDeltas, and TestHTTPConnectionsCappedPerIP.
+	delete(want, "sip_rtp_dtmf_foreign_ssrc_drops_total")
+	delete(want, "sip_http_connections_refused_total")
 	// The export-health families (OpenTelemetry design §4) have series only while OTLP
 	// export is on, and this harness runs with it off.
 	for _, name := range []string{
