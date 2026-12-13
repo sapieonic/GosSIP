@@ -128,3 +128,32 @@ func TestPortPoolConcurrent(t *testing.T) {
 		t.Fatalf("free %d, size %d", p.Free(), p.Size())
 	}
 }
+
+// The order in which pairs are handed out is not a fixed ring (audit VOIP-7): someone who
+// watched one full cycle of allocations (each released at once) cannot predict the next.
+func TestPortPoolOrderNotPredictable(t *testing.T) {
+	p, err := NewPortPool(10000, 10199) // 100 pairs
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []int
+	for range p.Size() {
+		pr, err := p.Allocate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, pr.RTP)
+		p.Release(pr)
+	}
+	hits := 0
+	for i := range p.Size() {
+		pr, _ := p.Allocate()
+		if pr.RTP == seen[i] {
+			hits++
+		}
+		p.Release(pr)
+	}
+	if hits > p.Size()/10 {
+		t.Errorf("predicted %d of %d later RTP ports from one observed cycle", hits, p.Size())
+	}
+}
