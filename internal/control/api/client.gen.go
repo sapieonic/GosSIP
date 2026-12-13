@@ -126,7 +126,11 @@ type ClientInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+	// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+	// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+	// `00441234567`, an international number) → destination prefix allowed
 	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -144,7 +148,11 @@ type ClientInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+	// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+	// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+	// `00441234567`, an international number) → destination prefix allowed
 	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -437,7 +445,11 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+// `00441234567`, an international number) → destination prefix allowed
 // (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 // caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 // `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -465,7 +477,11 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+// `00441234567`, an international number) → destination prefix allowed
 // (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 // caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 // `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -1684,7 +1700,11 @@ type ClientWithResponsesInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+	// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+	// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+	// `00441234567`, an international number) → destination prefix allowed
 	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -1702,7 +1722,11 @@ type ClientWithResponsesInterface interface {
 	// outcomes" in the API description. Checks run in this order, and the first failure is
 	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
-	// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+	// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+	// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+	// `00441234567`, an international number) → destination prefix allowed
 	// (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 	// caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 	// `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -3372,7 +3396,11 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+// `00441234567`, an international number) → destination prefix allowed
 // (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 // caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 // `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -3396,7 +3424,11 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 // outcomes" in the API description. Checks run in this order, and the first failure is
 // returned: schema → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
-// `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+// `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+// example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+// `00441234567`, an international number) → destination prefix allowed
 // (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
 // caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
 // `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity

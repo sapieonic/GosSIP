@@ -242,8 +242,13 @@ func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
 	if callID == "" {
 		callID = randomHex(16)
 	}
-	callee := sip.FormatNumber(p.To, t.NumberFormat, t.CountryCode)
-	caller := sip.FormatNumber(p.From, t.NumberFormat, t.CountryCode)
+	// A number the format would turn into another one (a national +91 0… becomes the
+	// international "00…") is never written; session.Manager.Dial refuses it first.
+	callee, okTo := sip.DialString(p.To, t.NumberFormat, t.CountryCode)
+	caller, okFrom := sip.DialString(p.From, t.NumberFormat, t.CountryCode)
+	if !okTo || !okFrom {
+		return nil, fmt.Errorf("%w: number changes meaning in format %q", ErrInvalidTarget, t.NumberFormat)
+	}
 	ruri := siplib.Uri{Scheme: "sip", User: callee, Host: host}
 	if port != 5060 {
 		ruri.Port = port

@@ -59,6 +59,19 @@ func FormatNumber(e164 string, f NumberFormat, cc string) string {
 	}
 }
 
+// DialString writes e164 in format f with country code cc, as FormatNumber does, and
+// reports whether the result reads back (ParseNumber, the way a carrier with that format
+// reads a user part) as exactly e164. It is false for input that is not "+" and digits,
+// and for numbers that a national format cannot carry unchanged: with country code 91,
+// +910441234567 is written "00441234567" in national_0, which reads back as the
+// international number +441234567, and +9100441234567 likewise in national (ADR 0037).
+// No valid number is refused: a national significant number never starts with 0.
+func DialString(e164 string, f NumberFormat, cc string) (string, bool) {
+	s := FormatNumber(e164, f, cc)
+	back, ok := ParseNumber(s, f, cc)
+	return s, ok && back == e164
+}
+
 // ParseNumber turns a number received from a trunk (a SIP user part) into
 // E.164 using the trunk's format and country code. Visual separators
 // ("-", ".", "(", ")", " ") are removed. "+…" and "00…" are international

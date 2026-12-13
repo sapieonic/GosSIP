@@ -68,6 +68,11 @@ Content-Type: application/json
 ```
 
 Numbers are E.164 with `+`; GosSIP rewrites them to the trunk's `number_format` on the wire.
+A `to` or `from` that the format would turn into a different number is refused with `400
+invalid_request`, `details.field` `to` or `from`, `details.problem:
+number_not_dialable_on_trunk`, and nothing is sent. Only numbers that do not exist are affected:
+on a `national_0` or `national` trunk with country code 91, `+910441234567` or `+9100441234567`
+would be written `00441234567`, which the carrier dials as the international number +44….
 
 The request **blocks** until the first SIP 1xx (usually 100 Trying, well under a second), a final
 response, or about 4 s:
@@ -175,7 +180,9 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
   invalid_request`, problem `pattern`, otherwise): both are written into SIP URIs (From, To,
   Contact) and the username into the digest header, unescaped. An account name with `@` or
   spaces cannot be used.
-* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
+* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`. A dial whose `to`
+  or `from` would not read back as the same number in this format is refused (`400
+  invalid_request`, problem `number_not_dialable_on_trunk`).
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
 * `allowed_prefixes` is a destination allowlist (toll-fraud guard). Set it. The operator may
