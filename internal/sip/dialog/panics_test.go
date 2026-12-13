@@ -1,7 +1,6 @@
 package dialog
 
 import (
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +8,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 // panicTx is a client transaction whose reader panics.
@@ -117,13 +117,7 @@ func TestDialogPanicTwiceDropsIt(t *testing.T) {
 // the app) answers the caller 500 and leaves the layer serving (audit DOS-7).
 func TestInboundHandlerPanicAnswers500(t *testing.T) {
 	t.Parallel()
-	var n atomic.Int32
-	core.SetPanicCounter(func(c string) {
-		if c == core.ComponentInbound {
-			n.Add(1)
-		}
-	})
-	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	n := testutil.CountPanics(t, core.ComponentInbound)
 	e := newEnv(t, nil)
 	e.layer.SetInbound(func(*InboundDialog) { panic("injected inbound handler panic") })
 	r := newRawPeer(t, e)

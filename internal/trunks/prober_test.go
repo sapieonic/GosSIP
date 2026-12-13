@@ -6,12 +6,12 @@ import (
 	"errors"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 func TestHealthApply(t *testing.T) {
@@ -434,13 +434,7 @@ func TestDefaultJitter(t *testing.T) {
 // A panic in a probe (it reads the trunk's response) is contained: the probe counts as an
 // error, the registry keeps serving and the next probe runs (audit DOS-7).
 func TestProbePanicIsAnError(t *testing.T) {
-	var n atomic.Int32
-	core.SetPanicCounter(func(c string) {
-		if c == core.ComponentTrunks {
-			n.Add(1)
-		}
-	})
-	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	n := testutil.CountPanics(t, core.ComponentTrunks)
 	rig := newProbeRig(t)
 	spec := validSpec()
 	spec.Options = &OptionsSpec{Enabled: ptr(false)}

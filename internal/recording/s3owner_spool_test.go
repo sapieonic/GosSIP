@@ -1,15 +1,15 @@
 package recording
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 // TestSpooledRecordingKeepsItsBucketOwner (audit COV-2): the expected bucket owner is
@@ -102,24 +102,6 @@ func TestSpoolStartStoresBucketOwner(t *testing.T) {
 	}
 }
 
-// syncBuffer is a bytes.Buffer safe for the uploader's goroutines.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.b.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.b.String()
-}
-
 // TestSpooledRecordingWithoutOwnerUsesOwnerTable: an item spooled by a version that did
 // not store the owner (no bucket_owner) is uploaded as before, with the owner the current
 // configuration names for its bucket, and the start-up scan warns once for it.
@@ -149,7 +131,7 @@ func TestSpooledRecordingWithoutOwnerUsesOwnerTable(t *testing.T) {
 	defer srv.Close()
 	store := newTestS3Store(t, srv.URL)
 	store.opts.BucketOwners = map[string]string{"agency-call-recordings": "111122223333"}
-	var logs syncBuffer
+	var logs testutil.Buffer
 	spool, err := NewSpool(SpoolOptions{Dir: dir, Clock: clk, TapQueue: 4096,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	if err != nil {

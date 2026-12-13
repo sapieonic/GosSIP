@@ -13,18 +13,19 @@ import (
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 // captureJSON logs to buf as the service does (JSON), at info, so tests see what an
 // operator sees.
-func captureJSON(buf *syncBuffer) func(*Config, *Deps) {
+func captureJSON(buf *testutil.Buffer) func(*Config, *Deps) {
 	return func(_ *Config, d *Deps) {
 		d.Logger = slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 }
 
 // logLines returns the JSON log lines whose msg is msg.
-func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
+func logLines(t *testing.T, buf *testutil.Buffer, msg string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	sc := bufio.NewScanner(strings.NewReader(buf.String()))
@@ -41,7 +42,7 @@ func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 }
 
 // oneLine waits for exactly one line with msg and returns it.
-func oneLine(t *testing.T, buf *syncBuffer, msg string) map[string]any {
+func oneLine(t *testing.T, buf *testutil.Buffer, msg string) map[string]any {
 	t.Helper()
 	eventually(t, "log line "+msg, func() bool { return len(logLines(t, buf, msg)) > 0 })
 	l := logLines(t, buf, msg)
@@ -68,7 +69,7 @@ func wantFields(t *testing.T, line map[string]any, want map[string]any) {
 // S4: the call ended line carries what an operator needs to find the call on the trunk
 // and to explain its end, and every outbound line carries the SIP Call-ID.
 func TestCallEndedLogLine(t *testing.T) {
-	var logs syncBuffer
+	var logs testutil.Buffer
 	r := newRig(t, captureJSON(&logs))
 	id, d := r.connect(baseReq())
 	r.answer(d)
@@ -97,7 +98,7 @@ func TestCallEndedLogLine(t *testing.T) {
 // S4: a call that fails before any 1xx is logged once at info with its error code and
 // the SIP status (it used to leave no trace in the logs).
 func TestPre1xxFailureLogged(t *testing.T) {
-	var logs syncBuffer
+	var logs testutil.Buffer
 	r := newRig(t, captureJSON(&logs))
 	d, out := r.startDial(baseReq())
 	d.push(dialog.Failed{Code: 486})
@@ -180,7 +181,7 @@ func TestTrunkDownRefusalCounted(t *testing.T) {
 // call's log lines carry the SIP Call-ID, and its end is counted once.
 func TestInboundFinalsAndLogs(t *testing.T) {
 	var mt *telemetry.Metrics
-	var logs syncBuffer
+	var logs testutil.Buffer
 	r := newInRig(t, withMetrics(t, &mt), captureJSON(&logs))
 	// Answered with a stream, then the caller hangs up.
 	d, oc := r.arrive(testDID(""))

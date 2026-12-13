@@ -7,31 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/otlptest"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
-
-// lockedBuffer is a bytes.Buffer safe for the stack's goroutines.
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *lockedBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *lockedBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
 
 const malformedCaller = "+447700900123"
 
@@ -63,7 +45,7 @@ func freshParseFailureLog(t *testing.T) {
 	t.Cleanup(reset)
 }
 
-func waitForLog(t *testing.T, out *lockedBuffer, what string) string {
+func waitForLog(t *testing.T, out *testutil.Buffer, what string) string {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -89,7 +71,7 @@ func assertNoLeak(t *testing.T, got string) {
 // and a fixed class of parse error, over UDP.
 func TestMalformedUDPMessageNotLoggedRaw(t *testing.T) {
 	freshParseFailureLog(t)
-	var out lockedBuffer
+	var out testutil.Buffer
 	logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ts := newTestStack(t, func(c *Config) { c.Logger = logger })
 	peer := newUDPPeer(t, loopback)
@@ -106,7 +88,7 @@ func TestMalformedUDPMessageNotLoggedRaw(t *testing.T) {
 // (SetLibraryLogger in cmd/gossip), so the test does the same.
 func TestMalformedTCPMessageNotLoggedRaw(t *testing.T) {
 	freshParseFailureLog(t)
-	var out lockedBuffer
+	var out testutil.Buffer
 	logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	SetLibraryLogger(logger)
 	t.Cleanup(func() { SetLibraryLogger(testLogger(t)) })

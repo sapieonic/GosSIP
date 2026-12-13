@@ -18,6 +18,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/testutil"
 	"github.com/sapieonic/gossip/internal/urlpolicy"
 	"github.com/sapieonic/gossip/internal/ws"
 )
@@ -536,13 +537,7 @@ func (panicByer) ByeFromRecord(context.Context, dialog.Record, sip.Reason) error
 // trunk's answer) is contained: that BYE counts as failed, the call's final callback still
 // goes out and recovery finishes (audit DOS-7).
 func TestRecoverPanicIsAFailedBye(t *testing.T) {
-	var n atomic.Int32
-	core.SetPanicCounter(func(c string) {
-		if c == core.ComponentRecovery {
-			n.Add(1)
-		}
-	})
-	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	n := testutil.CountPanics(t, core.ComponentRecovery)
 	e := crashedCall(t, baseReq())
 	r := newRig(t)
 	var done []string

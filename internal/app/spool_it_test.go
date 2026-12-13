@@ -13,6 +13,7 @@ import (
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/recording"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 // TestSpoolResumeReappliesCallbackURLRules (ADR 0042 item 11): a spool item outlives
@@ -28,7 +29,7 @@ func TestSpoolResumeReappliesCallbackURLRules(t *testing.T) {
 	refused, kept := "call_"+core.NewULID(), "call_"+core.NewULID()
 	plantUploadedItem(t, spool, refused, callbacks.CallbackURLs{Recording: voice.CallbackURL()})
 
-	logs := &syncBuffer{}
+	logs := &testutil.Buffer{}
 	edge := newITEdge(t, itConfig{
 		cfg: func(c *config.Config) {
 			c.SpoolDir = spool

@@ -1,14 +1,12 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,25 +16,9 @@ import (
 	"github.com/sapieonic/gossip/internal/journal"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/testutil"
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
-
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
 
 // journalFiles lists the entries in a spool's journal.
 func journalFiles(t *testing.T, spool string) []string {
@@ -110,7 +92,7 @@ func TestDialogJournalRecovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(spoolB, journal.SubDir, filepath.Base(files[0])), entry, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncBuffer{}
+	logs := &testutil.Buffer{}
 	bEdge := newITEdge(t, itConfig{
 		cfg: func(c *config.Config) {
 			c.SpoolDir = spoolB
@@ -188,7 +170,7 @@ func TestDialogJournalRecoveryReappliesCallTimeRules(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(spool, journal.SubDir, id+".json"), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncBuffer{}
+	logs := &testutil.Buffer{}
 	edge := newITEdge(t, itConfig{
 		cfg: func(c *config.Config) {
 			c.SpoolDir = spool

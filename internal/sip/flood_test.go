@@ -15,6 +15,7 @@ import (
 	siplib "github.com/emiago/sipgo/sip"
 
 	"github.com/sapieonic/gossip/internal/netguard"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 // byteCounter counts what a log handler writes.
@@ -106,7 +107,7 @@ func TestLogHandlerCapsLongValues(t *testing.T) {
 // larger datagram (cut by the kernel to the buffer) is dropped before parsing and counted
 // as too_large, not logged as a parse failure; a smaller one is answered (audit DOS-6).
 func TestUDPDatagramOverReceiveLimitDropped(t *testing.T) {
-	var out lockedBuffer
+	var out testutil.Buffer
 	s := newTestStack(t, func(c *Config) {
 		c.Logger = slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
