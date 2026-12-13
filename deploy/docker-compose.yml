@@ -99,6 +99,13 @@ services:
       nofile:
         soft: 65536
         hard: 65536
+      # No core dumps: a core would hold consumer tokens, callback secrets and call audio
+      # from memory, written through the host's core_pattern outside the container.
+      # Go's default (GOTRACEBACK=single) writes none today; this keeps it so if that ever
+      # changes, and does not inherit dockerd's (often unlimited) limit.
+      core:
+        soft: 0
+        hard: 0
 
     logging:
       driver: json-file
@@ -149,6 +156,12 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    ulimits:
+      # No core dumps: a core would hold the edge token, callback secrets and the portal
+      # password from memory (same reason as the gossip service).
+      core:
+        soft: 0
+        hard: 0
     # No healthcheck: distroless has no shell; Caddy's upstream errors show a dead portal.
     logging:
       driver: json-file

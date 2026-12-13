@@ -163,6 +163,9 @@ Other host settings:
 
 * File descriptors: two UDP sockets per call plus TCP and WebSockets. The compose file sets
   `nofile` to 65536.
+* Core dumps: off. The compose file sets `core` to 0 (soft and hard) for the edge and the test
+  portal, so a crash never writes process memory (tokens, callback secrets, call audio) through
+  the host's `core_pattern`. Leave it so; do not set `GOTRACEBACK=crash`.
 * Clock: keep chrony on Amazon Time Sync. Consumers reject signatures more than 300 s off.
 * Disk: the spool needs room for the recording backlog (section 9). Put Docker's volume
   directory on a volume with free-space alarms.
