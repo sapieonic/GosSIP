@@ -34,3 +34,6 @@ testdata/fuzz/**/corpus-cache/
 grafana/terraform/.terraform*
 terraform.tfvars
 *.tfstate*
+
+# Node tooling for the commit hook and releases (package.json, .github/release)
+node_modules/
