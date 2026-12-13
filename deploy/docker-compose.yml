@@ -1,7 +1,9 @@
 # Example deployment of GosSIP on one host (for example an EC2 instance with an Elastic IP).
 #
-# The image is built and pushed by CI, and pinned here by digest (or an immutable tag); the
-# host never builds from a source tree. Both variables are required:
+# The image must be built from the release commit by a trusted release pipeline and pinned
+# here by digest (or an immutable tag); the host never builds from a source tree. CI today only
+# builds the image to test it and pushes nothing, so that pipeline is still to be added
+# (docs/security/audit-2026-12.md, open question 12). Both variables are required:
 #
 #   export GOSSIP_IMAGE=123456789012.dkr.ecr.ap-south-1.amazonaws.com/gossip@sha256:<digest>
 #   export GOSSIP_VERSION=v1.4.2           # what that image reports; checked by gossip-smoke
@@ -19,9 +21,9 @@ name: gossip
 
 services:
   gossip:
-    image: ${GOSSIP_IMAGE:?set GOSSIP_IMAGE to the image built by CI, pinned by digest}
+    image: ${GOSSIP_IMAGE:?set GOSSIP_IMAGE to the release image, pinned by digest}
     # Building on the host instead (development only; the image then reports
-    # GOSSIP_VERSION but is not the one CI tested):
+    # GOSSIP_VERSION but is not the release image):
     # build:
     #   context: ..
     #   dockerfile: deploy/Dockerfile

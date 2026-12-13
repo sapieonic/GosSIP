@@ -1116,7 +1116,9 @@ only masked (`to_masked`, `from_masked`, `did_masked`: country code and last two
 0036), and no IP address: span `sip_call_id` is, for an outbound call, our Call-ID's local
 part (before the `@`, at most 64 bytes); for an inbound call it is a fingerprint (`h-` and 16
 letters, new at every start) because the trunk's Call-ID can carry the caller's number or the
-carrier's address (ADR 0040). Log lines keep the full Call-ID. To go from a trace to the
+carrier's address (ADR 0040). About 1 outbound call in 200 gets a fingerprint too: its
+local part holds a run of seven digits, which could read as a number. Log lines keep the
+full Call-ID. To go from a trace to the
 packets, take the full value from the call's log lines by `trace_id` and filter `sngrep` on
 it; for an outbound call the local part on the span is enough (its filters match a
 substring). An INVITE refused before a call exists (no DID, draining, a limit) is a lone root

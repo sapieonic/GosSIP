@@ -376,48 +376,45 @@ each when its condition changes.
 | PRIV-4 | Recordings in the spool's `failed/` folder are never deleted automatically | Kept on purpose for the manual runbook; needs a retention decision (open question) | the product owner sets a retention |
 | INFRA-2, INFRA-4 | Actions and the Go build image are pinned by tag, not by SHA or digest | Dependabot added; pins could not be resolved from the audit session; CI has read-only tokens and no secrets | before CI gets secrets or pushes images |
 | INFRA-5, INFRA-6 | No workflow linter in CI; govulncheck not run in the audit session | Not available offline; CI runs govulncheck | — |
+| D2 (rest) | DTMF a gateway sends under its own SSRC while audio flows is dropped | From the latched address it cannot be told from a spoofer's (ADR 0043); counted in `sip_rtp_dtmf_foreign_ssrc_drops_total` | a trunk in the spike sends DTMF that way (per-trunk option, product decision) |
+| COV-2 (rest) | An empty `RECORDING_BUCKET_OWNER` sends no owner check | Only a start-up warning today; the IAM policy is the first guard | the product owner decides to refuse it in production |
+| Hunt 23 | Callbacks other than `recording` are lost on restart | ADR 0028; the journal re-sends the final callback after a crash, recordings are durable | a durable outbox is built |
 
 ## 8. Hunt list (index)
 
-The `Hunt:` items above, ranked roughly by value. Files to start with are in brackets.
+The `Hunt:` items above, ranked roughly by value, with the outcome of the 2026-12 audit
+(`docs/security/audit-2026-12.md`; "held" means examined with no finding, evidence in its
+"Checked and held" section). Items 26 to 30 were added by the audit's second round.
 
-1. DID squatting race after restart: first re-push wins numbers of the other consumer
-   (`internal/dids/table.go`, `internal/inbound/router.go`, `internal/control/handlers_dids.go`, ADR 0003, 0029).
-2. One consumer can open ~16.7 M public source addresses to the SIP parser for all
-   (`internal/trunks/validate.go`, `quota.go`, `sources.go`, `internal/netguard/filter.go`).
-3. Spoofed first RTP packet from the exact SDP address latches immediately
-   (`internal/rtp/latch.go`, `stream.go`, `ports.go`).
-4. Guessability of our Call-IDs and tags; forged in-dialog BYE/re-INVITE
-   (`internal/sip/dialog/*`, `internal/core/ids.go`, `internal/app/knowndialog.go`).
-5. Auth-before-routing path tricks on `/v1/admin` (`internal/control/auth.go`, `server.go`).
-6. URL parser differential between allowlist and dialler (`internal/urlpolicy/urlpolicy.go`,
-   `internal/ws/dial.go`, `internal/callbacks/dispatcher.go`, `internal/egress/policy.go`).
-7. Recovery trusts journal and spool destinations and URLs (`internal/journal/journal.go`,
-   `internal/app/recovery.go`, `internal/session/recover.go`, `internal/recording/item.go`).
-8. No `ExpectedBucketOwner` on S3 uploads (`internal/recording/s3store.go`).
-9. Wrong-bucket mapping across consumers on resume (`internal/session/recording.go`,
-   `internal/recording/uploader.go`).
-10. No 401 rate limiting on the control API (`internal/control/auth.go`).
-11. Edge as OPTIONS/REGISTER/INVITE reflector to any public trunk host
-    (`internal/trunks/prober.go`, `sipprobe.go`, `internal/register/*`).
-12. Overflow bucket sharing under source-table pressure (`internal/netguard/filter.go:313`).
-13. Destination-prefix checks vs number formats actually sent (`internal/sip/number.go`,
-    `callerid.go`, `internal/control/handlers_calls.go`).
-14. Shared, non-per-consumer resources: RTP ports, fds, spool disk
-    (`internal/rtp/ports.go`, `internal/recording/spool.go`, `internal/limits`).
-15. Offer answer and media frames rely on TLS only; fuzz `DecodeConsumerFrame`
-    (`internal/ws/frames_in.go`, `internal/callbacks/offer.go`).
-16. Token-bearing URLs or presigned URLs in logs or error strings
-    (`internal/session/call_media.go`, `internal/ws/redact.go`, `internal/recording/s3store.go`).
-17. `details.problem` echoes router errors (`internal/control/server.go:159`).
-18. Test portal socket 0666 and `X-Forwarded-For` trust on the unix peer
-    (`deploy/docker-compose.yml`, `internal/testportal/auth/session.go`).
-19. Edge admin token in the portal; edge accepts a `testportal` consumer anywhere
-    (`internal/testportal/web/routes_admin.go`, `internal/config/load.go`).
-20. Supply chain pins: build image by tag, Actions by tag (`deploy/Dockerfile`,
-    `.github/workflows/ci.yml`).
-21. RTCP SSRC learning before latch (`internal/rtp/stream_rtcp.go`, `rtcp.go`).
-22. Ops listener unauthenticated; metric labels (`internal/app/ready.go`, `internal/telemetry/metrics.go`).
-23. Callbacks lost on restart (`internal/callbacks/store.go`, ADR 0028).
-24. Fix the `ClassifySIP` tag oracle (§7.2) (`internal/netguard/traffic.go`, `traffic_test.go`).
-25. Untrusted `traceparent` before auth (§7.1) (`internal/control/tracing.go`, `server.go`).
+| # | Hunt item | Start with | Status after the 2026-12 audit |
+|---|---|---|---|
+| 1 | DID squatting race after restart: first re-push wins numbers of the other consumer | `internal/dids/table.go`, `internal/inbound/router.go`, `internal/control/handlers_dids.go`, ADR 0003, 0029 | fixed by VOIP-4 (opt-in ranges, ADR 0039); without `DID_PREFIXES` accepted (residual) |
+| 2 | One consumer can open ~16.7 M public source addresses to the SIP parser for all | `internal/trunks/validate.go`, `quota.go`, `sources.go`, `internal/netguard/filter.go` | held: IPv4 only, `/16` minimum, 32 per trunk, 256 per consumer; the security group is the real control (an enabler of VOIP-4) |
+| 3 | Spoofed first RTP packet from the exact SDP address latches immediately | `internal/rtp/latch.go`, `stream.go`, `ports.go` | fixed by VOIP-7 (random port order) and VOIP-6, D2 (SSRC binding, ADR 0043); the first-packet race itself held: it needs the trunk's media IP and the call's random port |
+| 4 | Guessability of our Call-IDs and tags; forged in-dialog BYE/re-INVITE | `internal/sip/dialog/*`, `internal/core/ids.go`, `internal/app/knowndialog.go` | fixed by VOIP-8, RT-02, D6; the known-dialog rule by VOIP-2, DOS-1 and D1 (ADR 0042, 0043); forged in-dialog requests held |
+| 5 | Auth-before-routing path tricks on `/v1/admin` | `internal/control/auth.go`, `server.go` | held (18 path variants × 4 methods) |
+| 6 | URL parser differential between allowlist and dialler | `internal/urlpolicy/urlpolicy.go`, `internal/ws/dial.go`, `internal/callbacks/dispatcher.go`, `internal/egress/policy.go` | fixed by API-3/CRYPTO-7 and review nit 9 (ADR 0041) |
+| 7 | Recovery trusts journal and spool destinations and URLs | `internal/journal/journal.go`, `internal/app/recovery.go`, `internal/session/recover.go`, `internal/recording/item.go` | fixed by COV-1 (journal; spool callback URLs by fix group H, ADR 0042 item 11) |
+| 8 | No `ExpectedBucketOwner` on S3 uploads | `internal/recording/s3store.go` | fixed by INFRA-3; an empty owner is only a warning (open question) |
+| 9 | Wrong-bucket mapping across consumers on resume | `internal/session/recording.go`, `internal/recording/uploader.go` | fixed by COV-2 (owner stored with each recording, ADR 0042 item 10) |
+| 10 | No 401 rate limiting on the control API | `internal/control/auth.go` | fixed by API-1 and RT-01 (ADR 0041); guessing relies on token length |
+| 11 | Edge as OPTIONS/REGISTER/INVITE reflector to any public trunk host | `internal/trunks/prober.go`, `sipprobe.go`, `internal/register/*` | held (info: about 20 packets/s per consumer at worst, no amplification) |
+| 12 | Overflow bucket sharing under source-table pressure | `internal/netguard/filter.go:313` | held (needs about 6.5 M packets/s) |
+| 13 | Destination-prefix checks vs number formats actually sent | `internal/sip/number.go`, `callerid.go`, `internal/control/handlers_calls.go` | fixed by VOIP-1 (ADR 0037) |
+| 14 | Shared, non-per-consumer resources: RTP ports, fds, spool disk | `internal/rtp/ports.go`, `internal/recording/spool.go`, `internal/limits` | fixed by VOIP-3 (channels) and DOS-3 (fds); RTP ports held (bounded by channel leases); spool disk shared (alerted, `GossipSpoolDiskFilling`) |
+| 15 | Offer answer and media frames rely on TLS only; fuzz `DecodeConsumerFrame` | `internal/ws/frames_in.go`, `internal/callbacks/offer.go` | held (fuzzed); CRYPTO-4 accepted |
+| 16 | Token-bearing URLs or presigned URLs in logs or error strings | `internal/session/call_media.go`, `internal/ws/redact.go`, `internal/recording/s3store.go` | fixed by API-2/CRYPTO-1 and CRYPTO-5; the rest held |
+| 17 | `details.problem` echoes router errors | `internal/control/server.go:159` | fixed by API-2 |
+| 18 | Test portal socket 0666 and `X-Forwarded-For` trust on the unix peer | `deploy/docker-compose.yml`, `internal/testportal/auth/session.go` | accepted (API-5) |
+| 19 | Edge admin token in the portal; edge accepts a `testportal` consumer anywhere | `internal/testportal/web/routes_admin.go`, `internal/config/load.go` | fixed by API-8 (start-up warning) |
+| 20 | Supply chain pins: build image by tag, Actions by tag | `deploy/Dockerfile`, `.github/workflows/ci.yml` | open: INFRA-2, INFRA-4 partly fixed (Dependabot); INFRA-1 fixed |
+| 21 | RTCP SSRC learning before latch | `internal/rtp/stream_rtcp.go`, `rtcp.go` | held |
+| 22 | Ops listener unauthenticated; metric labels | `internal/app/ready.go`, `internal/telemetry/metrics.go` | held (ops private only, no pprof, closed label set M33) |
+| 23 | Callbacks lost on restart | `internal/callbacks/store.go`, ADR 0028 | accepted (ADR 0028; journal and spool cover the final and recording callbacks) |
+| 24 | Fix the `ClassifySIP` tag oracle (§7.2) | `internal/netguard/traffic.go`, `traffic_test.go` | fixed by VOIP-5/DOS-4 |
+| 25 | Untrusted `traceparent` before auth (§7.1) | `internal/control/tracing.go`, `server.go` | fixed by CRYPTO-2 (ADR 0041) |
+| 26 | Regressions from the audit's own fixes (second code review) | every file the audit changed | fixed: D1 (in-dialog OPTIONS), D2 (DTMF after an SSRC switch), D3 (TCP stray response), D4 and D5 (leaks after a contained panic), D6 (ULID entropy) |
+| 27 | Cross-call and cross-consumer audio leak | `internal/rtp/ports.go`, `stream.go`, `internal/ws/dial.go` | held |
+| 28 | Deadlines and context cancellation on every outbound call and at shutdown | `internal/callbacks`, `internal/ws`, `internal/trunks/registry.go`, `internal/app/app.go` | held; DNS at `PUT /v1/trunks` now has a 5 s deadline |
+| 29 | Licences and release artefacts | `go.mod`, `.github/workflows` | held for licences (no copyleft); open: no LICENSE file, no release pipeline, SBOM or signing |
+| 30 | Core dumps and path traversal in spool and journal names | `deploy/docker-compose.yml`, `internal/journal`, `internal/recording/spool.go` | held; core dumps now off in compose (`ulimits: core: 0`) |
