@@ -44,13 +44,13 @@ func loadPropertyNames() map[string]bool {
 			}
 		}
 	}
-	_ = fs.WalkDir(apifiles.Files, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(path, "fixtures/") {
-			return nil
-		}
+	// The embedded documents are fixed at build time and the contract tests parse them;
+	// one that does not read or parse adds no names, which only hides more of a location.
+	schemas, _ := fs.Glob(apifiles.Files, "schemas/*.json")
+	for _, path := range append([]string{"openapi.yaml", "asyncapi.yaml"}, schemas...) {
 		b, err := fs.ReadFile(apifiles.Files, path)
 		if err != nil {
-			return nil
+			continue
 		}
 		var doc any
 		if strings.HasSuffix(path, ".json") {
@@ -61,8 +61,7 @@ func loadPropertyNames() map[string]bool {
 		if err == nil {
 			walk(doc)
 		}
-		return nil
-	})
+	}
 	return names
 }
 
