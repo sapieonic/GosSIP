@@ -209,7 +209,7 @@ func (m *Metrics) ControlRequest(consumer, route, method string, code int, secon
 
 // ControlAuthFailure counts a request refused by authentication or signature
 // checks (reason: missing_token, bad_token, bad_signature, stale_timestamp,
-// replayed_nonce, ...).
+// replayed_nonce, throttled when a source is over its failed-token budget, ...).
 func (m *Metrics) ControlAuthFailure(consumer, reason string) {
 	m.add(mControlAuthFailures, 1, consumer, reason)
 }

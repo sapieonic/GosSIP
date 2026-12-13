@@ -42,6 +42,7 @@ type authenticator struct {
 	metrics   *telemetry.Metrics
 	consumers []config.Consumer
 	admin     core.Secret
+	limit     *authLimiter // nil: no throttling (unit tests of identify only)
 }
 
 // identify returns the principal for a bearer token. It compares the token with every
@@ -98,6 +99,24 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 			writeError(w, r, errUnauthorised(msg))
 		}
 		token, present, wellFormed := bearerToken(r)
+		src := sourceKey(r.RemoteAddr)
+		if present && a.limit != nil {
+			// guard:M50 — a source over its failed-authentication budget is refused before
+			// any token is compared (ADR 0041).
+			if ok, retry := a.limit.allow(src); !ok {
+				a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, "throttled")
+				writeError(w, r, &Error{Code: core.ErrRateLimited, RetryAfterS: retry,
+					Message: "too many failed authentications from this address",
+					Details: map[string]any{"reason": "auth_failures"}})
+				return
+			}
+		}
+		failToken := func(reason, msg string) {
+			if a.limit != nil {
+				a.limit.fail(src)
+			}
+			fail(reason, msg)
+		}
 		var p Principal
 		switch {
 		case !present && isHealthPath(r.URL.Path):
@@ -106,13 +125,13 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 			fail("missing_token", "missing bearer token")
 			return
 		case !wellFormed:
-			fail("malformed_header", "malformed Authorization header")
+			failToken("malformed_header", "malformed Authorization header")
 			return
 		default:
 			var ok bool
 			p, ok = a.identify(token)
 			if !ok {
-				fail("invalid_token", "invalid bearer token")
+				failToken("invalid_token", "invalid bearer token")
 				return
 			}
 		}

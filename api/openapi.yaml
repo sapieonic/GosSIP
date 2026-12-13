@@ -19,6 +19,13 @@ info:
       token there gets `401 unauthorized`, and the admin token is not accepted on consumer
       paths (it does not identify a consumer).
     * The API listens on a private address only. Tokens are compared in constant time.
+    * **Failed authentication is throttled per source address** (IPv4 address or IPv6 /64).
+      An address may present a wrong or malformed bearer token 20 times in a row and earns one
+      more attempt every 3 s. Over that budget, every request from the address that carries an
+      `Authorization` header gets `429 rate_limited` with `Retry-After` and
+      `details.reason = auth_failures`, before its token is checked. Requests that
+      authenticate never use the budget, so a correct client only ever waits `Retry-After`
+      when another client behind the same address keeps failing; fix that client's token.
 
     ## Isolation between consumers
     Every call, trunk and DID belongs to exactly one consumer. A consumer asking for another
@@ -51,7 +58,7 @@ info:
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
     | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
     | `internal_error` | 500 | Bug or unexpected failure in the edge. |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
@@ -235,6 +242,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [calls]
@@ -257,6 +265,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/recording:
@@ -292,6 +301,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [calls]
@@ -311,6 +321,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/calls/{call_id}/handoff:
@@ -349,6 +360,7 @@ paths:
               schema: { $ref: '#/components/schemas/Call' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '501': { $ref: '#/components/responses/NotImplemented' }
 
@@ -371,6 +383,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}:
@@ -424,6 +437,7 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/InvalidTrunkHost' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [trunks]
@@ -437,6 +451,7 @@ paths:
               schema: { $ref: '#/components/schemas/Trunk' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [trunks]
@@ -451,6 +466,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/trunks/{trunk_id}/check:
@@ -476,6 +492,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids:
@@ -502,6 +519,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/dids/{number}:
@@ -547,6 +565,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/DidOwnedByOtherConsumer' }
         '422': { $ref: '#/components/responses/UrlNotAllowed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     get:
       tags: [dids]
@@ -560,6 +579,7 @@ paths:
               schema: { $ref: '#/components/schemas/Did' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
     delete:
       tags: [dids]
@@ -570,6 +590,7 @@ paths:
         '204': { description: Released. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/health:
@@ -602,6 +623,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /v1/admin/drain:
@@ -639,6 +661,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
 
 webhooks:
@@ -966,7 +989,7 @@ components:
           examples:
             e: { externalValue: fixtures/error-url_not_allowed.json }
     TooManyRequests:
-      description: quota_exceeded or rate_limited
+      description: quota_exceeded or rate_limited (on any operation, rate_limited with details.reason auth_failures after too many failed bearer authentications from the caller's address)
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
       content:

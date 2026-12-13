@@ -133,7 +133,8 @@ func New(opts Options) (*Server, error) {
 		opts: opts,
 		log:  opts.Logger,
 		now:  opts.Now,
-		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken, metrics: opts.Metrics},
+		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken, metrics: opts.Metrics,
+			limit: newAuthLimiter(opts.Now)},
 		urls: newURLPolicy(allowed, opts.AllowInsecureURLs),
 		idem: newIdemStore(opts.Now, opts.IdempotencyTTL, opts.IdempotencyMaxKeys),
 	}

@@ -20,6 +20,13 @@ info:
       token there gets `401 unauthorized`, and the admin token is not accepted on consumer
       paths (it does not identify a consumer).
     * The API listens on a private address only. Tokens are compared in constant time.
+    * **Failed authentication is throttled per source address** (IPv4 address or IPv6 /64).
+      An address may present a wrong or malformed bearer token 20 times in a row and earns one
+      more attempt every 3 s. Over that budget, every request from the address that carries an
+      `Authorization` header gets `429 rate_limited` with `Retry-After` and
+      `details.reason = auth_failures`, before its token is checked. Requests that
+      authenticate never use the budget, so a correct client only ever waits `Retry-After`
+      when another client behind the same address keeps failing; fix that client's token.
 
     ## Isolation between consumers
     Every call, trunk and DID belongs to exactly one consumer. A consumer asking for another
@@ -52,7 +59,7 @@ info:
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
     | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
     | `internal_error` | 500 | Bug or unexpected failure in the edge. |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
@@ -237,6 +244,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -260,6 +268,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/recording:
     parameters:
@@ -295,6 +304,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -317,6 +327,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/handoff:
     parameters:
@@ -355,6 +366,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
         '501': {$ref: '#/components/responses/NotImplemented'}
   /v1/trunks:
@@ -377,6 +389,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}:
     parameters:
@@ -430,6 +443,7 @@ paths:
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/InvalidTrunkHost'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -444,6 +458,7 @@ paths:
               schema: {$ref: '#/components/schemas/Trunk'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -460,6 +475,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}/check:
     parameters:
@@ -485,6 +501,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids:
     get:
@@ -511,6 +528,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids/{number}:
     parameters:
@@ -556,6 +574,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/DidOwnedByOtherConsumer'}
         '422': {$ref: '#/components/responses/UrlNotAllowed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -570,6 +589,7 @@ paths:
               schema: {$ref: '#/components/schemas/Did'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -582,6 +602,7 @@ paths:
           description: Released.
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/health:
     get:
@@ -614,6 +635,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/admin/drain:
     post:
@@ -651,6 +673,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
 webhooks:
   inbound-offer:
@@ -1059,7 +1082,7 @@ components:
             e:
               externalValue: fixtures/error-url_not_allowed.json
     TooManyRequests:
-      description: quota_exceeded or rate_limited
+      description: quota_exceeded or rate_limited (on any operation, rate_limited with details.reason auth_failures after too many failed bearer authentications from the caller's address)
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -2315,7 +2338,7 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
           allOf:
             - description: "A conflict carries only its documented details keys."

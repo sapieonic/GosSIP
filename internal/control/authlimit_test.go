@@ -64,5 +64,42 @@ func TestAuthFailuresThrottledPerSource(t *testing.T) {
 	expectStatus(t, h.do("", http.MethodGet, healthPath, nil), http.StatusOK)
 }
 
-// authFailureBurst mirrors the limiter's budget; the fix defines it.
-const authFailureBurst = 20
+// TestAuthLimiterBoundedAndKeyed: the limiter keeps at most authLimiterMaxSources sources,
+// dropping refilled ones first, and keys IPv6 peers by /64 and IPv4 peers by address.
+func TestAuthLimiterBoundedAndKeyed(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)}
+	l := newAuthLimiter(clock.Now)
+	for i := range authLimiterMaxSources + 100 {
+		l.fail(sourceKey("10." + strconv.Itoa(i>>16&0xff) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff) + ":1"))
+	}
+	if n := len(l.sources); n > authLimiterMaxSources {
+		t.Fatalf("%d sources kept, bound %d", n, authLimiterMaxSources)
+	}
+	if sourceKey("[2001:db8:1:2::1]:443") != sourceKey("[2001:db8:1:2:ffff::9]:80") {
+		t.Error("two addresses in one IPv6 /64 have different keys")
+	}
+	if sourceKey("[2001:db8:1:2::1]:443") == sourceKey("[2001:db8:1:3::1]:443") {
+		t.Error("two IPv6 /64s share a key")
+	}
+	if sourceKey("10.0.0.1:1") == sourceKey("10.0.0.2:1") {
+		t.Error("two IPv4 addresses share a key")
+	}
+	if sourceKey("[::ffff:10.0.0.1]:1") != sourceKey("10.0.0.1:2") {
+		t.Error("an IPv4-mapped peer is keyed apart from its IPv4 address")
+	}
+	// A source over budget is refused until it earns an attempt back.
+	src := sourceKey("192.0.2.7:5060")
+	for range authFailureBurst {
+		if ok, _ := l.allow(src); !ok {
+			t.Fatal("refused within budget")
+		}
+		l.fail(src)
+	}
+	if ok, ra := l.allow(src); ok || ra != int(authFailureRefill/time.Second) {
+		t.Fatalf("over budget: ok=%v retry=%d", ok, ra)
+	}
+	clock.Advance(authFailureRefill)
+	if ok, _ := l.allow(src); !ok {
+		t.Fatal("not allowed after one refill interval")
+	}
+}
