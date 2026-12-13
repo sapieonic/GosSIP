@@ -210,7 +210,13 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    its DID.
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
-   `from`, `to`, `trunk_id` and `offer_deadline_at`.
+   `from`, `to`, `trunk_id` and `offer_deadline_at`. `from` is the caller (from
+   `P-Asserted-Identity`, then `P-Preferred-Identity`, then `From`), normalised to E.164 when the
+   trunk's number format allows. When the caller withheld their number (the INVITE carries
+   `Privacy: id`, `user` or `header`), `from` is `anonymous`, as the schema says, even if the
+   carrier sent the real number in `P-Asserted-Identity`: the edge never passes a withheld
+   number on (ADR 0040). Treat `anonymous`, and any `from` that is not E.164, as "no caller ID"
+   and do not show or dial it.
 3. Answer **within 4 s of the INVITE** (check `offer_deadline_at`) with a 2xx status (200
    recommended) and exactly one of:
 

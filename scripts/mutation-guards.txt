@@ -88,3 +88,5 @@ M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\)
 # -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
 M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok && false { / | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
 M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
