@@ -150,6 +150,26 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 * [`docs/adr/`](docs/adr/): architecture decision records.
 * [`docs/plan.md`](docs/plan.md): build plan for phases 1–3.
 
+## Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
+`<type>(<optional scope>): <subject>`, with type one of `feat`, `fix`, `perf`, `refactor`,
+`revert`, `docs`, `style`, `test`, `build`, `ci` or `chore`, for example
+`fix(sip): retry the INVITE after 491`. Mark a breaking change with `!` after the type
+(`feat(api)!: …`) or a `BREAKING CHANGE:` footer.
+
+* **Local hook.** Run `npm install` once (Node 22.12+): it installs Husky, whose `commit-msg`
+  hook runs commitlint ([`commitlint.config.mjs`](commitlint.config.mjs)) and rejects a
+  message that does not follow the convention. Nothing else in the repository needs Node.
+* **Pull requests.** The `commitlint` workflow checks the PR title (a squash merge uses it
+  as the commit message) and every commit in the PR.
+* **Versions.** Every merge to `main` is released by the `release` workflow
+  ([`.releaserc.json`](.releaserc.json), semantic-release pinned in
+  [`.github/release`](.github/release)): it tags the next version `vX.Y.Z` and publishes a
+  GitHub release with notes grouped by type. A breaking change bumps the major version,
+  `feat` the minor, and every other type the patch. `make build` and `make docker` take the
+  version from `git describe --tags`.
+
 ## Configuration
 
 GosSIP is configured only through environment variables. All of them are checked at start-up and

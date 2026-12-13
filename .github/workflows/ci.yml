@@ -221,8 +221,8 @@ jobs:
 
   # Test portal end to end (test/testportal, build tag testportal, docs/test-portal.md): the
   # edge, the simulated trunk and the portal as processes, driven over HTTP, then the
-  # Playwright browser suite. No npm dependency in the repository: Playwright is installed
-  # globally (pinned) and found through NODE_PATH; GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 makes
+  # Playwright browser suite. Playwright is not in package.json (that holds only the commit
+  # hook): it is installed globally (pinned) and found through NODE_PATH; GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 makes
   # a missing node or playwright a failure instead of a skip.
   testportal:
     runs-on: ubuntu-latest

@@ -1,0 +1,16 @@
+{
+  "name": "gossip-dev-tooling",
+  "private": true,
+  "description": "Commit-message hook only (husky + commitlint); GosSIP itself is Go. Release tooling lives in .github/release.",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "husky": "9.1.7"
+  }
+}

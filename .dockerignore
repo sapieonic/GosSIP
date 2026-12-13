@@ -3,6 +3,7 @@
 .github
 .idea
 .vscode
+node_modules
 bin
 dist
 docs
