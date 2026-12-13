@@ -69,6 +69,13 @@ unknown sources silently before parsing (`sip_unknown_source_drops_total`). The 
 is the first layer, the source filter the second. Do not open 5060 to the world "because the
 edge drops it anyway": scanners then cost CPU and fill counters.
 
+A message from an allowed source that cannot be parsed is counted in `sip_parse_errors_total`
+and logged as `failed to parse` at level `warn` with only its size (`bytes`), `kind` (request,
+response, other) and a fixed `error` class, never its content (ADR 0040). These lines are
+limited to a burst of 10, then 2 a second, across the process; `suppressed` on a line says how
+many were dropped before it. A steady rate means a carrier sends something broken (capture it
+with `sngrep` to see what); a burst can be a spoofer forging a trunk's address.
+
 When a consumer adds a trunk, the operator must add its IPs to the security group **and** the
 consumer must push the trunk. Keep a single list (for example in Terraform) per trunk.
 
