@@ -452,7 +452,7 @@ func (a *App) buildRecording() error {
 	a.spool = spool
 	a.store = a.opts.ObjectStore
 	if a.store == nil {
-		s3, err := recording.NewS3Store(context.Background(), recording.S3Options{})
+		s3, err := recording.NewS3Store(context.Background(), recording.S3Options{BucketOwners: bucketOwners(a.cfg)})
 		if err != nil {
 			return err
 		}
@@ -788,4 +788,16 @@ func (a *App) rtpConfig() rtp.Config {
 // countPanic counts panics a component contains itself (sip_panics_total).
 func (a *App) countPanic(component string) func(core.ConsumerID) {
 	return func(c core.ConsumerID) { a.metrics.Panic(string(c), component) }
+}
+
+// bucketOwners maps each consumer's recording bucket to its expected owner account
+// (GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER), for S3's ExpectedBucketOwner.
+func bucketOwners(cfg config.Config) map[string]string {
+	m := map[string]string{}
+	for _, c := range cfg.Consumers {
+		if c.RecordingBucket != "" && c.RecordingBucketOwner != "" {
+			m[c.RecordingBucket] = c.RecordingBucketOwner
+		}
+	}
+	return m
 }

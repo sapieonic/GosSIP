@@ -644,11 +644,23 @@ Rules:
   `0700`. `gossip.env` then holds no secrets (as `gossip.env.example` shows) but keep it out of
   git all the same (the repository ignores `.env` files).
 * Every token and secret must be at least 32 characters, printable ASCII, no spaces, and every
-  token must be unique (start-up refuses duplicates). Generate them with
+  value must be unique: no token or callback secret may equal another token, the admin token or
+  another consumer's callback secret (start-up refuses duplicates and names only the
+  variables, ADR 0041). Generate them with
   `openssl rand -hex 24` (48 characters).
 * The instance role needs `s3:PutObject` (and `s3:GetObject` for presigned recording URLs) on
   each consumer's `bucket/prefix*`, plus `kms:GenerateDataKey` and `kms:Decrypt` if a bucket
   uses SSE-KMS. Each consumer's bucket policy must allow the role.
+* Bucket names are global and the ARN in the role policy does not name the account, so a
+  bucket that is deleted (or a name that is mistyped) can be created by anyone, who could then
+  receive recordings. Guard against it twice:
+  * set `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` to the 12-digit account id that owns the
+    bucket: every upload sends it as `ExpectedBucketOwner` and S3 answers 403 if another account
+    owns the bucket (the upload is retried and alerts like any failed upload). A bucket without
+    it draws a start-up warning. Presigned download URLs do not carry it (see ADR 0041);
+  * add an `s3:ResourceAccount` condition to the instance role's S3 statement, listing the
+    accounts that own the recording buckets, for example
+    `"Condition": {"StringEquals": {"s3:ResourceAccount": ["111122223333"]}}`.
 * With host networking the container reaches IMDSv2 with the default hop limit of 1.
 * The recording spool holds secrets too: each `<call_id>.json` (and each crash-recovery journal
   entry in `journal/`) stores the call's callback URLs, which may carry a consumer's token in

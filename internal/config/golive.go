@@ -103,8 +103,9 @@ func (l *loader) readFileVariant(name string) (val string, set, handled bool) {
 // Warnings returns the configuration choices that are valid but risky in production, one
 // sentence each, for the start-up log: no edge-wide destination allowlist (toll fraud
 // with a leaked token), with two or more consumers a consumer without reserved channels
-// whose ceiling is the whole edge (it can starve the others), and OTEL_* variables set
-// while OTEL_ENABLED is not true (ADR 0032).
+// whose ceiling is the whole edge (it can starve the others), a recording bucket without
+// its expected owner account, and OTEL_* variables set while OTEL_ENABLED is not true
+// (ADR 0032).
 func (c Config) Warnings() []string {
 	var out []string
 	if w := c.OTel.otelWarning(); w != "" {
@@ -112,6 +113,12 @@ func (c Config) Warnings() []string {
 	}
 	if len(c.AllowedDestinationPrefixes) == 0 {
 		out = append(out, Prefix+"ALLOWED_DESTINATION_PREFIXES is empty: any destination may be dialled on a trunk without allowed_prefixes; set it (for example +91) to limit toll fraud with a leaked token")
+	}
+	for _, id := range c.ConsumerIDs() {
+		if cons := c.Consumers[id]; cons.RecordingBucket != "" && cons.RecordingBucketOwner == "" {
+			out = append(out, fmt.Sprintf("%s is not set: uploads to %s do not name the account that must own the bucket, so a bucket of that name re-created in another account would receive recordings; set the 12-digit account id (docs/operations.md, IAM)",
+				ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), ConsumerVarName(id, "RECORDING_BUCKET")))
+		}
 	}
 	if len(c.Consumers) >= 2 {
 		for _, id := range c.ConsumerIDs() {

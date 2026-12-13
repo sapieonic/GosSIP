@@ -31,6 +31,11 @@ type S3Options struct {
 	// MaxAttempts is the SDK's own retry count per Put (default 1: the Uploader retries
 	// with its own back-off).
 	MaxAttempts int
+	// BucketOwners maps a bucket name to the AWS account id expected to own it. A Put to
+	// such a bucket sends it as ExpectedBucketOwner, so S3 answers 403 instead of storing
+	// the recording when the name now belongs to another account (deleted and re-created,
+	// or mistyped). Buckets not in the map are sent without an expectation.
+	BucketOwners map[string]string
 }
 
 // S3Store is the ObjectStore backed by Amazon S3 (AWS SDK v2). Each consumer's bucket
@@ -105,6 +110,9 @@ func (s *S3Store) Put(ctx context.Context, obj Object, body io.ReadSeeker) error
 	in, err := putInput(obj, body)
 	if err != nil {
 		return err
+	}
+	if owner := s.opts.BucketOwners[obj.Bucket]; owner != "" {
+		in.ExpectedBucketOwner = aws.String(owner)
 	}
 	if _, err := s.client(obj.Region).PutObject(ctx, in); err != nil {
 		return fmt.Errorf("recording: S3 PutObject %s/%s: %w", obj.Bucket, obj.Key, err)

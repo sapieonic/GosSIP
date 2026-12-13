@@ -161,6 +161,9 @@ type Consumer struct {
 	CPS float64
 	// Recording destination; RecordingBucket empty disables uploads.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
+	// RecordingBucketOwner is the AWS account id (12 digits) expected to own
+	// RecordingBucket; empty sends no expectation.
+	RecordingBucketOwner string
 	// MaxTrunks bounds the consumer's trunks (each runs probe loops and metric series).
 	MaxTrunks int
 	// MaxDIDs bounds the consumer's DIDs.

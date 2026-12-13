@@ -227,6 +227,7 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET` | — | no | S3 bucket for recordings; empty disables recording uploads. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_PREFIX` | — | no | Key prefix inside the recording bucket. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_REGION` | — | no | AWS region of the recording bucket; required with RECORDING_BUCKET. |
+| `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` | — | no | 12-digit AWS account id that owns the recording bucket; sent as the expected bucket owner on every upload, so S3 refuses it if the bucket name now belongs to another account. Optional; a bucket without it draws a start-up warning. |
 | `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` | `50` | no | Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_DIDS` | `10000` | no | Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` | `256` | no | Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached). |

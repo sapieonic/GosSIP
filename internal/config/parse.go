@@ -282,6 +282,14 @@ func parseURL(v string, insecure bool, schemes []string) (string, error) {
 	return "", fmt.Errorf("%q: scheme must be one of %s", v, strings.Join(allowed, ", "))
 }
 
+// parseAWSAccountID accepts a 12-digit AWS account id.
+func parseAWSAccountID(v string) (string, error) {
+	if len(v) != 12 || strings.Trim(v, "0123456789") != "" {
+		return "", fmt.Errorf("%q is not a 12-digit AWS account id", v)
+	}
+	return v, nil
+}
+
 func parseURLPrefixes(v string, insecure bool) ([]string, error) {
 	parts := splitList(v)
 	if len(parts) == 0 {
