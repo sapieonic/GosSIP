@@ -520,16 +520,18 @@ own trace. It is optional on both sides: nothing changes if you ignore it.
 
 **Send `traceparent` on control API requests.** Put the `traceparent` (and `tracestate`, if you
 have one) of the span that makes the request on every control call; any OpenTelemetry HTTP
-client instrumentation does this. GosSIP continues that trace: the request's span, and for
+client instrumentation does this. When your bearer token is valid, GosSIP continues that trace: the request's span, and for
 `POST /v1/calls` the whole call (SIP set-up, your callbacks, the media socket, the recording
 upload), become children of your span, even though the call outlives your request. Without a
-`traceparent` every request starts a new trace. GosSIP's sampler follows yours: a
+`traceparent` every request starts a new trace. A request that does not authenticate (401, or
+429 `auth_failures`) also starts a new trace: your `traceparent` is only linked to it, and
+`X-Gossip-Trace-Id` names GosSIP's trace (ADR 0041). GosSIP's sampler follows yours: a
 `traceparent` whose sampled flag is `00` is not recorded at the edge either, unless the
 operator chose to sample independently (ADR 0035).
 
 **Read `X-Gossip-Trace-Id` from responses.** While tracing is on, every response carries
 `X-Gossip-Trace-Id`, the request's trace id (32 lower-case hex digits, yours when you sent a
-`traceparent`), next to `X-Request-Id`. Log it with the `call_id`, and quote both when you
+`traceparent` and your token is valid), next to `X-Request-Id`. Log it with the `call_id`, and quote both when you
 report a problem: the operator opens the trace first. Do not require the header; it is absent
 when tracing is off.
 

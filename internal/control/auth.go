@@ -87,54 +87,100 @@ func bearerToken(r *http.Request) (token string, present, wellFormed bool) {
 func isAdminPath(p string) bool  { return p == "/v1/admin" || strings.HasPrefix(p, "/v1/admin/") }
 func isHealthPath(p string) bool { return p == "/v1/health" }
 
+// authResult is what the bearer token of a request proves, worked out once per request by
+// identifyMiddleware, before the tracing middleware, so that the server span knows whether
+// the caller is authenticated before it chooses its parent (ADR 0041), and enforced by
+// middleware, inside the span, so a refusal is still traced and counted.
+type authResult struct {
+	principal Principal
+	// ok: principal is set (a valid token, or no token at all on /v1/health).
+	ok bool
+	// reason and msg describe a refusal (the metric label and the 401 message).
+	reason, msg string
+	// retryAfter > 0: the source is over its failed-authentication budget (429).
+	retryAfter int
+}
+
+// authenticated reports whether the request's token identified a consumer or the admin.
+func (res *authResult) authenticated() bool {
+	return res != nil && res.ok && res.principal.Role != RolePublic
+}
+
+type authResultKey struct{}
+
+func authResultFrom(ctx context.Context) *authResult {
+	res, _ := ctx.Value(authResultKey{}).(*authResult)
+	return res
+}
+
+// check works out the authResult of r: throttling first (guard M50), then the constant-time
+// token comparison. Failures are charged to the request's source here, exactly once.
+func (a *authenticator) check(r *http.Request) *authResult {
+	token, present, wellFormed := bearerToken(r)
+	if !present {
+		if isHealthPath(r.URL.Path) {
+			return &authResult{principal: Principal{Role: RolePublic}, ok: true}
+		}
+		return &authResult{reason: "missing_token", msg: "missing bearer token"}
+	}
+	src := sourceKey(r.RemoteAddr)
+	if a.limit != nil {
+		// guard:M50 — a source over its failed-authentication budget is refused before
+		// any token is compared (ADR 0041).
+		if ok, retry := a.limit.allow(src); !ok {
+			return &authResult{reason: "throttled", retryAfter: retry}
+		}
+	}
+	res := &authResult{reason: "malformed_header", msg: "malformed Authorization header"}
+	if wellFormed {
+		res = &authResult{reason: "invalid_token", msg: "invalid bearer token"}
+		res.principal, res.ok = a.identify(token)
+	}
+	if !res.ok && a.limit != nil {
+		a.limit.fail(src)
+	}
+	return res
+}
+
+// identifyMiddleware works out the request's authResult and puts it in the context. It
+// writes nothing: middleware answers refusals.
+func (a *authenticator) identifyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), authResultKey{}, a.check(r))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // middleware authenticates every request and binds the principal to its context:
 //   - /v1/health: no token → public view; a consumer or admin token → that view; a token
 //     that is present but invalid → 401.
 //   - /v1/admin/*: admin token only.
 //   - everything else: consumer token only (the admin token does not identify a consumer).
+//   - a source over its failed-authentication budget → 429 rate_limited, token unchecked.
+//
+// It uses the authResult of identifyMiddleware, or works it out when there is none.
 func (a *authenticator) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fail := func(reason, msg string) {
 			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, reason)
 			writeError(w, r, errUnauthorised(msg))
 		}
-		token, present, wellFormed := bearerToken(r)
-		src := sourceKey(r.RemoteAddr)
-		if present && a.limit != nil {
-			// guard:M50 — a source over its failed-authentication budget is refused before
-			// any token is compared (ADR 0041).
-			if ok, retry := a.limit.allow(src); !ok {
-				a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, "throttled")
-				writeError(w, r, &Error{Code: core.ErrRateLimited, RetryAfterS: retry,
-					Message: "too many failed authentications from this address",
-					Details: map[string]any{"reason": "auth_failures"}})
-				return
-			}
+		res := authResultFrom(r.Context())
+		if res == nil {
+			res = a.check(r)
 		}
-		failToken := func(reason, msg string) {
-			if a.limit != nil {
-				a.limit.fail(src)
-			}
-			fail(reason, msg)
-		}
-		var p Principal
-		switch {
-		case !present && isHealthPath(r.URL.Path):
-			p = Principal{Role: RolePublic}
-		case !present:
-			fail("missing_token", "missing bearer token")
+		if res.retryAfter > 0 {
+			a.metrics.ControlAuthFailure(telemetry.ConsumerUnknown, res.reason)
+			writeError(w, r, &Error{Code: core.ErrRateLimited, RetryAfterS: res.retryAfter,
+				Message: "too many failed authentications from this address",
+				Details: map[string]any{"reason": "auth_failures"}})
 			return
-		case !wellFormed:
-			failToken("malformed_header", "malformed Authorization header")
-			return
-		default:
-			var ok bool
-			p, ok = a.identify(token)
-			if !ok {
-				failToken("invalid_token", "invalid bearer token")
-				return
-			}
 		}
+		if !res.ok {
+			fail(res.reason, res.msg)
+			return
+		}
+		p := res.principal
 		switch {
 		case isHealthPath(r.URL.Path):
 		case isAdminPath(r.URL.Path):

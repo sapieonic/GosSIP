@@ -164,11 +164,14 @@ func (s *Server) build() http.Handler {
 	validate := s.opts.Validator.Middleware(func(w http.ResponseWriter, r *http.Request, e *contract.Error) {
 		s.writeError(w, r, invalidRequest(e))
 	})
-	// Outermost first: request id → tracing → metrics → recover → boot id → auth → route
-	// (and path parameters) → handoff (reserved, answered here) → body → validation →
-	// operation handler; every error goes through writeError.
+	// Outermost first: request id → identify (the bearer token is checked, nothing written)
+	// → tracing (a remote parent only for an authenticated caller) → metrics → recover →
+	// boot id → auth (refusals answered) → route (and path parameters) → handoff (reserved,
+	// answered here) → body → validation → operation handler; every error goes through
+	// writeError.
 	chain := []func(http.Handler) http.Handler{
 		requestIDMiddleware,
+		s.auth.identifyMiddleware,
 		tracingMiddleware(s.opts.TracerProvider, s.opts.Propagator),
 		metricsMiddleware(s.opts.Metrics, s.now),
 		recoverMiddleware(s.log),

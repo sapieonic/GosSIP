@@ -127,8 +127,9 @@ info:
 
     ## Tracing
     Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
-    signed; when the edge exports traces it continues that trace (a call placed by
-    `POST /v1/calls` joins it) and otherwise starts a new one. While tracing is on, every
+    signed; when the edge exports traces and the request's bearer token is valid, it continues
+    that trace (a call placed by `POST /v1/calls` joins it); otherwise it starts a new one
+    (for a request that does not authenticate, the incoming `traceparent` is only a span link). While tracing is on, every
     response carries `X-Gossip-Trace-Id` (32 lower-case hex digits): quote it, with
     `X-Request-Id`, when reporting a problem. Callbacks, inbound offers and the media
     WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
@@ -890,7 +891,7 @@ components:
       schema: {$ref: '#/components/schemas/common__BootId'}
     TraceId:
       description: |
-        W3C trace id of the request's trace (the incoming `traceparent`'s, or a new one).
+        W3C trace id of the request's trace (the incoming `traceparent`'s when the request authenticated, or on `GET /v1/health`, which makes no span; otherwise a new one).
         Present while the edge exports traces; absent otherwise.
       schema:
         type: string
