@@ -1,6 +1,7 @@
 # 0036. Personal data on spans: numbers masked to country code and two digits, no addresses
 
-- Status: Accepted
+- Status: Accepted; item 5 (span `sip_call_id`) is amended for inbound Call-IDs by
+  [0040](0040-privacy-of-sip-diagnostics-and-withheld-caller-id.md)
 - Date: 2026-12-12
 - Deciders: lead, product owner (brief: "no full phone numbers")
 

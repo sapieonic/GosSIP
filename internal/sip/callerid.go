@@ -89,7 +89,7 @@ const Anonymous = "anonymous"
 //
 // When req asks for privacy (PrivacyRequested) the caller is Anonymous, with
 // no display name, whatever the identity headers say: the asserted identity
-// is for the trust domain only (RFC 3325 §7) and the edge gives it to a
+// is for the trust domain only (RFC 3325) and the edge gives it to a
 // consumer that may show it to a person (ADR 0040).
 func CallerID(req *siplib.Request) (Identity, bool) {
 	if PrivacyRequested(req) { // guard:M46
@@ -156,8 +156,8 @@ func parseIdentity(v string) (Identity, bool) {
 // privacy, the caller's own identity) or header (RFC 3323: privacy of headers
 // that carry identity). This is the conservative reading: any of the three
 // withholds the caller. "none", "session" and "critical" on their own do not;
-// "critical" with one of them does. Values are separated by ";" (RFC 3323
-// §4.2) and, as some carriers send it, by ","; case is ignored, and several
+// "critical" with one of them does. Values are separated by ";" (RFC 3323)
+// and, as some carriers send it, by ","; case is ignored, and several
 // Privacy headers count together.
 func PrivacyRequested(req *siplib.Request) bool {
 	for _, h := range req.GetHeaders(HeaderPrivacy) {

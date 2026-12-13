@@ -12,8 +12,9 @@ decisions.
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
 `Superseded by NNNN`. Do not edit an accepted ADR's decision in place.
 
-All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12); 0025
-and 0002 are partially superseded (by 0027 and 0029).
+All ADRs below are **Accepted** (2026-12-08; 0031 on 2026-12-10; 0032–0036 on 2026-12-12; 0040 on
+2026-12-13); 0025 and 0002 are partially superseded (by 0027 and 0029), and item 5 of 0036 is
+amended by 0040.
 
 | ADR | Title |
 |---|---|
@@ -52,4 +53,5 @@ and 0002 are partially superseded (by 0027 and 0029).
 | [0033](0033-logs-stdout-and-otlp.md) | Logs to stdout, to OTLP, or both |
 | [0034](0034-call-span-shape.md) | Spans: one call span with short child spans |
 | [0035](0035-trace-sampling.md) | Trace sampling: parent-based ratio, every call by default |
-| [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses |
+| [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses (inbound Call-ID part amended by 0040) |
+| [0040](0040-privacy-of-sip-diagnostics-and-withheld-caller-id.md) | Privacy of SIP diagnostics and withheld caller ID |
