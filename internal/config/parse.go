@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // MinSecretLen is the minimum length of every token and signing secret
@@ -250,17 +251,20 @@ func parseSecrets(v string) ([]core.Secret, error) {
 }
 
 // parseURL accepts an absolute URL with a host and one of schemes (their
-// insecure variants too when insecure is set).
+// insecure variants too when insecure is set). Problems name the URL without
+// its userinfo, query and fragment (shownURL): a refused URL may hold a
+// credential or a token, and start-up errors end up in logs and tickets.
 func parseURL(v string, insecure bool, schemes []string) (string, error) {
+	shown := shownURL(v)
 	u, err := url.Parse(v)
 	if err != nil || u.Host == "" || u.Opaque != "" {
-		return "", fmt.Errorf("%q is not an absolute URL", v)
+		return "", fmt.Errorf("%q is not an absolute URL", shown)
 	}
 	if u.User != nil {
-		return "", fmt.Errorf("%q must not carry credentials", v)
+		return "", fmt.Errorf("%q must not carry credentials", shown)
 	}
 	if u.Fragment != "" {
-		return "", fmt.Errorf("%q must not have a fragment", v)
+		return "", fmt.Errorf("%q must not have a fragment", shown)
 	}
 	allowed := make([]string, 0, 2*len(schemes))
 	for _, s := range schemes {
@@ -274,7 +278,16 @@ func parseURL(v string, insecure bool, schemes []string) (string, error) {
 			return v, nil
 		}
 	}
-	return "", fmt.Errorf("%q: scheme must be one of %s", v, strings.Join(allowed, ", "))
+	return "", fmt.Errorf("%q: scheme must be one of %s", shown, strings.Join(allowed, ", "))
+}
+
+// shownURL is v as a start-up error may show it: without userinfo, query and
+// fragment (urlpolicy.Redact), or "(unparseable)" when it is not a URL at all.
+func shownURL(v string) string {
+	if r := urlpolicy.Redact(v); r != "" {
+		return r
+	}
+	return "(unparseable)"
 }
 
 func parseURLPrefixes(v string, insecure bool) ([]string, error) {
@@ -290,7 +303,7 @@ func parseURLPrefixes(v string, insecure bool) ([]string, error) {
 		// A prefix that ends inside the host ("https://cons") would also match
 		// "https://consumer.evil"; require a path so the host is complete.
 		if u.Path == "" {
-			return nil, fmt.Errorf("%q must include a path after the host (at least \"/\")", p)
+			return nil, fmt.Errorf("%q must include a path after the host (at least \"/\")", shownURL(p))
 		}
 	}
 	return parts, nil
