@@ -81,11 +81,18 @@ func TestClassifySIPKnown(t *testing.T) {
 		{"forged To tag on a live re-INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=2", "Call-ID: live-1"), TrafficNew},
 		{"tag sipgo reads with a trailing space", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1 ;x=y", "Call-ID: live-1"), TrafficNew},
 		{"known BYE, tag then other parameter", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1;x=y", "Call-ID: live-1"), TrafficKnown},
-		// Only methods that can belong to a dialog the edge keeps are exempt (audit DOS-1).
-		{"tagged OPTIONS with a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
-		{"tagged MESSAGE with a live Call-ID", msg("MESSAGE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
-		{"tagged NOTIFY with a live Call-ID", msg("NOTIFY sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		// Any request a peer may send inside a dialog the edge holds is known with the
+		// edge's tag: an in-dialog OPTIONS keep-alive must not take from the bucket new
+		// INVITEs need (ADR 0042). REGISTER and PUBLISH never belong to a dialog.
+		{"in-dialog OPTIONS keep-alive", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog MESSAGE", msg("MESSAGE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog NOTIFY", msg("NOTIFY sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog REFER", msg("REFER sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog SUBSCRIBE", msg("SUBSCRIBE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"OPTIONS with a forged To tag on a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=2", "Call-ID: live-1"), TrafficNew},
+		{"tagged OPTIONS with an unknown Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: gone"), TrafficNew},
 		{"tagged REGISTER with a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"tagged PUBLISH with a live Call-ID", msg("PUBLISH sip:x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
 		{"known INFO", msg("INFO sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
 		{"known UPDATE", msg("UPDATE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
 		{"known PRACK", msg("PRACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},

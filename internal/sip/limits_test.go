@@ -150,6 +150,43 @@ func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
 	}
 }
 
+// Carriers send in-dialog OPTIONS as a keep-alive for every live call, often from one SBC
+// address. With the Call-ID and the To tag the edge issued they take from the known-dialog
+// bucket, so a flood of them neither goes unanswered nor starves new INVITEs from the same
+// address (ADR 0042).
+func TestInDialogOptionsDoNotStarveNewInvites(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var invites atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now } // no refill during the test
+		c.KnownDialog = knownDialog("live-1", "x")
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		invites.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	const n = 40
+	for i := range n {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), toTag: "x", callID: "live-1", cseq: 100 + i}))
+	}
+	if got, codes := answeredFinal(p); codes[200] != n {
+		t.Fatalf("%d of %d in-dialog OPTIONS answered (%v), want all 200", got, n, codes)
+	}
+	for range 3 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "INVITE", from: p.addr()}))
+		p.mustResponse(486)
+	}
+	if got := invites.Load(); got != 3 {
+		t.Fatalf("%d new INVITEs reached the handler after the keep-alives, want 3", got)
+	}
+}
+
 // A live Call-ID exempts only in-dialog requests from the per-IP bucket (VOIP-2, guard
 // M41): new INVITEs (no To tag) that reuse one still take a token each, so a source that
 // knows or has just created a live Call-ID cannot send new calls at any rate.
