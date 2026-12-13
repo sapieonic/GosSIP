@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,6 +145,36 @@ func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
 	for i := range 10 {
 		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "BYE", from: p.addr(), toTag: "x", callID: "live-1", cseq: 10 + i}))
 		p.mustResponse(481) // reached the stack (no dialog layer here)
+	}
+}
+
+// A live Call-ID exempts only in-dialog requests from the per-IP bucket (VOIP-2, guard
+// M41): new INVITEs (no To tag) that reuse one still take a token each, so a source that
+// knows or has just created a live Call-ID cannot send new calls at any rate.
+func TestKnownCallIDDoesNotExemptNewInvites(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var got atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now } // no refill during the test
+		c.KnownDialog = func(id string) bool { return id == "live-1" }
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		got.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	for range 30 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "INVITE", from: p.addr(), callID: "live-1"}))
+	}
+	waitFor(t, "new INVITEs limited", func() bool { return dropsWith(s, "rate_limited") >= 25 })
+	time.Sleep(100 * time.Millisecond)
+	if n := got.Load(); n > 5 {
+		t.Fatalf("%d new INVITEs with a live Call-ID passed a bucket of 5", n)
 	}
 }
 

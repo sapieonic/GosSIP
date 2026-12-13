@@ -13,17 +13,37 @@ import (
 // DefaultMaxCPSWait is how long AcquireOutbound waits for CPS tokens.
 const DefaultMaxCPSWait = time.Second
 
+// Inbound admission defaults (ADR 0038). They are far above what real inbound traffic
+// needs (a call is unconfirmed only from its INVITE to the caller's ACK, normally well
+// under the 4 s offer budget) and bound what spoofed INVITEs that are never ACKed can
+// hold.
+const (
+	DefaultInboundTrunkCPS            = 10
+	DefaultInboundUnconfirmedTrunk    = 20
+	DefaultInboundUnconfirmedConsumer = 50
+)
+
 // Limits is what the session and inbound packages use.
 type Limits interface {
 	// AcquireOutbound takes a channel and a CPS token from both the consumer
 	// and the trunk, waiting up to one second for tokens.
 	AcquireOutbound(ctx context.Context, c core.ConsumerID, t Trunk) (Lease, error)
-	// AcquireInbound takes a channel only.
-	AcquireInbound(c core.ConsumerID, t Trunk) (Lease, error)
+	// AcquireInbound takes a channel and a token of the trunk's inbound call
+	// rate, and counts the call as unconfirmed until InboundLease.Confirm. It
+	// never waits.
+	AcquireInbound(c core.ConsumerID, t Trunk) (InboundLease, error)
 }
 
 // Lease holds one channel until Release. Release is idempotent.
 type Lease interface{ Release() }
+
+// InboundLease is the lease of an inbound call. The call counts against the unconfirmed
+// caps until Confirm (the caller's ACK of our 200) or Release, whichever comes first.
+// Confirm and Release are idempotent.
+type InboundLease interface {
+	Lease
+	Confirm()
+}
 
 // ConsumerQuota is one consumer's channel reservation, maximum and CPS.
 type ConsumerQuota struct {
@@ -39,6 +59,24 @@ type Config struct {
 	Clock Clock
 	// MaxCPSWait defaults to DefaultMaxCPSWait.
 	MaxCPSWait time.Duration
+	// InboundTrunkCPS is each trunk's inbound call rate (token bucket, burst max(1, rate)),
+	// separate from the trunk's outbound cps; 0 means DefaultInboundTrunkCPS, negative no
+	// limit.
+	InboundTrunkCPS float64
+	// InboundUnconfirmedTrunk and InboundUnconfirmedConsumer cap the inbound calls not yet
+	// confirmed by an ACK, per trunk and per consumer; 0 means the default, negative no cap.
+	InboundUnconfirmedTrunk, InboundUnconfirmedConsumer int
+}
+
+// orDefault returns v, def when v is 0, and 0 (no limit) when v is negative.
+func orDefault[T int | float64](v, def T) T {
+	switch {
+	case v == 0:
+		return def
+	case v < 0:
+		return 0
+	}
+	return v
 }
 
 // Trunk carries a trunk's identity and its current limits. MaxChannels ≤ 0
@@ -51,21 +89,28 @@ type Trunk struct {
 }
 
 type consumerState struct {
-	quota  ConsumerQuota
-	active int
-	cps    bucket
+	quota       ConsumerQuota
+	active      int
+	unconfirmed int // inbound calls not yet ACKed
+	cps         bucket
 }
 
 type trunkState struct {
-	active    int
-	cps       bucket
-	forgotten bool
+	active      int
+	unconfirmed int // inbound calls not yet ACKed
+	cps         bucket
+	inCPS       bucket // inbound call rate
+	forgotten   bool
 }
 
 // Limiter implements Limits with one mutex and lazily refilled buckets.
 type Limiter struct {
 	clock   Clock
 	maxWait time.Duration
+
+	inCPS            float64 // per trunk; 0 means unlimited
+	inUnconfTrunk    int     // 0 means no cap
+	inUnconfConsumer int     // 0 means no cap
 
 	mu         sync.Mutex
 	global     int
@@ -84,11 +129,14 @@ func New(cfg Config) (*Limiter, error) {
 		return nil, fmt.Errorf("limits: global channels %d must be at least 1", cfg.GlobalChannels)
 	}
 	l := &Limiter{
-		clock:     cfg.Clock,
-		maxWait:   cfg.MaxCPSWait,
-		global:    cfg.GlobalChannels,
-		consumers: make(map[core.ConsumerID]*consumerState, len(cfg.Consumers)),
-		trunks:    map[core.TrunkKey]*trunkState{},
+		clock:            cfg.Clock,
+		maxWait:          cfg.MaxCPSWait,
+		inCPS:            orDefault(cfg.InboundTrunkCPS, DefaultInboundTrunkCPS),
+		inUnconfTrunk:    orDefault(cfg.InboundUnconfirmedTrunk, DefaultInboundUnconfirmedTrunk),
+		inUnconfConsumer: orDefault(cfg.InboundUnconfirmedConsumer, DefaultInboundUnconfirmedConsumer),
+		global:           cfg.GlobalChannels,
+		consumers:        make(map[core.ConsumerID]*consumerState, len(cfg.Consumers)),
+		trunks:           map[core.TrunkKey]*trunkState{},
 	}
 	if l.clock == nil {
 		l.clock = realClock{}
@@ -173,21 +221,44 @@ func (l *Limiter) tryOutbound(c core.ConsumerID, t Trunk, deadline time.Time) (L
 	return l.commit(c, t.Key, cs, ts), 0, nil
 }
 
-// AcquireInbound implements Limits: channels only, no CPS.
-func (l *Limiter) AcquireInbound(c core.ConsumerID, t Trunk) (Lease, error) {
+// AcquireInbound implements Limits. Besides the channel checks of AcquireOutbound it
+// applies inbound admission (ADR 0038): at most InboundUnconfirmedConsumer and
+// InboundUnconfirmedTrunk calls that are not yet confirmed by an ACK, and the trunk's
+// inbound call rate, refused at once rather than waited for. It returns *QuotaError for
+// the consumer's limits and *CapacityError for the trunk's and the edge's.
+func (l *Limiter) AcquireInbound(c core.ConsumerID, t Trunk) (InboundLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cs, ts, err := l.lookup(c, t, l.clock.Now())
+	now := l.clock.Now()
+	cs, ts, err := l.lookup(c, t, now)
 	if err != nil {
 		return nil, err
 	}
 	if err := l.checkConsumerChannels(cs); err != nil {
 		return nil, err
 	}
+	// Unconfirmed inbound calls (INVITE seen, no ACK yet) are capped, so spoofed INVITEs
+	// that are never ACKed cannot hold the channel pool.
+	// guard:M42 — unconfirmed inbound calls per consumer
+	if l.inUnconfConsumer > 0 && cs.unconfirmed >= l.inUnconfConsumer {
+		return nil, &QuotaError{Limit: LimitInboundUnconfirmedConsumer}
+	}
 	if err := l.checkCapacity(cs, ts, t); err != nil {
 		return nil, err
 	}
-	return l.commit(c, t.Key, cs, ts), nil
+	// guard:M42 — unconfirmed inbound calls per trunk
+	if l.inUnconfTrunk > 0 && ts.unconfirmed >= l.inUnconfTrunk {
+		return nil, &CapacityError{Limit: LimitInboundUnconfirmedTrunk}
+	}
+	if ts.inCPS.wait(now) > 0 { // guard:M42 — the trunk's inbound call rate
+		return nil, &CapacityError{Limit: LimitInboundTrunkCPS}
+	}
+	ts.inCPS.take()
+	cs.unconfirmed++
+	ts.unconfirmed++
+	le := l.commit(c, t.Key, cs, ts)
+	le.unconfirmed = true
+	return le, nil
 }
 
 // lookup returns the consumer and trunk state, creating the trunk state on
@@ -202,7 +273,7 @@ func (l *Limiter) lookup(c core.ConsumerID, t Trunk, now time.Time) (*consumerSt
 	}
 	ts, ok := l.trunks[t.Key]
 	if !ok {
-		ts = &trunkState{cps: newBucket(t.CPS, now)}
+		ts = &trunkState{cps: newBucket(t.CPS, now), inCPS: newBucket(l.inCPS, now)}
 		l.trunks[t.Key] = ts
 	}
 	ts.forgotten = false
@@ -234,7 +305,7 @@ func (l *Limiter) checkCapacity(cs *consumerState, ts *trunkState, t Trunk) erro
 }
 
 // commit takes the channel. Caller holds mu.
-func (l *Limiter) commit(c core.ConsumerID, key core.TrunkKey, cs *consumerState, ts *trunkState) Lease {
+func (l *Limiter) commit(c core.ConsumerID, key core.TrunkKey, cs *consumerState, ts *trunkState) *lease {
 	if cs.active >= cs.quota.Reserved {
 		l.sharedUsed++
 	}
@@ -244,9 +315,11 @@ func (l *Limiter) commit(c core.ConsumerID, key core.TrunkKey, cs *consumerState
 	return &lease{l: l, consumer: c, trunk: key}
 }
 
-func (l *Limiter) release(c core.ConsumerID, key core.TrunkKey) {
+func (l *Limiter) release(le *lease) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	c, key := le.consumer, le.trunk
+	l.confirmLocked(le)
 	cs := l.consumers[c]
 	cs.active--
 	if cs.active >= cs.quota.Reserved {
@@ -258,6 +331,18 @@ func (l *Limiter) release(c core.ConsumerID, key core.TrunkKey) {
 		if ts.active == 0 && ts.forgotten {
 			delete(l.trunks, key)
 		}
+	}
+}
+
+// confirmLocked ends le's unconfirmed period. Caller holds mu.
+func (l *Limiter) confirmLocked(le *lease) {
+	if !le.unconfirmed {
+		return
+	}
+	le.unconfirmed = false
+	l.consumers[le.consumer].unconfirmed--
+	if ts, ok := l.trunks[le.trunk]; ok {
+		ts.unconfirmed--
 	}
 }
 
@@ -308,9 +393,31 @@ type lease struct {
 	consumer core.ConsumerID
 	trunk    core.TrunkKey
 	once     sync.Once
+	// unconfirmed is true for an inbound call until Confirm or Release; guarded by l.mu.
+	unconfirmed bool
 }
 
 // Release returns the channel. Calling it again does nothing.
 func (le *lease) Release() {
-	le.once.Do(func() { le.l.release(le.consumer, le.trunk) })
+	le.once.Do(func() { le.l.release(le) })
+}
+
+// Confirm ends the inbound call's unconfirmed period (the caller ACKed our 200): it no
+// longer counts against the unconfirmed caps. Calling it again, after Release, or on an
+// outbound lease does nothing.
+func (le *lease) Confirm() {
+	le.l.mu.Lock()
+	defer le.l.mu.Unlock()
+	le.l.confirmLocked(le)
+}
+
+// UnconfirmedInbound returns the number of inbound calls of consumer c not yet confirmed
+// by an ACK.
+func (l *Limiter) UnconfirmedInbound(c core.ConsumerID) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cs, ok := l.consumers[c]; ok {
+		return cs.unconfirmed
+	}
+	return 0
 }

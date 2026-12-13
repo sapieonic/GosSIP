@@ -562,7 +562,7 @@ type gatedInLimits struct {
 	release chan struct{}
 }
 
-func (g *gatedInLimits) AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.Lease, error) {
+func (g *gatedInLimits) AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.InboundLease, error) {
 	g.entered <- struct{}{}
 	<-g.release
 	return g.fakeLimits.AcquireInbound(c, t)

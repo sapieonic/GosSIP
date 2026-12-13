@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
@@ -23,7 +21,7 @@ import (
 
 var t0 = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
-func newCallID() string { return "call_" + ulid.Make().String() }
+func newCallID() string { return "call_" + core.NewULID() }
 
 func testEntry(callID string, n int) Entry {
 	ref := "lead-1"

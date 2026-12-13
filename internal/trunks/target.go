@@ -140,6 +140,16 @@ func matchesAny(s string, prefixes []string) bool {
 	return false
 }
 
+// Dialable reports whether the E.164 number can be written in the trunk's number format so
+// that the carrier reads back the same number (sip.DialString). The destination and
+// caller-id allowlists are checked on the E.164 string, so they hold for what is dialled
+// only when this is true; Dial refuses any other to or from with 400 invalid_request,
+// problem number_not_dialable_on_trunk (ADR 0037).
+func (t Target) Dialable(e164 string) bool {
+	_, ok := sip.DialString(e164, t.NumberFormat, t.CountryCode)
+	return ok // guard:M40 the wire number must read back as the checked one
+}
+
 // FormatNumber writes an E.164 number the way the trunk wants it.
 func (t Target) FormatNumber(e164 string) string {
 	return sip.FormatNumber(e164, t.NumberFormat, t.CountryCode)

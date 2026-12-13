@@ -87,7 +87,8 @@
 // # Inbound calls (T3.4)
 //
 // AcceptInbound takes an INVITE the router (internal/inbound) matched to a DID. While
-// draining, or without a channel lease (limits.AcquireInbound) or RTP ports, it answers 503
+// draining, or without a channel lease (limits.AcquireInbound: channels, and the inbound
+// admission limits of ADR 0038) or RTP ports, it answers 503
 // with Retry-After and creates no call. Otherwise the actor starts in state offering and
 // posts the signed inbound offer (sequence 1) to the DID's offer_url or the consumer's
 // inbound offer URL, bounded by OfferBudget from the INVITE. The answer decides:

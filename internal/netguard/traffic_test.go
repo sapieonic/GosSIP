@@ -37,6 +37,14 @@ var classifyCases = []struct {
 	{"space after semicolon (sipgo ignores it)", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>; tag=abc"), TrafficNew},
 	{"space before equals (sipgo ignores it)", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tag =abc"), TrafficNew},
 	{"second tag param", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=;tag=b"), TrafficDialog},
+	// Threat model §7.2: sipgo keeps the last tag parameter, and its value runs to the next
+	// ';', so a later empty tag= leaves it with no tag.
+	{"tag, space, empty tag (§7.2)", "INVITE :00 SIP\r\nTo: <sip:00>;tag=0 ;tag=\r\n\r\n", TrafficNew},
+	{"BYE tag, space, empty tag", msg("BYE sip:a@b SIP/2.0", "To: <sip:a@b>;tag=abc ;tag=", "Call-ID: x", "CSeq: 2 BYE"), TrafficNew},
+	{"tag then empty tag", msg("BYE sip:a@b SIP/2.0", "To: <sip:a@b>;tag=abc;tag="), TrafficNew},
+	{"tag with trailing space", msg("INVITE :00 SIP", "To: <sip:00>;tag=0 "), TrafficDialog},
+	{"tag, space, other param", msg("BYE sip:a@b SIP/2.0", "To: <sip:a@b>;tag=abc ;x=1"), TrafficDialog},
+	{"tag with inner space", msg("BYE sip:a@b SIP/2.0", "To: <sip:a@b>;tag=abc x"), TrafficNew},
 	{"re-INVITE addr-spec", msg("INVITE sip:a@x SIP/2.0", "To: sip:a@x;tag=abc"), TrafficDialog},
 	{"lower-case method", msg("invite sip:a@x SIP/2.0", "To: <sip:a@x>;tag=abc"), TrafficDialog},
 	{"folded To", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>", " ;tag=abc"), TrafficDialog},

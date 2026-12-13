@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -136,7 +135,7 @@ type Options struct {
 }
 
 // NewBootID returns a new boot id: "boot_" followed by a ULID (ADR 0003).
-func NewBootID() string { return "boot_" + ulid.Make().String() }
+func NewBootID() string { return "boot_" + core.NewULID() }
 
 // App is the whole edge. Build it with New, then Start and Stop it once each.
 type App struct {
@@ -357,7 +356,10 @@ func (a *App) buildTrunks() error {
 	for id, c := range cfg.Consumers {
 		quotas[id] = limits.ConsumerQuota{Reserved: c.ReservedChannels, Max: c.MaxChannels, CPS: c.CPS}
 	}
-	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas})
+	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas,
+		InboundTrunkCPS:            offIfZero(cfg.InboundCPSPerTrunk),
+		InboundUnconfirmedTrunk:    offIfZero(cfg.InboundUnconfirmedPerTrunk),
+		InboundUnconfirmedConsumer: offIfZero(cfg.InboundUnconfirmedPerConsumer)})
 	if err != nil {
 		return err
 	}
@@ -407,7 +409,7 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), AllowedPrefixes: didPrefixes(cfg), Logger: a.log,
 		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
 	adapters.Inventory(a.metrics, cfg.ConsumerIDs(), a.trunks, a.dids)
@@ -802,4 +804,13 @@ func bucketOwners(cfg config.Config) map[string]string {
 		}
 	}
 	return m
+}
+
+// offIfZero maps a configuration value where 0 disables a limit to limits.Config, where 0
+// means the default and a negative value disables it.
+func offIfZero[T int | float64](v T) T {
+	if v == 0 {
+		return -1
+	}
+	return v
 }

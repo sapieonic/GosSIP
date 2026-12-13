@@ -19,6 +19,17 @@ var (
 	ErrTrunkNotFound = errors.New("dids: trunk not found")
 )
 
+// PrefixError: the number is outside the consumer's operator-set DID prefixes (403
+// destination_not_allowed, details.reason did_outside_consumer_prefixes; ADR 0039).
+type PrefixError struct {
+	Number   string
+	Prefixes []string
+}
+
+func (e *PrefixError) Error() string {
+	return "dids: number is outside the consumer's DID prefixes"
+}
+
 // Spec is the body of PUT /v1/dids/{number} (api/openapi.yaml
 // DidPutRequest). Optional fields are pointers so that an explicit value
 // can be told apart from an absent one.

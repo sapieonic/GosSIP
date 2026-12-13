@@ -228,6 +228,18 @@ func TestDialRefusedBeforeInvite(t *testing.T) {
 					t.Fatalf("retry_after_s %d", s)
 				}
 			}},
+		// A national-format trunk writes +91 0… as "00…" (national_0) and +91 00… as "00…"
+		// (national): the carrier reads the international prefix and dials abroad although
+		// the number matched +91. Such numbers are refused before any INVITE (ADR 0037).
+		{name: "to that leaves the allowlist on a national_0 trunk", code: core.ErrInvalidRequest,
+			setup: func(r *rig, req *DialRequest) { r.nationalTrunk(sip.FormatNational0); req.To = "+910441234567" },
+			check: notDialable("to")},
+		{name: "to that leaves the allowlist on a national trunk", code: core.ErrInvalidRequest,
+			setup: func(r *rig, req *DialRequest) { r.nationalTrunk(sip.FormatNational); req.To = "+9100441234567" },
+			check: notDialable("to")},
+		{name: "from that reads as a foreign caller id", code: core.ErrInvalidRequest,
+			setup: func(r *rig, req *DialRequest) { r.nationalTrunk(sip.FormatNational0); req.From = "+910447700900123" },
+			check: notDialable("from")},
 		{name: "destination checked before trunk down", code: core.ErrDestinationNotAllowed,
 			setup: func(r *rig, req *DialRequest) { r.trunks.down = true; req.To = "+447700900123" }},
 		{name: "record without bucket", code: core.ErrInvalidRequest,
@@ -245,7 +257,15 @@ func TestDialRefusedBeforeInvite(t *testing.T) {
 			r := newRig(t)
 			req := baseReq()
 			tt.setup(r, &req)
-			_, err := r.m.Dial(context.Background(), agency, req)
+			// A dial that is not refused waits for a 1xx that the fake trunk never sends.
+			res := make(chan error, 1)
+			go func() { _, err := r.m.Dial(context.Background(), agency, req); res <- err }()
+			var err error
+			select {
+			case err = <-res:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("Dial not refused: %d INVITE(s) sent", len(r.uac.dlgs))
+			}
 			if codeOf(err) != tt.code {
 				t.Fatalf("error %v, want %s", err, tt.code)
 			}
@@ -278,6 +298,24 @@ func TestDialRefusedBeforeInvite(t *testing.T) {
 			t.Fatalf("error %v", err)
 		}
 	})
+}
+
+// nationalTrunk switches the rig's trunk to a national number format with country code 91.
+func (r *rig) nationalTrunk(f sip.NumberFormat) {
+	key := core.TrunkKey{Consumer: agency, ID: trunkID}
+	tgt := r.trunks.targets[key]
+	tgt.NumberFormat, tgt.CountryCode = f, "91"
+	r.trunks.targets[key] = tgt
+}
+
+// notDialable checks the details of a number the trunk cannot carry unchanged.
+func notDialable(field string) func(t *testing.T, err error) {
+	return func(t *testing.T, err error) {
+		t.Helper()
+		if d := asErr(t, err).Details; d["field"] != field || d["problem"] != "number_not_dialable_on_trunk" {
+			t.Fatalf("details %v", d)
+		}
+	}
 }
 
 func TestIsolationAndRetention(t *testing.T) {

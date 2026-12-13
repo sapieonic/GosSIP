@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,7 @@ const (
 	PutTrunkNotFound PutResult = "trunk_not_found"
 	PutInvalid       PutResult = "invalid"
 	PutLimitReached  PutResult = "limit_reached"
+	PutNotAllowed    PutResult = "not_allowed"
 )
 
 // Config configures a Table. Every field but Trunks is optional.
@@ -52,6 +54,10 @@ type Config struct {
 	// refused (400 invalid_request, problem limit_reached). nil, or a
 	// result <= 0, means no limit.
 	MaxDIDs func(c core.ConsumerID) int
+	// AllowedPrefixes is consumer c's operator-set DID allowlist (E.164 prefixes, ADR
+	// 0039): a number matching none is refused with *PrefixError (403). nil, or an empty
+	// result, allows any number.
+	AllowedPrefixes func(c core.ConsumerID) []string
 	// OnPut is called after every Put of a valid consumer, outside the
 	// lock (a counter per consumer and result). It must not block.
 	OnPut func(c core.ConsumerID, result PutResult)
@@ -99,7 +105,8 @@ func New(cfg Config) *Table {
 //   - *ValidationError: number or spec do not match the schema, or the
 //     fallback clip is not installed (400 invalid_request);
 //   - ErrTrunkNotFound: spec.TrunkID is not one of c's trunks (404);
-//   - ErrOwnedByOther: another consumer owns the number (409).
+//   - ErrOwnedByOther: another consumer owns the number (409);
+//   - *PrefixError: the number is outside c's operator-set prefixes (403).
 //
 // Ownership is decided under one lock, so of two consumers racing for a
 // free number exactly one wins and the other gets ErrOwnedByOther.
@@ -133,6 +140,13 @@ func (t *Table) put(c core.ConsumerID, number string, spec Spec) (DID, bool, Put
 				Field: "fallback_clip_id", Problem: ProblemUnknownClip,
 				Message: "fallback_clip_id names no installed clip",
 			}}}
+		}
+	}
+
+	// Checked before ownership, so a refused claim says nothing about who owns the number.
+	if t.cfg.AllowedPrefixes != nil {
+		if prefixes := t.cfg.AllowedPrefixes(c); len(prefixes) > 0 && !hasPrefix(number, prefixes) { // guard:M43
+			return DID{}, false, PutNotAllowed, &PrefixError{Number: number, Prefixes: slices.Clone(prefixes)}
 		}
 	}
 
@@ -274,4 +288,13 @@ func (t *Table) Len() int {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return len(t.dids)
+}
+
+func hasPrefix(number string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(number, p) {
+			return true
+		}
+	}
+	return false
 }

@@ -100,3 +100,15 @@ M46     | internal/session/trace.go | guard:M46 — no trunk Call-ID text on a s
 M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
 M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
 M45     | internal/control/middleware.go | guard:M45 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$
+
+# -- Security audit 2026-12, telephony (ADR 0037-0039)
+M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/session | ^TestDialRefusedBeforeInvite$
+M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/trunks | ^TestDialableKeepsAllowedNumbersInsideTheAllowlist$
+M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/netguard | ^TestClassifySIPKnown$
+M41     | internal/netguard/traffic.go | guard:M41 | s/ok && inDialog\(b\) && known\(id\)/ok \&\& known(id)/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per consumer | s/l\.inUnconfConsumer > 0 && /false \&\& / | ./internal/limits | ^TestInboundUnconfirmedCaps$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/limits | ^(TestInboundUnconfirmedCaps|TestInboundConfirm)$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
+M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$
+M43     | internal/dids/table.go | // guard:M43 | s/len\(prefixes\) > 0 && !hasPrefix/false \&\& !hasPrefix/ | ./internal/dids | ^TestDIDPrefixes$
+M44     | internal/rtp/stream.go | // guard:M44 | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$

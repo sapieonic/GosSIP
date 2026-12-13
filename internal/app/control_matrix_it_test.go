@@ -64,6 +64,9 @@ func TestControlErrorMatrix(t *testing.T) {
 		v.MaxChannels, v.ReservedChannels = 1, 0
 		v.RecordingBucket = "" // voice-core cannot record
 		c.Consumers[itVoice] = v
+		a := c.Consumers[itAgency]
+		a.DIDPrefixes = []string{"+918000000"} // ADR 0039
+		c.Consumers[itAgency] = a
 		c.DialResponseTimeout = 700 * time.Millisecond
 	}})
 	ctx := itCtx(t, 90*time.Second)
@@ -229,6 +232,7 @@ func TestControlErrorMatrix(t *testing.T) {
 	expect(t, "putDid", ag, "PUT", "/v1/dids/12345", did, nil, 400, "invalid_request")
 	expect(t, "putDid", anon, "PUT", "/v1/dids/+918000000002", did, nil, 401, unauth)
 	expect(t, "putDid", ag, "PUT", "/v1/dids/+918000000002", api.DidPutRequest{TrunkId: "nope", OfferUrl: &offer}, nil, 404, "not_found")
+	expect(t, "putDid", ag, "PUT", "/v1/dids/+918100000001", did, nil, 403, "destination_not_allowed")
 	voffer := e.voice.OfferURL()
 	expect(t, "putDid", vc, "PUT", "/v1/dids/+918000000001", api.DidPutRequest{TrunkId: "vsim", OfferUrl: &voffer}, nil, 409, "did_owned_by_other_consumer")
 	evil := "https://evil.example/offer"

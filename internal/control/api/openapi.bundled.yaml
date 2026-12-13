@@ -173,7 +173,11 @@ paths:
         outcomes" in the API description. Checks run in this order, and the first failure is
         returned: schema → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
-        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+        `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+        in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+        `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+        example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+        `00441234567`, an international number) → destination prefix allowed
         (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
         caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
         `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -547,7 +551,11 @@ paths:
         only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
         operator setting) is `400 invalid_request` with `details.field = number`,
         `details.problem = limit_reached`; updating a number the consumer already owns is
-        always allowed.
+        always allowed. When the operator has set number ranges for the consumer
+        (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+        `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+        consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+        comes before the ownership check, so it never reveals another consumer's claim.
       requestBody:
         required: true
         content:
@@ -572,6 +580,7 @@ paths:
                   externalValue: fixtures/did-put-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/DestinationNotAllowed'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/DidOwnedByOtherConsumer'}
         '422': {$ref: '#/components/responses/UrlNotAllowed'}
@@ -2346,7 +2355,7 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
           allOf:
             - description: "A conflict carries only its documented details keys."

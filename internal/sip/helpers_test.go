@@ -87,6 +87,37 @@ func TestParseNumber(t *testing.T) {
 	}
 }
 
+// DialString accepts exactly the numbers a carrier with the same format reads back
+// unchanged (ADR 0037): a national format must not turn +91 0… into the international
+// "00…".
+func TestDialString(t *testing.T) {
+	tests := []struct {
+		e164 string
+		f    NumberFormat
+		wire string
+		ok   bool
+	}{
+		{"+919812345678", FormatE164Plus, "+919812345678", true},
+		{"+919812345678", FormatE164Digits, "919812345678", true},
+		{"+919812345678", FormatNational0, "09812345678", true},
+		{"+919812345678", FormatNational, "9812345678", true},
+		{"+447700900123", FormatNational0, "00447700900123", true},
+		{"+447700900123", FormatNational, "00447700900123", true},
+		{"+910441234567", FormatNational0, "00441234567", false},
+		{"+91088212345678", FormatNational0, "0088212345678", false},
+		{"+9100441234567", FormatNational, "00441234567", false},
+		{"+910441234567", FormatNational, "0441234567", false},
+		{"anonymous", FormatE164Plus, "anonymous", false},
+		{"919812345678", FormatE164Digits, "919812345678", false},
+	}
+	for _, tt := range tests {
+		wire, ok := DialString(tt.e164, tt.f, "91")
+		if wire != tt.wire || ok != tt.ok {
+			t.Errorf("DialString(%s, %s) = %q, %v; want %q, %v", tt.e164, tt.f, wire, ok, tt.wire, tt.ok)
+		}
+	}
+}
+
 func TestParseEnums(t *testing.T) {
 	for _, s := range []string{"e164_plus", "e164_digits", "national_0", "national"} {
 		if f, err := ParseNumberFormat(s); err != nil || string(f) != s {

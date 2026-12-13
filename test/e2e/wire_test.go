@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"testing"
@@ -90,6 +91,37 @@ func TestTrunkWireFormat(t *testing.T) {
 				t.Errorf("GET call to %+v, want %s", got, tc.to)
 			}
 		})
+	}
+}
+
+// TestNationalFormatRefusesNumbersThatChange: on a national_0 trunk with country code 91, a
+// to or from whose national part starts with 0 would go out as "00…", an international
+// number, past a +91 allowlist. The edge refuses it with 400 invalid_request, problem
+// number_not_dialable_on_trunk, and sends nothing (ADR 0037).
+func TestNationalFormatRefusesNumbersThatChange(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t, edgeConfig{})
+	tr := newTrunk(t, simtrunk.Options{IP: "127.0.0.1"})
+	spec := trunkSpec(tr, "udp")
+	spec.NumberFormat = api.NumberFormat("national_0")
+	spec.CountryCode = ptr("91")
+	spec.AllowedPrefixes = &[]string{"+91"}
+	e.putTrunk(e.agencyCtl, "nat0", spec)
+	for _, tc := range []struct{ field, to, from string }{
+		{"to", "+910441234567", "+918045671234"},
+		{"from", "+919821000009", "+910447700900123"},
+	} {
+		tr.SetScript("00441234567", answered(0, 0))
+		req := dialReq(e.agency, "nat0", tc.to, tc.field)
+		req.From = tc.from
+		er := expectError(t, dial(t, e.agencyCtl, req, ""), http.StatusBadRequest, "invalid_request")
+		if er.Details["field"] != tc.field || er.Details["problem"] != "number_not_dialable_on_trunk" {
+			t.Errorf("%s: details %v", tc.field, er.Details)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := len(tr.Calls()); n != 0 {
+		t.Fatalf("trunk saw %d INVITEs", n)
 	}
 }
 

@@ -232,7 +232,9 @@ const LimitTrunkDown = "trunk_down"
 
 // LimitRefusal counts a call refused by a limit; limit is a limits.Limit
 // value (consumer_channels, consumer_cps, trunk_channels, trunk_cps,
-// global_channels, rtp_ports, system_resources) or LimitTrunkDown.
+// global_channels, rtp_ports, system_resources, and for inbound INVITEs
+// inbound_trunk_cps, inbound_unconfirmed_trunk, inbound_unconfirmed_consumer) or
+// LimitTrunkDown.
 func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }

@@ -68,6 +68,11 @@ Content-Type: application/json
 ```
 
 Numbers are E.164 with `+`; GosSIP rewrites them to the trunk's `number_format` on the wire.
+A `to` or `from` that the format would turn into a different number is refused with `400
+invalid_request`, `details.field` `to` or `from`, `details.problem:
+number_not_dialable_on_trunk`, and nothing is sent. Only numbers that do not exist are affected:
+on a `national_0` or `national` trunk with country code 91, `+910441234567` or `+9100441234567`
+would be written `00441234567`, which the carrier dials as the international number +44….
 
 The request **blocks** until the first SIP 1xx (usually 100 Trying, well under a second), a final
 response, or about 4 s:
@@ -177,7 +182,9 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
   invalid_request`, problem `pattern`, otherwise): both are written into SIP URIs (From, To,
   Contact) and the username into the digest header, unescaped. An account name with `@` or
   spaces cannot be used.
-* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
+* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`. A dial whose `to`
+  or `from` would not read back as the same number in this format is refused (`400
+  invalid_request`, problem `number_not_dialable_on_trunk`).
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
 * `allowed_prefixes` is a destination allowlist (toll-fraud guard). Set it. The operator may
@@ -198,8 +205,11 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 
 1. Claim your numbers: `PUT /v1/dids/+918047112233` with `{"trunk_id":"airtel-pri-1",
    "offer_url":"…","fallback_clip_id":"busy-hi-en"}`. Claim only numbers your product owns:
-   the edge does not check number ranges, it only makes sure a number has one owner at a time
-   (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
+   the edge makes sure a number has one owner at a time (first claim wins), and checks number
+   ranges only when the operator has set them for you (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`,
+   ADR 0039): then a number outside them gets `403 destination_not_allowed` with
+   `details.reason: did_outside_consumer_prefixes` and `details.allowed_prefixes` (your
+   ranges); ask the operator to add a range when you buy or port numbers outside it. A `409 did_owned_by_other_consumer` means another consumer holds the
    number; settle it with that consumer (it must delete its DID before you can claim it). You
    can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
    Claim numbers in E.164 as your carrier means them. When your trunk and another consumer's

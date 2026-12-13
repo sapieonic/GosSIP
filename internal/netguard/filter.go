@@ -53,8 +53,9 @@ func (v Verdict) String() string {
 // own client transactions, and dropping them is what tears down live
 // calls. See ClassifySIP.
 //
-// With a dialog lookup (ClassifySIPKnown, ADR 0007), requests of a dialog
-// the edge knows are not counted either (TrafficKnown) and in-dialog-looking
+// With a dialog lookup (ClassifySIPKnown, ADR 0007), in-dialog requests of a
+// dialog the edge knows are not counted either (TrafficKnown; a new INVITE or
+// other out-of-dialog request is counted whatever its Call-ID) and in-dialog-looking
 // requests of an unknown dialog take from the tight bucket, so a spoofed
 // source cannot starve a trunk's real in-dialog requests; the large bucket
 // is then left to keep-alives and partial TCP reads.

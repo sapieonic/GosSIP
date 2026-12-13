@@ -40,6 +40,9 @@ type InboundRoute struct {
 type inboundState struct {
 	dlg   InboundDialog
 	route InboundRoute
+	// lease counts the call against the unconfirmed inbound caps until the caller's
+	// ACK (ADR 0038).
+	lease limits.InboundLease
 
 	offers       chan offerResult // cap 1
 	offerPending bool
@@ -74,7 +77,8 @@ func PartyNumber(user string, t trunks.Target) string {
 }
 
 // AcceptInbound takes over an inbound INVITE routed to a DID (phase 3). It refuses with
-// 503 (Retry-After) while draining or when the channel lease or RTP ports cannot be had;
+// 503 (Retry-After) while draining or when the channel lease (channels, and the inbound
+// call rate and unconfirmed-call caps of ADR 0038) or RTP ports cannot be had;
 // otherwise the call is created (GET shows it in state offering), the signed inbound offer
 // is posted to the owning consumer within OfferBudget of the INVITE, and the consumer's
 // answer decides: stream (180, 200 with our SDP, then at the ACK the media socket and
@@ -143,7 +147,7 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.replied = true
 	cl.setSIPCallID(d.Info().CallID)
 	cl.dlg = inboundDialog{d: d, rejected: func(code int) { cl.countFinal(code, nil) }}
-	cl.in2 = &inboundState{dlg: d, route: r, offers: make(chan offerResult, 1)}
+	cl.in2 = &inboundState{dlg: d, route: r, lease: lease, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
 		cl.releaseResources("draining")
