@@ -76,6 +76,14 @@ limited to a burst of 10, then 2 a second, across the process; `suppressed` on a
 many were dropped before it. A steady rate means a carrier sends something broken (capture it
 with `sngrep` to see what); a burst can be a spoofer forging a trunk's address.
 
+Two kinds of message from an allowed source are dropped before parsing and counted in
+`sip_unknown_source_drops_total` (ADR 0042): a response whose first Via has no RFC 3261 branch
+(`z9hG4bK`), which can match nothing the edge sent (`reason="stray_response"`), and a UDP
+datagram of 32 KiB (32 768 bytes) or more (`reason="too_large"`; see section 12). sipgo's
+`Client tx failed to handle response` and `Server tx failed to handle request` lines are
+logged at `warn` with a fixed `error` class and the `method` only, and limited like parse
+failures.
+
 When a consumer adds a trunk, the operator must add its IPs to the security group **and** the
 consumer must push the trunk. Keep a single list (for example in Terraform) per trunk.
 
@@ -501,7 +509,7 @@ How the rules are written so they can fire:
 | `GossipUnplannedRestart` | `(changes(process_start_time_seconds{job="gossip"}[30m]) > 0) unless on (instance, job) (count by (instance, job) (count_over_time(gossip_build_info{job="gossip"}[30m])) > 1)` | 0m | warn | The process restarted without a new `gossip_build_info` version: crash, OOM kill, or host reboot (a planned restart with the same version also matches; ignore it inside a deploy window). Live calls were lost and their trunk legs may stay up until the trunk's session timer ends them; consumers got no `hangup`. Check `docker inspect` (exit code, `OOMKilled`), the last log lines before the restart, and `dmesg`. Consumers must re-push trunks and DIDs (new boot id). |
 | `GossipDrainingTooLong` | `max by (instance) (sip_drain_state{job="gossip"}) == 1` | 20m | warn | A drain normally ends when the last call does (or at the drain deadline). Check `GET /v1/health` and whether a deploy got stuck; new calls get `503 draining` meanwhile. |
 | `GossipFileDescriptorsNearLimit` | `process_open_fds{job="gossip"} / process_max_fds{job="gossip"} > 0.8` | 5m | page | Each call uses RTP sockets and a media WebSocket. Look for a leak (fds growing with no calls), or raise `ulimit -n` in the compose file. Needs the process collector (on in the service). |
-| `GossipPanics` | `sum by (instance, consumer, component) (increase(sip_panics_total[15m])) > 0` | 0m | page | A bug: a per-call goroutine panicked and was recovered (see "Recovered panics" below for what each `component` means for the call). The process and every other call carried on. Find the `panic in ...` log line (level `error`, with `call_id`, `component` and the `stack`) and report it with the stack; a burst on one `component` after a deploy calls for a rollback. |
+| `GossipPanics` | `sum by (instance, consumer, component) (increase(sip_panics_total[15m])) > 0` | 0m | page | A bug: a goroutine panicked and was recovered, a per-call one or, with `consumer="none"`, one that serves no single call (see "Recovered panics" below for what each `component` means). The process and every other call carried on. Find the `panic ...` log line (level `error`, with `component`, the `stack` and, for a call, `call_id`) and report it with the stack; a burst on one `component` after a deploy calls for a rollback. |
 | `GossipTrunkDown` | `sip_trunk_up == 0` | 2m | page | Three OPTIONS probes failed; dials to it get `503 trunk_down` (counted in `sip_limit_refusals_total{limit="trunk_down"}`). Check the trunk's status page, the security group and `sngrep` for OPTIONS replies. Page only if the consumer has no other trunk. |
 | `GossipConsumerHasNoTrunks` | `sum by (instance, consumer) (sip_trunks) == 0` | 5m | page | `sip_trunks` has series for every configured consumer from start-up, so this catches the case `sip_trunk_up` cannot: trunks never (re-)pushed after a restart have no `sip_trunk_up` series at all. Ask the consumer to re-push (it should on a new boot id). |
 | `GossipTrunkCountDropped` | `sum by (instance, consumer) (sip_trunks) < sum by (instance, consumer) (sip_trunks offset 1h)` | 10m | warn | Fewer trunks than an hour ago: a consumer deleted trunks, or re-pushed only some after a restart. Silence it if the deletion was intended. |
@@ -567,9 +575,16 @@ The consumer still learns of the loss (a dropped-callback metric, a failed or tr
 
 **Consequences.** A panic costs at most one call (or one event, or one recording), not the
 host. A second panic while a call is being ended after the first one aborts the call: every
-release step runs guarded and the call is retired, so nothing leaks. A panic outside these
-per-call goroutines (start-up, the SIP transport, the control API) still stops the process,
-and the crash journal (section 5) recovers its calls.
+release step runs guarded and the call is retired, so nothing leaks.
+
+**Outside a call** (ADR 0042), panics on goroutines that read network or disk input are
+contained too and counted with `consumer="none"`: `sip` (the read filter drops that datagram
+or TCP connection; a request handler's request gets `500`; an unmatched response is ignored),
+`inbound` (routing a new call: the caller gets `500`), `trunks` (the probe counts as an error),
+`register` (the attempt is retried), `recovery` (that crashed call's BYE counts as failed) and
+`uploader` (the attempt is retried). A panic elsewhere (start-up, sipgo's own parser, the
+control API's server outside its handlers) still stops the process, and the crash journal
+(section 5) recovers its calls.
 
 ## 7. Logs
 
@@ -897,6 +912,18 @@ path MTU (about 1500 bytes) leaves the host as IP fragments. This lets the edge 
 INVITEs (long Via/Record-Route chains, big SDP) instead of failing them. A carrier or firewall
 that drops IP fragments will lose such messages; push that trunk with `transport: tcp`.
 
+**UDP receive limit: 32 KiB.** The edge reads each UDP datagram into a 32 KiB buffer
+(sipgo's), so a datagram of 32 768 bytes or more is dropped before parsing and counted as
+`sip_unknown_source_drops_total{transport="udp",reason="too_large"}` (ADR 0042). The edge itself
+may send larger UDP messages; a trunk that sends SIP messages over 32 KiB (very long
+Record-Route chains, huge SDP) must use `transport: tcp`.
+
+**Control and ops HTTP servers.** Each keeps at most `GOSSIP_HTTP_MAX_CONNS` (1024) connections
+and `GOSSIP_HTTP_MAX_CONNS_PER_IP` (256) from one client IP; more are closed at accept. Request
+headers are limited to 64 KiB. A `401` (and the `429` of the failed-authentication throttle)
+closes the connection. Raise the per-IP cap if a consumer keeps more connections open (about
+its calls per second times `GOSSIP_DIAL_RESPONSE_TIMEOUT`, plus its keep-alive pool).
+
 **SIP over TCP.** Connections are bounded so a client cannot exhaust file descriptors:
 
 | Variable | Default | Effect |
@@ -916,8 +943,9 @@ again to a caller's Contact port after it closed its own (below) are not covered
 Connections refused by the caps are counted in
 `sip_unknown_source_drops_total{transport="tcp",reason="too_many_connections"}`; a steady rate
 from a trunk IP means the trunk opens more parallel connections than allowed (raise the per-IP
-cap) or leaks them. Requests of a live dialog take no rate-limit token, so a flood from a
-spoofed trunk address cannot cut its live calls (ADR 0007).
+cap) or leaks them. Requests of a live dialog, named by its Call-ID and the edge's own tag,
+take from a bucket of their own that a spoofer without that tag cannot reach, so a flood from a
+spoofed trunk address cannot cut its live calls (ADRs 0007, 0042).
 
 **Inbound TCP calls do not depend on the INVITE's connection.** Some SBCs close the connection
 after the INVITE transaction. The call stays up: requests we send in the dialog (BYE,

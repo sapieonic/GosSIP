@@ -129,10 +129,12 @@ rules:
     no_data_state: OK
     summary: '{{ $labels.service_name }} recovered from a panic in {{ $labels.panic_component }} ({{ $labels.consumer }}); see the logs for the stack.'
     description: >-
-      A bug: a per-call goroutine panicked and was recovered; the process and every other call
-      carried on. Find the "panic in ..." log line in Loki (level error, with call_id, component
-      and the stack; its trace_id opens the call's trace) and report it with the stack. A burst
-      on one component after a deploy calls for a rollback.
+      A bug: a goroutine panicked and was recovered, a per-call one or, with consumer none, one
+      that serves no single call (SIP stack, probes, REGISTER, boot recovery, uploads); the
+      process and every other call carried on. Find the "panic ..." log line in Loki (level
+      error, with component and the stack, and for a call its call_id and a trace_id that opens
+      the call's trace) and report it with the stack. A burst on one component after a deploy
+      calls for a rollback.
     runbook: docs/operations.md#recovered-panics-decision-record
 
   # ── trunks ──────────────────────────────────────────────────────────────────────────────────

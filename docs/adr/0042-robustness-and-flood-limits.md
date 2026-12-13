@@ -1,0 +1,158 @@
+# 0042. Robustness and flood limits (security audit 2026-12)
+
+- Status: Accepted
+- Date: 2026-12-13
+- Deciders: lead (security audit, fix group D)
+
+## Context
+
+The robustness part of the 2026-12 security audit (findings DOS-1 to DOS-7,
+`docs/security/threat-model.md`) found ways in which one allowed SIP source, a spoofer of a
+trunk's address, a host in the VPC or a single bug could cost the edge far more than it
+should:
+
+- **DOS-1.** After the VOIP-2 fix a live Call-ID still exempted any request with a To tag from
+  the per-IP limit (ADR 0007, lead decision D4), whatever its method, and with no limit at all.
+  A forged tag on a known Call-ID let OPTIONS, MESSAGE or INVITE through at line rate, each
+  holding a sipgo transaction for 32 s. A request with two To headers was read as tagged by
+  the read filter (first To) and as untagged by sipgo (last To), so a new INVITE could pass as
+  in-dialog.
+- **DOS-2.** Response-shaped datagrams take no token, because dropping a trunk's responses
+  kills live calls. A spoofer could therefore make sipgo parse responses at line rate, and a
+  response without an RFC 3261 branch made sipgo log `Client tx failed to handle response` at
+  ERROR with a reason phrase of any length (9 MB of logs for 300 datagrams). ADR 0040 had
+  reduced only lines that carry the raw message (`data`).
+- **DOS-3.** The control and ops HTTP servers had no connection cap and allowed 1 MiB of
+  headers; idle unauthenticated connections were kept for 120 s. A VPC host could hold tens of
+  thousands of file descriptors, which RTP, SIP TCP, media WebSockets and the spool share.
+- **DOS-5.** Five duration variables had no maximum; the largest dial response timeout made
+  the control API's write timeout wrap negative, which `net/http` treats as none.
+- **DOS-6.** sipgo reads UDP into a 32 KiB buffer (`TransportBufferReadSize`), while the edge
+  sends UDP messages up to 64 KB; a larger datagram was cut by the kernel and then logged as a
+  parse failure.
+- **DOS-7.** sipgo has no `recover` anywhere. Our code on its goroutines (read filter, request
+  dispatcher, unmatched responses) and other goroutines that read network or disk input
+  outside a call (the inbound router, trunk probes, REGISTER loops, boot recovery, uploads)
+  had none either, so one panic stopped every call. Two fuzz targets recovered sipgo parser
+  panics and so would have hidden one.
+
+## Decision
+
+1. **A known dialog is named by its Call-ID and the edge's own tag** (amends ADR 0007, D4).
+   `sip.Config.KnownDialog` takes the Call-ID and the local tag (`dialog.Layer.Known`). Only an
+   ACK, BYE, INVITE (re-INVITE), UPDATE, INFO or PRACK, the methods the dialog layer handles,
+   whose single To header carries exactly the tag the edge issued for that Call-ID (its From
+   tag on an outbound call, the To tag of its responses on an inbound one) is `known_dialog`.
+   A CANCEL, or an ACK without a To tag, of a live Call-ID takes from the dialog bucket. Every
+   other request, OPTIONS, MESSAGE, NOTIFY and REFER included, takes from the tight bucket
+   whatever its Call-ID. Guards M41 (updated) and M61.
+2. **Requests of a known dialog take from a bucket of their own**, per source IP
+   (`netguard.Limits.KnownRate` 2000/s, `KnownBurst` 4000), not from none. ADR 0007 exempted
+   them so that forged requests could not drain the bucket a trunk's real in-dialog requests
+   need. Item 1 keeps that property: a source that does not know the edge's random 16-character
+   tag cannot put anything in this bucket, and one that does (the carrier, or an observer on
+   the signalling path) can already end the call with a BYE. The rate is twenty times the
+   tight bucket, far above a carrier's real in-dialog traffic. Guard M62.
+3. **A repeated To, From, Call-ID or CSeq is never in-dialog and is refused.** The read filter
+   treats such a request as new (sipgo keeps the last of each header, the filter will not
+   guess which one counts), and the stack answers it `400 Repeated Header` (an ACK gets no
+   answer), like its other sanity checks; a source not allowed is still dropped silently.
+   Guard M60.
+4. **A response that cannot match a client transaction of the edge is dropped before
+   parsing.** Every request the edge sends carries a branch with the RFC 3261 magic cookie
+   `z9hG4bK`, and a response echoes the top Via, so a response whose first Via (first hop)
+   has no such branch is `stray_response`: dropped and counted in
+   `sip_unknown_source_drops_total{reason="stray_response"}`, never parsed. The check is
+   lenient about spelling (white space, letter case), so it never drops a real response.
+   Real responses still take no token: a per-IP response bucket would let a spoofer drain it
+   and drop the trunk's responses, which is what ADR 0007 avoids. A forged response that does
+   carry a cookie is still parsed; it then matches no transaction and is logged at debug.
+   Guard M63.
+5. **UDP receive limit: 32 KiB.** A datagram of 32 768 bytes or more (sipgo's read buffer, so
+   the kernel may have cut it) is charged as a new request and dropped before parsing
+   (`reason="too_large"`). The buffer is not raised: sipgo uses the same size for every TCP
+   connection's read buffer, so 64 KiB would double the memory of 4096 SIP TCP connections.
+   The edge itself still sends UDP messages up to 64 KB (ADR 0007's large INVITE and 200 OK);
+   trunks read those. No edge ever needs to read another edge's UDP (GosSIP never routes SIP to
+   SIP), but a trunk that answers with a response over 32 KiB over UDP would lose it: such a
+   trunk must use TCP. Guard M63.
+6. **sipgo's transaction failure lines carry no peer text** (extends ADR 0040). `Client tx
+   failed to handle response` and `Server tx failed to handle request` are logged at Warn, their
+   error reduced to a fixed class (`no_branch`, `no_via`, `no_cseq`, `network`, `other`) and
+   their request start line to its method, and limited across the process like parse failures
+   (burst 10, then 2 a second, with `suppressed`), by a limiter of their own. In every other
+   sipgo line, whatever its key, no attribute keeps more than 256 bytes. The rule is by key and
+   value size where it can be (ADR 0040's `data` key, any long value); the two message texts
+   are matched only because their `error` key is shared with lines that carry no peer text.
+   Guard M65.
+7. **Bounded HTTP servers.** The control and ops listeners each keep at most
+   `GOSSIP_HTTP_MAX_CONNS` (1024) connections and `GOSSIP_HTTP_MAX_CONNS_PER_IP` (256) from one
+   client IP; more are closed at accept (Accept never blocks, so a full server does not leave
+   other clients waiting in the backlog). Two servers at their caps use 2048 descriptors, far
+   below the deployment's 65 536. Request headers are limited to 64 KiB (`431`). A `401`, and
+   the `429` of a source over its failed-authentication budget (ADR 0041), carry
+   `Connection: close`, so a client without a valid token does not keep its connection for the
+   idle timeout. Guard M64.
+8. **Every duration variable has a maximum.** `GOSSIP_DIAL_RESPONSE_TIMEOUT` at most 60s,
+   `GOSSIP_OFFER_BUDGET` 30s, `GOSSIP_NO_RTP_TIMEOUT` 3600s, `GOSSIP_RECORDING_MAX_SPOOL_AGE`
+   720h, `GOSSIP_CALL_RETENTION` 168h (`GOSSIP_RECORDING_PRESIGN_TTL`'s existing 168h is now
+   documented). A test requires every duration variable to document "at most", and
+   `TestDurationBoundaries` enforces it. The control write timeout saturates instead of
+   wrapping.
+9. **Panics outside a call are contained.** Each of these recovers, logs the panic with its
+   stack and a value cut to 256 bytes (never the message), and counts it in
+   `sip_panics_total{consumer="none", component}` (`core.SetPanicCounter`):
+
+   | `component` | Where | Effect |
+   |---|---|---|
+   | `sip` | the read filter | that datagram is dropped, or that TCP connection closed |
+   | `sip` | the request dispatcher (sanity checks, dialog layer, inbound checks) | that request gets `500` (an ACK nothing) |
+   | `sip` | unmatched responses (dialog layer's 2xx retransmissions) | that response is ignored |
+   | `inbound` | the goroutine that routes a new call (`Router.Route`) | the caller gets `500` |
+   | `trunks` | a probe, and a trunk's probe loop | the probe counts as an error |
+   | `register` | a REGISTER send, and the loop | the attempt fails and is retried with back-off |
+   | `recovery` | a crashed call's BYE, and its recovery goroutine | the BYE counts as failed; its final callback still goes out |
+   | `uploader` | an upload attempt | it is retried with back-off |
+
+   A panic inside sipgo's own parser on its read loop still stops the process; that needs a
+   change upstream. The fuzz targets no longer recover sipgo panics, and six targets drive the
+   real stack over UDP and TCP, the whole control API, the journal and spool readers and BYE
+   records built from the journal.
+
+## Consequences
+
+- Normal traffic sees no change. A carrier that floods requests inside its own dialogs is
+  limited at 2000/s per address; a request with a repeated dialog header, which no correct
+  SIP element sends, gets 400; a trunk answering over UDP with a response over 32 KiB loses
+  it (use TCP).
+- Operators: two new variables with safe defaults; five duration variables now refuse values
+  above their maximum at start-up (exit 2). `sip_unknown_source_drops_total` gains the reasons
+  `stray_response` and `too_large`, which the existing `GossipUnknownSourceDropSpike` alert
+  covers; `sip_panics_total` gains components with consumer `none`.
+- Consumers: no API change. A consumer that keeps more than 256 connections open to the
+  control API from one address needs the per-IP cap raised.
+- Not done: a per-dialog bucket (one dialog cannot starve its siblings of the known bucket
+  either), and checking a response's branch against sipgo's client transactions before
+  parsing (sipgo does not expose them, and the edge does not choose its branches).
+
+## Alternatives considered
+
+- **Keep known-dialog requests without a token, restricted by method and tag.** Safe against
+  spoofers, but a carrier could still send unbounded requests in its own dialogs.
+- **A per-IP response bucket.** Bounds parsing cost, but a spoofer could drain it and drop a
+  trunk's real responses: exactly what ADR 0007 refuses.
+- **Raise sipgo's read buffer to 64 KiB.** Doubles the memory of every SIP TCP connection for
+  datagrams no trunk sends in practice.
+- **`golang.org/x/net/netutil.LimitListener`.** Blocks Accept at the cap, so one client holding
+  every slot leaves the others waiting; it has no per-IP cap.
+
+## References
+
+- `docs/research/prior-art.md#PA-9`: per-source token buckets (Kamailio pike), size limits and
+  `sanity_check()` before any work (Kamailio), which items 1 to 5 refine.
+- No prior art applies to items 6 to 9: `docs/research/prior-art.md` covers SIP and RTP
+  behaviour, not log handling, HTTP server limits, configuration bounds or panic containment.
+- ADR 0007 (security model, D4 amended here), ADR 0040 (privacy of SIP diagnostics, extended
+  here), ADR 0041 (control API hardening), `docs/operations.md` sections 2, 6 and 12.
+- RFC 3261 §8.1.1.7 (branch magic cookie), §12.2 (dialog identification by tags), §18.1.1
+  (message size and transport).
