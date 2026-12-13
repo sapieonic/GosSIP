@@ -162,10 +162,19 @@ func parseIdentity(v string) (Identity, bool) {
 // and, as some carriers send it, by ","; case is ignored, and several
 // Privacy headers count together.
 func PrivacyRequested(req *siplib.Request) bool {
-	for _, h := range req.GetHeaders(HeaderPrivacy) {
-		for _, v := range strings.FieldsFunc(h.Value(), func(r rune) bool { return r == ';' || r == ',' }) {
-			switch strings.ToLower(strings.TrimSpace(v)) {
-			case "id", "user", "header":
+	for _, h := range req.Headers() {
+		if !strings.EqualFold(h.Name(), HeaderPrivacy) {
+			continue
+		}
+		for rest := h.Value(); rest != ""; {
+			var v string
+			if i := strings.IndexAny(rest, ";,"); i >= 0 {
+				v, rest = rest[:i], rest[i+1:]
+			} else {
+				v, rest = rest, ""
+			}
+			v = strings.TrimSpace(v)
+			if strings.EqualFold(v, "id") || strings.EqualFold(v, "user") || strings.EqualFold(v, "header") {
 				return true
 			}
 		}
