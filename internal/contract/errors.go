@@ -33,7 +33,7 @@ type Error struct {
 // Error names the subject and, for each violation, its location and rule. It never holds
 // a value from the payload (ADR 0040), so it is safe to log.
 func (e *Error) Error() string {
-	return e.render(func(v Violation) string { return v.rule() }) // guard:M45 — no submitted value in a contract error
+	return e.render(func(v Violation) string { return v.rule() }) // guard:M47 — no submitted value in a contract error
 }
 
 // Detail is Error with each violation's Reason, in the validator's words. Reasons quote

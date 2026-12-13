@@ -377,7 +377,7 @@ func (p *parseFailureLog) allow(now time.Time, r *slog.Record) bool {
 		p.tokens = min(parseLogBurst, p.tokens+d.Seconds()*parseLogPerSecond)
 	}
 	p.last = now
-	if p.tokens < 1 { // guard:M45 — parse failure lines are rate-limited
+	if p.tokens < 1 { // guard:M53 — parse failure lines are rate-limited
 		p.suppressed++
 		return false
 	}

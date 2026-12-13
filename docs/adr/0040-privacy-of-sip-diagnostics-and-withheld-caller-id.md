@@ -47,7 +47,7 @@ chose to put them:
 2. **Parse failures are counted and their lines limited.** Every parse failure counts in
    `sip_parse_errors_total` (consumer `none`); lines are limited across the process to a burst
    of 10, then 2 a second, and the next line logged carries `suppressed`, the number dropped
-   since the last one. Mutation guard M45 covers 1 and 2.
+   since the last one. Mutation guards M45 (item 1) and M53 (item 2).
 3. **Withheld caller ID is honoured.** When the INVITE carries `Privacy` with `id`, `user` or
    `header` (RFC 3325 §9.3, RFC 3323; values separated by `;` or `,`, any case, any number
    of Privacy headers), the caller is `anonymous` with no display name, whatever
@@ -63,7 +63,7 @@ chose to put them:
    address, and it is stable for the life of the process. Outbound calls keep our own Call-ID's
    local part (a ULID), except that a local part with seven digits in a row is fingerprinted
    too, so `sip_call_id` is no longer exempt from the digit rule. Log lines and the call view
-   keep the full Call-ID; the trace id joins a span to them. M46 covers the inbound rule.
+   keep the full Call-ID; the trace id joins a span to them. M49 covers the inbound rule.
 5. **The span check sees every part of a span.** `spancheck.NoPersonalData` also checks status
    descriptions, link attributes and resource attributes, and `HasIP` splits at `-` and `_`.
 6. **Validation errors name the field and the rule, never the value.** `contract.Violation`
@@ -73,8 +73,8 @@ chose to put them:
    the validator's text stays in `Reason` and `Detail()`, for tests and test tools. The control
    API's `invalid_request` has `details.problem` = the rule and `message` = `<field>:
    <problem>`; the router's parameter errors map to `format`, `required` or
-   `multiple_values`. The offer log lines get the safe text through `Error()`. M45 covers this
-   too (diagnostics never carry a submitted value).
+   `multiple_values`. The offer log lines get the safe text through `Error()`. M47 (contract
+   errors) and M48 (the control API's `invalid_request`) cover this.
 7. **Start-up errors show a refused URL without userinfo, query or fragment**
    (`urlpolicy.Redact`), as the OTLP endpoint parser already shows only `scheme://host`.
 8. **No Secret behind an unexported field prints raw.** A struct that keeps a `core.Secret` in
