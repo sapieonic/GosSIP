@@ -134,7 +134,9 @@ should:
    below the deployment's 65 536. Request headers are limited to 64 KiB (`431`). A `401`, and
    the `429` of a source over its failed-authentication budget (ADR 0041), carry
    `Connection: close`, so a client without a valid token does not keep its connection for the
-   idle timeout. Guard M64.
+   idle timeout. Guard M64. *(Amended after the second code review, 2026-12-13.)* Both
+   variables accept at most 16384, so the two servers at their caps never use more than half
+   of the 65 536 descriptors (they accepted up to 100 000).
 8. **Every duration variable has a maximum.** `GOSSIP_DIAL_RESPONSE_TIMEOUT` at most 60s,
    `GOSSIP_OFFER_BUDGET` 30s, `GOSSIP_NO_RTP_TIMEOUT` 3600s, `GOSSIP_RECORDING_MAX_SPOOL_AGE`
    720h, `GOSSIP_CALL_RETENTION` 168h (`GOSSIP_RECORDING_PRESIGN_TTL`'s existing 168h is now

@@ -1262,8 +1262,8 @@ trips one fails its post-deploy smoke check (section 5): fix the variable, or ro
 
 | Variable | Default | What it does | Can stop start-up? |
 |---|---|---|---|
-| `GOSSIP_HTTP_MAX_CONNS` | `1024` | Most connections the control server, and separately the ops server, keeps open (ADR 0042). | Only a value outside 1–100000. |
-| `GOSSIP_HTTP_MAX_CONNS_PER_IP` | `256` | Most connections from one client IP on each server. Two consumers behind one NAT share it. | Only a value outside 1–100000. |
+| `GOSSIP_HTTP_MAX_CONNS` | `1024` | Most connections the control server, and separately the ops server, keeps open (ADR 0042). | Only a value outside 1–16384 (two servers at the cap use half of the 65536 descriptors). |
+| `GOSSIP_HTTP_MAX_CONNS_PER_IP` | `256` | Most connections from one client IP on each server. Two consumers behind one NAT share it. | Only a value outside 1–16384. |
 | `GOSSIP_INBOUND_CPS_PER_TRUNK` | `10` | New inbound calls per second per trunk; above it 503 (ADR 0038). `0` disables. | Only a value outside 0–10000. |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | `20` | Inbound calls per trunk holding a channel before the ACK. `0` disables. | Only a value outside 0–100000. |
 | `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | `50` | The same, per consumer over all its trunks. `0` disables; with both at `0` start-up warns. | Only a value outside 0–100000. |

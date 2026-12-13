@@ -83,6 +83,11 @@ func withFileNote(v Var, file bool) Var {
 // Name of the variable listing consumers; validation messages refer to it.
 const varConsumers = Prefix + "CONSUMERS"
 
+// maxHTTPConns is the largest GOSSIP_HTTP_MAX_CONNS(_PER_IP): the control and the ops
+// server at that cap use 32768 file descriptors, half of the 65536 (docs/operations.md
+// §2) the process shares with RTP (two per call) and SIP over TCP (review nit 8).
+const maxHTTPConns = 16384
+
 var globalVars = []globalVar{
 	{Var{Prefix + "EXTERNAL_IP", "", "Public IPv4 address written into Via, Contact and SDP (the EIP); loopback, private, link-local and shared (CGNAT) addresses are refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set.", true},
 		func(v string, c *Config) (err error) { c.ExternalIP, err = parseExternalIP(v); return }},
@@ -118,10 +123,10 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
 	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Ops listen address for /metrics and /healthz (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
-	{Var{Prefix + "HTTP_MAX_CONNS", "1024", "Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042).", false},
-		func(v string, c *Config) (err error) { c.HTTPMaxConns, err = parseInt(v, 1, 100000); return }},
-	{Var{Prefix + "HTTP_MAX_CONNS_PER_IP", "256", "Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool).", false},
-		func(v string, c *Config) (err error) { c.HTTPMaxConnsPerIP, err = parseInt(v, 1, 100000); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS", "1024", "Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042). At most 16384: both servers at the cap then use half of the 65536 file descriptors the process shares with RTP and SIP TCP.", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConns, err = parseInt(v, 1, maxHTTPConns); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS_PER_IP", "256", "Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool). At most 16384.", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConnsPerIP, err = parseInt(v, 1, maxHTTPConns); return }},
 	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
 		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
 	{Var{Prefix + "GLOBAL_CHANNELS", "100", "Ceiling of simultaneous calls on the edge.", false},
