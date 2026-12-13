@@ -987,10 +987,13 @@ milestones (`sip.ringing`, `sip.answered`, `sip.ack`, `rtp.started`, `media_ws.o
 `pdd_ms`, `answer_delay_ms`, `first_audio_ms`, `rtp_loss_ratio`, `rtp_max_jitter_ms`,
 `media_ws_losses`, ...). Find a call with TraceQL `{ span.call_id = "call_…" }`. Numbers appear
 only masked (`to_masked`, `from_masked`, `did_masked`: country code and last two digits, ADR
-0036), and no IP address: span `sip_call_id` is the Call-ID's local part (before the `@`,
-at most 64 bytes), while log lines keep the full Call-ID. To go from a trace to the packets,
-filter `sngrep` by Call-ID on that local part (its filters match a substring), or take the
-full value from the call's log lines by `trace_id`. An INVITE refused before a call exists (no DID, draining, a limit) is a lone root
+0036), and no IP address: span `sip_call_id` is, for an outbound call, our Call-ID's local
+part (before the `@`, at most 64 bytes); for an inbound call it is a fingerprint (`h-` and 16
+letters, new at every start) because the trunk's Call-ID can carry the caller's number or the
+carrier's address (ADR 0040). Log lines keep the full Call-ID. To go from a trace to the
+packets, take the full value from the call's log lines by `trace_id` and filter `sngrep` on
+it; for an outbound call the local part on the span is enough (its filters match a
+substring). An INVITE refused before a call exists (no DID, draining, a limit) is a lone root
 `sip.invite` span with `result`. The traceparent is stored with the journal entry, the
 recording spool item and the callback outbox, so an upload or recording callback after a
 restart, and the `call.recover` span of a crash recovery (linked to the start-up's
@@ -1073,7 +1076,8 @@ narrowest: the trace says what happened and where the time went, the log lines s
    the `X-Gossip-Trace-Id` of its `POST /v1/calls` response (a consumer that sends
    `traceparent` already has it: it is its own trace id). Open the trace by id, or search
    TraceQL `{ span.call_id = "call_…" }` (an inbound call has no consumer trace: search by
-   `call_id`, or by `{ span.sip_call_id = "…" }` from the carrier's records). Read the `call`
+   `call_id`, or find the call's log lines by the carrier's Call-ID and take their
+   `trace_id`: span `sip_call_id` of an inbound call is a fingerprint, ADR 0040). Read the `call`
    span first: its end attributes give the outcome (`status`, `reason`, `ended_by`,
    `sip_status`, `q850`) and the measurements (`pdd_ms`, `answer_delay_ms`, `first_audio_ms`,
    `rtp_loss_ratio`, `rtp_max_jitter_ms`, `media_ws_losses`); its events give the timeline
