@@ -201,3 +201,29 @@ func TestHTTPValidatorParameterErrors(t *testing.T) {
 		}
 	}
 }
+
+// Error, which is logged, names a location only by the contract's own property names and
+// array indexes: a key the client chose in a map-shaped field (stream_params) is shown as
+// "*", and Detail, for tests, keeps it (review nit 10, ADR 0040).
+func TestErrorLocationHidesClientChosenKeys(t *testing.T) {
+	e := &Error{Subject: "POST /v1/calls", Violations: []Violation{
+		{Location: "/stream_params/sk_live_SECRET~1x", Rule: "maxLength", Reason: "too long"},
+		{Location: "/callback_urls/default", Rule: "format", Reason: "bad"},
+		{Location: "/codecs/0", Rule: "enum", Reason: "bad"},
+		{Location: "$.stream_params.sk_live_SECRET", Rule: "maxLength", Reason: "too long"},
+		{Location: "query limit", Rule: RuleInvalid, Reason: "bad"},
+	}}
+	got := e.Error()
+	if strings.Contains(got, "SECRET") {
+		t.Fatalf("Error %q carries a client-chosen key", got)
+	}
+	for _, want := range []string{"/stream_params/*: maxLength", "/callback_urls/default: format", "/codecs/0: enum",
+		"$.stream_params.*: maxLength", "query limit: invalid"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Error %q lacks %q", got, want)
+		}
+	}
+	if !strings.Contains(e.Detail(), "sk_live_SECRET") {
+		t.Errorf("Detail %q lost the location", e.Detail())
+	}
+}
