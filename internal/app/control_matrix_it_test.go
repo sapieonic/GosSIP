@@ -253,9 +253,10 @@ func TestControlErrorMatrix(t *testing.T) {
 	expect(t, "createCall", ag, "POST", "/v1/calls", dialBody("sim", "+919800000011", "x"), nil, 503, "draining")
 
 	// --- failed-authentication throttle (ADR 0041), last: it holds this source address ---
-	// Every operation answers 429 rate_limited, before its token is checked, once the
-	// address has used its failed-token budget. Each try first spends one more failure, so a
-	// budget slot that refilled in between cannot let the valid token through.
+	// Every operation answers a failing token with 429 rate_limited once the address has
+	// used its failed-token budget; a valid token from the same address is still accepted.
+	// Each try first spends one more failure, so a budget slot that refilled in between
+	// cannot turn the bad token's answer into a 401.
 	for range 25 {
 		raw(t, bad, "GET", "/v1/trunks", nil, nil)
 	}
@@ -279,7 +280,7 @@ func TestControlErrorMatrix(t *testing.T) {
 		var ec string
 		for range 3 {
 			raw(t, bad, "GET", "/v1/trunks", nil, nil)
-			if got, ec, _ = raw(t, op.ctl, op.method, op.path, nil, nil); got == 429 {
+			if got, ec, _ = raw(t, bad, op.method, op.path, nil, nil); got == 429 {
 				break
 			}
 		}
@@ -288,6 +289,11 @@ func TestControlErrorMatrix(t *testing.T) {
 			continue
 		}
 		seen[op.id+" 429 rate_limited"] = true
+		if op.method == "GET" {
+			if got, ec, _ := raw(t, op.ctl, op.method, op.path, nil, nil); got == 429 {
+				t.Errorf("%s with a valid token from a throttled address: %d %q", op.id, got, ec)
+			}
+		}
 	}
 
 	var missing []string
