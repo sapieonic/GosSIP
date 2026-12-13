@@ -29,8 +29,8 @@ func TestRecordingBucketOwner(t *testing.T) {
 	}
 	env := baseEnv()
 	env[v] = "111122223333"
-	if _, cerr := load(t, env); cerr == nil || !strings.Contains(cerr.Error(), v+": ") {
-		t.Errorf("owner without a bucket: %v, want a refusal", cerr)
+	if _, cerr := load(t, env); cerr == nil || !strings.Contains(cerr.Error(), v+": ") || len(cerr.Problems) != 1 {
+		t.Errorf("owner without a bucket: %v, want one refusal naming %s", cerr, v)
 	}
 
 	cfg, cerr := load(t, withBucket())

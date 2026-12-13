@@ -193,20 +193,19 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 			}
 			tokens[t.Reveal()] = tokVar
 		}
-		if c.RecordingBucket == "" && (c.RecordingPrefix != "" || c.RecordingRegion != "" || c.RecordingBucketOwner != "") {
-			l.addf(ConsumerVarName(id, "RECORDING_BUCKET"), "required when RECORDING_PREFIX, RECORDING_REGION or RECORDING_BUCKET_OWNER is set")
-		}
-		if c.RecordingBucket == "" && c.RecordingBucketOwner != "" {
+		switch {
+		case c.RecordingBucket == "" && c.RecordingBucketOwner != "":
 			l.addf(ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), "set without RECORDING_BUCKET")
-		}
-		if c.RecordingBucket != "" {
+		case c.RecordingBucket == "" && (c.RecordingPrefix != "" || c.RecordingRegion != ""):
+			l.addf(ConsumerVarName(id, "RECORDING_BUCKET"), "required when RECORDING_PREFIX or RECORDING_REGION is set")
+		case c.RecordingBucket != "":
 			if prev, ok := bucketOwner[c.RecordingBucket]; ok && prev != c.RecordingBucketOwner {
 				l.addf(ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), "differs from the owner another consumer gives for the same bucket")
 			}
 			bucketOwner[c.RecordingBucket] = c.RecordingBucketOwner
-		}
-		if c.RecordingBucket != "" && c.RecordingRegion == "" {
-			l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
+			if c.RecordingRegion == "" {
+				l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
+			}
 		}
 	}
 	// A callback secret is a signing key given to one consumer team: it must not
