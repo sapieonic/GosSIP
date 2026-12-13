@@ -69,7 +69,7 @@ chaos:
 # RTP pool. GOSSIP_SOAK_DURATION (default 2m; nightly 10m), GOSSIP_SOAK_CPS (default 10).
 SOAK_DURATION ?= 2m
 soak:
-	GOSSIP_SOAK_DURATION=$(SOAK_DURATION) $(GO) test -tags soak -count=1 -timeout 2h -v -run 'TestSoak' ./test/e2e/
+	GOSSIP_SOAK_DURATION='$(SOAK_DURATION)' $(GO) test -tags soak -count=1 -timeout 2h -v -run 'TestSoak' ./test/e2e/
 
 # OTLP overhead benchmark (test/e2e/otel_bench_test.go, tag otelbench; ADR 0032 §8): an edge
 # process under 200 live outbound calls with media, telemetry off, on to an in-process OTLP

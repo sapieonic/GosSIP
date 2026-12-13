@@ -50,7 +50,13 @@ jobs:
       - name: soak (tag soak)
         env:
           SOAK_DURATION: ${{ inputs.soak_duration || '10m' }}
-        run: make soak SOAK_DURATION="$SOAK_DURATION"
+        # Make pastes the value into its recipe shell, so check its shape here too.
+        run: |
+          if ! [[ "$SOAK_DURATION" =~ ^[0-9]+(ms|s|m|h)$ ]]; then
+            echo "::error::soak_duration must be a Go duration such as 10m"
+            exit 1
+          fi
+          make soak SOAK_DURATION="$SOAK_DURATION"
 
   # OTLP overhead (ADR 0032 §8): telemetry off / on / collector down at 200 live calls.
   # Shared runners are too noisy for the 5 % CPU budget to gate anything, so the run only
