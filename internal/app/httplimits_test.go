@@ -106,6 +106,30 @@ func TestHTTPConnectionsCappedPerIP(t *testing.T) {
 			t.Errorf("%s: %d of %d idle connections from one IP closed, want at least %d", base, closed, n, n-defaultHTTPMaxConnsPerIP)
 		}
 	}
+	// Every connection closed at accept is counted, by server and cap (review nit 11), so
+	// an operator sees a consumer behind a shared NAT hitting the per-IP cap.
+	// (The closed connections give their slots back as the server notices; retry the scrape
+	// until it is accepted.)
+	var body string
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		res, err := http.Get(a.OpsURL() + "/metrics") //nolint:noctx // test
+		if err == nil {
+			b, _ := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			body = string(b)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("scrape: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, server := range []string{"control", "ops"} {
+		want := `sip_http_connections_refused_total{component="` + server + `",consumer="none",reason="per_ip"} 40`
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
 }
 
 // The control API's write timeout saturates instead of wrapping negative (no timeout at
