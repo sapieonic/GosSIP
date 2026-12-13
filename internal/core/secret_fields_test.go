@@ -1,18 +1,12 @@
-package core_test
+package core
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 )
-
-const modulePath = "github.com/sapieonic/gossip"
 
 // structInfo is a struct type of the module, as written in its source.
 type structInfo struct {
@@ -39,33 +33,9 @@ type fieldInfo struct {
 // reflective printing. Pointers stop the walk: below the top level fmt prints a pointer
 // as an address.
 func TestNoSecretInUnexportedField(t *testing.T) {
-	root := filepath.Join("..", "..")
 	structs := map[string]*structInfo{} // "pkg.Type"
 	methods := map[string]map[string]bool{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "node_modules") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, filepath.Dir(path))
-		pkg := modulePath
-		if rel != "." {
-			pkg += "/" + filepath.ToSlash(rel)
-		}
+	forEachProdGoFile(t, func(path, pkg string, f *ast.File) {
 		imports := map[string]string{}
 		for _, im := range f.Imports {
 			p, _ := strconv.Unquote(im.Path.Value)
@@ -117,11 +87,7 @@ func TestNoSecretInUnexportedField(t *testing.T) {
 				}
 			}
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, ok := structs[modulePath+"/internal/control.authenticator"]; !ok {
 		t.Fatal("source walk found no control.authenticator: the test no longer sees the module")
 	}

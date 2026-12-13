@@ -74,8 +74,8 @@ should:
    `core.NewSIPTag` and every Via branch from `core.NewSIPBranch` (`crypto/rand`, 130 bits;
    branches keep the `z9hG4bK` cookie). Probes and REGISTER send through `Client.Do` with
    `sip.WithRandomBranch`, and answer a challenge with `sip.DoDigest` instead of sipgo's
-   `DoDigestAuth`. `TestNoSIPTagOrBranchFromMathRand` refuses the sipgo generators outside
-   `test/`.
+   `DoDigestAuth`. The linter (forbidigo, `.golangci.yml`) refuses the sipgo generators
+   outside `test/`, and `core.TestNoSIPDoWithoutRandomBranch` a `Do` without an option.
 
    *(Amended after the second code review, D6, 2026-12-13.)* The same holds for the ULIDs
    in the edge's ids (`boot_`, `call_`, `str_`, `evt_`, and the local part of our SIP
