@@ -128,7 +128,8 @@ Import rules (checked by a test in `internal/testportal/app`, `go list -deps`):
 
 - `internal/testportal/...` may import `internal/signing`, `internal/control/api`,
   `internal/contract`, `internal/urlpolicy`, `internal/core` (via urlpolicy), `internal/rtp`
-  (G.711 functions only), `internal/clips` (`Decode` only), the root package `api` (fixtures:
+  (G.711 functions only), `internal/clips` (`Decode` only), `internal/buildinfo` (the version
+  of `cmd/gossip-testportal`; standard library only), the root package `api` (fixtures:
   `failure-mapping.json`), and `deploy/trunks`.
 - It must not import `internal/app`, `session`, `ws`, `callbacks`, `inbound`, `sip`, `config`,
   nor anything under `test/`.

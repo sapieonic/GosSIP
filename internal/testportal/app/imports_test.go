@@ -19,6 +19,7 @@ var portalAllowed = []string{
 	module + "/internal/core",
 	module + "/internal/rtp",
 	module + "/internal/clips",
+	module + "/internal/buildinfo", // cmd/gossip-testportal: the version (standard library only)
 	module + "/api",
 	module + "/deploy/trunks",
 }

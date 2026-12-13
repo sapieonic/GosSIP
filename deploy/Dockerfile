@@ -3,7 +3,7 @@
 # GosSIP image: a static Go binary on distroless, running as the nonroot user.
 #
 # Build from the repository root:
-#   docker build -f deploy/Dockerfile --build-arg VERSION=$(git describe --tags --always) -t gossip:dev .
+#   docker build -f deploy/Dockerfile --build-arg VERSION=$(make -s print-version) -t gossip:dev .
 # or `make docker`. The default target is the last stage, `edge`.
 #
 # The test portal (ADR 0031, docs/test-portal.md) has its own target, never the default:
@@ -37,7 +37,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
-# VERSION is stamped into the binary: GET /v1/health reports it and it is logged at start.
+# VERSION is stamped into the binary: GET /v1/health, every log line, gossip_build_info and the
+# OTel resource (service.version) report it.
 # `make docker` and CI pass it; a plain `docker build` gets "dev".
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \

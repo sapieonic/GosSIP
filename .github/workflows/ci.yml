@@ -189,16 +189,19 @@ jobs:
     needs: [lint, test]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0     # tags, for the version `make` and the images stamp (git describe)
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
       - run: make build
       - run: make testportal
+      # The same version as `make build`: vX.Y.Z on a release, vX.Y.Z-N-g<sha> otherwise.
       - name: docker build
-        run: docker build -f deploy/Dockerfile --build-arg VERSION="${GITHUB_SHA::12}" -t gossip:ci .
+        run: docker build -f deploy/Dockerfile --build-arg VERSION="$(make -s print-version)" -t gossip:ci .
       - name: docker build (test portal target)
-        run: docker build -f deploy/Dockerfile --target testportal --build-arg VERSION="${GITHUB_SHA::12}" -t gossip-testportal:ci .
+        run: docker build -f deploy/Dockerfile --target testportal --build-arg VERSION="$(make -s print-version)" -t gossip-testportal:ci .
       # The edge image (default target) must not contain the test portal. Distroless has no
       # shell, so list the flattened file systems of created (never started) containers; the
       # portal image must contain the binary, which proves the listing works.

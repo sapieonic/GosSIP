@@ -28,13 +28,16 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/sapieonic/gossip/internal/buildinfo"
 )
 
 // version is set at build time with -ldflags "-X main.version=…" (deploy/Dockerfile,
 // Makefile); -version prints it.
-var version = "dev"
+var version = buildinfo.Dev
 
 func main() {
+	version = buildinfo.Version(version) // unstamped: the toolchain's version (internal/buildinfo)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	code := run(ctx, os.Args[1:], os.LookupEnv, os.Stdout, os.Stderr)
 	stop()
