@@ -156,19 +156,26 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 `<type>(<optional scope>): <subject>`, with type one of `feat`, `fix`, `perf`, `refactor`,
 `revert`, `docs`, `style`, `test`, `build`, `ci` or `chore`, for example
 `fix(sip): retry the INVITE after 491`. Mark a breaking change with `!` after the type
-(`feat(api)!: …`) or a `BREAKING CHANGE:` footer.
+(`feat(api)!: …`) or a `BREAKING CHANGE:` footer. In a PR that will be squash-merged, put
+the `!` in the PR title: the `!` of an individual commit does not survive the squash (a
+`BREAKING CHANGE:` footer does, in the squashed body).
 
 * **Local hook.** Run `npm install` once (Node 22.12+): it installs Husky, whose `commit-msg`
   hook runs commitlint ([`commitlint.config.mjs`](commitlint.config.mjs)) and rejects a
-  message that does not follow the convention. Nothing else in the repository needs Node.
-* **Pull requests.** The `commitlint` workflow checks the PR title (a squash merge uses it
-  as the commit message) and every commit in the PR.
-* **Versions.** Every merge to `main` is released by the `release` workflow
+  message that does not follow the convention. The hook needs `node` on the `PATH` of the
+  git client. This install is only for the hook; the browser tests install Playwright
+  globally ([`docs/test-portal.md`](docs/test-portal.md)).
+* **Pull requests.** The `commitlint` workflow checks the PR title and every commit in the
+  PR, so that whichever merge method is used, the commit on `main` is conventional. It is
+  the only check that cannot be skipped (`git commit --no-verify` and commits made in the
+  GitHub web editor bypass the hook), so make it a required status check on `main`.
+* **Versions.** Every merge to `main` is released by the `release` job of the `ci` workflow
   ([`.releaserc.json`](.releaserc.json), semantic-release pinned in
-  [`.github/release`](.github/release)): it tags the next version `vX.Y.Z` and publishes a
-  GitHub release with notes grouped by type. A breaking change bumps the major version,
-  `feat` the minor, and every other type the patch. `make build` and `make docker` take the
-  version from `git describe --tags`.
+  [`.github/release`](.github/release)) once the rest of CI has passed: it tags the next
+  version `vX.Y.Z` and publishes a GitHub release with notes grouped by type. A breaking
+  change bumps the major version, `feat` the minor, and every other type the patch. When
+  merges land faster than CI runs, the newest merge releases them together under one
+  version. `make build` and `make docker` take the version from `git describe --tags`.
 
 ## Configuration
 

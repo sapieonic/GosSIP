@@ -1,8 +1,10 @@
 name: commitlint
 
-# Conventional Commits on every PR: the title (a squash merge uses it as the commit message,
-# and release.yml versions from it) and each commit in the PR (a merge commit keeps them).
-# The same rules run locally in the Husky commit-msg hook (commitlint.config.mjs).
+# Conventional Commits on every PR, so that every merge produces a version (the release job
+# in ci.yml): the title (a squash merge of several commits uses it as the commit message) and
+# each commit in the PR (a single-commit squash, a merge commit and a rebase merge keep them).
+# The same rules run locally in the Husky commit-msg hook (commitlint.config.mjs). Make this
+# check required on main, or a non-conventional merge can still land and get no version.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -17,6 +19,7 @@ concurrency:
 jobs:
   commitlint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:

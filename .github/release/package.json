@@ -1,7 +1,7 @@
 {
   "name": "gossip-release",
   "private": true,
-  "description": "Pinned semantic-release for .github/workflows/release.yml; run with Node 26.13+.",
+  "description": "Pinned semantic-release for the release job of .github/workflows/ci.yml; run with Node 26.13+.",
   "engines": {
     "node": ">=26.13"
   },
