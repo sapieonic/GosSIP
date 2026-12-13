@@ -24,7 +24,8 @@ const (
 	// TrafficConn is a new TCP connection. It takes from the tight bucket.
 	TrafficConn
 	// TrafficKnown is an in-dialog request (ACK, BYE, re-INVITE, UPDATE,
-	// INFO or PRACK) whose Call-ID and To tag name a dialog the edge holds
+	// INFO, PRACK, or an OPTIONS keep-alive, MESSAGE, REFER, NOTIFY or
+	// SUBSCRIBE) whose Call-ID and To tag name a dialog the edge holds
 	// (live or being set up, the To tag being the one the edge issued); see
 	// ClassifySIPKnown. It takes from a per-IP bucket of its own
 	// (Limits.KnownRate): a source that does not know the edge's tag cannot
@@ -90,7 +91,9 @@ func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
 // empty toTag, whether it holds any dialog with that Call-ID. When known is
 // not nil:
 //
-//   - an ACK, BYE, INVITE, UPDATE, INFO or PRACK with a single Call-ID
+//   - a request whose method may come inside a dialog (dialogMethod: ACK,
+//     BYE, INVITE, UPDATE, INFO, PRACK, OPTIONS, MESSAGE, REFER, NOTIFY,
+//     SUBSCRIBE) with a single Call-ID
 //     (SIPCallID), a single To header whose tag known accepts, and no
 //     repeated From or CSeq is TrafficKnown;
 //   - a CANCEL, or an ACK without a To tag, whose Call-ID known accepts is
@@ -101,8 +104,9 @@ func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
 // A spoofed source that does not know the edge's tag can then neither drain
 // the bucket a trunk's real in-dialog requests take from, nor get in-dialog
 // treatment for a dialog that does not exist. An out-of-dialog request (no
-// To tag: a new INVITE, OPTIONS, REGISTER, MESSAGE, NOTIFY, ...) always
-// takes the tight bucket, even with a live Call-ID (audits VOIP-2, DOS-1).
+// To tag: a new INVITE, OPTIONS, REGISTER, MESSAGE, NOTIFY, ...), or one
+// whose To tag the edge did not issue, always takes the tight bucket, even
+// with a live Call-ID (audits VOIP-2, DOS-1).
 // Responses and keep-alives are sorted as by ClassifySIP. known must not
 // retain its arguments.
 func ClassifySIPKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
@@ -174,12 +178,30 @@ func classifyKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
 	return k
 }
 
-// dialogMethod reports whether a request with this method can belong to a
-// dialog the edge keeps (the methods the dialog layer handles, CANCEL
-// aside): ACK, BYE, INVITE (re-INVITE), UPDATE, INFO, PRACK.
+// dialogMethod reports whether a peer may send a request with this method
+// inside a dialog the edge holds: the methods the dialog layer handles (ACK,
+// BYE, re-INVITE, UPDATE, INFO, PRACK) and those a carrier may send in a
+// dialog although the edge answers them itself or refuses them (OPTIONS, the
+// usual in-dialog keep-alive; MESSAGE, REFER, NOTIFY, SUBSCRIBE). Each still
+// needs the To tag the edge issued to be TrafficKnown. CANCEL is handled
+// apart; REGISTER and PUBLISH never belong to a dialog and are always
+// limited tightly (review D1 of the audit, ADR 0042).
 func dialogMethod(m []byte) bool {
-	return equalFold(m, "ACK") || equalFold(m, "BYE") || equalFold(m, "INVITE") ||
-		equalFold(m, "UPDATE") || equalFold(m, "INFO") || equalFold(m, "PRACK")
+	switch len(m) {
+	case 3:
+		return equalFold(m, "ACK") || equalFold(m, "BYE")
+	case 4:
+		return equalFold(m, "INFO")
+	case 5:
+		return equalFold(m, "PRACK") || equalFold(m, "REFER")
+	case 6:
+		return equalFold(m, "INVITE") || equalFold(m, "UPDATE") || equalFold(m, "NOTIFY")
+	case 7:
+		return equalFold(m, "OPTIONS") || equalFold(m, "MESSAGE")
+	case 9:
+		return equalFold(m, "SUBSCRIBE")
+	}
+	return false
 }
 
 func skipCRLF(b []byte) []byte {

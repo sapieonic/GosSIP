@@ -36,7 +36,9 @@ addresses (SSRF).
   by reusing (or first creating) one. The To-tag test agrees with sipgo: the last `tag`
   parameter counts, and a value followed by anything but white space is not a tag.
   *(Amended by ADR 0042, audit DOS-1.)* "Known" now means the Call-ID **and** the To tag the edge
-  issued for it, only for ACK, BYE, re-INVITE, UPDATE, INFO and PRACK; such requests take from
+  issued for it, only for ACK, BYE, re-INVITE, UPDATE, INFO and PRACK (and, since the second
+  code review of that audit, OPTIONS, MESSAGE, REFER, NOTIFY and SUBSCRIBE: an in-dialog
+  OPTIONS keep-alive must not take from the tight bucket); such requests take from
   a per-IP bucket of their own (2000/s, burst 4000) instead of none. A CANCEL, or an ACK
   without a To tag, of a live Call-ID takes from the dialog bucket. A request that repeats To,
   From, Call-ID or CSeq is never in-dialog and is answered 400. A response whose first Via has

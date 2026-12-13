@@ -46,6 +46,19 @@ should:
    A CANCEL, or an ACK without a To tag, of a live Call-ID takes from the dialog bucket. Every
    other request, OPTIONS, MESSAGE, NOTIFY and REFER included, takes from the tight bucket
    whatever its Call-ID. Guards M41 (updated) and M61.
+
+   *(Amended after the second code review, D1, 2026-12-13.)* The method list was too short.
+   Carriers and SBCs send in-dialog OPTIONS as a keep-alive for every live call (often every
+   30 to 60 s, all from one SBC address), and those took from the tight bucket that new
+   INVITEs need: 2000 calls at 30 s use 67 of its 100 tokens a second, and a keep-alive that
+   is not answered makes the carrier end the call. The known-dialog methods are now every
+   method a peer may send inside a dialog the edge holds: ACK, BYE, INVITE, UPDATE, INFO,
+   PRACK, OPTIONS, MESSAGE, REFER, NOTIFY and SUBSCRIBE (the edge answers OPTIONS itself and
+   refuses the others with 405, or drops SUBSCRIBE, as before). Each still needs exactly the
+   tag the edge issued for that Call-ID, so the reason for item 1 stands: a source that does
+   not know the tag gets the tight bucket. An out-of-dialog OPTIONS (no To tag, or a tag the
+   edge did not issue), REGISTER and PUBLISH (which never belong to a dialog) and CANCEL (as
+   above) are unchanged. Test: `TestInDialogOptionsDoNotStarveNewInvites`.
 2. **Requests of a known dialog take from a bucket of their own**, per source IP
    (`netguard.Limits.KnownRate` 2000/s, `KnownBurst` 4000), not from none. ADR 0007 exempted
    them so that forged requests could not drain the bucket a trunk's real in-dialog requests
