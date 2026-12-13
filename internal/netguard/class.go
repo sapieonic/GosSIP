@@ -102,6 +102,7 @@ var (
 		{netip.MustParsePrefix("ff00::/8"), ClassMulticast},
 	}
 	nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
+	nat64LocalUse  = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour      = netip.MustParsePrefix("2002::/16")
 	globalUnicast6 = netip.MustParsePrefix("2000::/3")
 )
@@ -113,7 +114,9 @@ type classRange struct {
 
 // Classify returns the class of a. IPv4-mapped IPv6 addresses are classified
 // as their IPv4 address; NAT64 (64:ff9b::/96) and 6to4 (2002::/16) addresses
-// are classified by the IPv4 address they embed. A zone is ignored. Classify
+// are classified by the IPv4 address they embed, and local-use NAT64
+// (64:ff9b:1::/48) addresses by the IPv4 address of the /96 form unless it is
+// public (then private). A zone is ignored. Classify
 // does not know the host's own addresses; use ClassifyOwn for that.
 func Classify(a netip.Addr) Class {
 	if !a.IsValid() {
@@ -131,6 +134,16 @@ func Classify(a netip.Addr) Class {
 	case nat64WellKnown.Contains(a):
 		b := a.As16()
 		return classify4(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	case nat64LocalUse.Contains(a):
+		// RFC 8215 local-use prefix: the operator picks the prefix length, which moves the
+		// embedded IPv4 (RFC 6052). Decode the /96 form, the one NAT64 gateways use, and
+		// take its class when it is not public, so a translator cannot reach link-local,
+		// loopback or other non-public IPv4 space; otherwise the address is private.
+		b := a.As16()
+		if c := classify4(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})); c != ClassPublic {
+			return c
+		}
+		return ClassPrivate
 	case sixToFour.Contains(a):
 		b := a.As16()
 		return classify4(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))

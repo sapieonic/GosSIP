@@ -68,12 +68,13 @@ func TestClassify(t *testing.T) {
 		{"ff0e::101", ClassMulticast},
 		{"2001:db8::1", ClassDocumentation},
 		{"3fff::1", ClassDocumentation},
-		{"2001::1", ClassReserved},     // Teredo
-		{"2001:2::1", ClassReserved},   // benchmarking
-		{"100::1", ClassReserved},      // discard-only
-		{"::2", ClassReserved},         // IPv4-compatible (deprecated)
-		{"4000::1", ClassReserved},     // outside 2000::/3
-		{"64:ff9b:1::1", ClassPrivate}, // NAT64 local use
+		{"2001::1", ClassReserved},           // Teredo
+		{"2001:2::1", ClassReserved},         // benchmarking
+		{"100::1", ClassReserved},            // discard-only
+		{"::2", ClassReserved},               // IPv4-compatible (deprecated)
+		{"4000::1", ClassReserved},           // outside 2000::/3
+		{"64:ff9b:1::808:808", ClassPrivate}, // NAT64 local use embedding a public IPv4
+		{"64:ff9b:1::1", ClassReserved},      // NAT64 local use embedding 0.0.0.1
 		// IPv4-mapped IPv6 follows the IPv4 address
 		{"::ffff:127.0.0.1", ClassLoopback},
 		{"::ffff:10.1.2.3", ClassPrivate},
