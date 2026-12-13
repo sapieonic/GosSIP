@@ -59,4 +59,4 @@ and 0038), and item 5 of 0036 is amended by 0040.
 | [0039](0039-optional-operator-did-ranges.md) | Optional operator DID ranges per consumer |
 | [0040](0040-privacy-of-sip-diagnostics-and-withheld-caller-id.md) | Privacy of SIP diagnostics and withheld caller ID |
 | [0041](0041-control-api-hardening.md) | Control API and consumer configuration hardening (security audit 2026-12; amends 0022 and 0035 item 6) |
-| [0042](0042-robustness-and-flood-limits.md) | Robustness and flood limits (security audit 2026-12; amends 0007 D4, extends 0040) |
+| [0042](0042-robustness-and-flood-limits.md) | Robustness and flood limits (security audit 2026-12; amends 0007 D4, extends 0040; items 10–12 amend the bucket owner rule of 0041 and crash recovery of 0030) |
