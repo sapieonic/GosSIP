@@ -107,12 +107,12 @@ func TestClassifySIPKnown(t *testing.T) {
 		{"known ACK without To tag", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficDialog},
 		{"known ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
 		{"duplicate Call-ID never known", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "Call-ID: x"), TrafficNew},
-		{"response untouched", msg("SIP/2.0 200 OK", "Call-ID: x"), TrafficResponse},
+		{"response untouched", msg("SIP/2.0 200 OK", via, "Call-ID: x"), TrafficResponse},
 		{"keep-alive untouched", "\r\n\r\n", TrafficDialog},
 		{"garbage with known Call-ID", msg("garbage", "Call-ID: live-1"), TrafficNew},
 		{"known behind forged", byeKnown + byeForged, TrafficNew},
 		{"forged behind known", byeForged + byeKnown, TrafficNew},
-		{"response then known", msg("SIP/2.0 200 OK", "Content-Length: 0") + byeKnown, TrafficKnown},
+		{"response then known", msg("SIP/2.0 200 OK", via, "Content-Length: 0") + byeKnown, TrafficKnown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

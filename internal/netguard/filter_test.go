@@ -71,7 +71,7 @@ func TestSourceFilterUnknownSourceDropsEveryKind(t *testing.T) {
 	f := NewSourceFilter(Limits{})
 	f.Update(prefixes("52.66.1.20/32"))
 	stranger := netip.MustParseAddr("52.66.1.21")
-	for _, k := range []Traffic{TrafficNew, TrafficDialog, TrafficResponse, TrafficConn, Traffic(99)} {
+	for _, k := range []Traffic{TrafficNew, TrafficDialog, TrafficResponse, TrafficConn, TrafficKnown, TrafficStray, Traffic(99)} {
 		if v := f.Check(stranger, k, t0); v != DropUnknown {
 			t.Errorf("%v from unknown source: %v", k, v)
 		}
@@ -314,8 +314,27 @@ func TestSourceFilterConcurrent(t *testing.T) {
 	wg.Wait()
 }
 
+// A stray response from an allowed source is dropped without touching any bucket (audit
+// DOS-2): it can match no client transaction of the edge.
+func TestSourceFilterDropsStrayResponses(t *testing.T) {
+	f := NewSourceFilter(Limits{Rate: 1, Burst: 1})
+	f.Update(prefixes("52.66.1.20/32"))
+	trunk := netip.MustParseAddr("52.66.1.20")
+	for range 100 {
+		if v := f.Check(trunk, TrafficStray, t0); v != DropStray {
+			t.Fatalf("stray response: %v, want stray_response", v)
+		}
+	}
+	if v := f.Check(trunk, TrafficNew, t0); v != Allowed {
+		t.Fatalf("new request after stray responses: %v, want allowed", v)
+	}
+	if v := f.Check(trunk, TrafficResponse, t0); v != Allowed {
+		t.Fatalf("response: %v, want allowed", v)
+	}
+}
+
 func TestVerdictString(t *testing.T) {
-	for v, want := range map[Verdict]string{Allowed: "allowed", DropUnknown: "unknown_source", DropRateLimited: "rate_limited", Verdict(99): "unknown"} {
+	for v, want := range map[Verdict]string{Allowed: "allowed", DropUnknown: "unknown_source", DropRateLimited: "rate_limited", DropStray: "stray_response", Verdict(99): "unknown"} {
 		if got := v.String(); got != want {
 			t.Errorf("%d: %q, want %q", v, got, want)
 		}

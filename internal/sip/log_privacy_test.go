@@ -55,9 +55,11 @@ var malformedLeaks = []string{malformedCaller, "Jane Caller", "198.51.100.7", "+
 func freshParseFailureLog(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		parseFailures.mu.Lock()
-		parseFailures.last, parseFailures.tokens, parseFailures.suppressed = time.Time{}, 0, 0
-		parseFailures.mu.Unlock()
+		for _, p := range []*parseFailureLog{&parseFailures, &txFailures} {
+			p.mu.Lock()
+			p.last, p.tokens, p.suppressed = time.Time{}, 0, 0
+			p.mu.Unlock()
+		}
 	}
 	reset()
 	t.Cleanup(reset)

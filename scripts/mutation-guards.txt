@@ -121,3 +121,10 @@ M60     | internal/sip/handlers.go | // guard:M60 | s/case repeatedDialogHeader\
 M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/netguard | ^TestClassifySIPKnown$
 M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/sip | ^TestKnownCallIDForgedToTagIsLimited$
 M62     | internal/netguard/filter.go | // guard:M62 | s/ok = s\.known\.take\(f\.knownReq, ns\)/ok = true/ | ./internal/netguard | ^TestKnownDialogBucket$
+
+# Audit DOS-2 and DOS-6 (ADR 0042): stray responses and oversized UDP datagrams are
+# dropped before parsing; sipgo's transaction failure lines carry no peer text.
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if !hasRFC3261Branch\(rest\) \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
+M64     | internal/sip/filter.go | // guard:M64 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
+M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/; ok \{ \/\/ guard:M65/; ok \&\& false { \/\/ guard:M65/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$

@@ -6,10 +6,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	siplib "github.com/emiago/sipgo/sip"
 )
@@ -33,7 +35,9 @@ var noisyMessages = map[string]struct{}{
 // errors that may matter pass through, except that a raw SIP message is never
 // logged (ADR 0040): a record carrying one is reduced to the message's size,
 // its kind and a fixed class of error, logged at Warn and rate-limited across
-// the process (see reduceRaw).
+// the process (see reduceRaw). sipgo's transaction-layer failures, which quote
+// the peer's start line, are reduced and limited the same way (reduceTx), and
+// no attribute value is kept beyond maxLogValue bytes (ADR 0042).
 func NewLogHandler(h slog.Handler) slog.Handler {
 	return noiseFilter{h: h}
 }
@@ -60,13 +64,127 @@ func (f noiseFilter) Handle(ctx context.Context, r slog.Record) error {
 		if raw && !parseFailures.allow(time.Now(), &r) {
 			return nil
 		}
+	} else if out, ok := reduceTx(r); ok { // guard:M65 — no peer text in a transaction failure
+		r = out
+		if !txFailures.allow(time.Now(), &r) {
+			return nil
+		}
 	} else if demote(r) {
 		r.Level = slog.LevelDebug
 	}
 	if !f.h.Enabled(ctx, r.Level) {
 		return nil
 	}
-	return f.h.Handle(ctx, r)
+	return f.h.Handle(ctx, capValues(r))
+}
+
+// maxLogValue is the most bytes of one attribute value a sipgo record keeps
+// (a start line, an error text, a transaction key). Longer values are cut and
+// marked with their length, so no value a peer can size is copied in full.
+const maxLogValue = 256
+
+// capValues cuts every string or error attribute of r longer than
+// maxLogValue. It returns r unchanged when nothing is too long.
+func capValues(r slog.Record) slog.Record {
+	long := false
+	r.Attrs(func(a slog.Attr) bool {
+		_, long = capped(a.Value)
+		return !long
+	})
+	if !long {
+		return r
+	}
+	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		if s, cut := capped(a.Value); cut {
+			a.Value = slog.StringValue(s)
+		}
+		out.AddAttrs(a)
+		return true
+	})
+	return out
+}
+
+// capped returns v's text cut to maxLogValue bytes (on a rune boundary) with
+// its full length, and whether it had to be cut.
+func capped(v slog.Value) (string, bool) {
+	var s string
+	switch v.Kind() {
+	case slog.KindString:
+		s = v.String()
+	case slog.KindAny:
+		err, ok := v.Any().(error)
+		if !ok || err == nil {
+			return "", false
+		}
+		s = err.Error()
+	default:
+		return "", false
+	}
+	if len(s) <= maxLogValue {
+		return "", false
+	}
+	n := maxLogValue
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…(" + strconv.Itoa(len(s)) + " bytes)", true
+}
+
+// txFailureMessages are sipgo's transaction-layer lines for a message it
+// could parse but not place in a transaction. Their error quotes the peer's
+// start line (a reason phrase or Request-URI of any length, messageShortString
+// in sipgo), and an allowed or spoofed source can draw one per datagram.
+var txFailureMessages = map[string]struct{}{
+	"Client tx failed to handle response": {},
+	"Server tx failed to handle request":  {},
+}
+
+// reduceTx rebuilds a transaction-failure record: Warn, its error reduced to a
+// fixed class (txErrorClass), its request start line to the method, its
+// other attributes kept (they are capped later). ok is false for any other
+// record.
+func reduceTx(r slog.Record) (out slog.Record, ok bool) {
+	if _, ok := txFailureMessages[r.Message]; !ok || r.Level < slog.LevelWarn {
+		return r, false
+	}
+	out = slog.NewRecord(r.Time, slog.LevelWarn, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "error":
+			a = slog.String("error", txErrorClass(a.Value))
+		case "req":
+			// The start line: only its method, never the Request-URI.
+			m, _, _ := strings.Cut(a.Value.String(), " ")
+			a = slog.String("method", m[:min(len(m), 32)])
+		}
+		out.AddAttrs(a)
+		return true
+	})
+	return out, true
+}
+
+// txErrorClass maps a sipgo transaction-layer error to a fixed word. It
+// matches sipgo's own wording; the error text itself is never logged.
+func txErrorClass(v slog.Value) string {
+	err, ok := v.Any().(error)
+	if !ok || err == nil {
+		return "other"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return "network"
+	}
+	switch msg := err.Error(); {
+	case strings.Contains(msg, "'branch' not found"):
+		return "no_branch"
+	case strings.Contains(msg, "'Via' header not found"):
+		return "no_via"
+	case strings.Contains(msg, "'CSeq' header not found"):
+		return "no_cseq"
+	default:
+		return "other"
+	}
 }
 
 func demote(r slog.Record) bool {
@@ -220,6 +338,11 @@ const (
 )
 
 var parseFailures parseFailureLog
+
+// txFailures limits transaction-failure lines (reduceTx) like parse
+// failures, with a limiter of its own so one kind of flood does not hide the
+// other.
+var txFailures parseFailureLog
 
 // OnParseFailure sets the function told about every SIP message sipgo could
 // not parse, logged or not (sip_parse_errors_total). Process-wide, like

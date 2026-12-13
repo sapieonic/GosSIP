@@ -43,8 +43,8 @@ type SourceChecker interface {
 }
 
 // DropFunc is told about every packet or connection the source check drops.
-// reason is a netguard.Verdict label (unknown_source or rate_limited) or
-// ReasonTooManyConnections.
+// reason is a netguard.Verdict label (unknown_source, rate_limited or
+// stray_response), ReasonTooManyConnections or ReasonTooLarge.
 // It runs on a transport read goroutine: it must be fast and must not block.
 type DropFunc func(ip netip.Addr, transport Transport, reason string)
 
@@ -52,6 +52,12 @@ type DropFunc func(ip netip.Addr, transport Transport, reason string)
 // closed at accept because its source IP, or the edge, already has the
 // most connections allowed (Config.MaxTCPConnsPerIP, Config.MaxTCPConns).
 const ReasonTooManyConnections = "too_many_connections"
+
+// ReasonTooLarge is the DropFunc reason for a UDP datagram of MaxUDPReceive
+// bytes or more from an allowed source: sipgo reads UDP into a buffer of
+// that size, so the kernel may have cut it, and it is dropped before
+// parsing (ADR 0042).
+const ReasonTooLarge = "too_large"
 
 // Config configures a Stack.
 type Config struct {

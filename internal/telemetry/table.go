@@ -247,7 +247,7 @@ var table = [numMetrics]Def{
 		"Bytes of recordings waiting in the local spool (consumer is always none: one total for the process).", nil},
 	mUnknownSourceDrops: {"sip_unknown_source_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer, LabelTransport, LabelReason},
-		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections).", nil},
+		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited, too_many_connections, stray_response or too_large).", nil},
 	mParseErrors: {"sip_parse_errors_total", Counter, "{message}",
 		[]string{LabelConsumer},
 		"SIP messages from allowed sources that could not be parsed (consumer is always none). Each is logged without its content, at most a few lines a second (ADR 0040).", nil},

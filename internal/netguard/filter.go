@@ -26,6 +26,7 @@ const (
 	Allowed         Verdict = iota
 	DropUnknown             // source is not in the allowlist
 	DropRateLimited         // source is allowed but over its token bucket
+	DropStray               // source is allowed, the message is a response no transaction of ours can match (TrafficStray)
 )
 
 // String returns the reason label used in logs and metrics.
@@ -37,6 +38,8 @@ func (v Verdict) String() string {
 		return "unknown_source"
 	case DropRateLimited:
 		return "rate_limited"
+	case DropStray:
+		return "stray_response"
 	}
 	return "unknown"
 }
@@ -296,16 +299,19 @@ func (f *SourceFilter) Allow(ip netip.Addr, t Traffic, now time.Time) bool {
 
 // Check decides on one packet (or one accepted connection) of kind t from
 // ip at now. Every kind, responses included, must come from an allowed
-// source. An allowed source then takes one token from the bucket of t
-// (responses take none); without a token the packet is dropped as
-// DropRateLimited.
+// source. A stray response from an allowed source is dropped as DropStray.
+// An allowed source then takes one token from the bucket of t (responses
+// take none); without a token the packet is dropped as DropRateLimited.
 func (f *SourceFilter) Check(ip netip.Addr, t Traffic, now time.Time) Verdict {
 	ip = ip.WithZone("").Unmap()
 	if !f.set.Load().contains(ip) { // guard:M2
 		return DropUnknown
 	}
-	if t == TrafficResponse {
+	switch t {
+	case TrafficResponse:
 		return Allowed
+	case TrafficStray:
+		return DropStray
 	}
 	ns := now.UnixNano()
 	f.mu.Lock()

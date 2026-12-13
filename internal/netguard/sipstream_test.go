@@ -54,9 +54,9 @@ func TestSIPStreamFraming(t *testing.T) {
 		{"split in the body", []string{sInvite[:len(sInvite)-2], sInvite[len(sInvite)-2:] + sReInvite}, []Traffic{N, D}, true},
 		{"body is not parsed", []string{bodyWithInvite + sAck}, []Traffic{R, D}, true},
 		{"header end split", []string{strings.TrimSuffix(sOK, "\n"), "\n" + sInvite}, []Traffic{R, N}, true},
-		{"compact l", []string{"SIP/2.0 200 OK\r\nl: 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
-		{"last Content-Length wins", []string{"SIP/2.0 200 OK\r\nContent-Length: 50\r\nContent-Length: 0\r\n\r\n" + sInvite}, []Traffic{R, N}, true},
-		{"folded Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length:\r\n 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
+		{"compact l", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nl: 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
+		{"last Content-Length wins", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nContent-Length: 50\r\nContent-Length: 0\r\n\r\n" + sInvite}, []Traffic{R, N}, true},
+		{"folded Content-Length", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nContent-Length:\r\n 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
 		{"missing Content-Length", []string{"SIP/2.0 200 OK\r\n" + via + "\r\n\r\n" + sInvite}, nil, false},
 		{"invalid Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length: 1x\r\n\r\n" + sInvite}, nil, false},
 		{"negative Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length: -1\r\n\r\n"}, nil, false},
@@ -151,7 +151,7 @@ func TestClassifySIPPipelined(t *testing.T) {
 		{"response then INVITEs", sOK + sInvite + sInvite, TrafficNew},
 		{"response then re-INVITE", sOK + sReInvite, TrafficDialog},
 		{"responses", sOK + sOK + "\r\n\r\n", TrafficResponse},
-		{"INVITE inside a body", smsg(sInvite, "SIP/2.0 200 OK"), TrafficResponse},
+		{"INVITE inside a body", smsg(sInvite, "SIP/2.0 200 OK", via), TrafficResponse},
 	} {
 		if got := ClassifySIP([]byte(tt.in)); got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)

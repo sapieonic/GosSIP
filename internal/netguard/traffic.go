@@ -33,6 +33,12 @@ const (
 	// carrier) still cannot send unbounded work. A request that could start
 	// a dialog never gets it.
 	TrafficKnown
+	// TrafficStray is a response that cannot match a client transaction of
+	// the edge: its first Via has no RFC 3261 branch (magic cookie
+	// "z9hG4bK"). Every request the edge sends carries such a branch and a
+	// response echoes it, so dropping a stray response never drops a real
+	// one. It is always dropped (DropStray), before parsing.
+	TrafficStray
 )
 
 // String returns a short name for the kind.
@@ -48,6 +54,8 @@ func (t Traffic) String() string {
 		return "conn"
 	case TrafficKnown:
 		return "known_dialog"
+	case TrafficStray:
+		return "stray_response"
 	}
 	return "unknown"
 }
@@ -64,7 +72,9 @@ func (t Traffic) String() string {
 // about is limited tightly. It mirrors how sipgo tells requests from
 // responses (a start line whose third part is one token starting with
 // "sip" is a request, even if it begins with "SIP/2.0 "), and accepts only
-// the exact "SIP/2.0 " prefix as a response. ACK and CANCEL are
+// the exact "SIP/2.0 " prefix as a response; a response whose first Via
+// carries no z9hG4bK branch is TrafficStray (it can match no transaction of
+// the edge). ACK and CANCEL are
 // TrafficDialog: they continue a transaction and never draw a response
 // that could amplify. BYE, PRACK, UPDATE, INFO and INVITE are TrafficDialog
 // only with a tag parameter on their To header (RFC 3261 §12.2); a forged
@@ -112,9 +122,12 @@ func ClassifySIPKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
 	}
 }
 
-// rank orders kinds from the strictest (lowest) to the most lenient.
+// rank orders kinds from the strictest (lowest) to the most lenient. A stray
+// response is the strictest: it drops the whole datagram.
 func rank(t Traffic) int {
 	switch t {
+	case TrafficStray:
+		return -1
 	case TrafficDialog:
 		return 1
 	case TrafficKnown:
@@ -194,6 +207,9 @@ func classifyOne(b []byte) Traffic {
 		return classifyRequest(p0, rest)
 	}
 	if hasPrefix(line, "SIP/2.0 ") {
+		if !hasRFC3261Branch(rest) { // guard:M63 a response without our kind of branch is never parsed
+			return TrafficStray
+		}
 		return TrafficResponse
 	}
 	return TrafficNew
@@ -205,6 +221,69 @@ func isRequest(b []byte) bool {
 	line, _ := cutLine(skipCRLF(b))
 	_, p2, ok := split3(line)
 	return ok && isRequestTail(p2)
+}
+
+// hasRFC3261Branch reports whether the first Via header (or "v") of the
+// header section h carries, in its first hop, a branch parameter whose value
+// starts with the RFC 3261 magic cookie "z9hG4bK". It is lenient about
+// white space around ';' and '=' and about letter case, so a trunk that
+// rewrites the spelling of our Via is never caught: it errs towards keeping
+// a response. It does not allocate.
+func hasRFC3261Branch(h []byte) bool {
+	for len(h) > 0 {
+		line, rest := cutLine(h)
+		if len(line) == 0 {
+			return false // end of headers: no Via
+		}
+		end := len(h) - len(rest)
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			_, rest = cutLine(rest)
+			end = len(h) - len(rest)
+		}
+		if c := bytes.IndexByte(line, ':'); c > 0 {
+			if name := trimLWS(line[:c]); equalFold(name, "via") || equalFold(name, "v") {
+				return hopHasBranch(h[c+1 : end])
+			}
+		}
+		h = rest
+	}
+	return false
+}
+
+// hopHasBranch looks for ";branch=z9hG4bK" in the first hop of a Via value
+// (up to the first comma).
+func hopHasBranch(v []byte) bool {
+	if i := bytes.IndexByte(v, ','); i >= 0 {
+		v = v[:i]
+	}
+	for {
+		i := bytes.IndexByte(v, ';')
+		if i < 0 {
+			return false
+		}
+		v = skipLWS(v[i+1:])
+		if len(v) < len("branch") || !equalFold(v[:len("branch")], "branch") {
+			continue
+		}
+		p := skipLWS(v[len("branch"):])
+		if len(p) == 0 || p[0] != '=' {
+			continue
+		}
+		p = skipLWS(p[1:])
+		if len(p) >= len(magicCookie) && equalFold(p[:len(magicCookie)], magicCookie) {
+			return true
+		}
+	}
+}
+
+// magicCookie starts every branch of an RFC 3261 client (RFC 3261 §8.1.1.7).
+const magicCookie = "z9hG4bK"
+
+func skipLWS(v []byte) []byte {
+	for len(v) > 0 && isLWS(v[0]) {
+		v = v[1:]
+	}
+	return v
 }
 
 func classifyRequest(method, headers []byte) Traffic {

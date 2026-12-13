@@ -35,20 +35,26 @@ func (s *Stack) check(ip netip.Addr, k netguard.Traffic, t Transport) bool {
 	if v == netguard.Allowed { // guard:M2
 		return true
 	}
-	if s.cfg.OnDrop != nil {
-		s.cfg.OnDrop(ip, t, v.String())
-	}
+	s.dropped(ip, t, v.String())
 	return false
+}
+
+func (s *Stack) dropped(ip netip.Addr, t Transport, reason string) {
+	if s.cfg.OnDrop != nil {
+		s.cfg.OnDrop(ip, t, reason)
+	}
 }
 
 // readFilter runs on raw bytes before parsing and before any transaction
 // exists (sip.WithTransportLayerReadFilter). Every datagram or read must
 // come from an allowed source; the rate limit depends on the traffic kind:
-// responses are never limited, in-dialog requests share a large bucket and
-// only new requests meet the tight one. With Config.KnownDialog, requests
-// of a known dialog take no token and in-dialog-looking requests of an
-// unknown one meet the tight bucket (netguard.ClassifySIPKnown). A datagram is sorted by
-// netguard.ClassifySIP. A TCP read is framed per connection by
+// responses are never limited (a response no transaction of ours can match
+// is dropped as stray), in-dialog requests share a large bucket and only new
+// requests meet the tight one. With Config.KnownDialog, requests of a known
+// dialog take from a bucket of their own and in-dialog-looking requests of
+// an unknown one meet the tight bucket (netguard.ClassifySIPKnown). A
+// datagram is sorted by netguard.ClassifySIP; one of MaxUDPReceive bytes or
+// more is charged as a new request and dropped (ReasonTooLarge). A TCP read is framed per connection by
 // netguard.SIPStream and every message completed in it is charged, so a
 // peer cannot slip requests past the limit behind a response or across
 // segment boundaries. A dropped UDP datagram is discarded silently; a
@@ -57,6 +63,12 @@ func (s *Stack) check(ip netip.Addr, k netguard.Traffic, t Transport) bool {
 func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, error) {
 	ip := addrOf(p.RemoteAddr)
 	if p.Transport == string(UDP) {
+		if len(data) >= MaxUDPReceive { // guard:M64 a datagram sipgo may have cut is never parsed
+			if s.check(ip, netguard.TrafficNew, UDP) {
+				s.dropped(ip, UDP, ReasonTooLarge)
+			}
+			return nil, nil
+		}
 		if s.check(ip, netguard.ClassifySIPKnown(data, s.known), UDP) {
 			return data, nil
 		}
