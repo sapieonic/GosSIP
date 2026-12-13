@@ -91,6 +91,16 @@ should:
    and drop the trunk's responses, which is what ADR 0007 avoids. A forged response that does
    carry a cookie is still parsed; it then matches no transaction and is logged at debug.
    Guard M63.
+
+   *(Amended after the second code review, D3, 2026-12-13.)* The check applies to UDP only.
+   On TCP a read filter cannot drop one message and keep the stream framed, so a stray
+   verdict closed the connection, and every dialog signalled on it, because the trunk's SBC
+   sent one response whose Via it had rewritten without the cookie. A TCP connection cannot
+   be opened from a forged address, so the check protected nothing there. On a stream such a
+   response is now charged as a response (no token), parsed and ignored like any unmatched
+   response; requests framed in the same read are still charged. Test:
+   `TestTCPStrayResponseKeepsConnection`. On UDP the check remains a speed bump rather than a
+   limit (a spoofer can add the cookie and be parsed, as said above).
 5. **UDP receive limit: 32 KiB.** A datagram of 32 768 bytes or more (sipgo's read buffer, so
    the kernel may have cut it) is charged as a new request and dropped before parsing
    (`reason="too_large"`). The buffer is not raised: sipgo uses the same size for every TCP

@@ -49,8 +49,9 @@ func (s *Stack) dropped(ip netip.Addr, t Transport, reason string) {
 // readFilter runs on raw bytes before parsing and before any transaction
 // exists (sip.WithTransportLayerReadFilter). Every datagram or read must
 // come from an allowed source; the rate limit depends on the traffic kind:
-// responses are never limited (a response no transaction of ours can match
-// is dropped as stray), in-dialog requests share a large bucket and only new
+// responses are never limited (a UDP response no transaction of ours can
+// match is dropped as stray; on TCP, which cannot be spoofed blind, sipgo
+// parses and ignores it), in-dialog requests share a large bucket and only new
 // requests meet the tight one. With Config.KnownDialog, requests of a known
 // dialog take from a bucket of their own and in-dialog-looking requests of
 // an unknown one meet the tight bucket (netguard.ClassifySIPKnown). A
@@ -92,7 +93,7 @@ func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) (out []byte
 	key, ok := streamKeyOf(p.LocalAddr, p.RemoteAddr)
 	if !ok {
 		// Not a TCP connection we can tell apart: frame this read on its own.
-		if s.check(ip, netguard.ClassifySIPKnown(data, s.known), TCP) {
+		if s.check(ip, netguard.ClassifySIPStreamKnown(data, s.known), TCP) {
 			return data, nil
 		}
 		return nil, errDropped

@@ -38,7 +38,9 @@ const (
 	// the edge: its first Via has no RFC 3261 branch (magic cookie
 	// "z9hG4bK"). Every request the edge sends carries such a branch and a
 	// response echoes it, so dropping a stray response never drops a real
-	// one. It is always dropped (DropStray), before parsing.
+	// one. It is always dropped (DropStray), before parsing. Only datagrams
+	// get it: on a stream connection such a response is TrafficResponse
+	// (SIPStream, ClassifySIPStreamKnown).
 	TrafficStray
 )
 
@@ -75,7 +77,7 @@ func (t Traffic) String() string {
 // "sip" is a request, even if it begins with "SIP/2.0 "), and accepts only
 // the exact "SIP/2.0 " prefix as a response; a response whose first Via
 // carries no z9hG4bK branch is TrafficStray (it can match no transaction of
-// the edge). ACK and CANCEL are
+// the edge; on a stream connection see ClassifySIPStreamKnown). ACK and CANCEL are
 // TrafficDialog: they continue a transaction and never draw a response
 // that could amplify. BYE, PRACK, UPDATE, INFO and INVITE are TrafficDialog
 // only with a tag parameter on their To header (RFC 3261 §12.2); a forged
@@ -110,7 +112,34 @@ func ClassifySIP(b []byte) Traffic { return ClassifySIPKnown(b, nil) }
 // Responses and keep-alives are sorted as by ClassifySIP. known must not
 // retain its arguments.
 func ClassifySIPKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
-	worst := classifyKnown(b, known)
+	return classifyMessages(b, known, classifyKnown)
+}
+
+// ClassifySIPStreamKnown is ClassifySIPKnown for bytes read from a stream
+// connection (TCP), when they cannot be framed with SIPStream: a response
+// without an RFC 3261 branch is TrafficResponse, not TrafficStray (see
+// classifyStream).
+func ClassifySIPStreamKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
+	return classifyMessages(b, known, classifyStream)
+}
+
+// classifyStream sorts the message at the start of b as classifyKnown does,
+// except that a stray response is TrafficResponse. The stray check guards
+// against a source that forges a trunk's address on UDP; a TCP connection
+// cannot be opened with a forged address, and a read filter cannot drop one
+// message of a stream and keep it framed, so on a stream the check would
+// only close the connection, and every dialog signalled on it, because the
+// trunk sent one malformed or misrouted response (review D3, ADR 0042).
+// sipgo parses such a response and drops it, as it matches no transaction.
+func classifyStream(b []byte, known func(callID, toTag []byte) bool) Traffic {
+	if k := classifyKnown(b, known); k != TrafficStray {
+		return k
+	}
+	return TrafficResponse
+}
+
+func classifyMessages(b []byte, known func(callID, toTag []byte) bool, one func([]byte, func(callID, toTag []byte) bool) Traffic) Traffic {
+	worst := one(b, known)
 	for {
 		b = skipCRLF(b)
 		off, clen := 0, -1
@@ -122,7 +151,7 @@ func ClassifySIPKnown(b []byte, known func(callID, toTag []byte) bool) Traffic {
 		if len(bytes.Trim(b, "\r\n")) == 0 {
 			return worst // trailing keep-alive
 		}
-		worst = stricter(worst, classifyKnown(b, known))
+		worst = stricter(worst, one(b, known))
 	}
 }
 
