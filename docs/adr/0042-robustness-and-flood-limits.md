@@ -145,12 +145,22 @@ should:
    | `trunks` | a probe, and a trunk's probe loop | the probe counts as an error |
    | `register` | a REGISTER send, and the loop | the attempt fails and is retried with back-off |
    | `recovery` | a crashed call's BYE, and its recovery goroutine | the BYE counts as failed; its final callback still goes out |
-   | `uploader` | an upload attempt | it is retried with back-off |
+   | `uploader` | an upload attempt | it counts as a failed attempt: retried with back-off, and given up (failed recording callback) after `GOSSIP_RECORDING_MAX_SPOOL_AGE` |
 
    A panic inside sipgo's own parser on its read loop still stops the process; that needs a
    change upstream. The fuzz targets no longer recover sipgo panics, and six targets drive the
    real stack over UDP and TCP, the whole control API, the journal and spool readers and BYE
    records built from the journal.
+
+   *(Amended after the second code review, D4 and D5, 2026-12-13.)* Containing a panic must
+   not leak what the panicking code held, or a bug that a crafted input trips at line rate
+   turns a clean restart into a slow, silent leak. An upload attempt closes its WAV file and
+   ends its span (as failed, `error.type="panic"`) in defers, and a panic follows the rule of
+   a failed attempt: the attempt counts, the metadata is saved with a fixed `last_error`
+   (never the panic value), and at the maximum spool age the item gives up and the failed
+   recording callback goes out; before, it was retried for ever and leaked a file
+   descriptor each time. An inbound INVITE whose handling panics after a channel lease and an
+   RTP port pair were taken releases both (see item 10).
 
    *(Amended after the red-team review, RT-03, 2026-12-13.)* Panic log lines, in a call or
    outside one, are limited across the process to a burst of 10, then 1 a second, as parse

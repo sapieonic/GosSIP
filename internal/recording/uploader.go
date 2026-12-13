@@ -544,17 +544,52 @@ func (u *Uploader) settle(r result) {
 }
 
 // safeAttempt is attempt with a panic (reading the spool, talking to S3) logged, counted
-// (sip_panics_total{component="uploader"}) and taken as a failed attempt, retried after
-// the back-off like any other (audit DOS-7, ADR 0042). Without it the panic would end the
-// process, and a lost result would leave Run waiting for it.
+// (sip_panics_total{component="uploader"}) and taken as a failed attempt (audit DOS-7, ADR
+// 0042). Without it the panic would end the process, and a lost result would leave Run
+// waiting for it. attempt's own defers close the WAV file and end the span.
 func (u *Uploader) safeAttempt(ctx context.Context, it SpoolItem) (r result) {
 	defer func() {
 		if core.Contained(u.log, core.ComponentUploader, "panic in a recording upload attempt", recover()) != nil {
-			it.Attempts++
-			r = result{item: it, outcome: outcomeRetry, due: u.o.Clock.Now().Add(u.backoff(it.Attempts))}
+			r = u.afterPanic(it)
 		}
 	}()
 	return u.attempt(ctx, it)
+}
+
+// errUploadPanic stands for a panic in an upload attempt in the item's metadata and the
+// span: the panic value (it may come from the spool or the store) is only logged.
+var errUploadPanic = errors.New("recording upload: panic in the upload attempt")
+
+// afterPanic applies the rule of a failed upload attempt to an attempt that panicked
+// (review D4): the attempt counts, and once the item is MaxSpoolAge old it gives up and
+// the failed recording callback goes out. Otherwise, or when the item only waits for its
+// callback, it is retried after the back-off. A panic again while giving up leaves the
+// item to that retry (it is marked failed on disk by then, so the retry sends the
+// callback).
+func (u *Uploader) afterPanic(it SpoolItem) (r result) {
+	now := u.o.Clock.Now()
+	if it.State != StateUploaded && it.State != StateFailed {
+		it.Attempts++
+		if it.FirstFailureAt.IsZero() {
+			it.FirstFailureAt = now
+		}
+		it.LastError = errUploadPanic.Error()
+	}
+	r = result{item: it, outcome: outcomeRetry, due: now.Add(u.backoff(max(it.Attempts, 1)))}
+	if it.State == StateUploaded || it.State == StateFailed || it.age(now) < u.o.MaxSpoolAge {
+		if it.State != StateUploaded && it.State != StateFailed {
+			if serr := u.o.Spool.save(it); serr != nil {
+				u.log.Error("recording upload: saving metadata", "call_id", it.CallID, "error", serr)
+			}
+		}
+		return r
+	}
+	defer func() {
+		_ = core.Contained(u.log, core.ComponentUploader, "panic giving up a recording upload", recover())
+	}()
+	u.log.Error("recording upload: giving up after maximum spool age", "call_id", it.CallID,
+		"attempts", it.Attempts, "age", it.age(now), "error", errUploadPanic)
+	return u.emitCallback(u.giveUp(it, callbacks.RecordingUploadGaveUp, errUploadPanic), callTrace(it))
 }
 
 // attempt makes one upload attempt for it, or emits the recording callback of an item
@@ -573,16 +608,34 @@ func (u *Uploader) attempt(ctx context.Context, it SpoolItem) result {
 		log.Error("recording upload: audio file missing, giving up", "error", err)
 		return u.emitCallback(u.giveUp(it, callbacks.RecordingAudioLost, err), callSC)
 	}
+	// A panic below (in the store, say) must not leak the file or the span (review D4):
+	// both are released here whatever happens, and at once on the normal path.
+	fileOpen := true
+	closeFile := func() {
+		if fileOpen {
+			fileOpen = false
+			_ = f.Close()
+		}
+	}
+	defer closeFile()
 	sctx, span := u.startUploadSpan(ctx, it, callSC)
+	spanOpen := true
+	defer func() {
+		if spanOpen {
+			endUploadSpan(span, errUploadPanic, false)
+		}
+	}()
 	start := u.o.Clock.Now()
 	actx, cancel := context.WithTimeout(sctx, u.o.AttemptTimeout)
+	defer cancel()
 	err = u.o.Store.Put(actx, Object{
 		Location: it.Location(), ContentType: ContentType, Size: it.SizeBytes, SHA256: it.SHA256,
 	}, f)
 	cancel()
-	_ = f.Close()
+	closeFile()
 	now := u.o.Clock.Now()
 	cancelled := err != nil && ctx.Err() != nil
+	spanOpen = false
 	endUploadSpan(span, err, cancelled)
 	if ob, ok := u.o.Observer.(UploadAttemptObserver); ok && !cancelled {
 		ob.UploadAttempt(it, err == nil, max(now.Sub(start), 0))
@@ -664,6 +717,8 @@ func endUploadSpan(span trace.Span, err error, cancelled bool) {
 		} else {
 			typ := "store_error"
 			switch {
+			case errors.Is(err, errUploadPanic):
+				typ = "panic"
 			case cancelled:
 				typ = "cancelled"
 			case errors.Is(err, context.DeadlineExceeded):
