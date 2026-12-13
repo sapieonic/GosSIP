@@ -1779,6 +1779,9 @@ type SigTimestamp = string
 // Examples: vobiz-mumbai-1
 type TrunkId = CommonTrunkId
 
+// AuthFailuresThrottled Body of every non-2xx control API response (except 302 and 204). Clients must switch on error.code, not on message text. Clients must ignore unknown fields and treat an unknown code like its HTTP status class.
+type AuthFailuresThrottled = Error
+
 // Conflict Body of every non-2xx control API response (except 302 and 204). Clients must switch on error.code, not on message text. Clients must ignore unknown fields and treat an unknown code like its HTTP status class.
 type Conflict = Error
 
@@ -3883,6 +3886,15 @@ func RingingCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(
 	return h
 }
 
+type AuthFailuresThrottledResponseHeaders struct {
+	RetryAfter *int
+}
+type AuthFailuresThrottledJSONResponse struct {
+	Body Error
+
+	Headers AuthFailuresThrottledResponseHeaders
+}
+
 type ConflictResponseHeaders struct {
 	RetryAfter *int
 }
@@ -4007,7 +4019,9 @@ func (response StartDrain401JSONResponse) VisitStartDrainResponse(w http.Respons
 	return err
 }
 
-type StartDrain429JSONResponse struct{ TooManyRequestsJSONResponse }
+type StartDrain429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response StartDrain429JSONResponse) VisitStartDrainResponse(w http.ResponseWriter) error {
 
@@ -4392,7 +4406,9 @@ func (response HangUpCall404JSONResponse) VisitHangUpCallResponse(w http.Respons
 	return err
 }
 
-type HangUpCall429JSONResponse struct{ TooManyRequestsJSONResponse }
+type HangUpCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response HangUpCall429JSONResponse) VisitHangUpCallResponse(w http.ResponseWriter) error {
 
@@ -4514,7 +4530,9 @@ func (response GetCall404JSONResponse) VisitGetCallResponse(w http.ResponseWrite
 	return err
 }
 
-type GetCall429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response GetCall429JSONResponse) VisitGetCallResponse(w http.ResponseWriter) error {
 
@@ -4611,7 +4629,9 @@ func (response HandoffCall404JSONResponse) VisitHandoffCallResponse(w http.Respo
 	return err
 }
 
-type HandoffCall429JSONResponse struct{ TooManyRequestsJSONResponse }
+type HandoffCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response HandoffCall429JSONResponse) VisitHandoffCallResponse(w http.ResponseWriter) error {
 
@@ -4752,7 +4772,9 @@ func (response GetRecording409JSONResponse) VisitGetRecordingResponse(w http.Res
 	return err
 }
 
-type GetRecording429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetRecording429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response GetRecording429JSONResponse) VisitGetRecordingResponse(w http.ResponseWriter) error {
 
@@ -4885,7 +4907,9 @@ func (response StartRecording409JSONResponse) VisitStartRecordingResponse(w http
 	return err
 }
 
-type StartRecording429JSONResponse struct{ TooManyRequestsJSONResponse }
+type StartRecording429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response StartRecording429JSONResponse) VisitStartRecordingResponse(w http.ResponseWriter) error {
 
@@ -4981,7 +5005,9 @@ func (response ListDids401JSONResponse) VisitListDidsResponse(w http.ResponseWri
 	return err
 }
 
-type ListDids429JSONResponse struct{ TooManyRequestsJSONResponse }
+type ListDids429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response ListDids429JSONResponse) VisitListDidsResponse(w http.ResponseWriter) error {
 
@@ -5071,7 +5097,9 @@ func (response DeleteDid404JSONResponse) VisitDeleteDidResponse(w http.ResponseW
 	return err
 }
 
-type DeleteDid429JSONResponse struct{ TooManyRequestsJSONResponse }
+type DeleteDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response DeleteDid429JSONResponse) VisitDeleteDidResponse(w http.ResponseWriter) error {
 
@@ -5167,7 +5195,9 @@ func (response GetDid404JSONResponse) VisitGetDidResponse(w http.ResponseWriter)
 	return err
 }
 
-type GetDid429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response GetDid429JSONResponse) VisitGetDidResponse(w http.ResponseWriter) error {
 
@@ -5322,7 +5352,9 @@ func (response PutDid422JSONResponse) VisitPutDidResponse(w http.ResponseWriter)
 	return err
 }
 
-type PutDid429JSONResponse struct{ TooManyRequestsJSONResponse }
+type PutDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response PutDid429JSONResponse) VisitPutDidResponse(w http.ResponseWriter) error {
 
@@ -5429,7 +5461,9 @@ func (response GetHealth401JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	return err
 }
 
-type GetHealth429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetHealth429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response GetHealth429JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
 
@@ -5525,7 +5559,9 @@ func (response ListTrunks401JSONResponse) VisitListTrunksResponse(w http.Respons
 	return err
 }
 
-type ListTrunks429JSONResponse struct{ TooManyRequestsJSONResponse }
+type ListTrunks429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response ListTrunks429JSONResponse) VisitListTrunksResponse(w http.ResponseWriter) error {
 
@@ -5638,7 +5674,9 @@ func (response DeleteTrunk409JSONResponse) VisitDeleteTrunkResponse(w http.Respo
 	return err
 }
 
-type DeleteTrunk429JSONResponse struct{ TooManyRequestsJSONResponse }
+type DeleteTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response DeleteTrunk429JSONResponse) VisitDeleteTrunkResponse(w http.ResponseWriter) error {
 
@@ -5734,7 +5772,9 @@ func (response GetTrunk404JSONResponse) VisitGetTrunkResponse(w http.ResponseWri
 	return err
 }
 
-type GetTrunk429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response GetTrunk429JSONResponse) VisitGetTrunkResponse(w http.ResponseWriter) error {
 
@@ -5859,7 +5899,9 @@ func (response PutTrunk422JSONResponse) VisitPutTrunkResponse(w http.ResponseWri
 	return err
 }
 
-type PutTrunk429JSONResponse struct{ TooManyRequestsJSONResponse }
+type PutTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response PutTrunk429JSONResponse) VisitPutTrunkResponse(w http.ResponseWriter) error {
 
@@ -5955,7 +5997,9 @@ func (response CheckTrunk404JSONResponse) VisitCheckTrunkResponse(w http.Respons
 	return err
 }
 
-type CheckTrunk429JSONResponse struct{ TooManyRequestsJSONResponse }
+type CheckTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
 
 func (response CheckTrunk429JSONResponse) VisitCheckTrunkResponse(w http.ResponseWriter) error {
 

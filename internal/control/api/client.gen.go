@@ -1981,7 +1981,7 @@ type StartDrainResponse struct {
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2006,7 +2006,7 @@ func (r StartDrainResponse) GetJSON401() *Unauthorized {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r StartDrainResponse) GetJSON429() *TooManyRequests {
+func (r StartDrainResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2226,7 +2226,7 @@ type HangUpCallResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers202 the parsed response headers for an HTTP 202 response
@@ -2253,7 +2253,7 @@ func (r HangUpCallResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r HangUpCallResponse) GetJSON429() *TooManyRequests {
+func (r HangUpCallResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2317,7 +2317,7 @@ type GetCallResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers200 the parsed response headers for an HTTP 200 response
@@ -2344,7 +2344,7 @@ func (r GetCallResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r GetCallResponse) GetJSON429() *TooManyRequests {
+func (r GetCallResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2402,7 +2402,7 @@ type HandoffCallResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// JSON501 the response for an HTTP 501 `application/json` response
@@ -2429,7 +2429,7 @@ func (r HandoffCallResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r HandoffCallResponse) GetJSON429() *TooManyRequests {
+func (r HandoffCallResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2502,7 +2502,7 @@ type GetRecordingResponse struct {
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers302 the parsed response headers for an HTTP 302 response
@@ -2531,7 +2531,7 @@ func (r GetRecordingResponse) GetJSON409() *Conflict {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r GetRecordingResponse) GetJSON429() *TooManyRequests {
+func (r GetRecordingResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2598,7 +2598,7 @@ type StartRecordingResponse struct {
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2635,7 +2635,7 @@ func (r StartRecordingResponse) GetJSON409() *Conflict {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r StartRecordingResponse) GetJSON429() *TooManyRequests {
+func (r StartRecordingResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2693,7 +2693,7 @@ type ListDidsResponse struct {
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2718,7 +2718,7 @@ func (r ListDidsResponse) GetJSON401() *Unauthorized {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r ListDidsResponse) GetJSON429() *TooManyRequests {
+func (r ListDidsResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2774,7 +2774,7 @@ type DeleteDidResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2794,7 +2794,7 @@ func (r DeleteDidResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r DeleteDidResponse) GetJSON429() *TooManyRequests {
+func (r DeleteDidResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2852,7 +2852,7 @@ type GetDidResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2877,7 +2877,7 @@ func (r GetDidResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r GetDidResponse) GetJSON429() *TooManyRequests {
+func (r GetDidResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -2943,7 +2943,7 @@ type PutDidResponse struct {
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *UrlNotAllowed
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -2988,7 +2988,7 @@ func (r PutDidResponse) GetJSON422() *UrlNotAllowed {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r PutDidResponse) GetJSON429() *TooManyRequests {
+func (r PutDidResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3050,7 +3050,7 @@ type GetHealthResponse struct {
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers200 the parsed response headers for an HTTP 200 response
@@ -3072,7 +3072,7 @@ func (r GetHealthResponse) GetJSON401() *Unauthorized {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r GetHealthResponse) GetJSON429() *TooManyRequests {
+func (r GetHealthResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3130,7 +3130,7 @@ type ListTrunksResponse struct {
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -3155,7 +3155,7 @@ func (r ListTrunksResponse) GetJSON401() *Unauthorized {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r ListTrunksResponse) GetJSON429() *TooManyRequests {
+func (r ListTrunksResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3218,7 +3218,7 @@ type DeleteTrunkResponse struct {
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -3245,7 +3245,7 @@ func (r DeleteTrunkResponse) GetJSON409() *Conflict {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r DeleteTrunkResponse) GetJSON429() *TooManyRequests {
+func (r DeleteTrunkResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3303,7 +3303,7 @@ type GetTrunkResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -3328,7 +3328,7 @@ func (r GetTrunkResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r GetTrunkResponse) GetJSON429() *TooManyRequests {
+func (r GetTrunkResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3390,7 +3390,7 @@ type PutTrunkResponse struct {
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *InvalidTrunkHost
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -3425,7 +3425,7 @@ func (r PutTrunkResponse) GetJSON422() *InvalidTrunkHost {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r PutTrunkResponse) GetJSON429() *TooManyRequests {
+func (r PutTrunkResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -3483,7 +3483,7 @@ type CheckTrunkResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON429 the response for an HTTP 429 `application/json` response
-	JSON429 *TooManyRequests
+	JSON429 *AuthFailuresThrottled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// Headers401 the parsed response headers for an HTTP 401 response
@@ -3508,7 +3508,7 @@ func (r CheckTrunkResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
-func (r CheckTrunkResponse) GetJSON429() *TooManyRequests {
+func (r CheckTrunkResponse) GetJSON429() *AuthFailuresThrottled {
 	return r.JSON429
 }
 
@@ -4028,7 +4028,7 @@ func ParseStartDrainResponse(rsp *http.Response) (*StartDrainResponse, error) {
 		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4282,7 +4282,7 @@ func ParseHangUpCallResponse(rsp *http.Response) (*HangUpCallResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4376,7 +4376,7 @@ func ParseGetCallResponse(rsp *http.Response) (*GetCallResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4470,7 +4470,7 @@ func ParseHandoffCallResponse(rsp *http.Response) (*HandoffCallResponse, error) 
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4557,7 +4557,7 @@ func ParseGetRecordingResponse(rsp *http.Response) (*GetRecordingResponse, error
 		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4668,7 +4668,7 @@ func ParseStartRecordingResponse(rsp *http.Response) (*StartRecordingResponse, e
 		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4755,7 +4755,7 @@ func ParseListDidsResponse(rsp *http.Response) (*ListDidsResponse, error) {
 		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4828,7 +4828,7 @@ func ParseDeleteDidResponse(rsp *http.Response) (*DeleteDidResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -4905,7 +4905,7 @@ func ParseGetDidResponse(rsp *http.Response) (*GetDidResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5010,7 +5010,7 @@ func ParsePutDidResponse(rsp *http.Response) (*PutDidResponse, error) {
 		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5080,7 +5080,7 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5174,7 +5174,7 @@ func ParseListTrunksResponse(rsp *http.Response) (*ListTrunksResponse, error) {
 		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5254,7 +5254,7 @@ func ParseDeleteTrunkResponse(rsp *http.Response) (*DeleteTrunkResponse, error) 
 		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5341,7 +5341,7 @@ func ParseGetTrunkResponse(rsp *http.Response) (*GetTrunkResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5432,7 +5432,7 @@ func ParsePutTrunkResponse(rsp *http.Response) (*PutTrunkResponse, error) {
 		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5509,7 +5509,7 @@ func ParseCheckTrunkResponse(rsp *http.Response) (*CheckTrunkResponse, error) {
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest TooManyRequests
+		var dest AuthFailuresThrottled
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

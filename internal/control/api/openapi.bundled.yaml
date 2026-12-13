@@ -245,7 +245,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -269,7 +269,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/recording:
     parameters:
@@ -305,7 +305,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -328,7 +328,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/handoff:
     parameters:
@@ -367,7 +367,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
         '501': {$ref: '#/components/responses/NotImplemented'}
   /v1/trunks:
@@ -390,7 +390,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}:
     parameters:
@@ -444,7 +444,7 @@ paths:
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/InvalidTrunkHost'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -459,7 +459,7 @@ paths:
               schema: {$ref: '#/components/schemas/Trunk'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -476,7 +476,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}/check:
     parameters:
@@ -502,7 +502,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids:
     get:
@@ -529,7 +529,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids/{number}:
     parameters:
@@ -575,7 +575,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/DidOwnedByOtherConsumer'}
         '422': {$ref: '#/components/responses/UrlNotAllowed'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -590,7 +590,7 @@ paths:
               schema: {$ref: '#/components/schemas/Did'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -603,7 +603,7 @@ paths:
           description: Released.
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/health:
     get:
@@ -636,7 +636,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/admin/drain:
     post:
@@ -674,7 +674,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
 webhooks:
   inbound-offer:
@@ -1083,7 +1083,7 @@ components:
             e:
               externalValue: fixtures/error-url_not_allowed.json
     TooManyRequests:
-      description: quota_exceeded or rate_limited (on any operation, rate_limited with details.reason auth_failures after too many failed bearer authentications from the caller's address)
+      description: quota_exceeded or rate_limited
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -1094,6 +1094,13 @@ components:
               externalValue: fixtures/error-quota_exceeded.json
             rate_limited:
               externalValue: fixtures/error-rate_limited.json
+    AuthFailuresThrottled:
+      description: rate_limited
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/error'}
     InternalError:
       description: internal_error
       content:
