@@ -943,3 +943,37 @@ func TestDigestFollowUps(t *testing.T) {
 		}
 	})
 }
+
+// A national-format trunk would carry +91 0… and +91 00… as "00…", which the carrier dials
+// as an international number: the layer refuses to write a number whose wire form does not
+// read back as the same E.164 number, so no such INVITE ever leaves (ADR 0037).
+func TestInviteRefusesNumberThatReadsBackDifferently(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, nil)
+	p := newPeer(t, e, sip.UDP)
+	ctx, cancel := context.WithTimeout(context.Background(), waitTimeout)
+	defer cancel()
+	for _, tc := range []struct {
+		format   sip.NumberFormat
+		to, from string
+	}{
+		{sip.FormatNational0, "+910441234567", "+918000000000"},
+		{sip.FormatNational, "+9100441234567", "+918000000000"},
+		{sip.FormatNational0, "+919812345678", "+910447700900123"},
+	} {
+		tg := e.target(p.addr, sip.UDP)
+		tg.NumberFormat = tc.format
+		_, err := e.layer.Invite(ctx, tg, InviteParams{To: tc.to, From: tc.from, Media: sdp.NewSession(ourRTP, 0)})
+		if !errors.Is(err, ErrInvalidTarget) {
+			t.Errorf("%s to %s from %s: %v, want ErrInvalidTarget", tc.format, tc.to, tc.from, err)
+		}
+	}
+	select {
+	case ic := <-p.invites:
+		t.Errorf("INVITE sent with Request-URI user %q", ic.req.Recipient.User)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if e.layer.Len() != 0 {
+		t.Errorf("Len = %d", e.layer.Len())
+	}
+}
