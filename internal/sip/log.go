@@ -3,8 +3,13 @@ package sip
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	siplib "github.com/emiago/sipgo/sip"
 )
@@ -25,7 +30,10 @@ var noisyMessages = map[string]struct{}{
 
 // NewLogHandler wraps h for sipgo's logs: Info records become Debug (sipgo is
 // chatty at Info), and the known noisy warnings become Debug too. Warnings and
-// errors that may matter pass through unchanged.
+// errors that may matter pass through, except that a raw SIP message is never
+// logged (ADR 0040): a record carrying one is reduced to the message's size,
+// its kind and a fixed class of error, logged at Warn and rate-limited across
+// the process (see reduceRaw).
 func NewLogHandler(h slog.Handler) slog.Handler {
 	return noiseFilter{h: h}
 }
@@ -40,12 +48,19 @@ func SetLibraryLogger(l *slog.Logger) {
 
 type noiseFilter struct{ h slog.Handler }
 
+// Enabled is true for errors whatever h's level, so that a parse failure
+// (logged by sipgo at Error) is always counted (OnParseFailure).
 func (f noiseFilter) Enabled(ctx context.Context, l slog.Level) bool {
-	return f.h.Enabled(ctx, l) || f.h.Enabled(ctx, slog.LevelDebug)
+	return l >= slog.LevelError || f.h.Enabled(ctx, l) || f.h.Enabled(ctx, slog.LevelDebug)
 }
 
 func (f noiseFilter) Handle(ctx context.Context, r slog.Record) error {
-	if demote(r) {
+	if out, raw, ok := reduceRaw(r); ok { // guard:M45 — no raw message
+		r = out
+		if raw && !parseFailures.allow(time.Now(), &r) {
+			return nil
+		}
+	} else if demote(r) {
 		r.Level = slog.LevelDebug
 	}
 	if !f.h.Enabled(ctx, r.Level) {
@@ -88,4 +103,165 @@ func (f noiseFilter) WithAttrs(as []slog.Attr) slog.Handler {
 
 func (f noiseFilter) WithGroup(name string) slog.Handler {
 	return noiseFilter{h: f.h.WithGroup(name)}
+}
+
+// rawMessageKey is the attribute under which sipgo logs a whole message it
+// could not parse ("failed to parse", UDP, TCP and WS transports). Matching
+// the key rather than the text also covers a future sipgo line that logs a
+// message the same way.
+const rawMessageKey = "data"
+
+// reasonKeyMessages are sipgo lines whose "reason" attribute is a parse error
+// of a request, which can quote header text.
+var reasonKeyMessages = map[string]struct{}{
+	"Failed to send stateless 400 for malformed request": {},
+}
+
+// reduceRaw rebuilds a record that carries a raw SIP message or a parse error
+// so that no part of the message survives: the message becomes "bytes" (its
+// length) and "kind" (request, response or other), and "error"/"reason"
+// become a fixed class (parseErrorClass), because sipgo's parse errors quote
+// header values. The raw text can hold numbers, display names,
+// P-Asserted-Identity, SDP addresses and DTMF bodies, and an unparseable
+// message is attacker-shaped input. raw reports that r carried a message (a
+// parse failure); ok is false for every record left unchanged.
+func reduceRaw(r slog.Record) (out slog.Record, raw, ok bool) {
+	_, reasonLine := reasonKeyMessages[r.Message]
+	hasRaw := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == rawMessageKey {
+			hasRaw = true
+			return false
+		}
+		return true
+	})
+	if !hasRaw && !reasonLine {
+		return r, false, false
+	}
+	out = slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	if hasRaw {
+		out.Level = slog.LevelWarn
+	}
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case rawMessageKey:
+			msg := a.Value.String()
+			out.AddAttrs(slog.Int("bytes", len(msg)), slog.String("kind", messageKind(msg)))
+		case "error", "reason":
+			out.AddAttrs(slog.String(a.Key, parseErrorClass(a.Value)))
+		case "req":
+			// The start line of a request that did parse: kept, it is what
+			// every other SIP log line carries (ADR 0036 item 3).
+			out.AddAttrs(a)
+		default:
+			if hasRaw {
+				return true // nothing else from a raw-message line
+			}
+			out.AddAttrs(a)
+		}
+		return true
+	})
+	return out, hasRaw, true
+}
+
+// messageKind sorts a raw message by its first bytes without copying any of them.
+func messageKind(raw string) string {
+	switch {
+	case strings.HasPrefix(raw, "SIP/2.0 "):
+		return "response"
+	case strings.Contains(firstLine(raw), " SIP/2.0"):
+		return "request"
+	default:
+		return "other"
+	}
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// parseErrorClass maps a sipgo parse error to a fixed word. The error text is
+// never used: sipgo quotes the offending header in it.
+func parseErrorClass(v slog.Value) string {
+	err, ok := v.Any().(error)
+	if !ok {
+		return "malformed"
+	}
+	switch {
+	case errors.Is(err, siplib.ErrMessageTooLarge):
+		return "too_large"
+	case errors.Is(err, siplib.ErrTooManyHeaderParams):
+		return "too_many_params"
+	case errors.Is(err, siplib.ErrParseEOF), errors.Is(err, siplib.ErrParseLineNoCRLF),
+		errors.Is(err, siplib.ErrParseReadBodyIncomplete), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.Is(err, io.EOF):
+		return "incomplete"
+	default:
+		var ne net.Error
+		if errors.As(err, &ne) {
+			return "network"
+		}
+		return "malformed"
+	}
+}
+
+// Parse-failure lines are limited across the process (every Stack and
+// sipgo's package-level logger share it): at most parseLogBurst at once and
+// parseLogPerSecond after that. A spoofed source can send unparseable
+// datagrams at line rate (responses take no token, ADR 0040), so without a
+// limit real log lines would be rotated away. The first line logged after a
+// gap carries "suppressed", the number of lines dropped since the last one.
+const (
+	parseLogBurst     = 10
+	parseLogPerSecond = 2
+)
+
+var parseFailures parseFailureLog
+
+// OnParseFailure sets the function told about every SIP message sipgo could
+// not parse, logged or not (sip_parse_errors_total). Process-wide, like
+// SetLibraryLogger; nil removes it.
+func OnParseFailure(f func()) {
+	if f == nil {
+		parseFailures.hook.Store(nil)
+		return
+	}
+	parseFailures.hook.Store(&f)
+}
+
+type parseFailureLog struct {
+	hook       atomic.Pointer[func()]
+	mu         sync.Mutex
+	tokens     float64
+	last       time.Time
+	suppressed int
+}
+
+// allow counts one parse failure and reports whether its line may be logged,
+// adding the suppressed count to r when it may.
+func (p *parseFailureLog) allow(now time.Time, r *slog.Record) bool {
+	if h := p.hook.Load(); h != nil {
+		(*h)()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last.IsZero() {
+		p.tokens = parseLogBurst
+	} else if d := now.Sub(p.last); d > 0 {
+		p.tokens = min(parseLogBurst, p.tokens+d.Seconds()*parseLogPerSecond)
+	}
+	p.last = now
+	if p.tokens < 1 { // guard:M45 — parse failure lines are rate-limited
+		p.suppressed++
+		return false
+	}
+	p.tokens--
+	if p.suppressed > 0 {
+		r.AddAttrs(slog.Int("suppressed", p.suppressed))
+		p.suppressed = 0
+	}
+	return true
 }

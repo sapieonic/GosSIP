@@ -50,6 +50,19 @@ func malformedInvite(transport string) string {
 // malformedLeaks are the values of malformedInvite that must never reach a log line.
 var malformedLeaks = []string{malformedCaller, "Jane Caller", "198.51.100.7", "+919876543210", "notanumber"}
 
+// freshParseFailureLog empties the process-wide parse-failure limiter for one test,
+// so another test's flood does not hide the line this one waits for.
+func freshParseFailureLog(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		parseFailures.mu.Lock()
+		parseFailures.last, parseFailures.tokens, parseFailures.suppressed = time.Time{}, 0, 0
+		parseFailures.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
 func waitForLog(t *testing.T, out *lockedBuffer, what string) string {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -75,6 +88,7 @@ func assertNoLeak(t *testing.T, got string) {
 // A message sipgo cannot parse is logged without its content (ADR 0040): only its size
 // and a fixed class of parse error, over UDP.
 func TestMalformedUDPMessageNotLoggedRaw(t *testing.T) {
+	freshParseFailureLog(t)
 	var out lockedBuffer
 	logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ts := newTestStack(t, func(c *Config) { c.Logger = logger })
@@ -91,6 +105,7 @@ func TestMalformedUDPMessageNotLoggedRaw(t *testing.T) {
 // package-level logger: production routes that through NewLogHandler too
 // (SetLibraryLogger in cmd/gossip), so the test does the same.
 func TestMalformedTCPMessageNotLoggedRaw(t *testing.T) {
+	freshParseFailureLog(t)
 	var out lockedBuffer
 	logger := slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	SetLibraryLogger(logger)
@@ -104,6 +119,7 @@ func TestMalformedTCPMessageNotLoggedRaw(t *testing.T) {
 
 // The OTLP leg of the production logger gets the reduced line too.
 func TestMalformedMessageNotInOTLP(t *testing.T) {
+	freshParseFailureLog(t)
 	r := otlptest.NewReceiver(t)
 	ot, err := telemetry.NewOTel(t.Context(), telemetry.OTelOptions{
 		Enabled: true, Endpoint: r.URL(), Logs: true, HTTPClient: r.HTTPClient(),
@@ -137,6 +153,7 @@ func TestMalformedMessageNotInOTLP(t *testing.T) {
 // Any sipgo record that carries a raw message under the "data" key loses it, whatever
 // its text, and its error is reduced to a fixed class.
 func TestLogHandlerDropsRawMessageByKey(t *testing.T) {
+	freshParseFailureLog(t)
 	var buf bytes.Buffer
 	l := slog.New(NewLogHandler(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	l.Error("some future sipgo line", "data", malformedInvite("UDP"),
@@ -155,6 +172,7 @@ func TestLogHandlerDropsRawMessageByKey(t *testing.T) {
 // A flood of unparseable messages is logged at a bounded rate; the rest are counted as
 // suppressed on the next line.
 func TestLogHandlerParseFailuresRateLimited(t *testing.T) {
+	freshParseFailureLog(t)
 	var buf bytes.Buffer
 	l := slog.New(NewLogHandler(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	for range 500 {
@@ -162,6 +180,40 @@ func TestLogHandlerParseFailuresRateLimited(t *testing.T) {
 	}
 	if n := strings.Count(buf.String(), "failed to parse"); n > 20 {
 		t.Errorf("%d parse failure lines for 500 messages logged at once", n)
+	}
+}
+
+// The limiter refills at its rate, puts the number of lines it dropped on the next one,
+// and tells OnParseFailure about every failure, logged or not.
+func TestParseFailureLogRefillsAndCounts(t *testing.T) {
+	var p parseFailureLog
+	n := 0
+	f := func() { n++ }
+	p.hook.Store(&f)
+	t0 := time.Unix(1_700_000_000, 0)
+	logged := 0
+	for range 100 {
+		r := slog.NewRecord(t0, slog.LevelWarn, "failed to parse", 0)
+		if p.allow(t0, &r) {
+			logged++
+		}
+	}
+	if logged != parseLogBurst || n != 100 {
+		t.Fatalf("burst: logged %d of 100 (want %d), hook told %d", logged, parseLogBurst, n)
+	}
+	r := slog.NewRecord(t0, slog.LevelWarn, "failed to parse", 0)
+	if !p.allow(t0.Add(time.Second), &r) {
+		t.Fatal("no line a second later")
+	}
+	var suppressed int64
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "suppressed" {
+			suppressed = a.Value.Int64()
+		}
+		return true
+	})
+	if suppressed != 100-parseLogBurst {
+		t.Errorf("suppressed = %d, want %d", suppressed, 100-parseLogBurst)
 	}
 }
 

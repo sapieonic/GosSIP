@@ -274,6 +274,8 @@ func (a *App) buildSIP() error {
 	}
 	a.stack = stack
 	a.onUndo(func() { _ = stack.Close() })
+	// Process-wide, like sipgo's package-level logger that carries the TCP lines.
+	sip.OnParseFailure(a.metrics.SIPParseError)
 	dcfg := a.opts.Dialog
 	dcfg.Logger = a.log
 	if dcfg.SessionExpires == 0 && cfg.SessionExpires > 0 {

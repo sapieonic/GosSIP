@@ -84,3 +84,7 @@ M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | 
 
 # -- P5: bounded labels (M33)
 M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$
+
+# -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
+M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok && false { / | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
+M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
