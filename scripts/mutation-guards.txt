@@ -86,20 +86,21 @@ M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | 
 M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$
 
 # -- Control API hardening (ADR 0041, audit 2026-12 group C)
-M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.allow\(src\); !ok \{/if ok, retry := a.limit.allow(src); false \&\& !ok {/ | ./internal/control | ^TestAuthFailuresThrottledPerSource$
+M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.allow\(src\); !ok \{/if ok, retry := a.limit.allow(src); false \&\& !ok {/ | ./internal/control | ^(TestAuthFailuresThrottledPerSource|TestAuthValidTokenAcceptedWhileNeighbourFails)$
 M51     | internal/config/load.go | // guard:M51 | s/if other, dup := tokens\[sec\.Reveal\(\)\]; dup \{/if other, dup := tokens[sec.Reveal()]; false \&\& dup {/ | ./internal/config | ^TestSecretsNotReusedAcrossRoles$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/urlpolicy | ^TestAllowedRefusesAmbiguousOrNonCanonicalPaths$
 M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/config | ^TestConsumerURLsCanonical$
 
 # -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
 M45     | internal/sip/log.go | guard:M45 — no raw message | s/; ok \{ /; ok && false { / | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
-M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M53     | internal/sip/log.go | guard:M53 — parse failure lines are rate-limited | s/if p\.tokens < 1 \{/if false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M54     | internal/core/panics.go | guard:M54 — panic lines are rate-limited | s/if panicLog\.tokens < 1 \{/if false {/ | ./internal/core | ^TestContainedPanicLogIsRateLimited$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
-M46     | internal/session/trace.go | guard:M46 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
-M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
-M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
-M45     | internal/control/middleware.go | guard:M45 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$
+M49     | internal/session/trace.go | guard:M49 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
+M47     | internal/contract/errors.go | guard:M47 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
+M47     | internal/contract/errors.go | guard:M47 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
+M48     | internal/control/middleware.go | guard:M48 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$
 
 # -- Security audit 2026-12, telephony (ADR 0037-0039)
 M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/session | ^TestDialRefusedBeforeInvite$
@@ -111,7 +112,8 @@ M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls pe
 M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
 M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$
 M43     | internal/dids/table.go | // guard:M43 | s/len\(prefixes\) > 0 && !hasPrefix/false \&\& !hasPrefix/ | ./internal/dids | ^TestDIDPrefixes$
-M44     | internal/rtp/stream.go | // guard:M44 | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$
+M44     | internal/rtp/stream.go | guard:M44 DTMF only | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$
+M44     | internal/rtp/stream.go | guard:M44 — no SSRC switch | s/ && now\.Sub\(s\.streamSSRCAt\) >= ssrcSwitchSilence \{/ {/ | ./internal/rtp | ^(TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF)$
 
 # Audit DOS-1 (ADR 0042): a known Call-ID exempts only in-dialog methods named by the edge's
 # own To tag, a repeated dialog header is never in-dialog, and known-dialog requests take

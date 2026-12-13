@@ -176,11 +176,12 @@ func TestStreamDTMFOnlyFromTheAudioSSRC(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("digit from the audio SSRC not delivered")
 	}
-	// The carrier switches SSRC: audio from the latched source moves the stream identity.
-	for i := range 3 {
+	// The carrier switches SSRC: the old one stops, and once it has been silent for
+	// ssrcSwitchSilence the new SSRC's audio moves the stream identity.
+	for i := range 20 {
 		s.handleRTP(rawRTP(8, uint16(100+i), uint32(5000+i*160), newSSRC, make([]byte, 160)), trunk, at(300+20*i))
 	}
-	s.handleRTP(rawRTP(101, 103, 6000, newSSRC, digit(2)), trunk, at(400))
+	s.handleRTP(rawRTP(101, 120, 9000, newSSRC, digit(2)), trunk, at(700))
 	select {
 	case d := <-s.DTMF():
 		if d.Digit != '2' {
@@ -207,5 +208,61 @@ func TestStreamSpoofedAudioDoesNotTakeOverDTMF(t *testing.T) {
 	case d := <-s.DTMF():
 		t.Fatalf("spoofed digit %v delivered", d)
 	default:
+	}
+}
+
+// A burst of spoofed audio packets sent inside one 20 ms gap of the real stream does not
+// take over the stream SSRC: while the current SSRC is still sending, no other SSRC
+// replaces it, so a digit that follows the burst is dropped (audit VOIP-6, ADR 0023).
+func TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	const realSSRC, spoofSSRC = 0x1111, 0xBAD
+	for i := range 5 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), realSSRC, make([]byte, 160)), trunk, at(20*i))
+	}
+	for i := range 3 {
+		s.handleRTP(rawRTP(8, uint16(700+i), uint32(9000+i*160), spoofSSRC, make([]byte, 160)), trunk, at(85+i))
+	}
+	s.handleRTP(rawRTP(101, 703, 9480, spoofSSRC, []byte{9, 0x80 | 10, 0x03, 0x20}), trunk, at(89))
+	// The real stream goes on, and the spoofer tries again in every gap.
+	for i := 5; i < 30; i++ {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), realSSRC, make([]byte, 160)), trunk, at(20*i))
+		for j := range 3 {
+			s.handleRTP(rawRTP(8, uint16(704+3*i+j), uint32(9640+i*480+j*160), spoofSSRC, make([]byte, 160)), trunk, at(20*i+5+j))
+		}
+		s.handleRTP(rawRTP(101, uint16(704+3*i+3), uint32(9640+i*480+480), spoofSSRC, []byte{9, 0x80 | 10, 0x03, 0x20}), trunk, at(20*i+9))
+	}
+	select {
+	case d := <-s.DTMF():
+		t.Fatalf("spoofed digit %v delivered after an audio burst", d)
+	default:
+	}
+}
+
+// A real carrier SSRC switch, where the old SSRC stops and the new one carries on, moves the
+// stream once the old SSRC has been silent for ssrcSwitchSilence and the new one has sent a
+// run of audio; DTMF from the new SSRC is then delivered (audit VOIP-6, ADR 0023).
+func TestStreamCarrierSSRCSwitchDeliversDTMFAfterSettling(t *testing.T) {
+	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
+	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
+	s.SetRemote(Remote{Addr: trunk, PT: 8, DTMFPT: 101})
+	const oldSSRC, newSSRC = 0x1111, 0x2222
+	for i := range 10 {
+		s.handleRTP(rawRTP(8, uint16(i), uint32(i*160), oldSSRC, make([]byte, 160)), trunk, at(20*i))
+	}
+	// The old SSRC stops after t=180 ms; the new one sends audio every 20 ms for 500 ms.
+	for i := range 25 {
+		s.handleRTP(rawRTP(8, uint16(3000+i), uint32(50000+i*160), newSSRC, make([]byte, 160)), trunk, at(200+20*i))
+	}
+	s.handleRTP(rawRTP(101, 3025, 54000, newSSRC, []byte{2, 0x80 | 10, 0x03, 0x20}), trunk, at(710))
+	select {
+	case d := <-s.DTMF():
+		if d.Digit != '2' {
+			t.Fatalf("digit %v", d)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("digit from the carrier's new SSRC not delivered after it settled")
 	}
 }

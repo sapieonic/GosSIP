@@ -223,7 +223,7 @@ func rawBodyFrom(ctx context.Context) []byte {
 func invalidRequest(ce *contract.Error) *Error {
 	v := ce.First()
 	field := fieldName(v.Location)
-	problem := v.Rule // guard:M45 — never the validator's text
+	problem := v.Rule // guard:M48 — never the validator's text
 	if problem == "" {
 		problem = contract.RuleInvalid
 	}

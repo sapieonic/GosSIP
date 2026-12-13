@@ -11,6 +11,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
 )
 
@@ -187,7 +188,7 @@ func (d *dialog) newVia() *siplib.ViaHeader {
 		Port:            int(a.Port()),
 		Params:          siplib.NewParams(),
 	}
-	v.Params.Add("branch", siplib.GenerateBranchN(16))
+	v.Params.Add("branch", core.NewSIPBranch())
 	return v
 }
 

@@ -42,9 +42,17 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   as the address: the first audio (or comfort-noise) packet after a latch fixes the call's
   SSRC, and an RFC 4733 telephone-event from the latched address is a digit only with that
   SSRC; others are dropped and counted as foreign. A carrier that switches SSRC mid-call keeps
-  working: a new SSRC becomes the stream after 3 consecutive audio packets (sequence +1) with no
-  packet of the current SSRC in between, so a spoofer interleaved with the real stream never
-  does. Audio from another SSRC is still played (unchanged), and DTMF sent with an SSRC that
+  working: a new SSRC becomes the stream only when the current SSRC has sent nothing (no
+  audio, comfort noise or event) for 300 ms **and** the new SSRC has sent 3 consecutive audio
+  packets (sequence +1) with no packet of the current SSRC in between. While the current SSRC
+  is still sending, no other SSRC ever takes over, however fast it sends, so a burst of
+  spoofed packets inside one 20 ms gap does not work. Carriers change SSRC when an SBC
+  re-anchors media, a media server or transcoder takes over, or after a failover; the old
+  stream then stops for good, and 300 ms (15 packet times) is well above live-stream jitter.
+  A digit sent with the new SSRC in its first 300 ms is dropped. *(Revised after review,
+  2026-12-13: the first version switched after 3 packets alone, which a burst inside one
+  packet gap satisfied.)* Residual: while a carrier with silence suppression sends nothing,
+  a spoofer who already knows the latched address and port can still take over after 300 ms. Audio from another SSRC is still played (unchanged), and DTMF sent with an SSRC that
   never carries audio is dropped; RFC 4733 events normally share the audio stream's SSRC.
 - *(Amended in the 2026-12 security audit, finding VOIP-7.)* Each allocation takes a pair at
   random (crypto/rand) from the older half of the free queue instead of its head, so the order

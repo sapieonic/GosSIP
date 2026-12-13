@@ -21,9 +21,9 @@ const (
 )
 
 // authLimiter is a token bucket of failed bearer authentications per source address. Only
-// failures take from the bucket; a request that authenticates, or carries no token, takes
-// nothing, so a noisy neighbour behind the same address (Agency and voice-core sharing a
-// NAT) costs a correct client at most a Retry-After wait, never a permanent lock-out.
+// failures take from the bucket and only failures are refused when it is empty; a request
+// that authenticates is accepted whatever the bucket holds, so a noisy neighbour behind the
+// same address (Agency and voice-core sharing a NAT) costs a correct client nothing.
 type authLimiter struct {
 	now func() time.Time
 
@@ -67,7 +67,7 @@ func (b *authBucket) refill(now time.Time) float64 {
 	return math.Min(t, authFailureBurst)
 }
 
-// allow reports whether src may have its token compared. When it may not, retryAfter is the
+// allow reports whether a failure from src may still be answered 401 (and charged). When it may not, retryAfter is the
 // whole seconds until it earns its next attempt (at least 1).
 func (l *authLimiter) allow(src netip.Prefix) (ok bool, retryAfter int) {
 	l.mu.Lock()

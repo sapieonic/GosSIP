@@ -11,10 +11,9 @@ import (
 )
 
 // TestAuthFailuresThrottledPerSource: a source address that keeps presenting bad bearer
-// tokens is answered 429 rate_limited with Retry-After once it has used its failure budget,
-// before any token is compared, so tokens cannot be guessed at line rate (ADR 0041). The
-// budget refills with time, so a correct client behind the same address is never locked out
-// for good, and another source address is not affected at all.
+// tokens is answered 429 rate_limited with Retry-After once it has used its failure budget
+// (ADR 0041). A valid token from the same address is still accepted, the budget refills with
+// time, and another source address is not affected at all.
 func TestAuthFailuresThrottledPerSource(t *testing.T) {
 	h := newHarness(t)
 	for i := range authFailureBurst {
@@ -30,9 +29,10 @@ func TestAuthFailuresThrottledPerSource(t *testing.T) {
 	if d := r.errDetails(t); d["reason"] != "auth_failures" {
 		t.Errorf("details %v", d)
 	}
-	// Over budget, even a good token is not compared.
-	r = h.do(tokAgency, http.MethodGet, "/v1/trunks", nil)
-	expectError(t, r, http.StatusTooManyRequests, core.ErrRateLimited)
+	// Over budget, a good token is still accepted, and a bad one is still a 429.
+	expectStatus(t, h.do(tokAgency, http.MethodGet, "/v1/trunks", nil), http.StatusOK)
+	expectError(t, h.do("guess-still-over-0123456789abcdef0123456789", http.MethodGet, "/v1/trunks", nil),
+		http.StatusTooManyRequests, core.ErrRateLimited)
 
 	// Another source address keeps its own budget: a good token works, a bad one is a 401.
 	other := func(token string) int {
@@ -135,5 +135,71 @@ func TestUnauthenticatedAnswersCloseTheConnection(t *testing.T) {
 	h2.srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound || w.Header().Get("Connection") == "close" {
 		t.Fatalf("authenticated 404: %d, Connection %q", w.Code, w.Header().Get("Connection"))
+	}
+}
+
+// TestAuthValidTokenAcceptedWhileNeighbourFails: two clients share one address (a NAT). One
+// keeps a stale token after a rotation and fails twice a second; the other is correct and
+// calls once a second. For two minutes every request of the correct client succeeds, and
+// the failing one is answered 429 with Retry-After once its budget is spent (ADR 0041).
+func TestAuthValidTokenAcceptedWhileNeighbourFails(t *testing.T) {
+	h := newHarness(t)
+	call := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/trunks", nil)
+		req.RemoteAddr = "198.51.100.20:40312"
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.srv.Handler().ServeHTTP(w, req)
+		return w
+	}
+	const stale = "stale-token-after-rotation-0123456789abcdef"
+	var okCorrect, throttledStale int
+	for tick := range 240 { // 500 ms steps for 2 minutes
+		if w := call(stale); w.Code == http.StatusTooManyRequests {
+			throttledStale++
+			if ra, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || ra < 1 {
+				t.Fatalf("429 without Retry-After: %q", w.Header().Get("Retry-After"))
+			}
+		} else if w.Code != http.StatusUnauthorized {
+			t.Fatalf("stale token: %d", w.Code)
+		}
+		if tick%2 == 0 {
+			if w := call(tokAgency); w.Code == http.StatusOK {
+				okCorrect++
+			} else {
+				t.Errorf("t=%dms: correct client got %d", tick*500, w.Code)
+			}
+		}
+		h.clock.Advance(500 * time.Millisecond)
+	}
+	if okCorrect != 120 {
+		t.Errorf("correct client: %d of 120 requests succeeded", okCorrect)
+	}
+	if throttledStale == 0 {
+		t.Error("the failing client was never throttled")
+	}
+}
+
+// TestAuthThrottleCannotLockOutConsumerOnSharedSource: a client with no token that shares
+// the consumer's source address sends one bad token a second, after a first burst that
+// spends the budget. For ten minutes the consumer's valid token is never refused.
+func TestAuthThrottleCannotLockOutConsumerOnSharedSource(t *testing.T) {
+	h := newHarness(t)
+	for i := range authFailureBurst {
+		h.do("bad-"+strconv.Itoa(i)+"-0123456789abcdef0123456789", http.MethodGet, "/v1/trunks", nil)
+	}
+	refused, total := 0, 0
+	for i := range 600 {
+		h.clock.Advance(time.Second)
+		h.do("bad-keepalive-"+strconv.Itoa(i)+"-0123456789abcdef", http.MethodGet, healthPath, nil)
+		for _, p := range []string{"/v1/trunks", "/v1/dids"} {
+			total++
+			if r := h.do(tokAgency, http.MethodGet, p, nil); r.status != http.StatusOK {
+				refused++
+			}
+		}
+	}
+	if refused != 0 {
+		t.Fatalf("valid token refused %d of %d times while a neighbour kept failing", refused, total)
 	}
 }

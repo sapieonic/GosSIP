@@ -116,7 +116,7 @@ const maxSpanCallID = 64
 // seven digits (rare in a ULID), so that no sip_call_id ever looks like a number. Log lines
 // and the call view keep the full Call-ID; the span's trace id joins them.
 func spanCallID(id string, dir core.Direction) string {
-	if dir == core.DirectionInbound { // guard:M46 — no trunk Call-ID text on a span
+	if dir == core.DirectionInbound { // guard:M49 — no trunk Call-ID text on a span
 		return callIDFingerprint(id)
 	}
 	local, _, _ := strings.Cut(id, "@")

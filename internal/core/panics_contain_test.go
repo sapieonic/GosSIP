@@ -2,10 +2,12 @@ package core
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Contain, deferred directly, recovers, logs (the panic value cut short) and counts once
@@ -29,5 +31,40 @@ func TestContainRecoversLogsAndCounts(t *testing.T) {
 	}
 	if pe := Contained(log, ComponentSIP, "x", nil); pe != nil {
 		t.Fatal("nil value gave a panic")
+	}
+}
+
+// A flood of contained panics (a packet that trips a bug, sent at line rate) logs only a
+// burst of lines with their stacks, then about one a second; the next line logged carries
+// the number suppressed, and every panic is still counted (red team RT-03, ADR 0042).
+func TestContainedPanicLogIsRateLimited(t *testing.T) {
+	var mu sync.Mutex
+	counted := 0
+	SetPanicCounter(func(string) { mu.Lock(); counted++; mu.Unlock() })
+	t.Cleanup(func() { SetPanicCounter(nil) })
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	const flood = 200
+	for range flood {
+		Contained(log, ComponentSIP, "contained", "bad packet")
+	}
+	if counted != flood {
+		t.Fatalf("counted %d of %d panics", counted, flood)
+	}
+	if n := strings.Count(buf.String(), "\n"); n > 20 {
+		t.Fatalf("%d panic lines logged for a flood of %d", n, flood)
+	}
+	buf.Reset()
+	time.Sleep(1100 * time.Millisecond) // earns one line back
+	Contained(log, ComponentSIP, "contained", "bad packet")
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("no line after the refill: %q", buf.String())
+	}
+	if s, _ := line["suppressed"].(float64); s < 1 {
+		t.Fatalf("line after the flood has suppressed %v", line["suppressed"])
+	}
+	if counted != flood+1 {
+		t.Fatalf("counted %d", counted)
 	}
 }

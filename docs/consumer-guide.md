@@ -70,9 +70,12 @@ Content-Type: application/json
 Numbers are E.164 with `+`; GosSIP rewrites them to the trunk's `number_format` on the wire.
 A `to` or `from` that the format would turn into a different number is refused with `400
 invalid_request`, `details.field` `to` or `from`, `details.problem:
-number_not_dialable_on_trunk`, and nothing is sent. Only numbers that do not exist are affected:
-on a `national_0` or `national` trunk with country code 91, `+910441234567` or `+9100441234567`
-would be written `00441234567`, which the carrier dials as the international number +44….
+number_not_dialable_on_trunk`, and nothing is sent. On a `national_0` or `national` trunk with
+country code 91, `+910441234567` or `+9100441234567` would be written `00441234567`, which the
+carrier dials as the international number +44…. Real numbers whose national part starts with 0
+after the country code (Italy +39 06…, Côte d'Ivoire +225 0…) are refused the same way on
+`national` and `national_0` trunks, because those formats cannot represent them unambiguously;
+dial them on a trunk with an `e164_plus` or `e164_digits` format.
 
 The request **blocks** until the first SIP 1xx (usually 100 Trying, well under a second), a final
 response, or about 4 s:
@@ -469,7 +472,7 @@ always has the same HTTP status.
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
-| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s); the token was not checked. Fix the client that fails, then retry after `retry_after_s`. |
+| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
 | `internal_error` | 500 | Bug. Retry once with the same key, then report. |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |

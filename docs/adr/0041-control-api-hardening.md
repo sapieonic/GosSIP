@@ -35,17 +35,24 @@ let one failing client lock the other out for good.
 
 1. **Failed-authentication throttle per source address.** A token bucket per source (the
    IPv4 address, or the IPv6 /64) allows 20 failed bearer authentications in a row and earns
-   one more attempt every 3 s (20 a minute). Only a wrong or malformed token takes from the
-   bucket; a request that authenticates, or carries no token, takes nothing. Over budget, every
-   request from that address that carries an `Authorization` header is answered
-   `429 rate_limited` with `Retry-After` and `details.reason = auth_failures` **before any token
-   is compared**, and counted as `sip_control_auth_failures_total{reason="throttled"}`. The
-   limiter holds at most 4096 sources; sources whose budget is full again are dropped first.
-   Every operation declares the 429 (`AuthFailuresThrottled`; `createCall` keeps its
-   `TooManyRequests`). No proxy sits in front of the control API, so the peer address is the
-   real client. A correct client behind a shared address waits at most one `Retry-After` while
-   another client keeps failing; it is never locked out for good, because the bucket refills
-   and the correct client's successes cost nothing. Guard M50.
+   one more attempt every 3 s (20 a minute). Every token is compared in constant time, and a
+   **valid token is always accepted**, whatever the bucket holds. Only a wrong or malformed
+   token takes from the bucket; a request that authenticates, or carries no token, takes
+   nothing. Over budget, a request whose token fails is answered `429 rate_limited` with
+   `Retry-After` and `details.reason = auth_failures` instead of 401, costs nothing more, and is
+   counted as `sip_control_auth_failures_total{reason="throttled"}`. The limiter holds at most
+   4096 sources; sources whose budget is full again are dropped first. Every operation declares
+   the 429 (`AuthFailuresThrottled`; `createCall` keeps its `TooManyRequests`). No proxy sits in
+   front of the control API, so the peer address is the real client. A correct client behind
+   a shared address is never refused because another client keeps failing. Tokens are 32 or
+   more random characters, so guessing one online is infeasible whatever the rate; the
+   throttle bounds the noise, log volume and CPU that a failing client costs, and availability
+   for correct clients matters more than slowing a guesser who cannot win. Guard M50.
+
+   *Revised after review (2026-12-13):* the first version refused every request from an
+   over-budget address before comparing its token, so a failing neighbour behind a shared NAT
+   locked a correct consumer out (11 of 120 requests succeeded in the review's test, 0 of 1200
+   in the red team's). Valid tokens are now always accepted.
 2. **An empty `Idempotency-Key` is a 400.** A header that is present but empty (or only white
    space) is `400 invalid_request` (`details.field = Idempotency-Key`,
    `details.problem = pattern`), as the contract's 1–255 pattern says.
@@ -106,8 +113,12 @@ let one failing client lock the other out for good.
 
 - **A lock-out per address** (like the test portal's login lock). Simpler, but on a shared
   NAT one failing client would lock out the other for the whole lock period.
-- **Comparing the token even when over budget, and letting a match through.** Keeps a correct
-  client running but leaves an unlimited oracle: the attacker learns from 200 versus 429.
+- **Refusing every request from an over-budget address before comparing its token** (the
+  first version of item 1). Stops the 200-versus-429 signal, but that signal is worthless
+  against tokens of 32 random characters, and a failing neighbour on a shared NAT locks out a
+  correct client for as long as it keeps failing.
+- **Keying the bucket on (source, token fingerprint).** Also keeps the correct client running,
+  but an attacker who varies the token gets a fresh bucket per guess, so it bounds nothing.
 - **Always starting a new root and linking every remote parent.** Removes the risk for
   authenticated consumers too, but breaks the documented trace joining (consumer guide §13).
 - **Refusing a `testportal` consumer in production.** The edge has no reliable production

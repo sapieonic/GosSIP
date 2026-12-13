@@ -170,11 +170,13 @@ type Stream struct {
 	rtcpPeer  netip.AddrPort
 	// streamSSRC is the SSRC of the call's audio stream from the latched source;
 	// telephone-events with another SSRC are dropped (audit VOIP-6). The first audio or
-	// comfort-noise packet after a latch sets it; another SSRC replaces it only after
+	// comfort-noise packet after a latch sets it; another SSRC replaces it only when the
+	// current SSRC has sent nothing for ssrcSwitchSilence and the new one has sent
 	// ssrcSwitchRun consecutive valid audio packets (sequence +1) with no packet of the
 	// current SSRC in between. Forgotten on re-latch and media move.
 	streamSSRC    uint32
 	hasStreamSSRC bool
+	streamSSRCAt  time.Time // arrival of the current SSRC's latest packet
 	ssrcCand      uint32
 	ssrcCandSeq   uint16
 	ssrcCandRun   int
@@ -537,16 +539,18 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 		s.hasStreamSSRC, s.ssrcCandRun = false, 0
 	}
 	if (isAudio || isCN) && !s.hasStreamSSRC {
-		s.streamSSRC, s.hasStreamSSRC = h.SSRC, true
+		s.streamSSRC, s.hasStreamSSRC, s.streamSSRCAt = h.SSRC, true, now
 	}
 	switch {
 	case !s.hasStreamSSRC:
 	case h.SSRC == s.streamSSRC:
+		s.streamSSRCAt = now
 		s.ssrcCandRun = 0 // the current stream is alive: cancel any switch
 	case isAudio && valid:
-		// A carrier that switches SSRC mid-call keeps working once the new SSRC has sent a
-		// short run of audio; a spoofer interleaved with the real stream never gets there.
-		s.noteSSRCCandidate(h.SSRC, h.SequenceNumber)
+		// A carrier that switches SSRC mid-call stops the old SSRC; the new one becomes the
+		// stream once the old has been silent for ssrcSwitchSilence. A spoofer racing the
+		// live stream, however fast it sends, never gets there.
+		s.noteSSRCCandidate(h.SSRC, h.SequenceNumber, now)
 	case isDTMF: // guard:M44 DTMF only from the call's audio SSRC
 		// An RFC 4733 event from another SSRC is not part of the call's stream, even from
 		// the latched address: it could be a spoofer forging the trunk's media address.
@@ -598,17 +602,29 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 // must send before it becomes the call's stream (and its DTMF is accepted).
 const ssrcSwitchRun = 3
 
+// ssrcSwitchSilence is how long the current stream SSRC must have sent nothing (no audio,
+// comfort noise or event) before another SSRC may replace it (ADR 0023, audit VOIP-6). A
+// carrier changes SSRC when its SBC re-anchors media, a media server or transcoder takes
+// over, or after a failover: the old stream stops and the new one starts, so the old SSRC
+// goes quiet for good. 300 ms is 15 packet times at 20 ms, well above the jitter a live
+// stream shows and above a jitter buffer's depth, yet short enough that the digits a caller
+// presses after the switch are still heard (an RFC 4733 key press lasts 100 ms or more and
+// the first one after a transfer is seldom within 300 ms of it).
+const ssrcSwitchSilence = 300 * time.Millisecond
+
 // noteSSRCCandidate counts a run of audio packets from an SSRC other than the stream's and
-// switches the stream to it after ssrcSwitchRun. Caller holds s.mu.
-func (s *Stream) noteSSRCCandidate(ssrc uint32, seq uint16) {
+// switches the stream to it after ssrcSwitchRun, once the current SSRC has been silent for
+// ssrcSwitchSilence. Caller holds s.mu.
+func (s *Stream) noteSSRCCandidate(ssrc uint32, seq uint16, now time.Time) {
 	if s.ssrcCandRun > 0 && ssrc == s.ssrcCand && seq == s.ssrcCandSeq+1 {
 		s.ssrcCandRun++
 	} else {
 		s.ssrcCand, s.ssrcCandRun = ssrc, 1
 	}
 	s.ssrcCandSeq = seq
-	if s.ssrcCandRun >= ssrcSwitchRun {
-		s.streamSSRC, s.ssrcCandRun = ssrc, 0
+	// guard:M44 — no SSRC switch while the current SSRC is still sending
+	if s.ssrcCandRun >= ssrcSwitchRun && now.Sub(s.streamSSRCAt) >= ssrcSwitchSilence {
+		s.streamSSRC, s.streamSSRCAt, s.ssrcCandRun = ssrc, now, 0
 	}
 }
 
