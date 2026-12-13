@@ -58,3 +58,14 @@ func (s Secret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 
 // MarshalJSON implements json.Marshaler.
 func (s Secret) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), nil }
+
+// FormatHolder writes name and "{[REDACTED]}" for every verb. A struct that keeps a Secret
+// in an unexported field, directly or inside another value, implements fmt.Formatter
+// with it: fmt cannot call Secret's own methods through an unexported field and would
+// print the value raw (ADR 0040; TestNoSecretInUnexportedField).
+func FormatHolder(f fmt.State, name string) {
+	_, _ = f.Write([]byte(name + "{" + redacted + "}"))
+}
+
+// HolderLogValue is the slog.LogValuer counterpart of FormatHolder.
+func HolderLogValue(name string) slog.Value { return slog.StringValue(name + "{" + redacted + "}") }
