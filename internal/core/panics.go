@@ -150,7 +150,7 @@ func Contained(log *slog.Logger, component, msg string, v any) *PanicError {
 // it and counts it, and the goroutine returns. Use Contained inside a deferred function
 // that has more to do.
 func Contain(log *slog.Logger, component, msg string) {
-	Contained(log, component, msg, recover()) // Contain is the deferred function itself, so recover works here
+	_ = Contained(log, component, msg, recover()) // Contain is the deferred function itself, so recover works here
 }
 
 // Count calls count once per panic, however many places see the error.

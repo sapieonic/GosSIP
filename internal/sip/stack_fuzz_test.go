@@ -60,7 +60,7 @@ func FuzzStackUDP(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		if len(b) > 65000 {
 			b = b[:65000]
 		}
@@ -84,7 +84,7 @@ func FuzzStackTCP(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		k := int(cut) % (len(b) + 1)
 		_ = c.SetNoDelay(true)
 		_, _ = c.Write(b[:k])

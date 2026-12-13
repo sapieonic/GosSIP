@@ -441,7 +441,7 @@ func tagValue(v []byte) (tag []byte, exact bool) {
 	if n == 0 {
 		return nil, false
 	}
-	tag, exact = v[:n], true
+	tag = v[:n]
 	for i := n; i < len(v); i++ {
 		switch {
 		case v[i] == ';':

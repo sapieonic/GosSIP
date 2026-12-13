@@ -46,7 +46,7 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	const flood = 200
 	for range flood {
-		Contained(log, ComponentSIP, "contained", "bad packet")
+		_ = Contained(log, ComponentSIP, "contained", "bad packet")
 	}
 	if counted != flood {
 		t.Fatalf("counted %d of %d panics", counted, flood)
@@ -56,7 +56,7 @@ func TestContainedPanicLogIsRateLimited(t *testing.T) {
 	}
 	buf.Reset()
 	time.Sleep(1100 * time.Millisecond) // earns one line back
-	Contained(log, ComponentSIP, "contained", "bad packet")
+	_ = Contained(log, ComponentSIP, "contained", "bad packet")
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
 		t.Fatalf("no line after the refill: %q", buf.String())

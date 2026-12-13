@@ -28,8 +28,8 @@ M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, 
 M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, p\)/principalKey{}, Principal{Role: p.Role})/ | ./test/e2e | ^TestQuotaIsolation$
 M3-idem | internal/control/idempotency.go | // guard:M3-idem | s/l\.Front\(\)/s.order.Front()/ | ./internal/control | ^TestIdemStoreBoundIsPerConsumer$
 
-M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./internal/dids | ^(TestSingleOwnership|TestConcurrentOwnership)$
-M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./test/e2e | ^TestInbound$/^did_ownership$
+M4      | internal/dids/table.go        | // guard:M4 single ownership | s/if exists && old\.Consumer != c \{/if false {/ | ./internal/dids | ^(TestSingleOwnership|TestConcurrentOwnership)$
+M4      | internal/dids/table.go        | // guard:M4 single ownership | s/if exists && old\.Consumer != c \{/if false {/ | ./test/e2e | ^TestInbound$/^did_ownership$
 
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/netguard | ^TestResolvePublic$
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/trunks | ^TestPutRefusesNonPublicHosts$

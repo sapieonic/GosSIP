@@ -33,7 +33,7 @@ func closedSoon(c net.Conn, d time.Duration) bool {
 	var b [1]byte
 	_, err := c.Read(b[:])
 	var ne net.Error
-	return err != nil && !(errors.As(err, &ne) && ne.Timeout())
+	return err != nil && (!errors.As(err, &ne) || !ne.Timeout())
 }
 
 // An unauthenticated answer (401, or 429 for a source over its failed-authentication
@@ -48,6 +48,7 @@ func TestUnauthenticatedResponseClosesConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 		res := rawGet(t, c, "/v1/calls", hdr)
+		_ = res.Body.Close() // already drained and closed by rawGet; for bodyclose
 		if res.StatusCode != http.StatusUnauthorized || !res.Close {
 			t.Errorf("%q: status %d, Connection: close %v", hdr, res.StatusCode, res.Close)
 		}
@@ -68,6 +69,7 @@ func TestHTTPRequestHeaderLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		res := rawGet(t, c, "/healthz", "X-Pad: "+strings.Repeat("a", 200<<10)+"\r\n")
+		_ = res.Body.Close() // already drained and closed by rawGet; for bodyclose
 		_ = c.Close()
 		if res.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
 			t.Errorf("%s: 200 KiB of headers: status %d, want 431", base, res.StatusCode)

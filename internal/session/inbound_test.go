@@ -606,11 +606,13 @@ func TestInboundRefusals(t *testing.T) {
 				t.Fatalf("%v: rejects %v %v", err, got, d.extra)
 			}
 			var l string
-			switch e := err.(type) {
-			case *limits.CapacityError:
-				l = string(e.Limit)
-			case *limits.QuotaError:
-				l = string(e.Limit)
+			var ce *limits.CapacityError
+			var qe *limits.QuotaError
+			switch {
+			case errors.As(err, &ce):
+				l = string(ce.Limit)
+			case errors.As(err, &qe):
+				l = string(qe.Limit)
 			}
 			if got := counterSum(t, mt, "sip_limit_refusals_total", map[string]string{"consumer": string(agency), "limit": l}); got != 1 {
 				t.Errorf("sip_limit_refusals_total{limit=%s} = %v, want 1", l, got)
