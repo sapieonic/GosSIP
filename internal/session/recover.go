@@ -287,7 +287,7 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 // keeps none; the dispatcher drops its events anyway.
 func (m *Manager) recoveredURLs(e journal.Entry, log *slog.Logger) callbacks.CallbackURLs {
 	u := e.CallbackURLs
-	for _, f := range []*string{&u.Default, &u.Ringing, &u.Answer, &u.Hangup, &u.Recording, &u.InboundStatus} {
+	for _, f := range u.Fields() {
 		if *f == "" {
 			continue
 		}

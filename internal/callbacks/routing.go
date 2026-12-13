@@ -1,6 +1,8 @@
 package callbacks
 
 import (
+	"iter"
+
 	"github.com/sapieonic/gossip/internal/core"
 )
 
@@ -16,6 +18,19 @@ type CallbackURLs struct {
 	Hangup        string `json:"hangup,omitempty"`
 	Recording     string `json:"recording,omitempty"`
 	InboundStatus string `json:"inbound-status,omitempty"`
+}
+
+// Fields yields each of u's URLs as its JSON name (as in callback_urls) and a pointer to
+// it, set or not, so that one loop can check or clear them all.
+func (u *CallbackURLs) Fields() iter.Seq2[string, *string] {
+	return func(yield func(string, *string) bool) {
+		_ = yield("default", &u.Default) &&
+			yield("ringing", &u.Ringing) &&
+			yield("answer", &u.Answer) &&
+			yield("hangup", &u.Hangup) &&
+			yield("recording", &u.Recording) &&
+			yield("inbound-status", &u.InboundStatus)
+	}
 }
 
 // For returns the per-call URL for event, falling back to Default; "" when neither is set.

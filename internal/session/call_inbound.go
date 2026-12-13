@@ -326,12 +326,12 @@ func (c *call) onOffer(r offerResult) {
 // against the consumer's URL allowlist (ADR 0022). It returns the first entry that is not
 // allowed and false, or "" and true when all are allowed.
 func (c *call) disallowedCallbackURL(u callbacks.CallbackURLs) (string, bool) {
-	for _, raw := range []string{u.Default, u.Ringing, u.Answer, u.Hangup, u.Recording, u.InboundStatus} {
-		if raw == "" {
+	for _, raw := range u.Fields() {
+		if *raw == "" {
 			continue
 		}
-		if c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, raw, urlpolicy.HTTP) {
-			return raw, false
+		if c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, *raw, urlpolicy.HTTP) {
+			return *raw, false
 		}
 	}
 	return "", true

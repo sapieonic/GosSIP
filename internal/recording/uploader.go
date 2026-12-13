@@ -511,7 +511,7 @@ func (u *Uploader) resumedURLs(it SpoolItem) callbacks.CallbackURLs {
 	if u.o.CallbackURLAllowed == nil {
 		return urls
 	}
-	for _, f := range []*string{&urls.Default, &urls.Ringing, &urls.Answer, &urls.Hangup, &urls.Recording, &urls.InboundStatus} {
+	for _, f := range urls.Fields() {
 		if *f != "" && !u.o.CallbackURLAllowed(it.Consumer, *f) { // guard:M67
 			u.log.Warn("recording spool: stored callback URL outside the consumer's allowed prefixes; dropped",
 				"call_id", it.CallID, "consumer", string(it.Consumer), "url", urlpolicy.Redact(*f))
