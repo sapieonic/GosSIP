@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte(" AA: SIP\r\nT:AA:;tag=0\r\nCAll-ID:0\r\nT:AA:\r\n\r\n")

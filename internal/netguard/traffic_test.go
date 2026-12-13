@@ -55,6 +55,14 @@ var classifyCases = []struct {
 	{"tagx param", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tagx=1"), TrafficNew},
 	{"From tag only", msg("INVITE sip:a@x SIP/2.0", "From: <sip:b@y>;tag=9", "To: <sip:a@x>"), TrafficNew},
 	{"second To ignored", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>", "To: <sip:a@x>;tag=1"), TrafficNew},
+	// A request with a repeated To, From, Call-ID or CSeq header is never in-dialog: sipgo keeps
+	// the last of them, the classifier would have to guess which one counts (audit DOS-1).
+	{"two To headers, first tagged", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "To: <sip:a@x>"), TrafficNew},
+	{"two To headers, both tagged", msg("INVITE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "t: <sip:a@x>;tag=2"), TrafficNew},
+	{"repeated From", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "From: <sip:b@y>;tag=9", "f: <sip:c@y>;tag=8"), TrafficNew},
+	{"repeated CSeq", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "CSeq: 2 BYE", "CSeq: 3 BYE"), TrafficNew},
+	{"repeated Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "Call-ID: a", "i: b"), TrafficNew},
+	{"repeated To on ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:a@x>;tag=1", "To: <sip:a@x>"), TrafficNew},
 	{"tag in body", "INVITE sip:a@x SIP/2.0\r\nTo: <sip:a@x>\r\n\r\nTo: <sip:a@x>;tag=1\r\n", TrafficNew},
 	{"Totally not To", msg("INVITE sip:a@x SIP/2.0", "Tox: <sip:a@x>;tag=1"), TrafficNew},
 	{"bare LF lines", "INVITE sip:a@x SIP/2.0\nTo: <sip:a@x>;tag=1\n\n", TrafficNew},

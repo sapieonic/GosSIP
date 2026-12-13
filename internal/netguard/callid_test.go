@@ -71,9 +71,21 @@ func TestClassifySIPKnown(t *testing.T) {
 	}{
 		{"known BYE", byeKnown, TrafficKnown},
 		{"forged BYE goes to the tight bucket", byeForged, TrafficNew},
-		{"known in-dialog OPTIONS", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		// Only methods that can belong to a dialog the edge keeps are exempt (audit DOS-1).
+		{"tagged OPTIONS with a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"tagged MESSAGE with a live Call-ID", msg("MESSAGE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"tagged NOTIFY with a live Call-ID", msg("NOTIFY sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"tagged REGISTER with a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"known INFO", msg("INFO sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known UPDATE", msg("UPDATE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known PRACK", msg("PRACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		// Two To headers: sipgo reads the last (untagged) one, so this is a new INVITE.
+		{"two To headers with a live Call-ID", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "To: <sip:b@x>"), TrafficNew},
+		{"two To headers on a known BYE", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
 		{"unknown ACK", msg("ACK sip:a@x SIP/2.0", "Call-ID: gone"), TrafficNew},
-		{"known CANCEL", msg("CANCEL sip:a@x SIP/2.0", "Call-ID: live-1"), TrafficKnown},
+		// A CANCEL (and an ACK without a To tag) names no dialog: with a live Call-ID it
+		// takes from the dialog bucket, not from none.
+		{"known CANCEL", msg("CANCEL sip:a@x SIP/2.0", "Call-ID: live-1"), TrafficDialog},
 		{"new INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: fresh"), TrafficNew},
 		// A live Call-ID exempts only in-dialog requests (VOIP-2): anything that could start
 		// a dialog or is out of dialog takes the tight bucket whatever its Call-ID.
@@ -82,7 +94,8 @@ func TestClassifySIPKnown(t *testing.T) {
 		{"REGISTER reusing a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
 		{"BYE without To tag reusing a live Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
 		{"known re-INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
-		{"known ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficKnown},
+		{"known ACK without To tag", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficDialog},
+		{"known ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
 		{"duplicate Call-ID never known", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "Call-ID: x"), TrafficNew},
 		{"response untouched", msg("SIP/2.0 200 OK", "Call-ID: x"), TrafficResponse},
 		{"keep-alive untouched", "\r\n\r\n", TrafficDialog},

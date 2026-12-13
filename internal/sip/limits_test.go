@@ -3,9 +3,11 @@ package sip
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -227,5 +229,101 @@ func TestReadTimeoutLogDemoted(t *testing.T) {
 	}
 	if demote(rec("something else", timeoutError{})) {
 		t.Error("other message demoted")
+	}
+}
+
+// answeredFinal counts the final responses p receives until it has been quiet for a while.
+func answeredFinal(p *udpPeer) (n int, codes map[int]int) {
+	codes = map[int]int{}
+	for {
+		m, _ := p.recv(300 * time.Millisecond)
+		if m == nil {
+			return n, codes
+		}
+		if r, ok := m.(*siplib.Response); ok && r.StatusCode >= 200 {
+			n++
+			codes[r.StatusCode]++
+		}
+	}
+}
+
+// A To tag the edge did not issue does not make a request part of a known dialog, whatever
+// its method: with a live Call-ID and a forged tag it still takes from the tight bucket
+// (audit DOS-1).
+func TestKnownCallIDForgedToTagIsLimited(t *testing.T) {
+	for _, m := range []string{"OPTIONS", "INVITE", "BYE", "INFO", "MESSAGE"} {
+		t.Run(m, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+			s := newTestStack(t, func(c *Config) {
+				f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+				f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+				c.Filter = f
+				c.Now = func() time.Time { return now } // no refill
+				c.KnownDialog = func(id string) bool { return id == "live-1" }
+			})
+			p := newUDPPeer(t, loopback)
+			const n = 60
+			for i := range n {
+				p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: m, from: p.addr(), callID: "live-1",
+					cseq: 100 + i, toTag: "forged" + strconv.Itoa(i)}))
+			}
+			got, codes := answeredFinal(p)
+			if got > 5 {
+				t.Fatalf("%d of %d %s with a live Call-ID and a forged To tag answered (%v), want <= burst 5", got, n, m, codes)
+			}
+		})
+	}
+}
+
+// A request with two To headers is refused with 400 and never reaches a handler as a new
+// INVITE: the read filter cannot tell which To header sipgo uses (it keeps the last), so it
+// may not be in-dialog either (audit DOS-1).
+func TestRepeatedToHeaderNeverInDialog(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var reached atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now }
+		c.KnownDialog = func(id string) bool { return id == "live-1" }
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		reached.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	const n = 40
+	for i := range n {
+		p.send(s.LocalAddr(UDP), fmt.Sprintf("INVITE sip:gossip@127.0.0.1 SIP/2.0\r\n"+
+			"Via: SIP/2.0/UDP %s;branch=z9hG4bKdbl%d\r\nMax-Forwards: 70\r\nFrom: <sip:x@b>;tag=f%d\r\n"+
+			"To: <sip:a@b>;tag=forged\r\nCall-ID: live-1\r\nTo: <sip:a@b>\r\nCSeq: %d INVITE\r\nContent-Length: 0\r\n\r\n",
+			p.addr(), i, i, i+1))
+	}
+	got, codes := answeredFinal(p)
+	if got > 5 || codes[400] != got {
+		t.Fatalf("%d of %d answered %v, want at most 5, all 400", got, n, codes)
+	}
+	if r := reached.Load(); r != 0 {
+		t.Fatalf("%d INVITEs with two To headers reached the INVITE handler", r)
+	}
+}
+
+// sane refuses a request that repeats To, From, Call-ID or CSeq (any spelling) with 400.
+func TestSaneRefusesRepeatedDialogHeaders(t *testing.T) {
+	s := newTestStack(t, nil)
+	p := newUDPPeer(t, loopback)
+	for _, extra := range []string{
+		"t: <sip:other@127.0.0.1>\r\n",
+		"From: <sip:other@127.0.0.1>;tag=2\r\n",
+		"i: other-call\r\n",
+		"CSeq: 7 OPTIONS\r\n",
+	} {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), extra: extra}))
+		if res := p.mustResponse(400); res.Reason == "" {
+			t.Fatalf("%q: 400 without reason", extra)
+		}
 	}
 }
