@@ -1,6 +1,7 @@
 # 0041. Control API and consumer configuration hardening (security audit 2026-12)
 
-- Status: Accepted
+- Status: Accepted; the bucket owner rule is amended by
+  [0042](0042-robustness-and-flood-limits.md) item 10 (the owner is stored with each recording)
 - Date: 2026-12-13
 - Deciders: lead (security audit, fix group C)
 

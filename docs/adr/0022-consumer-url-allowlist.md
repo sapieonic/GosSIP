@@ -1,6 +1,7 @@
 # 0022. Consumer URLs must match configured prefixes
 
-- Status: Accepted
+- Status: Accepted; amended by [0041](0041-control-api-hardening.md) (security audit 2026-12:
+  canonical URLs, and no two consumers on one host and port)
 - Date: 2026-12-08
 - Deciders: lead
 
@@ -13,9 +14,6 @@ only, ADR 0007) cannot apply. Without a check, one consumer's token could make t
 internal host, or send another consumer's audio somewhere unexpected.
 
 ## Decision
-
-*Amended by ADR 0041: URLs must also be canonical (no re-escaped path, no ambiguous
-segments), and two consumers may not list the same host and port.*
 
 - Each consumer is configured with **allowed URL prefixes** (scheme, host, optional port and
   path prefix), for example `wss://agency.internal.example/api/v1/`.

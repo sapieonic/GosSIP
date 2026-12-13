@@ -148,7 +148,7 @@ func TestStreamRTCPPeerNeedsMatchingSSRC(t *testing.T) {
 }
 
 // Once a source has latched, an RFC 4733 event is a digit only when its SSRC is that of the
-// call's current audio stream from that source (audit VOIP-6, ADR 0023 amendment): a
+// call's current audio stream from that source (audit VOIP-6, ADR 0043): a
 // spoofer who forges the trunk's media address:port with a new SSRC cannot type digits into
 // the consumer's IVR. A carrier that switches its audio SSRC mid-call keeps working: its
 // DTMF follows the new audio SSRC.
@@ -216,7 +216,7 @@ func TestStreamSpoofedAudioDoesNotTakeOverDTMF(t *testing.T) {
 
 // A burst of spoofed audio packets sent inside one 20 ms gap of the real stream does not
 // take over the stream SSRC: while the current SSRC is still sending, no other SSRC
-// replaces it, so a digit that follows the burst is dropped (audit VOIP-6, ADR 0023).
+// replaces it, so a digit that follows the burst is dropped (audit VOIP-6, ADR 0043).
 func TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF(t *testing.T) {
 	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
 	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
@@ -246,7 +246,7 @@ func TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF(t *testing.T) {
 
 // A real carrier SSRC switch, where the old SSRC stops and the new one carries on, moves the
 // stream once the old SSRC has been silent for ssrcSwitchSilence and the new one has sent a
-// run of audio; DTMF from the new SSRC is then delivered (audit VOIP-6, ADR 0023).
+// run of audio; DTMF from the new SSRC is then delivered (audit VOIP-6, ADR 0043).
 func TestStreamCarrierSSRCSwitchDeliversDTMFAfterSettling(t *testing.T) {
 	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
 	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
@@ -301,7 +301,7 @@ func expectDigit(t *testing.T, s *Stream, want byte, what string) {
 // After a carrier SSRC switch the new stream may carry only comfort noise until the caller
 // presses a key (an IVR after a transfer or an SBC re-anchor). Once the old SSRC has been
 // silent for ssrcSwitchSilence, comfort noise from the new SSRC moves the stream, and the
-// digit is delivered (review D2, ADR 0023).
+// digit is delivered (review D2, ADR 0043).
 func TestStreamSSRCSwitchOnComfortNoiseDeliversDTMF(t *testing.T) {
 	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
 	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
@@ -321,7 +321,7 @@ func TestStreamSSRCSwitchOnComfortNoiseDeliversDTMF(t *testing.T) {
 
 // The new SSRC may send nothing at all before the key press (silence suppression without
 // comfort noise). With the old SSRC long silent, the event's own packets move the stream,
-// and the key press is still delivered (review D2, ADR 0023).
+// and the key press is still delivered (review D2, ADR 0043).
 func TestStreamSSRCSwitchOnDTMFAloneDeliversDigit(t *testing.T) {
 	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
 	s := newStream(withDefaults(Config{Clock: newFakeClock()}))
@@ -339,7 +339,7 @@ func TestStreamSSRCSwitchOnDTMFAloneDeliversDigit(t *testing.T) {
 // even a whole key press (a gateway that sends events as a separate RTP stream, or a
 // spoofer forging the trunk's media address). Comfort noise and events never move the
 // stream while the current SSRC sends. The drops are counted in Stats.DTMFForeignSSRCDrops
-// and logged once per stream at warn, so an operator sees such a gateway (review D2, ADR 0023).
+// and logged once per stream at warn, so an operator sees such a gateway (review D2, ADR 0043).
 func TestStreamDTMFUnderOtherSSRCWhileAudioFlowsIsDroppedVisibly(t *testing.T) {
 	trunk := netip.MustParseAddrPort("8.8.8.8:30000")
 	var logs bytes.Buffer

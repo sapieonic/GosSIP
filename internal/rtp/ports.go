@@ -21,7 +21,7 @@ type Pair struct {
 // Free pairs wait in a queue in release order (shuffled with crypto/rand at
 // start). Allocate takes a pair chosen with crypto/rand from the older half
 // of the queue, so the next port cannot be predicted from earlier ones (audit
-// VOIP-7), while every released pair rests for at least half the free pairs'
+// VOIP-7, ADR 0043), while every released pair rests for at least half the free pairs'
 // worth of allocations before it can be reused: late packets of a finished
 // call do not reach a new call on the same port. It is safe for concurrent
 // use.

@@ -1,6 +1,8 @@
 # 0035. Trace sampling: parent-based ratio, every call by default
 
-- Status: Accepted
+- Status: Accepted; item 6 (untrusted parent) amended by
+  [0041](0041-control-api-hardening.md) (security audit 2026-12: only an authenticated
+  caller's `traceparent` parents its span)
 - Date: 2026-12-12
 - Deciders: lead, product owner (brief: "default all calls")
 
@@ -42,9 +44,7 @@ Consumers may send a `traceparent` with their own sampling decision.
    then rely on `call_id` in logs for the rest. `always_off` keeps trace ids in logs and
    headers without exporting spans.
 
-6. **Untrusted parent, accepted risk.** *Amended by ADR 0041: a request that does not
-   authenticate now gets a new root span with the incoming `traceparent` as a span link only;
-   the text below describes the behaviour before that change.* The control API extracts `traceparent` and
+6. **Untrusted parent, accepted risk.** The control API extracts `traceparent` and
    `tracestate` before authentication (the span must cover the whole request, 401s included),
    so any client that reaches the listener can choose the trace id and force the sampled flag
    on or off for its request and, for `POST /v1/calls`, for the call it starts. With the

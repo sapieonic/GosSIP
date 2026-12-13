@@ -1,6 +1,7 @@
 # 0030. Crash recovery journal for live dialogs
 
-- Status: Accepted
+- Status: Accepted; recovery re-checks journal entries against the current configuration, as
+  amended by [0042](0042-robustness-and-flood-limits.md) item 11 (security audit 2026-12)
 - Date: 2026-12-09
 - Deciders: lead (go-live risk found by chaos testing)
 

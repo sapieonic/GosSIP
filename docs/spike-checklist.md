@@ -229,7 +229,7 @@ exact header lines into the results table and note the pcap file and time.
   frames received by the consumer; whether the events carry the audio's SSRC (Wireshark) and
   `sip_rtp_dtmf_foreign_ssrc_drops_total` after the call (above 0, with a warn line
   "telephone-event under another SSRC", means the trunk sends DTMF as a separate RTP stream
-  and GosSIP drops it: ADR 0023). Also press a key right after a transfer or hold, while the
+  and GosSIP drops it: ADR 0043). Also press a key right after a transfer or hold, while the
   far end is silent.
 * **GosSIP assumes:** RFC 4733 only, one frame per digit (ADR 0010).
 

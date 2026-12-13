@@ -616,7 +616,7 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 const ssrcSwitchRun = 3
 
 // ssrcSwitchSilence is how long the current stream SSRC must have sent nothing (no audio,
-// comfort noise or event) before another SSRC may replace it (ADR 0023, audit VOIP-6). A
+// comfort noise or event) before another SSRC may replace it (ADR 0043, audit VOIP-6). A
 // carrier changes SSRC when its SBC re-anchors media, a media server or transcoder takes
 // over, or after a failover: the old stream stops and the new one starts, so the old SSRC
 // goes quiet for good. 300 ms is 15 packet times at 20 ms, well above the jitter a live
@@ -648,7 +648,7 @@ func (s *Stream) noteSSRCCandidate(ssrc uint32, seq uint16, now time.Time) bool 
 // dropForeignDTMF drops a telephone-event from the latched source whose SSRC is not the
 // call's audio SSRC, counts it, and logs the first such drop of the stream at warn: RFC 4733
 // §2.1 lets a sender carry events as a separate RTP stream with an SSRC of its own, and a
-// gateway that does so while audio flows loses every digit here (ADR 0023). Caller holds
+// gateway that does so while audio flows loses every digit here (ADR 0043). Caller holds
 // s.mu.
 func (s *Stream) dropForeignDTMF(ssrc uint32) {
 	s.stats.ForeignDrops++

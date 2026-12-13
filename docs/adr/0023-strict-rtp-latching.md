@@ -1,6 +1,8 @@
 # 0023. Strict symmetric RTP latching
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) (security audit
+  2026-12: SSRC binding and random port order)
 - Date: 2026-12-08
 - Deciders: lead
 
@@ -38,46 +40,6 @@ on the trunk side. Naive latching lets anyone who guesses a live port hijack the
   learnt only from an SR/RR of the latched SSRC and forgotten on re-latch or media move. Early RTP before 200 OK is dropped
   and not latched (ADR 0011). While on hold, incoming packets never start our sending.
 - RTP ports are chosen at random from shuffled pairs to make guessing hard.
-- *(Amended in the 2026-12 security audit, finding VOIP-6.)* Latching binds the stream as well
-  as the address: the first audio (or comfort-noise) packet after a latch fixes the call's
-  SSRC, and an RFC 4733 telephone-event from the latched address is a digit only with that
-  SSRC; others are dropped and counted as foreign. A carrier that switches SSRC mid-call keeps
-  working: a new SSRC becomes the stream only when the current SSRC has sent nothing (no
-  audio, comfort noise or event) for 300 ms **and** the new SSRC has sent 3 consecutive audio
-  packets (sequence +1) with no packet of the current SSRC in between. While the current SSRC
-  is still sending, no other SSRC ever takes over, however fast it sends, so a burst of
-  spoofed packets inside one 20 ms gap does not work. Carriers change SSRC when an SBC
-  re-anchors media, a media server or transcoder takes over, or after a failover; the old
-  stream then stops for good, and 300 ms (15 packet times) is well above live-stream jitter.
-  A digit sent with the new SSRC in its first 300 ms is dropped. *(Revised after review,
-  2026-12-13: the first version switched after 3 packets alone, which a burst inside one
-  packet gap satisfied.)* Residual: while a carrier with silence suppression sends nothing,
-  a spoofer who already knows the latched address and port can still take over after 300 ms. Audio from another SSRC is still played (unchanged), and DTMF sent with an SSRC that
-  never carries audio is dropped; RFC 4733 events normally share the audio stream's SSRC.
-- *(Amended after the second code review of the 2026-12 audit, D2.)* Once the current SSRC
-  has been silent for 300 ms, comfort noise and telephone-events from a new SSRC count
-  towards the 3-packet run as audio does. After a transfer or an SBC re-anchor the new stream
-  often carries only comfort noise, or nothing, until the caller presses a key; with audio
-  alone counting, the stream never moved and every digit was dropped for the rest of the
-  call. When the run completes on a telephone-event, that packet is the new stream's and is
-  used; the event's first packets before it are dropped, but RFC 4733 sends several packets
-  per key press and three end packets, so the digit arrives. While the current SSRC sends,
-  nothing else takes over (unchanged). This adds no new exposure: a spoofer who knows the
-  latched address could already take over a silent stream with three audio packets.
-  **Events under a separate SSRC while audio flows.** RFC 4733 §2.1 expects events to be
-  carried in the audio's RTP stream, sharing its SSRC, sequence numbers and timestamp base,
-  but a sender may carry them as a separate RTP stream with an SSRC of its own; that is legal.
-  GosSIP still drops them: from the latched address they cannot be told from a spoofer's.
-  They are now visible: each is counted in `sip_rtp_dtmf_foreign_ssrc_drops_total{consumer}`
-  (and still in `sip_rtp_foreign_drops_total`), and the first one of each call is logged at
-  warn ("telephone-event under another SSRC than the call's audio dropped", with both
-  SSRCs). The phase-0 spike records whether either trunk does this
-  (`docs/spike-checklist.md` §2.13); if one does, a per-trunk setting to accept events from
-  a second SSRC is the fix, which is an open question for the lead.
-- *(Amended in the 2026-12 security audit, finding VOIP-7.)* Each allocation takes a pair at
-  random (crypto/rand) from the older half of the free queue instead of its head, so the order
-  of ports cannot be learnt from earlier calls; a released pair still rests for at least half
-  the free pairs' worth of allocations before reuse (PA-5's reason for releasing to the tail).
 
 ## Consequences
 

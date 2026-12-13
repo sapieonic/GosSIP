@@ -1,6 +1,8 @@
 # 0007. Security model: no SIP-to-SIP, silent drop, per-IP limits, resolve and pin
 
-- Status: Accepted
+- Status: Accepted; lead decision D4 (known dialogs) amended by
+  [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) and
+  [0042](0042-robustness-and-flood-limits.md) item 1 (security audit 2026-12)
 - Date: 2026-12-08
 - Deciders: product owner (brief §2)
 
@@ -29,22 +31,6 @@ addresses (SSRF).
   takes no token from any bucket, and an in-dialog-looking request (ACK, CANCEL, tagged BYE …)
   with an unknown Call-ID takes from the tight bucket. A message with two Call-ID headers, a
   folded one or a comma in it is never treated as known. The same applies on TCP, per message.
-  *(Amended in the 2026-12 security audit, finding VOIP-2.)* Only an in-dialog or
-  transaction-continuing request (ACK, CANCEL, or a tag on the first To header) of a known
-  dialog is exempt; an out-of-dialog request (a new INVITE, OPTIONS, REGISTER …) takes from the
-  tight bucket even when it reuses a live Call-ID, so a source cannot send new calls at any rate
-  by reusing (or first creating) one. The To-tag test agrees with sipgo: the last `tag`
-  parameter counts, and a value followed by anything but white space is not a tag.
-  *(Amended by ADR 0042, audit DOS-1.)* "Known" now means the Call-ID **and** the To tag the edge
-  issued for it, only for ACK, BYE, re-INVITE, UPDATE, INFO and PRACK (and, since the second
-  code review of that audit, OPTIONS, MESSAGE, REFER, NOTIFY and SUBSCRIBE: an in-dialog
-  OPTIONS keep-alive must not take from the tight bucket); such requests take from
-  a per-IP bucket of their own (2000/s, burst 4000) instead of none. A CANCEL, or an ACK
-  without a To tag, of a live Call-ID takes from the dialog bucket. A request that repeats To,
-  From, Call-ID or CSeq is never in-dialog and is answered 400. A UDP response whose first Via
-  has no `z9hG4bK` branch is dropped before parsing (`stray_response`; over TCP it is parsed
-  and ignored); a UDP datagram of 32 KiB or
-  more is dropped (`too_large`).
 - **TCP connection bounds.** A SIP TCP connection idle for `GOSSIP_SIP_TCP_IDLE_TIMEOUT` (10 min)
   is closed; an accepted one that has not sent a complete header section within
   `GOSSIP_SIP_TCP_FIRST_MESSAGE_TIMEOUT` (30 s) is closed; at most
