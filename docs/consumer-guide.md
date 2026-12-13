@@ -451,7 +451,9 @@ call was answered: at its next start it ended the trunk leg with BYE and sent yo
 media socket got no `stop` frame. A `recording` callback follows when `recording_pending` is
 `true`. Calls still ringing at the crash, or answered a moment before it, get no callback.
 A per-call callback URL that your allowed URL prefixes (set by the operator) no longer accept
-at the restart is not used: that callback goes to your configured callback URL instead.
+at the restart is not used: that callback goes to your configured callback URL instead. The
+same holds for a `recording` callback sent after a restart from a recording that was waiting
+in the edge's spool.
 
 Precedence: an end caused by you or GosSIP wins; a far-end BYE after answer is always
 `completed`; then an informative Q.850 cause wins over the SIP code (Indian carriers often send

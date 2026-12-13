@@ -150,7 +150,9 @@ type App struct {
 	filter    *netguard.SourceFilter
 	// trunkGuard classifies trunk addresses (trunk hosts, inbound sources, and the
 	// destinations of recovered BYEs).
-	trunkGuard  trunks.HostGuard
+	trunkGuard trunks.HostGuard
+	// urls is the consumers' URL policy (allowed prefixes, ADR 0022).
+	urls        *urlpolicy.Policy
 	stack       *sip.Stack
 	layer       *dialog.Layer
 	ports       *rtp.PortPool
@@ -455,6 +457,9 @@ func (a *App) buildTrunks() error {
 }
 
 func (a *App) buildRecording() error {
+	// The consumers' URL policy: the call manager checks URLs at call time with it, and
+	// the uploader re-checks the URLs stored in spool items it resumes (ADR 0042).
+	a.urls = urlpolicy.New(allowedPrefixes(a.cfg), a.cfg.AllowInsecureURLs)
 	spool, err := recording.NewSpool(recording.SpoolOptions{Dir: a.cfg.SpoolDir, Logger: a.log,
 		OnPanic: a.countPanic(core.ComponentRecorder)})
 	if err != nil {
@@ -477,6 +482,9 @@ func (a *App) buildRecording() error {
 		InitialBackoff: a.opts.UploadInitialBackoff, MaxBackoff: a.opts.UploadMaxBackoff,
 		Observer: obs, Logger: a.log,
 		TracerProvider: a.tracerProvider(),
+		CallbackURLAllowed: func(c core.ConsumerID, raw string) bool {
+			return a.urls.Allowed(c, raw, urlpolicy.HTTP)
+		},
 	})
 	if err != nil {
 		return err
@@ -517,7 +525,7 @@ func (a *App) buildCalls() error {
 		Offers: callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log, HTTPClient: a.egressClient(),
 			TracerProvider: a.tracerProvider()}),
 		Clips:   a.clips,
-		URLs:    urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
+		URLs:    a.urls,
 		Metrics: a.metrics, Logger: a.log,
 		Journal:        a.dialogJournal(),
 		TracerProvider: a.tracerProvider(),

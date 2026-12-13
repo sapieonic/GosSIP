@@ -17,6 +17,7 @@ import (
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // Uploader defaults.
@@ -70,6 +71,13 @@ type UploaderOptions struct {
 	// TracerProvider makes a recording.upload client span per attempt (ADR 0034); nil
 	// means no tracing.
 	TracerProvider trace.TracerProvider
+	// CallbackURLAllowed, if set, checks each per-call callback URL of an item resumed
+	// from the spool at start-up against the consumer's current allowed prefixes
+	// (urlpolicy, as at call time): an item outlives configuration changes and the spool
+	// is trusted for its shape only, so a URL that fails is dropped and the recording
+	// callback goes to the consumer's configured URL (ADR 0042 item 11). nil checks
+	// nothing (tests).
+	CallbackURLAllowed func(consumer core.ConsumerID, url string) bool
 }
 
 // Uploader moves closed recordings from the spool to the object store and queues their
@@ -435,6 +443,7 @@ func (u *Uploader) Run(ctx context.Context) error {
 	}
 	now := u.o.Clock.Now()
 	for _, it := range items {
+		it.CallbackURLs = u.resumedURLs(it)
 		if it.givenUp && u.o.Observer != nil {
 			u.o.Observer.GaveUp(it, errors.New(it.LastError)) // given up by this scan
 		}
@@ -492,6 +501,24 @@ func (u *Uploader) Run(ctx context.Context) error {
 			<-sleepDone
 		}
 	}
+}
+
+// resumedURLs returns the per-call callback URLs of a resumed item that the consumer's
+// current allowed prefixes still accept (CallbackURLAllowed); a refused URL is dropped
+// with a log line, so its event goes to the consumer's configured URL.
+func (u *Uploader) resumedURLs(it SpoolItem) callbacks.CallbackURLs {
+	urls := it.CallbackURLs
+	if u.o.CallbackURLAllowed == nil {
+		return urls
+	}
+	for _, f := range []*string{&urls.Default, &urls.Ringing, &urls.Answer, &urls.Hangup, &urls.Recording, &urls.InboundStatus} {
+		if *f != "" && !u.o.CallbackURLAllowed(it.Consumer, *f) { // guard:M67
+			u.log.Warn("recording spool: stored callback URL outside the consumer's allowed prefixes; dropped",
+				"call_id", it.CallID, "consumer", string(it.Consumer), "url", urlpolicy.Redact(*f))
+			*f = ""
+		}
+	}
+	return urls
 }
 
 func (u *Uploader) isStopping() bool {

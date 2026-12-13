@@ -214,6 +214,15 @@ should:
     does not stop the BYE: ending the carrier leg is the journal's purpose, and no trunk is
     configured at that moment anyway. Signing journal entries was not done: the key would
     sit with the same uid as the journal. Guards M59 and M66.
+
+    *(Amended by fix group H, 2026-12-13.)* The same rule applies to recording spool
+    items, which outlive configuration changes in the same way: when the uploader resumes
+    the spool at start-up, each per-call callback URL stored in an item must pass the
+    consumer's current allowed prefixes, or it is dropped with a log line (`recording
+    spool: stored callback URL outside the consumer's allowed prefixes`) and the recording
+    callback goes to the consumer's configured URL. The item on disk is not rewritten; the
+    check is made again at every start. Test: `TestSpoolResumeReappliesCallbackURLRules`.
+    Guard M67.
 12. **Trunk host resolution at `PUT /v1/trunks` has its own deadline** *(amended after the
     coverage review, item 5, 2026-12-13).* The lookup ran under the request's context only,
     which ends when the client goes away, so a DNS server that never answers held the

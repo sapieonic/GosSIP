@@ -468,8 +468,11 @@ level and not recovered; delete them once looked at. The journal holds call ids,
 callback URLs (which may carry consumer tokens): treat it like the rest of the spool.
 
 Recordings already in the spool are uploaded after the restart (start-up scan), with their
-`recording` callbacks. Idempotency keys are lost, so a consumer retry after a restart may dial
-again.
+`recording` callbacks. A per-call callback URL stored in a spool item is checked again against
+the consumer's current `ALLOWED_URL_PREFIXES`, as for journal entries: one that no longer
+passes is dropped (`recording spool: stored callback URL outside the consumer's allowed
+prefixes`), and that recording callback goes to the consumer's configured `CALLBACK_URL`.
+Idempotency keys are lost, so a consumer retry after a restart may dial again.
 
 **Backstop: session timers.** The journal cannot help when the host does not come back, or for
 legs orphaned in the short window above. On outbound calls the edge asks for
