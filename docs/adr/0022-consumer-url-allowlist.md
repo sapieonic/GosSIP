@@ -14,6 +14,9 @@ internal host, or send another consumer's audio somewhere unexpected.
 
 ## Decision
 
+*Amended by ADR 0041: URLs must also be canonical (no re-escaped path, no ambiguous
+segments), and two consumers may not list the same host and port.*
+
 - Each consumer is configured with **allowed URL prefixes** (scheme, host, optional port and
   path prefix), for example `wss://agency.internal.example/api/v1/`.
 - Every consumer-supplied URL must start with one of that consumer's prefixes, compared on the

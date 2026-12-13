@@ -53,3 +53,4 @@ and 0002 are partially superseded (by 0027 and 0029).
 | [0034](0034-call-span-shape.md) | Spans: one call span with short child spans |
 | [0035](0035-trace-sampling.md) | Trace sampling: parent-based ratio, every call by default |
 | [0036](0036-phone-number-masking.md) | Personal data on spans: numbers masked to country code and two digits, no addresses |
+| [0041](0041-control-api-hardening.md) | Control API and consumer configuration hardening (security audit 2026-12; amends 0022 and 0035 item 6) |
