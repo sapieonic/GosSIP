@@ -34,7 +34,7 @@ func TestDialableKeepsAllowedNumbersInsideTheAllowlist(t *testing.T) {
 		if !tgt.Dialable(tc.e164) {
 			continue
 		}
-		wire := tgt.FormatNumber(tc.e164)
+		wire, _ := sip.DialString(tc.e164, tgt.NumberFormat, tgt.CountryCode)
 		if dialled, ok := tgt.ParseNumber(wire); !ok || !tgt.DestinationAllowed(dialled) {
 			t.Errorf("allowed %s is sent as %q, which the carrier dials as %q", tc.e164, wire, dialled)
 		}

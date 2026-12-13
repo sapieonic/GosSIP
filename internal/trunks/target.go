@@ -150,11 +150,6 @@ func (t Target) Dialable(e164 string) bool {
 	return ok // guard:M40 the wire number must read back as the checked one
 }
 
-// FormatNumber writes an E.164 number the way the trunk wants it.
-func (t Target) FormatNumber(e164 string) string {
-	return sip.FormatNumber(e164, t.NumberFormat, t.CountryCode)
-}
-
 // ParseNumber reads a number received from the trunk into E.164.
 func (t Target) ParseNumber(user string) (string, bool) {
 	return sip.ParseNumber(user, t.NumberFormat, t.CountryCode)

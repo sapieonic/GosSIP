@@ -40,8 +40,8 @@ func TestFormatNumber(t *testing.T) {
 		{"", FormatE164Plus, "91", ""},
 	}
 	for _, tt := range tests {
-		if got := FormatNumber(tt.in, tt.f, tt.cc); got != tt.want {
-			t.Errorf("FormatNumber(%q, %s, %q) = %q, want %q", tt.in, tt.f, tt.cc, got, tt.want)
+		if got := formatNumber(tt.in, tt.f, tt.cc); got != tt.want {
+			t.Errorf("formatNumber(%q, %s, %q) = %q, want %q", tt.in, tt.f, tt.cc, got, tt.want)
 		}
 	}
 }
@@ -80,7 +80,7 @@ func TestParseNumber(t *testing.T) {
 	// Formatting then parsing with the same rule gives the number back.
 	for _, f := range []NumberFormat{FormatE164Plus, FormatE164Digits, FormatNational0, FormatNational} {
 		for _, n := range []string{"+919812345678", "+14155550100"} {
-			if got, ok := ParseNumber(FormatNumber(n, f, "91"), f, "91"); !ok || got != n {
+			if got, ok := ParseNumber(formatNumber(n, f, "91"), f, "91"); !ok || got != n {
 				t.Errorf("%s round trip of %s = %q, %v", f, n, got, ok)
 			}
 		}
