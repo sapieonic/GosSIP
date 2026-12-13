@@ -137,11 +137,7 @@ func (c Config) Warnings() []string {
 				out = append(out, fmt.Sprintf("%s is 0 and %s equals %sGLOBAL_CHANNELS (%d): one consumer can take every channel and starve the others, and so can spoofed inbound INVITEs for its DIDs that are never ACKed (each holds a channel for up to 36 s, bounded only by GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK and _PER_CONSUMER); set a reservation or a lower ceiling (docs/operations.md, \"Channel quotas\")",
 					ConsumerVarName(id, "RESERVED_CHANNELS"), ConsumerVarName(id, "MAX_CHANNELS"), Prefix, c.GlobalChannels))
 			}
-		}
-	}
-	if len(c.Consumers) >= 2 {
-		for _, id := range c.ConsumerIDs() {
-			if len(c.Consumers[id].DIDPrefixes) == 0 {
+			if len(cons.DIDPrefixes) == 0 {
 				out = append(out, fmt.Sprintf("%s is empty: after a restart another consumer can claim this consumer's numbers before it re-pushes them and take their inbound calls; set the number ranges the consumer owns (ADR 0039)",
 					ConsumerVarName(id, "DID_PREFIXES")))
 			}
