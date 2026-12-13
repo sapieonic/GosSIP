@@ -8,9 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
@@ -418,5 +424,118 @@ func TestUploaderPanicIsRetried(t *testing.T) {
 	checkUploaded(t, e, ev, it, 5)
 	if n.Load() != 2 {
 		t.Fatalf("%d upload panics counted, want 2", n.Load())
+	}
+}
+
+// bodyKeepingPanicStore panics on its first n Puts, after keeping the body it was given,
+// then stores.
+type bodyKeepingPanicStore struct {
+	*MemStore
+	n      int
+	mu     sync.Mutex
+	bodies []io.ReadSeeker
+}
+
+func (s *bodyKeepingPanicStore) Put(ctx context.Context, obj Object, body io.ReadSeeker) error {
+	s.mu.Lock()
+	if len(s.bodies) < s.n {
+		s.bodies = append(s.bodies, body)
+		s.mu.Unlock()
+		panic("injected upload panic")
+	}
+	s.mu.Unlock()
+	return s.MemStore.Put(ctx, obj, body)
+}
+
+// An upload attempt that panics in the store neither leaks the WAV file it opened nor its
+// upload span (review D4): each attempt's file is closed and each span ended, as failed.
+func TestUploaderPanicClosesFileAndEndsSpan(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	var ps *bodyKeepingPanicStore
+	e := newUploaderEnv(t, t.TempDir(), newFakeClock(), func(o *UploaderOptions) {
+		ps = &bodyKeepingPanicStore{MemStore: o.Store.(*MemStore), n: 3}
+		o.Store = ps
+		o.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+		o.MaxSpoolAge = time.Hour
+		o.MaxBackoff = 10 * time.Minute
+	})
+	it := recordCall(t, e.spool, e.clk, testMeta(testCallA), 5)
+	if err := e.up.Enqueue(it); err != nil {
+		t.Fatal(err)
+	}
+	stop := e.run(t)
+	e.sink.wait(t)
+	if err := stop(); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if len(ps.bodies) != 3 {
+		t.Fatalf("%d attempts panicked, want 3", len(ps.bodies))
+	}
+	for i, b := range ps.bodies {
+		f, ok := b.(*os.File)
+		if !ok {
+			t.Fatalf("attempt %d: body %T", i, b)
+		}
+		if _, err := f.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("attempt %d: WAV file still open after the panic (read: %v)", i, err)
+		}
+	}
+	spans := rec.Ended()
+	if len(spans) != 4 {
+		t.Fatalf("%d upload spans ended for 3 attempts that panicked and 1 that stored", len(spans))
+	}
+	for i, s := range spans[:3] {
+		if a := spanAttrs(s); a["outcome"].AsString() != "failed" || s.Status().Code != codes.Error {
+			t.Errorf("span %d: %v %v", i, s.Attributes(), s.Status())
+		}
+	}
+}
+
+// A deterministic panic in every upload attempt is a failure like any other: the item
+// gives up after the maximum spool age, is moved to failed/, and the failed recording
+// callback goes out once (review D4). Before, it was retried for ever and never
+// reported.
+func TestUploaderPanicGivesUpAfterMaxSpoolAge(t *testing.T) {
+	core.SetPanicCounter(func(string) {})
+	t.Cleanup(func() { core.SetPanicCounter(nil) })
+	e := newUploaderEnv(t, t.TempDir(), newFakeClock(), func(o *UploaderOptions) {
+		ps := &panicStore{MemStore: o.Store.(*MemStore)}
+		ps.n.Store(1 << 30)
+		o.Store = ps
+		o.MaxSpoolAge = time.Hour
+		o.MaxBackoff = 10 * time.Minute
+	})
+	it := recordCall(t, e.spool, e.clk, testMeta(testCallA), 5)
+	if err := e.up.Enqueue(it); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	select {
+	case id := <-e.obs.gaveCh:
+		if id != testCallA {
+			t.Fatalf("gave up %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an upload that panics every time never gave up")
+	}
+	if age := e.clk.Now().Sub(it.ClosedAt); age < time.Hour {
+		t.Errorf("gave up after %v, before the maximum spool age", age)
+	}
+	ev := e.sink.wait(t)
+	if r := ev.Event.Recording; r.Status != callbacks.RecordingFailed || r.FailureReason != callbacks.RecordingUploadGaveUp {
+		t.Fatalf("callback %+v, want the failed recording callback", ev.Event)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for e.up.Pending() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	fi := readMeta(t, filepath.Join(e.dir, FailedDir), testCallA)
+	if fi.Attempts < 2 || fi.FirstFailureAt.IsZero() || fi.State != StateFailed {
+		t.Errorf("failed metadata = %+v", fi)
+	}
+	if strings.Contains(fi.LastError, "injected") {
+		t.Errorf("LastError %q carries the panic value", fi.LastError)
 	}
 }
