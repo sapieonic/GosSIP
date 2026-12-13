@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"strconv"
 	"sync"
@@ -85,7 +86,7 @@ func TestAuthLimiterBoundedAndKeyed(t *testing.T) {
 	clock := &fakeClock{now: time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)}
 	l := newAuthLimiter(clock.Now)
 	for i := range authLimiterMaxSources + 100 {
-		l.fail(sourceKey("10." + strconv.Itoa(i>>16&0xff) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff) + ":1"))
+		l.charge(sourceKey("10." + strconv.Itoa(i>>16&0xff) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff) + ":1"))
 	}
 	if n := len(l.sources); n > authLimiterMaxSources {
 		t.Fatalf("%d sources kept, bound %d", n, authLimiterMaxSources)
@@ -105,16 +106,18 @@ func TestAuthLimiterBoundedAndKeyed(t *testing.T) {
 	// A source over budget is refused until it earns an attempt back.
 	src := sourceKey("192.0.2.7:5060")
 	for range authFailureBurst {
-		if ok, _ := l.allow(src); !ok {
+		if ok, _ := l.charge(src); !ok {
 			t.Fatal("refused within budget")
 		}
-		l.fail(src)
 	}
-	if ok, ra := l.allow(src); ok || ra != int(authFailureRefill/time.Second) {
-		t.Fatalf("over budget: ok=%v retry=%d", ok, ra)
+	// A refusal takes nothing: asking twice gives the same answer.
+	for range 2 {
+		if ok, ra := l.charge(src); ok || ra != int(authFailureRefill/time.Second) {
+			t.Fatalf("over budget: ok=%v retry=%d", ok, ra)
+		}
 	}
 	clock.Advance(authFailureRefill)
-	if ok, _ := l.allow(src); !ok {
+	if ok, _ := l.charge(src); !ok {
 		t.Fatal("not allowed after one refill interval")
 	}
 }
@@ -228,14 +231,14 @@ func TestAuthLimiterEvictionKeepsThrottledSources(t *testing.T) {
 	l := newAuthLimiter(clock.Now)
 	throttled := sourceKey("192.0.2.7:5060")
 	for range authFailureBurst {
-		l.fail(throttled)
+		l.charge(throttled)
 	}
 	addr := func(i int) string {
 		return "10." + strconv.Itoa(i>>16&0xff) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff) + ":1"
 	}
 	for i := range 8 * authLimiterMaxSources { // the clock stands still: nothing refills
-		l.fail(sourceKey(addr(i)))
-		if ok, _ := l.allow(throttled); ok {
+		l.charge(sourceKey(addr(i)))
+		if ok, _ := l.charge(throttled); ok {
 			t.Fatalf("throttled source forgotten after %d other sources failed", i+1)
 		}
 	}
@@ -275,5 +278,22 @@ func TestAuthFailureCheckAndChargeIsAtomic(t *testing.T) {
 	}
 	if unauthorised > authFailureBurst {
 		t.Fatalf("%d concurrent bad tokens answered 401, budget %d", unauthorised, authFailureBurst)
+	}
+}
+
+// BenchmarkAuthLimiterFullMapFailure: a failed authentication from a new source while the
+// limiter holds authLimiterMaxSources sources, none of them refilled (the clock stands
+// still), the worst case of a client failing from many addresses.
+func BenchmarkAuthLimiterFullMapFailure(b *testing.B) {
+	clock := &fakeClock{now: time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)}
+	l := newAuthLimiter(clock.Now)
+	src := func(i int) netip.Prefix {
+		return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32)
+	}
+	for i := range authLimiterMaxSources {
+		l.charge(src(i))
+	}
+	for i := 0; b.Loop(); i++ {
+		l.charge(src(authLimiterMaxSources + i))
 	}
 }

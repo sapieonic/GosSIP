@@ -1,9 +1,11 @@
 package control
 
 import (
+	"cmp"
 	"math"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -28,7 +30,7 @@ type authLimiter struct {
 	now func() time.Time
 
 	mu      sync.Mutex
-	sources map[netip.Prefix]*authBucket
+	sources map[netip.Prefix]authBucket
 }
 
 type authBucket struct {
@@ -37,7 +39,7 @@ type authBucket struct {
 }
 
 func newAuthLimiter(now func() time.Time) *authLimiter {
-	return &authLimiter{now: now, sources: make(map[netip.Prefix]*authBucket)}
+	return &authLimiter{now: now, sources: make(map[netip.Prefix]authBucket)}
 }
 
 // sourceKey is the limiter's key for a request's peer address: the IPv4 address, or the
@@ -62,79 +64,74 @@ func sourceKey(remoteAddr string) netip.Prefix {
 }
 
 // refill returns b's tokens at now (callers hold mu).
-func (b *authBucket) refill(now time.Time) float64 {
+func (b authBucket) refill(now time.Time) float64 {
 	t := b.tokens + float64(now.Sub(b.at))/float64(authFailureRefill)
 	return math.Min(t, authFailureBurst)
 }
 
-// allow reports whether a failure from src may still be answered 401, without charging it.
-// When it may not, retryAfter is the whole seconds until it earns its next attempt (at
-// least 1). The authenticator uses charge, which checks and charges in one step.
-func (l *authLimiter) allow(src netip.Prefix) (ok bool, retryAfter int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b := l.sources[src]
-	if b == nil {
-		return true, 0
-	}
-	t := b.refill(l.now())
-	if t >= 1 {
-		return true, 0
-	}
-	wait := time.Duration((1 - t) * float64(authFailureRefill))
-	return false, max(1, int(math.Ceil(wait.Seconds())))
+// retryAfter is the whole seconds until a bucket holding tokens < 1 earns its next attempt
+// (at least 1).
+func retryAfter(tokens float64) int {
+	wait := time.Duration((1 - tokens) * float64(authFailureRefill))
+	return max(1, int(math.Ceil(wait.Seconds())))
 }
 
 // charge checks and takes one attempt from src's budget in one step, so concurrent
 // failures from one source cannot all pass the check before any is charged (review nit
 // 12). It reports whether the failure may be answered 401; when it may not, nothing is
 // taken and retryAfter is the whole seconds until src earns its next attempt (at least 1).
-func (l *authLimiter) charge(src netip.Prefix) (ok bool, retryAfter int) {
+func (l *authLimiter) charge(src netip.Prefix) (ok bool, retry int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	b := l.sources[src]
-	if b == nil {
+	b, found := l.sources[src]
+	if !found {
 		if len(l.sources) >= authLimiterMaxSources {
 			l.evict(now)
 		}
-		b = &authBucket{tokens: authFailureBurst, at: now}
-		l.sources[src] = b
+		b = authBucket{tokens: authFailureBurst, at: now}
 	}
 	t := b.refill(now)
 	if t < 1 {
-		wait := time.Duration((1 - t) * float64(authFailureRefill))
-		return false, max(1, int(math.Ceil(wait.Seconds())))
+		return false, retryAfter(t)
 	}
-	b.tokens, b.at = t-1, now
+	l.sources[src] = authBucket{tokens: t - 1, at: now}
 	return true, 0
 }
 
-// fail takes one attempt from src's budget, if it has one.
-func (l *authLimiter) fail(src netip.Prefix) { _, _ = l.charge(src) }
-
-// evict makes room for one source: it drops every source whose budget is full again (they
-// hold no state), and if none is, the one closest to a full budget, the least recent
-// failure among equals. A throttled source is forgotten last, so failing from many other
-// addresses does not reset its budget (review nit 12). Callers hold mu.
+// evict makes room in one scan for authLimiterMaxSources/8 sources, so a client failing
+// from many new addresses pays for a scan once every few hundred failures, not on each. It
+// drops every source whose budget is full again (they hold no state), then, while that is
+// not enough, the sources closest to a full budget, the least recent failure among equals.
+// A throttled source is forgotten last, so failing from many other addresses does not
+// reset its budget (review nit 12). Callers hold mu.
 func (l *authLimiter) evict(now time.Time) {
-	var (
-		victim netip.Prefix
-		vb     *authBucket
-		vt     float64
-	)
+	type candidate struct {
+		key    netip.Prefix
+		tokens float64
+		at     time.Time
+	}
+	cands := make([]candidate, 0, len(l.sources))
 	for k, b := range l.sources {
 		t := b.refill(now)
 		if t >= authFailureBurst {
 			delete(l.sources, k)
 			continue
 		}
-		// guard:M57 — evict the source closest to a full budget, never a throttled one first
-		if vb == nil || t > vt || t == vt && b.at.Before(vb.at) {
-			victim, vb, vt = k, b, t
-		}
+		cands = append(cands, candidate{k, t, b.at})
 	}
-	if len(l.sources) >= authLimiterMaxSources && vb != nil {
-		delete(l.sources, victim)
+	excess := len(l.sources) - (authLimiterMaxSources - authLimiterMaxSources/8)
+	if excess <= 0 {
+		return
+	}
+	// guard:M57 — evict the sources closest to a full budget first, a throttled one last
+	slices.SortFunc(cands, func(x, y candidate) int {
+		if c := cmp.Compare(y.tokens, x.tokens); c != 0 {
+			return c
+		}
+		return x.at.Compare(y.at)
+	})
+	for _, c := range cands[:excess] {
+		delete(l.sources, c.key)
 	}
 }
