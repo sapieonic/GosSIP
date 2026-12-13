@@ -145,7 +145,7 @@ func (t *Table) put(c core.ConsumerID, number string, spec Spec) (DID, bool, Put
 
 	// Checked before ownership, so a refused claim says nothing about who owns the number.
 	if t.cfg.AllowedPrefixes != nil {
-		if prefixes := t.cfg.AllowedPrefixes(c); len(prefixes) > 0 && !hasPrefix(number, prefixes) { // guard:M43
+		if prefixes := t.cfg.AllowedPrefixes(c); len(prefixes) > 0 && !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(number, p) }) { // guard:M43
 			return DID{}, false, PutNotAllowed, &PrefixError{Number: number, Prefixes: slices.Clone(prefixes)}
 		}
 	}
@@ -288,13 +288,4 @@ func (t *Table) Len() int {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return len(t.dids)
-}
-
-func hasPrefix(number string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if strings.HasPrefix(number, p) {
-			return true
-		}
-	}
-	return false
 }
