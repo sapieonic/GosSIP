@@ -176,9 +176,31 @@ func TestFixturesValidate(t *testing.T) {
 		}
 		for name, e := range byName {
 			if e.Kind == "error" {
-				code := strings.TrimSuffix(strings.TrimPrefix(name, "error-"), ".json")
-				if _, ok := fm.ErrorHTTPStatus[code]; !ok {
+				// error-<code>.json, or error-<code>-<variant>.json for a code whose
+				// details have a shape of their own (codes never contain '-').
+				code, variant, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(name, "error-"), ".json"), "-")
+				status, ok := fm.ErrorHTTPStatus[code]
+				if !ok {
 					t.Errorf("%s: code %q is not in failure-mapping.json", name, code)
+					continue
+				}
+				if variant == "" {
+					continue
+				}
+				if e.HTTPStatus != status {
+					t.Errorf("%s: http_status %d, failure mapping says %d", name, e.HTTPStatus, status)
+				}
+				var body struct {
+					Error struct {
+						Code    string         `json:"code"`
+						Details map[string]any `json:"details"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(readFixture(t, name), &body); err != nil || body.Error.Code != code {
+					t.Errorf("%s: error.code is %q, want %q (%v)", name, body.Error.Code, code, err)
+				}
+				if body.Error.Details["reason"] != variant && body.Error.Details["problem"] != variant {
+					t.Errorf("%s: details carry neither reason nor problem %q: %v", name, variant, body.Error.Details)
 				}
 			}
 		}

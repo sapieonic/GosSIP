@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "destination_not_allowed",
+    "message": "this number is outside the ranges the operator assigned to this consumer",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "number": "+912240001234",
+      "allowed_prefixes": [
+        "+918047"
+      ],
+      "reason": "did_outside_consumer_prefixes"
+    }
+  }
+}

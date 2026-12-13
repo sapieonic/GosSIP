@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "to cannot be written in this trunk's number_format without changing the number",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "field": "to",
+      "problem": "number_not_dialable_on_trunk"
+    }
+  }
+}

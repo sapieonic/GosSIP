@@ -1,8 +1,10 @@
 package control
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"sync"
 	"testing"
@@ -29,6 +31,18 @@ func TestAuthFailuresThrottledPerSource(t *testing.T) {
 	}
 	if d := r.errDetails(t); d["reason"] != "auth_failures" {
 		t.Errorf("details %v", d)
+	}
+	// The body is api/fixtures/error-rate_limited-auth_failures.json but for Retry-After.
+	var got, want map[string]map[string]any
+	if err := json.Unmarshal(r.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(fixture(t, "error-rate_limited-auth_failures.json"), &want); err != nil {
+		t.Fatal(err)
+	}
+	got["error"]["retry_after_s"], want["error"]["retry_after_s"] = nil, nil
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("body %s differs from the fixture", r.body)
 	}
 	// Over budget, a good token is still accepted, and a bad one is still a 429.
 	expectStatus(t, h.do(tokAgency, http.MethodGet, "/v1/trunks", nil), http.StatusOK)

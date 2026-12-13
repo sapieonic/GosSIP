@@ -28,6 +28,7 @@ machine-readable list the Go conformance suite reads. Each entry has:
 | `ws-<frame>[-from-<side>].json` | Media WebSocket frames: `start` (and `start-inbound`, `start-resumed` for a socket reopened after a drop, ADR 0027), `media-from-edge`, `media-from-consumer`, `dtmf`, `mark-from-consumer`, `mark-from-edge`, `mark-from-edge-cleared`, `clear`, `stop`. | `schemas/ws-<frame>.json` (with `#/$defs/from_edge` or `#/$defs/from_consumer` for `media` and `mark`) |
 | `<resource>-<operation>-request.json` / `-response.json` | Control API bodies: `call-create`, `call-get` (ended), `call-recording-start`, `call-handoff`, `trunk-put`, `trunk-list`, `trunk-check`, `did-put`, `did-list`, `health` (`public`, `consumer`, `draining`), `admin-drain`. | `openapi.yaml#/components/schemas/...` |
 | `error-<code>.json` | One error body per `error.code`. File name uses the code exactly. | `schemas/error.json` |
+| `error-<code>-<variant>.json` | The same code with `details` of their own: `invalid_request-number_not_dialable_on_trunk`, `destination_not_allowed-did_outside_consumer_prefixes` (`PUT /v1/dids/{number}`), `rate_limited-auth_failures` (any operation, after repeated failed authentication). | `schemas/error.json` |
 | `signing-vectors.json` | Signing test vectors. | Described in `api/signing.md` (no schema). |
 | `failure-mapping.json` | SIP/Q.850 → status/reason maps and test rows. | Described in `api/failure-mapping.md` (no schema). |
 

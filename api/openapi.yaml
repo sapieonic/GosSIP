@@ -935,6 +935,7 @@ components:
           schema: { $ref: './schemas/error.json' }
           examples:
             e: { externalValue: fixtures/error-invalid_request.json }
+            number_not_dialable_on_trunk: { externalValue: fixtures/error-invalid_request-number_not_dialable_on_trunk.json }
     Unauthorized:
       description: unauthorized
       headers:
@@ -952,6 +953,7 @@ components:
           schema: { $ref: './schemas/error.json' }
           examples:
             e: { externalValue: fixtures/error-destination_not_allowed.json }
+            did_outside_consumer_prefixes: { externalValue: fixtures/error-destination_not_allowed-did_outside_consumer_prefixes.json }
     NotFound:
       description: not_found
       content:
@@ -1017,6 +1019,8 @@ components:
       content:
         application/json:
           schema: { $ref: './schemas/error.json' }
+          examples:
+            e: { externalValue: fixtures/error-rate_limited-auth_failures.json }
     InternalError:
       description: internal_error
       content:
