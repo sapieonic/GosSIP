@@ -445,7 +445,7 @@ always has the same HTTP status.
 
 | code | HTTP | What to do |
 |---|---|---|
-| `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. |
+| `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. `problem` is a short code (for a schema violation the rule that failed: `pattern`, `format`, `required`, ...) and `message` is `<field>: <problem>`; the edge never echoes the value you sent, so match on `field` and `problem`, not on the text. |
 | `unauthorized` | 401 | Wrong or missing token. Check configuration. |
 | `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |

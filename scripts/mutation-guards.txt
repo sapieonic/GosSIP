@@ -91,3 +91,6 @@ M45     | internal/sip/log.go | guard:M45 — parse failure lines are rate-limit
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
 M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
 M46     | internal/session/trace.go | guard:M46 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
+M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
+M45     | internal/contract/errors.go | guard:M45 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
+M45     | internal/control/middleware.go | guard:M45 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$
