@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,5 +202,64 @@ func TestAuthThrottleCannotLockOutConsumerOnSharedSource(t *testing.T) {
 	}
 	if refused != 0 {
 		t.Fatalf("valid token refused %d of %d times while a neighbour kept failing", refused, total)
+	}
+}
+
+// TestAuthLimiterEvictionKeepsThrottledSources: when the limiter is full, it forgets the
+// source closest to a full budget (the least recent failure among equals), never a
+// throttled one, so a client with more than authLimiterMaxSources addresses cannot reset a
+// throttled address's budget by failing from the others (review nit 12).
+func TestAuthLimiterEvictionKeepsThrottledSources(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)}
+	l := newAuthLimiter(clock.Now)
+	throttled := sourceKey("192.0.2.7:5060")
+	for range authFailureBurst {
+		l.fail(throttled)
+	}
+	addr := func(i int) string {
+		return "10." + strconv.Itoa(i>>16&0xff) + "." + strconv.Itoa(i>>8&0xff) + "." + strconv.Itoa(i&0xff) + ":1"
+	}
+	for i := range 8 * authLimiterMaxSources { // the clock stands still: nothing refills
+		l.fail(sourceKey(addr(i)))
+		if ok, _ := l.allow(throttled); ok {
+			t.Fatalf("throttled source forgotten after %d other sources failed", i+1)
+		}
+	}
+	if n := len(l.sources); n > authLimiterMaxSources {
+		t.Fatalf("%d sources kept, bound %d", n, authLimiterMaxSources)
+	}
+}
+
+// TestAuthFailureCheckAndChargeIsAtomic: concurrent bad tokens from one source get at most
+// authFailureBurst 401s; the check and the charge are one step, so they cannot all pass
+// the check before any is charged (review nit 12).
+func TestAuthFailureCheckAndChargeIsAtomic(t *testing.T) {
+	h := newHarness(t)
+	const n = 400
+	codes := make(chan int, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			req := httptest.NewRequest(http.MethodGet, "/v1/trunks", nil)
+			req.RemoteAddr = "10.0.9.9:40312"
+			req.Header.Set("Authorization", "Bearer guess-"+strconv.Itoa(i)+"-0123456789abcdef0123456789")
+			w := httptest.NewRecorder()
+			<-start
+			h.srv.Handler().ServeHTTP(w, req)
+			codes <- w.Code
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(codes)
+	unauthorised := 0
+	for c := range codes {
+		if c == http.StatusUnauthorized {
+			unauthorised++
+		}
+	}
+	if unauthorised > authFailureBurst {
+		t.Fatalf("%d concurrent bad tokens answered 401, budget %d", unauthorised, authFailureBurst)
 	}
 }
