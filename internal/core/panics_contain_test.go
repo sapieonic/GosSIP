@@ -27,8 +27,13 @@ func TestContainRecoversLogsAndCounts(t *testing.T) {
 	if got[ComponentSIP] != 1 {
 		t.Fatalf("counted %v", got)
 	}
-	if !strings.Contains(buf.String(), "contained") || strings.Count(buf.String(), "P") > maxPanicText+10 {
-		t.Fatalf("log line of %d bytes", buf.Len())
+	// Look for the panic value itself: a run of P longer than the cut. Counting every "P"
+	// would also count the stack trace's file paths (a checkout in /…/GosSIP/ adds some).
+	if !strings.Contains(buf.String(), "contained") || strings.Contains(buf.String(), strings.Repeat("P", maxPanicText+1)) {
+		t.Fatalf("panic value not cut to %d bytes in a log line of %d bytes", maxPanicText, buf.Len())
+	}
+	if !strings.Contains(buf.String(), strings.Repeat("P", maxPanicText)) {
+		t.Fatalf("panic value missing from the log line: %s", buf.String())
 	}
 	if pe := Contained(log, ComponentSIP, "x", nil); pe != nil {
 		t.Fatal("nil value gave a panic")
