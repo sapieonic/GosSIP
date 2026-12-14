@@ -119,8 +119,8 @@ The findings were:
   (RFC 4733 DTMF), `#PA-9` (per-source token buckets, Kamailio pike).
 - ADR 0007 (security model, D4 amended here), ADR 0023 (strict latching, amended here),
   ADR 0042 (robustness and flood limits, item 1 refines decision 1).
-- Commits on `claude/security-audit`: a09bd79 (VOIP-2, VOIP-5), b8d7020 and e53791b (VOIP-6),
-  114ad1f (review D2), 39d4f50 (VOIP-7).
+- Commits on `claude/security-audit`: 0f28fff (VOIP-2, VOIP-5), 2021d40 and 127257d (VOIP-6),
+  958dd2a (review D2), 70a7126 (VOIP-7).
 - Tests: `TestKnownCallIDDoesNotExemptNewInvites`, `TestStreamDTMFOnlyFromTheAudioSSRC`,
   `TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF`,
   `TestStreamSSRCSwitchOnComfortNoiseDeliversDTMF`,

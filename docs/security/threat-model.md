@@ -327,8 +327,8 @@ root with a span link for unauthenticated requests.
 
 ### 7.2 `FuzzClassifySIP` finding (To tag followed by white space)
 
-**Status: fixed** in the 2026-12 audit (VOIP-5/DOS-4, commit a09bd79; repeated To headers
-DOS-1, commit 8cd92ab, ADR 0042). The text below describes the issue as found.
+**Status: fixed** in the 2026-12 audit (VOIP-5/DOS-4, commit 0f28fff; repeated To headers
+DOS-1, commit acf4b74, ADR 0042). The text below describes the issue as found.
 
 `FuzzClassifySIP` (`internal/netguard/traffic_test.go:100`) checks that whenever
 `ClassifySIP` puts a request in the dialog bucket, sipgo also sees a non-empty To tag. The
