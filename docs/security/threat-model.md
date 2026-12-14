@@ -375,7 +375,7 @@ each when its condition changes.
 | DOS-7 (rest) | A panic inside sipgo's own read loop stops the process | Needs an upstream change; 34 fuzz targets found none | sipgo adds recover |
 | PRIV-4 | Recordings in the spool's `failed/` folder are never deleted automatically | Kept on purpose for the manual runbook; needs a retention decision (open question) | the product owner sets a retention |
 | INFRA-2, INFRA-4 | Actions and the Go build image are pinned by tag, not by SHA or digest | Dependabot added; pins could not be resolved from the audit session; CI has read-only tokens and no secrets | before CI gets secrets or pushes images |
-| INFRA-5, INFRA-6 | No workflow linter in CI; govulncheck not run in the audit session | Not available offline; CI runs govulncheck | — |
+| INFRA-5 | No workflow linter in CI | Not available offline (INFRA-6, govulncheck, is closed: green in CI on PR #6) | — |
 | D2 (rest) | DTMF a gateway sends under its own SSRC while audio flows is dropped | From the latched address it cannot be told from a spoofer's (ADR 0043); counted in `sip_rtp_dtmf_foreign_ssrc_drops_total` | a trunk in the spike sends DTMF that way (per-trunk option, product decision) |
 | COV-2 (rest) | An empty `RECORDING_BUCKET_OWNER` sends no owner check | Only a start-up warning today; the IAM policy is the first guard | the product owner decides to refuse it in production |
 | Hunt 23 | Callbacks other than `recording` are lost on restart | ADR 0028; the journal re-sends the final callback after a crash, recordings are durable | a durable outbox is built |
