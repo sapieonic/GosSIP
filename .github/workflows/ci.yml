@@ -254,7 +254,7 @@ jobs:
         run: GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 NODE_PATH="$(npm root -g)" make testportal-e2e
       - name: upload the browser screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: testportal-screenshots
           path: ${{ github.workspace }}/testportal-screenshots
