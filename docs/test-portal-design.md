@@ -20,7 +20,8 @@ Not in scope, by decision:
 - **No change to the edge or to `api/`.** Where the brief asks for something the API does not
   offer, the portal shows what exists (see §1.1).
 - No database, no multi-user accounts, no roles. One configured user.
-- No SSE, no SPA, no npm dependency in the repository.
+- No SSE, no SPA, no npm dependency of the portal (the root package.json holds only the
+  commit hook).
 - No server-side fetch of S3 recordings (§4.9).
 
 ### 1.1 Deviations from the brief
@@ -127,7 +128,8 @@ Import rules (checked by a test in `internal/testportal/app`, `go list -deps`):
 
 - `internal/testportal/...` may import `internal/signing`, `internal/control/api`,
   `internal/contract`, `internal/urlpolicy`, `internal/core` (via urlpolicy), `internal/rtp`
-  (G.711 functions only), `internal/clips` (`Decode` only), the root package `api` (fixtures:
+  (G.711 functions only), `internal/clips` (`Decode` only), `internal/buildinfo` (the version
+  of `cmd/gossip-testportal`; standard library only), the root package `api` (fixtures:
   `failure-mapping.json`), and `deploy/trunks`.
 - It must not import `internal/app`, `session`, `ws`, `callbacks`, `inbound`, `sip`, `config`,
   nor anything under `test/`.
@@ -1221,7 +1223,8 @@ The mutation rows (§7.4) name unit-test packages only: `scripts/mutation-guards
 
 ### 9.3 Browser tests (Playwright)
 
-No npm dependency in the repository. `test/testportal/browser/*.test.cjs` use
+Playwright is not an npm dependency of the repository (package.json holds only the commit
+hook). `test/testportal/browser/*.test.cjs` use
 `require('playwright')` (CommonJS, so a global install found through `NODE_PATH` works) and
 the built-in `node:test` runner. `TestBrowser` in `test/testportal` (tag `testportal`) starts
 the whole stack with the **binaries** (edge, `gossip-simtrunk`, portal), exports

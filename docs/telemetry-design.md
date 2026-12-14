@@ -17,7 +17,9 @@ gap analysis (§3), export health (§4), how Mimir names are computed (§5), the
 
 Everything goes over OTLP/HTTP with protobuf to `OTEL_EXPORTER_OTLP_ENDPOINT`, under one
 resource (`service.name`, `service.version`, `service.instance.id` = boot id,
-`deployment.environment[.name]`, `host.*`). With `OTEL_ENABLED` unset nothing changes.
+`deployment.environment[.name]`, `host.*`). With `OTEL_ENABLED` unset nothing changes. Every log
+record also carries the build version as the attribute `version`, in both sinks, so stdout
+lines shipped by a host agent can be filtered by release like OTLP records.
 
 ## 2. Span and event model
 

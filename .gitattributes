@@ -1,0 +1,2 @@
+# Husky runs the hooks with sh: CRLF endings (core.autocrlf on Windows) would break them.
+.husky/* text eol=lf

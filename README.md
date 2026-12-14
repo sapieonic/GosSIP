@@ -150,6 +150,36 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 * [`docs/adr/`](docs/adr/): architecture decision records.
 * [`docs/plan.md`](docs/plan.md): build plan for phases 1–3.
 
+## Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
+`<type>(<optional scope>): <subject>`, with type one of `feat`, `fix`, `perf`, `refactor`,
+`revert`, `docs`, `style`, `test`, `build`, `ci` or `chore`, for example
+`fix(sip): retry the INVITE after 491`. Mark a breaking change with `!` after the type
+(`feat(api)!: …`) or a `BREAKING CHANGE:` footer. In a PR that will be squash-merged, put
+the `!` in the PR title: the `!` of an individual commit does not survive the squash (a
+`BREAKING CHANGE:` footer does, in the squashed body).
+
+* **Local hook.** Run `npm install` once (Node 22.12+): it installs Husky, whose `commit-msg`
+  hook runs commitlint ([`commitlint.config.mjs`](commitlint.config.mjs)) and rejects a
+  message that does not follow the convention. The hook needs `node` on the `PATH` of the
+  git client. This install is only for the hook; the browser tests install Playwright
+  globally ([`docs/test-portal.md`](docs/test-portal.md)).
+* **Pull requests.** The `commitlint` workflow checks the PR title and every commit in the
+  PR, so that whichever merge method is used, the commit on `main` is conventional. It is
+  the only check that cannot be skipped (`git commit --no-verify` and commits made in the
+  GitHub web editor bypass the hook), so make it a required status check on `main`.
+* **Versions.** Every merge to `main` is released by the `release` job of the `ci` workflow
+  ([`.releaserc.json`](.releaserc.json), semantic-release pinned in
+  [`.github/release`](.github/release)) once the rest of CI has passed: it tags the next
+  version `vX.Y.Z` and publishes a GitHub release with notes grouped by type. A breaking
+  change bumps the major version, `feat` the minor, and every other type the patch. When
+  merges land faster than CI runs, the newest merge releases them together under one
+  version. `make build` and `make docker` stamp the version from `git describe --tags`
+  (`make print-version`); a plain `go build` falls back to the version Go records from the
+  checkout. The binary reports it on every log line, in `gossip_build_info{version}`, as the
+  OTel resource's `service.version` and in `GET /v1/health`.
+
 ## Configuration
 
 GosSIP is configured only through environment variables. All of them are checked at start-up and

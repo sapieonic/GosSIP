@@ -138,6 +138,47 @@ func TestLoggerDisabledOTelHasNoOTLPSink(t *testing.T) {
 	}
 }
 
+// Every record of both sinks carries the build version, also from derived loggers (With,
+// WithGroup, LoggerWithSpan), at the top level and once; without LogOptions.Version none.
+func TestLoggerVersionOnEveryRecord(t *testing.T) {
+	var buf bytes.Buffer
+	o, exp := memOTel(t)
+	base := NewLogger(LogOptions{Stdout: &buf, Level: slog.LevelInfo, OTel: o, Version: "v1.2.3"})
+	if _, ok := base.Handler().(*fanoutHandler); !ok {
+		t.Fatalf("handler is %T, want *fanoutHandler", base.Handler())
+	}
+	base.Info("plain")
+	WithCall(base, "call_1", "voice-core").Info("call")
+	base.WithGroup("g").Info("grouped", "x", 1)
+	LoggerWithSpan(base, testSpanContext(t, true)).Info("span")
+
+	lines := stdoutLines(t, &buf)
+	recs := exp.records()
+	if len(lines) != 4 || len(recs) != 4 {
+		t.Fatalf("stdout %d lines, OTLP %d records; want 4 each", len(lines), len(recs))
+	}
+	for i, l := range lines {
+		if l[KeyVersion] != "v1.2.3" {
+			t.Errorf("stdout line %d (%v): version %v", i, l["msg"], l[KeyVersion])
+		}
+		if n := strings.Count(buf.String(), `"version":`); n != 4 {
+			t.Fatalf("stdout has %d version fields, want one per line", n)
+		}
+		if v := attrsOf(recs[i])[KeyVersion]; v.AsString() != "v1.2.3" {
+			t.Errorf("OTLP record %d: version %v", i, v)
+		}
+	}
+
+	buf.Reset()
+	NewLogger(LogOptions{Stdout: &buf, Level: slog.LevelInfo}).Info("unversioned")
+	if l := stdoutLines(t, &buf); len(l) != 1 || l[0][KeyVersion] != nil {
+		t.Errorf("version without LogOptions.Version: %v", l)
+	}
+	if NewLogger(LogOptions{Version: "v1.2.3"}).Handler() != slog.DiscardHandler {
+		t.Error("no sink must still discard when a version is set")
+	}
+}
+
 func TestLoggerLevelShared(t *testing.T) {
 	var buf bytes.Buffer
 	o, exp := memOTel(t)

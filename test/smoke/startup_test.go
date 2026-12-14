@@ -41,6 +41,11 @@ func TestStartupOpsAndAuth(t *testing.T) {
 		if l.Str("time") == "" || l.Level() == "" || l.Msg() == "" {
 			t.Errorf("log line without time, level or msg: %v", l)
 		}
+		// Every line carries the stamped build version, so stdout shipped by a host agent can
+		// be filtered by release like the OTLP records (service.version).
+		if l.Str("version") != smokeVersion {
+			t.Errorf("log line without version %s: %v", smokeVersion, l)
+		}
 		if l.Level() == "ERROR" {
 			t.Errorf("error at start-up: %v", l)
 		}
@@ -64,6 +69,9 @@ func TestStartupOpsAndAuth(t *testing.T) {
 		if !strings.Contains(m, "\n"+fam) && !strings.HasPrefix(m, fam) {
 			t.Errorf("/metrics lacks %s", fam)
 		}
+	}
+	if v := metricValue(m, "gossip_build_info", `version="`+smokeVersion+`"`); v != 1 {
+		t.Errorf("gossip_build_info{version=%q} = %v", smokeVersion, v)
 	}
 	if v := metricValue(m, "sip_drain_state"); v != 0 {
 		t.Errorf("sip_drain_state = %v", v)

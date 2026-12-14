@@ -3,13 +3,15 @@ export GOTOOLCHAIN ?= go1.27.5
 BIN := bin/gossip
 PKGS := ./...
 FUZZTIME ?= 10s
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# The build version (logs, gossip_build_info, OTel service.version, /v1/health): the release
+# tag vX.Y.Z on a released commit, vX.Y.Z-N-g<sha> after it, -dirty with local changes.
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 # Pinned tool versions, run with `go run` so nothing has to be installed first. CI uses the
 # same versions (.github/workflows/ci.yml).
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check check docker clean testportal testportal-dev testportal-e2e
+.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check check docker clean print-version testportal testportal-dev testportal-e2e
 
 all: check build
 
@@ -123,3 +125,7 @@ docker:
 
 clean:
 	rm -rf bin
+
+# The version `make build` stamps; CI passes it to docker build (`make -s print-version`).
+print-version:
+	@echo $(VERSION)

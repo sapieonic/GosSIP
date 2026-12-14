@@ -1,0 +1,40 @@
+name: commitlint
+
+# Conventional Commits on every PR, so that every merge produces a version (the release job
+# in ci.yml): the title (a squash merge of several commits uses it as the commit message) and
+# each commit in the PR (a single-commit squash, a merge commit and a rebase merge keep them).
+# The same rules run locally in the Husky commit-msg hook (commitlint.config.mjs). Make this
+# check required on main, or a non-conventional merge can still land and get no version.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commitlint-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  commitlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | npx --no -- commitlint --verbose
+      - name: PR commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx --no -- commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose

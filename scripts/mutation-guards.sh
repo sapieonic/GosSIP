@@ -26,8 +26,9 @@ else
 fi
 # Copy the tree without .git (in a worktree .git is a file pointing elsewhere), bin, and
 # local dot-directories such as .claude (agent worktrees, each a whole copy of the
-# repository): only .github, which is tracked, is kept.
-excludes=(--exclude=./.git --exclude=./bin --exclude=.claude)
+# repository): only .github, which is tracked, is kept. node_modules (commit hook and
+# release tooling) is left out everywhere.
+excludes=(--exclude=./.git --exclude=./bin --exclude=.claude --exclude=node_modules)
 for d in "$root"/.[!.]*/; do
   [[ -d "$d" ]] || continue
   d="$(basename "$d")"

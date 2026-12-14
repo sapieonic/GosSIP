@@ -14,12 +14,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sapieonic/gossip/internal/buildinfo"
 	"github.com/sapieonic/gossip/internal/testportal/app"
 	"github.com/sapieonic/gossip/internal/testportal/config"
 )
 
-// version is set at build time with -ldflags "-X main.version=…".
-var version = "dev"
+// version is set at build time with -ldflags "-X main.version=…"; main falls back to the
+// version the toolchain recorded (internal/buildinfo). It is on every log line.
+var version = buildinfo.Dev
 
 // Exit codes.
 const (
@@ -29,6 +31,7 @@ const (
 )
 
 func main() {
+	version = buildinfo.Version(version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	code := run(ctx, os.LookupEnv, os.Stdout, os.Stderr)
 	stop()
@@ -43,7 +46,7 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 		_, _ = fmt.Fprintln(stderr, "gossip-testportal: "+firstProblem(err))
 		return exitConfig
 	}
-	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel})).With("version", version)
 	logStartup(log, cfg)
 	a, err := app.New(cfg, version, log)
 	if err != nil {
@@ -58,10 +61,11 @@ func run(ctx context.Context, env func(string) (string, bool), stdout, stderr io
 	return exitOK
 }
 
-// logStartup logs the version, the public URL, the consumer id, the settings the edge needs
-// for this consumer, and each dev switch at warn (§7.3). It never logs a secret.
+// logStartup logs the public URL, the consumer id, the settings the edge needs for this
+// consumer, and each dev switch at warn (§7.3); every line carries the version. It never
+// logs a secret.
 func logStartup(log *slog.Logger, cfg config.Config) {
-	log.Info("starting", "version", version, "public_url", cfg.PublicURL, "consumer", cfg.ConsumerID,
+	log.Info("starting", "public_url", cfg.PublicURL, "consumer", cfg.ConsumerID,
 		"listen", cfg.ListenAddr, "edge_control_url", cfg.EdgeControlURL, "edge_ops_url", cfg.EdgeOpsURL,
 		"admin_view", cfg.AdminToken != "", "allow_drain", cfg.AllowDrain,
 		"allowed_destination_prefixes", strings.Join(cfg.AllowedDestinationPrefixes, ","))

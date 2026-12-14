@@ -189,16 +189,19 @@ jobs:
     needs: [lint, test]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0     # tags, for the version `make` and the images stamp (git describe)
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
       - run: make build
       - run: make testportal
+      # The same version as `make build`: vX.Y.Z on a release, vX.Y.Z-N-g<sha> otherwise.
       - name: docker build
-        run: docker build -f deploy/Dockerfile --build-arg VERSION="${GITHUB_SHA::12}" -t gossip:ci .
+        run: docker build -f deploy/Dockerfile --build-arg VERSION="$(make -s print-version)" -t gossip:ci .
       - name: docker build (test portal target)
-        run: docker build -f deploy/Dockerfile --target testportal --build-arg VERSION="${GITHUB_SHA::12}" -t gossip-testportal:ci .
+        run: docker build -f deploy/Dockerfile --target testportal --build-arg VERSION="$(make -s print-version)" -t gossip-testportal:ci .
       # The edge image (default target) must not contain the test portal. Distroless has no
       # shell, so list the flattened file systems of created (never started) containers; the
       # portal image must contain the binary, which proves the listing works.
@@ -221,9 +224,10 @@ jobs:
 
   # Test portal end to end (test/testportal, build tag testportal, docs/test-portal.md): the
   # edge, the simulated trunk and the portal as processes, driven over HTTP, then the
-  # Playwright browser suite. No npm dependency in the repository: Playwright is installed
-  # globally (pinned) and found through NODE_PATH; GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 makes
-  # a missing node or playwright a failure instead of a skip.
+  # Playwright browser suite. Playwright is not in package.json (that holds only the commit
+  # hook): it is installed globally (pinned) and found through NODE_PATH;
+  # GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1 makes a missing node or playwright a failure instead
+  # of a skip.
   testportal:
     runs-on: ubuntu-latest
     needs: [test]
@@ -275,3 +279,37 @@ jobs:
         run: |
           echo "::remove-matcher owner=go::"
           ./scripts/mutation-guards.sh
+
+  # Every merge to main is released once all of CI has passed on it: semantic-release reads
+  # the Conventional Commits since the last v* tag (.releaserc.json), picks the next semantic
+  # version, pushes the tag and publishes a GitHub release with generated notes. A breaking
+  # change bumps major, feat minor, every other type patch. `make build` and `make docker`
+  # take the version from `git describe --tags`. If main has moved on by the time CI ends,
+  # semantic-release skips this run and the run of the newer commit releases both together.
+  # workflow_dispatch on main re-runs a release by hand.
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: [lint, test, smoke, scenario, fuzz-smoke, vuln, grafana, build, testportal, mutation]
+    timeout-minutes: 10
+    permissions:
+      contents: write       # push the tag and create the release
+      issues: write         # comment on issues fixed by the release
+      pull-requests: write  # comment on PRs included in the release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0     # all history and tags, to find the last release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: .github/release/package-lock.json
+      # Pinned in .github/release (its own lockfile): the root package.json holds only the
+      # commit hook, so developers never install the release tooling.
+      - name: install semantic-release
+        run: npm ci --prefix .github/release --ignore-scripts
+      - name: semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/release/node_modules/.bin/semantic-release
