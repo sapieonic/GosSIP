@@ -11,6 +11,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 )
@@ -26,7 +27,7 @@ type Layer struct {
 
 	mu      sync.RWMutex
 	table   map[dialogKey]*dialog
-	callIDs map[string]int         // live entries of table per Call-ID (HasCallID)
+	callIDs map[string]int         // live entries of table per Call-ID (KnownBytes)
 	tcpUse  map[netip.AddrPort]int // TCP entries of table per peer (ConnInUse)
 	closed  bool
 	inbound atomic.Pointer[InboundHandler]
@@ -103,21 +104,6 @@ func (l *Layer) Len() int {
 	return len(l.table)
 }
 
-// HasCallID reports whether a dialog with this Call-ID is in the routing
-// table: an outbound call from Invite on, an inbound one from the moment
-// its INVITE passed the layer's checks (before Accept), answered or not,
-// until it leaves the table after its linger time. It only takes a read
-// lock and a map lookup, so the SIP stack's read filter may call it for
-// every packet (sip.Config.KnownDialog).
-func (l *Layer) HasCallID(callID string) bool {
-	if callID == "" {
-		return false
-	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.callIDs[callID] > 0
-}
-
 // ConnInUse reports whether a dialog in the routing table, lingering ones
 // included, runs over TCP with remote as its peer address (the trunk
 // address an outbound INVITE went to, or the source of an inbound one). It
@@ -175,6 +161,25 @@ func (l *Layer) unregister(d *dialog) {
 		}
 	}
 	l.mu.Unlock()
+}
+
+// KnownBytes reports whether the routing table holds a dialog with this Call-ID whose
+// local tag is localTag (the To tag of a request the peer sends in it); with an empty
+// localTag, whether it holds any dialog with this Call-ID: an outbound call from Invite on,
+// an inbound one from the moment its INVITE passed the layer's checks (before Accept),
+// answered or not, until it leaves the table after its linger time. It is the SIP stack's
+// per-packet lookup (sip.Config.KnownDialog): a read lock and a map lookup on the bytes of
+// the datagram, converted without allocating. It does not retain its arguments.
+func (l *Layer) KnownBytes(callID, localTag []byte) bool {
+	if len(callID) == 0 {
+		return false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if len(localTag) == 0 {
+		return l.callIDs[string(callID)] > 0
+	}
+	return l.table[dialogKey{callID: string(callID), localTag: string(localTag)}] != nil
 }
 
 func (l *Layer) lookup(callID, localTag string) *dialog {
@@ -242,15 +247,20 @@ func (l *Layer) newOutbound(t Target, p InviteParams) (*dialog, error) {
 	if callID == "" {
 		callID = randomHex(16)
 	}
-	callee := sip.FormatNumber(p.To, t.NumberFormat, t.CountryCode)
-	caller := sip.FormatNumber(p.From, t.NumberFormat, t.CountryCode)
+	// A number the format would turn into another one (a national +91 0… becomes the
+	// international "00…") is never written; session.Manager.Dial refuses it first.
+	callee, okTo := sip.DialString(p.To, t.NumberFormat, t.CountryCode)
+	caller, okFrom := sip.DialString(p.From, t.NumberFormat, t.CountryCode)
+	if !okTo || !okFrom {
+		return nil, fmt.Errorf("%w: number changes meaning in format %q", ErrInvalidTarget, t.NumberFormat)
+	}
 	ruri := siplib.Uri{Scheme: "sip", User: callee, Host: host}
 	if port != 5060 {
 		ruri.Port = port
 	}
 	d := &dialog{
 		l:          l,
-		key:        dialogKey{callID: callID, localTag: siplib.GenerateTagN(16)},
+		key:        dialogKey{callID: callID, localTag: core.NewSIPTag()},
 		transport:  t.Transport,
 		target:     t,
 		dest:       netip.AddrPortFrom(t.Addrs[0].Unmap(), uint16(port)),

@@ -133,7 +133,8 @@ func New(opts Options) (*Server, error) {
 		opts: opts,
 		log:  opts.Logger,
 		now:  opts.Now,
-		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken, metrics: opts.Metrics},
+		auth: &authenticator{consumers: opts.Consumers, admin: opts.AdminToken, metrics: opts.Metrics,
+			limit: newAuthLimiter(opts.Now)},
 		urls: newURLPolicy(allowed, opts.AllowInsecureURLs),
 		idem: newIdemStore(opts.Now, opts.IdempotencyTTL, opts.IdempotencyMaxKeys),
 	}
@@ -156,18 +157,20 @@ func (s *Server) build() http.Handler {
 	api.HandlerWithOptions(si, api.StdHTTPServerOptions{
 		BaseRouter: mux,
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			s.writeError(w, r, &Error{Code: core.ErrInvalidRequest, Message: "invalid parameter",
-				Details: map[string]any{"field": "parameter", "problem": err.Error()}, Err: err})
+			s.writeError(w, r, invalidParameter(err))
 		},
 	})
 	validate := s.opts.Validator.Middleware(func(w http.ResponseWriter, r *http.Request, e *contract.Error) {
 		s.writeError(w, r, invalidRequest(e))
 	})
-	// Outermost first: request id → tracing → metrics → recover → boot id → auth → route
-	// (and path parameters) → handoff (reserved, answered here) → body → validation →
-	// operation handler; every error goes through writeError.
+	// Outermost first: request id → identify (the bearer token is checked, nothing written)
+	// → tracing (a remote parent only for an authenticated caller) → metrics → recover →
+	// boot id → auth (refusals answered) → route (and path parameters) → handoff (reserved,
+	// answered here) → body → validation → operation handler; every error goes through
+	// writeError.
 	chain := []func(http.Handler) http.Handler{
 		requestIDMiddleware,
+		s.auth.identifyMiddleware,
 		tracingMiddleware(s.opts.TracerProvider, s.opts.Propagator),
 		metricsMiddleware(s.opts.Metrics, s.now),
 		recoverMiddleware(s.log),

@@ -54,9 +54,9 @@ func TestSIPStreamFraming(t *testing.T) {
 		{"split in the body", []string{sInvite[:len(sInvite)-2], sInvite[len(sInvite)-2:] + sReInvite}, []Traffic{N, D}, true},
 		{"body is not parsed", []string{bodyWithInvite + sAck}, []Traffic{R, D}, true},
 		{"header end split", []string{strings.TrimSuffix(sOK, "\n"), "\n" + sInvite}, []Traffic{R, N}, true},
-		{"compact l", []string{"SIP/2.0 200 OK\r\nl: 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
-		{"last Content-Length wins", []string{"SIP/2.0 200 OK\r\nContent-Length: 50\r\nContent-Length: 0\r\n\r\n" + sInvite}, []Traffic{R, N}, true},
-		{"folded Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length:\r\n 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
+		{"compact l", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nl: 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
+		{"last Content-Length wins", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nContent-Length: 50\r\nContent-Length: 0\r\n\r\n" + sInvite}, []Traffic{R, N}, true},
+		{"folded Content-Length", []string{"SIP/2.0 200 OK\r\n" + via + "\r\nContent-Length:\r\n 3\r\n\r\nabc" + sInvite}, []Traffic{R, N}, true},
 		{"missing Content-Length", []string{"SIP/2.0 200 OK\r\n" + via + "\r\n\r\n" + sInvite}, nil, false},
 		{"invalid Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length: 1x\r\n\r\n" + sInvite}, nil, false},
 		{"negative Content-Length", []string{"SIP/2.0 200 OK\r\nContent-Length: -1\r\n\r\n"}, nil, false},
@@ -142,6 +142,28 @@ func TestSIPStreamStopsOnRefusal(t *testing.T) {
 	}
 }
 
+// A stream cannot be spoofed blind, so the stray-response check (a UDP guard) does not
+// apply to it: a response without a z9hG4bK branch on a TCP connection is charged as a
+// response and the connection, with every dialog signalled on it, is kept (review D3).
+// Requests behind it are still charged.
+func TestSIPStreamStrayResponseKeepsStream(t *testing.T) {
+	stray := "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP 192.0.2.1;branch=1234\r\n" +
+		"From: <sip:a@b>;tag=1\r\nTo: <sip:c@d>;tag=2\r\nCall-ID: x\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+	s := SIPStream{Known: knownSet("live-1")}
+	var got []Traffic
+	charge := func(k Traffic) bool { got = append(got, k); return k != TrafficStray }
+	if !s.Feed([]byte(stray), charge) {
+		t.Fatal("one stray response failed the stream")
+	}
+	if !s.Feed([]byte(stray+sInvite+byeKnown), charge) {
+		t.Fatal("stream failed after a stray response")
+	}
+	want := []Traffic{TrafficResponse, TrafficResponse, TrafficNew, TrafficKnown}
+	if !slices.Equal(got, want) {
+		t.Fatalf("charged %v, want %v", got, want)
+	}
+}
+
 func TestClassifySIPPipelined(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -151,7 +173,7 @@ func TestClassifySIPPipelined(t *testing.T) {
 		{"response then INVITEs", sOK + sInvite + sInvite, TrafficNew},
 		{"response then re-INVITE", sOK + sReInvite, TrafficDialog},
 		{"responses", sOK + sOK + "\r\n\r\n", TrafficResponse},
-		{"INVITE inside a body", smsg(sInvite, "SIP/2.0 200 OK"), TrafficResponse},
+		{"INVITE inside a body", smsg(sInvite, "SIP/2.0 200 OK", via), TrafficResponse},
 	} {
 		if got := ClassifySIP([]byte(tt.in)); got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
@@ -205,12 +227,10 @@ func FuzzSIPStream(f *testing.F) {
 	})
 }
 
-func parseStream(par *siplib.ParserStream, b []byte, cb func(siplib.Message)) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = errors.New("sipgo panicked")
-		}
-	}()
+// parseStream runs sipgo's stream parser. It does not recover: sipgo's TCP read loop has
+// no recover either, so a panic there would stop the edge, and the fuzz target must fail
+// on it (audit DOS-7).
+func parseStream(par *siplib.ParserStream, b []byte, cb func(siplib.Message)) error {
 	return par.ParseSIPStream(b, cb)
 }
 

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emiago/sipgo"
 	siplib "github.com/emiago/sipgo/sip"
 	"github.com/icholy/digest"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/trunks"
 )
@@ -40,7 +40,7 @@ type Binding struct {
 
 // NewBinding starts a binding for t with a fresh Call-ID and From tag.
 func NewBinding(t trunks.Target) *Binding {
-	return &Binding{Target: t, CallID: rand.Text(), FromTag: rand.Text()[:16]}
+	return &Binding{Target: t, CallID: rand.Text(), FromTag: core.NewSIPTag()}
 }
 
 // Result is the outcome of one REGISTER attempt.
@@ -95,10 +95,6 @@ func (s *SIPSender) Send(ctx context.Context, b *Binding, expires time.Duration)
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	t := b.Target
-	cli := s.stack.Client(t.Transport)
-	if cli == nil {
-		return Result{Err: fmt.Errorf("register: no client for transport %q", t.Transport)}
-	}
 	contact := s.stack.Contact(t.Transport, t.RegisterContactUser())
 	req, err := trunks.NewRegisterRequest(t, contact, expires)
 	if err != nil {
@@ -114,7 +110,7 @@ func (s *SIPSender) Send(ctx context.Context, b *Binding, expires time.Duration)
 		b.authorize(req)
 	}
 
-	res, err := cli.Do(ctx, req)
+	res, err := s.stack.Do(ctx, t.Transport, req)
 	if err != nil {
 		return failure(err)
 	}
@@ -127,10 +123,7 @@ func (s *SIPSender) Send(ctx context.Context, b *Binding, expires time.Duration)
 		if _, err := sip.CheckRealm(res, t.Auth.Realm); err != nil {
 			return Result{Status: res.StatusCode, AuthFailed: true, Err: err}
 		}
-		res, err = cli.DoDigestAuth(ctx, req, res, sipgo.DigestAuth{
-			Username: t.Auth.Username,
-			Password: t.Auth.Password.Reveal(),
-		})
+		res, err = s.stack.DoDigest(ctx, t.Transport, req, res, t.Auth.Username, t.Auth.Password.Reveal())
 		if err != nil {
 			return failure(err)
 		}

@@ -1,40 +1,21 @@
 package session
 
 import (
-	"bytes"
 	"errors"
 	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
+	"github.com/sapieonic/gossip/internal/testutil"
 	"github.com/sapieonic/gossip/internal/ws"
 )
 
-// syncBuffer is a log sink safe for the call goroutines.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
-
-func captureLogs(buf *syncBuffer) func(*Config, *Deps) {
+func captureLogs(buf *testutil.Buffer) func(*Config, *Deps) {
 	return func(_ *Config, d *Deps) {
 		d.Logger = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
@@ -43,7 +24,7 @@ func captureLogs(buf *syncBuffer) func(*Config, *Deps) {
 // A failed socket dial is logged without the stream URL's token, even when the dialer's
 // error carries the full URL.
 func TestSocketDialErrorLoggedRedacted(t *testing.T) {
-	var logs syncBuffer
+	var logs testutil.Buffer
 	r := newRig(t, captureLogs(&logs))
 	const secretURL = "wss://agency.internal/stream?token=SECRET123"
 	r.socks.err = errors.Join(ws.ErrUnavailable, &url.Error{Op: "Get", URL: secretURL, Err: errors.New("connection refused")})
@@ -64,7 +45,7 @@ func TestSocketDialErrorLoggedRedacted(t *testing.T) {
 
 // A failed offer is logged without the offer URL's token.
 func TestOfferErrorLoggedRedacted(t *testing.T) {
-	var logs syncBuffer
+	var logs testutil.Buffer
 	r := newInRig(t, captureLogs(&logs))
 	d, oc := r.arrive(testDID(""))
 	oc.reply <- offerResult{err: &callbacks.OfferError{Kind: callbacks.OfferTransport,

@@ -201,7 +201,10 @@ func (m *Manager) reconcile(ctx context.Context) {
 		l := newLoop(m, tg, cancel)
 		m.loops[key] = l
 		m.wg.Add(1)
-		go l.run(lctx, prev, time.Duration(m.cfg.Rand()*float64(m.cfg.StartSpread)))
+		startDelay := time.Duration(m.cfg.Rand() * float64(m.cfg.StartSpread))
+		core.Go(m.log, core.ComponentRegister, "panic in a REGISTER loop", func() { // audit DOS-7
+			l.run(lctx, prev, startDelay)
+		}, func() { close(l.done); m.wg.Done() })
 	}
 }
 

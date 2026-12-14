@@ -100,6 +100,7 @@ type Stats struct {
 	Lost                  int64         // RFC 3550 cumulative loss of the current source
 	Jitter                time.Duration // RFC 3550 interarrival jitter
 	ForeignDrops          uint64        // packets from a source latching (or the address policy) refused
+	DTMFForeignSSRCDrops  uint64        // telephone-events from the latched source under another SSRC than the call's audio (also in ForeignDrops)
 	RemoteRefused         uint64        // SDP addresses refused by the address policy (nothing is sent to them)
 	InvalidDrops          uint64        // not RTP, wrong version, unknown payload type or size
 	Late, Duplicates      uint64
@@ -168,6 +169,21 @@ type Stream struct {
 	qHead     int
 	qLen      int
 	rtcpPeer  netip.AddrPort
+	// streamSSRC is the SSRC of the call's audio stream from the latched source;
+	// telephone-events with another SSRC are dropped (audit VOIP-6). The first audio or
+	// comfort-noise packet after a latch sets it; another SSRC replaces it only when the
+	// current SSRC has sent nothing for ssrcSwitchSilence and the new one has sent
+	// ssrcSwitchRun consecutive packets (sequence +1) with no packet of the current SSRC
+	// in between: valid audio, or once the current SSRC is silent also comfort noise or
+	// telephone-events. Forgotten on re-latch and media move.
+	streamSSRC    uint32
+	hasStreamSSRC bool
+	streamSSRCAt  time.Time // arrival of the current SSRC's latest packet
+	ssrcCand      uint32
+	ssrcCandSeq   uint16
+	ssrcCandRun   int
+	// warnedDTMFSSRC is set once a telephone-event under another SSRC has been logged.
+	warnedDTMFSSRC bool
 
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -315,6 +331,7 @@ func (s *Stream) SetRemote(r Remote) {
 	}
 	if moved {
 		s.rtcpPeer = netip.AddrPort{}
+		s.hasStreamSSRC, s.ssrcCandRun = false, 0
 		if !s.latch.SetRemote(r.Addr, r.AllowedSourceIPs, now) {
 			s.stats.RemoteRefused++
 			s.log.Warn("rtp remote address refused by policy", "addr", r.Addr.Addr())
@@ -523,6 +540,34 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	}
 	if cur, _ := s.latch.Latched(); cur != prev {
 		s.rtcpPeer = netip.AddrPort{} // re-latched: learn the RTCP peer again
+		s.hasStreamSSRC, s.ssrcCandRun = false, 0
+	}
+	if (isAudio || isCN) && !s.hasStreamSSRC {
+		s.streamSSRC, s.hasStreamSSRC, s.streamSSRCAt = h.SSRC, true, now
+	}
+	// The current SSRC has been silent long enough for another to take over.
+	silent := s.hasStreamSSRC && now.Sub(s.streamSSRCAt) >= ssrcSwitchSilence
+	switch {
+	case !s.hasStreamSSRC:
+	case h.SSRC == s.streamSSRC:
+		s.streamSSRCAt = now
+		s.ssrcCandRun = 0 // the current stream is alive: cancel any switch
+	case isAudio && valid, silent && (isCN || isDTMF && valid):
+		// A carrier that switches SSRC mid-call stops the old SSRC; the new one becomes the
+		// stream once the old has been silent for ssrcSwitchSilence. A spoofer racing the
+		// live stream, however fast it sends, never gets there. Once the old SSRC is silent,
+		// comfort noise and events count too: after a transfer the new stream may carry
+		// nothing else until the caller presses a key (review D2).
+		if s.noteSSRCCandidate(h.SSRC, h.SequenceNumber, now) || !isDTMF {
+			break // this packet is the new stream's, or audio or comfort noise as before
+		}
+		s.dropForeignDTMF(h.SSRC)
+		return nil
+	case isDTMF: // guard:M44 DTMF only from the call's audio SSRC
+		// An RFC 4733 event from another SSRC is not part of the call's stream, even from
+		// the latched address: it could be a spoofer forging the trunk's media address.
+		s.dropForeignDTMF(h.SSRC)
+		return nil
 	}
 	// Accept only lets an invalid packet through from the latched source,
 	// and AcceptExact lets comfort noise latch only the exact SDP address:
@@ -563,6 +608,58 @@ func (s *Stream) handleRTPLocked(b []byte, src netip.AddrPort, now time.Time) []
 	}
 	s.jb.Push(h.SSRC, h.SequenceNumber, h.Timestamp, payload, now)
 	return nil
+}
+
+// ssrcSwitchRun is how many consecutive packets a new SSRC from the latched source must
+// send before it becomes the call's stream (and its DTMF is accepted): audio, or once the
+// current SSRC is silent also comfort noise or telephone-events.
+const ssrcSwitchRun = 3
+
+// ssrcSwitchSilence is how long the current stream SSRC must have sent nothing (no audio,
+// comfort noise or event) before another SSRC may replace it (ADR 0043, audit VOIP-6). A
+// carrier changes SSRC when its SBC re-anchors media, a media server or transcoder takes
+// over, or after a failover: the old stream stops and the new one starts, so the old SSRC
+// goes quiet for good. 300 ms is 15 packet times at 20 ms, well above the jitter a live
+// stream shows and above a jitter buffer's depth, yet short enough that the digits a caller
+// presses after the switch are still heard (an RFC 4733 key press lasts 100 ms or more and
+// the first one after a transfer is seldom within 300 ms of it).
+const ssrcSwitchSilence = 300 * time.Millisecond
+
+// noteSSRCCandidate counts a run of packets (sequence +1) from an SSRC other than the
+// stream's and switches the stream to it after ssrcSwitchRun, once the current SSRC has
+// been silent for ssrcSwitchSilence. The caller passes audio packets, and comfort noise and
+// telephone-events only once the current SSRC is silent. It reports whether the stream
+// switched to ssrc. Caller holds s.mu.
+func (s *Stream) noteSSRCCandidate(ssrc uint32, seq uint16, now time.Time) bool {
+	if s.ssrcCandRun > 0 && ssrc == s.ssrcCand && seq == s.ssrcCandSeq+1 {
+		s.ssrcCandRun++
+	} else {
+		s.ssrcCand, s.ssrcCandRun = ssrc, 1
+	}
+	s.ssrcCandSeq = seq
+	// guard:M44 — no SSRC switch while the current SSRC is still sending
+	if s.ssrcCandRun >= ssrcSwitchRun && now.Sub(s.streamSSRCAt) >= ssrcSwitchSilence {
+		s.streamSSRC, s.streamSSRCAt, s.ssrcCandRun = ssrc, now, 0
+		return true
+	}
+	return false
+}
+
+// dropForeignDTMF drops a telephone-event from the latched source whose SSRC is not the
+// call's audio SSRC, counts it, and logs the first such drop of the stream at warn: RFC 4733
+// §2.1 lets a sender carry events as a separate RTP stream with an SSRC of its own, and a
+// gateway that does so while audio flows loses every digit here (ADR 0043). Caller holds
+// s.mu.
+func (s *Stream) dropForeignDTMF(ssrc uint32) {
+	s.stats.ForeignDrops++
+	s.stats.DTMFForeignSSRCDrops++
+	if s.warnedDTMFSSRC {
+		return
+	}
+	s.warnedDTMFSSRC = true
+	s.log.Warn("rtp: telephone-event under another SSRC than the call's audio dropped; "+
+		"further drops on this stream are only counted",
+		"audio_ssrc", s.streamSSRC, "event_ssrc", ssrc)
 }
 
 func (s *Stream) clockLoop() {

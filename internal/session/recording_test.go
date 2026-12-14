@@ -42,7 +42,7 @@ func TestRecordAtDial(t *testing.T) {
 	}
 	m := recs[0].meta
 	if m.CallID != id || m.Bucket != "agency-rec" || m.Prefix != "gossip/" || m.Region != "ap-south-1" ||
-		m.NextSequence != 3 || m.Direction != core.DirectionOutbound || *m.ClientRef != "lead-1" {
+		m.BucketOwner != "111122223333" || m.NextSequence != 3 || m.Direction != core.DirectionOutbound || *m.ClientRef != "lead-1" {
 		t.Fatalf("meta %+v (ringing and answer emitted: next sequence 3)", m)
 	}
 	if b.tap != recs[0] || !b.cfg.Start.Record {

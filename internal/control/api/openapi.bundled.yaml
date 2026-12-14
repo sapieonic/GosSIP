@@ -20,6 +20,13 @@ info:
       token there gets `401 unauthorized`, and the admin token is not accepted on consumer
       paths (it does not identify a consumer).
     * The API listens on a private address only. Tokens are compared in constant time.
+    * **Failed authentication is throttled per source address** (IPv4 address or IPv6 /64).
+      An address may present a wrong or malformed bearer token 20 times in a row and earns one
+      more attempt every 3 s. Over that budget, a request from the address whose token fails
+      gets `429 rate_limited` with `Retry-After` and `details.reason = auth_failures` instead
+      of 401. A valid token is always accepted, whatever the budget, so a correct client is
+      never refused because another client behind the same address keeps failing; fix that
+      client's token.
 
     ## Isolation between consumers
     Every call, trunk and DID belongs to exactly one consumer. A consumer asking for another
@@ -42,7 +49,7 @@ info:
 
     | code | HTTP | meaning |
     |---|---|---|
-    | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. |
+    | `invalid_request` | 400 | Malformed JSON, unknown field, or a value outside the schema. `details.field`, `details.problem`. For a schema violation `problem` is the rule that failed, a short word: the JSON Schema keyword (`pattern`, `format`, `required`, `type`, `minimum`, `maximum`, `maxLength`, `enum`, `additionalProperties`, ...), `multiple_values` (a parameter given twice), `invalid_json`, or `invalid`; `message` is `<field>: <problem>`. The submitted value is never echoed. |
     | `unauthorized` | 401 | Missing, unknown or wrong kind of bearer token. |
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
@@ -50,9 +57,9 @@ info:
     | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
-    | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes. |
+    | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes, or its path is not canonical: not percent-encoded exactly as it would be sent, or with a `.`/`..` segment, a `;` path parameter, a backslash, `%2F`, `%2E`, `%5C`, `%00` or a full-width `.`, `/` or `\`, or a segment that ends in a dot or encoded white space. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
     | `internal_error` | 500 | Bug or unexpected failure in the edge. |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
@@ -94,7 +101,9 @@ info:
 
     ## Idempotency
     `POST /v1/calls` accepts an `Idempotency-Key` **header** (not a body field), 1–255 printable
-    ASCII characters. Keys are scoped to the consumer and kept for 24 h in memory, at most
+    ASCII characters. A header that is present but empty (or only white space) is refused with
+    `400 invalid_request` (`details.field = Idempotency-Key`, `details.problem = pattern`); it
+    is never treated as "no key". Keys are scoped to the consumer and kept for 24 h in memory, at most
     100 000 completed keys per consumer (operator setting `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER`);
     beyond that the consumer's oldest keys are forgotten early, and a retry with such a key
     dials again.
@@ -118,8 +127,9 @@ info:
 
     ## Tracing
     Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
-    signed; when the edge exports traces it continues that trace (a call placed by
-    `POST /v1/calls` joins it) and otherwise starts a new one. While tracing is on, every
+    signed; when the edge exports traces and the request's bearer token is valid, it continues
+    that trace (a call placed by `POST /v1/calls` joins it); otherwise it starts a new one
+    (for a request that does not authenticate, the incoming `traceparent` is only a span link). While tracing is on, every
     response carries `X-Gossip-Trace-Id` (32 lower-case hex digits): quote it, with
     `X-Request-Id`, when reporting a problem. Callbacks, inbound offers and the media
     WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
@@ -163,7 +173,11 @@ paths:
         outcomes" in the API description. Checks run in this order, and the first failure is
         returned: schema → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
-        `details.problem = no_recording_bucket`) → trunk exists → destination prefix allowed
+        `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
+        in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
+        `details.field = to` or `from`, `details.problem = number_not_dialable_on_trunk`: for
+        example `+910441234567` on a `national_0` trunk with country code 91 would go out as
+        `00441234567`, an international number) → destination prefix allowed
         (trunk `allowed_prefixes` and the edge-wide allowlist: `403 destination_not_allowed`) →
         caller id allowed (trunk `allowed_caller_ids`: `400 invalid_request`,
         `details.field = from`, `details.problem = caller_id_not_allowed`) → draining → trunk down → consumer quota (channels, CPS) → trunk and global capacity
@@ -235,6 +249,7 @@ paths:
                   externalValue: fixtures/call-get-response-ended.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -258,6 +273,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/recording:
     parameters:
@@ -293,6 +309,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -315,6 +332,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/calls/{call_id}/handoff:
     parameters:
@@ -353,6 +371,7 @@ paths:
               schema: {$ref: '#/components/schemas/Call'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
         '501': {$ref: '#/components/responses/NotImplemented'}
   /v1/trunks:
@@ -375,6 +394,7 @@ paths:
                   externalValue: fixtures/trunk-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}:
     parameters:
@@ -428,6 +448,7 @@ paths:
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/InvalidTrunkHost'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -442,6 +463,7 @@ paths:
               schema: {$ref: '#/components/schemas/Trunk'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -458,6 +480,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/trunks/{trunk_id}/check:
     parameters:
@@ -483,6 +506,7 @@ paths:
                   externalValue: fixtures/trunk-check-response.json
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids:
     get:
@@ -509,6 +533,7 @@ paths:
                   externalValue: fixtures/did-list-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/dids/{number}:
     parameters:
@@ -526,7 +551,11 @@ paths:
         only. Claiming one DID more than `GOSSIP_CONSUMER_<ID>_MAX_DIDS` (default 10 000, an
         operator setting) is `400 invalid_request` with `details.field = number`,
         `details.problem = limit_reached`; updating a number the consumer already owns is
-        always allowed.
+        always allowed. When the operator has set number ranges for the consumer
+        (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`, ADR 0039), a number outside them is
+        `403 destination_not_allowed` with `details.number`, `details.allowed_prefixes` (the
+        consumer's ranges) and `details.reason = did_outside_consumer_prefixes`; this check
+        comes before the ownership check, so it never reveals another consumer's claim.
       requestBody:
         required: true
         content:
@@ -551,9 +580,11 @@ paths:
                   externalValue: fixtures/did-put-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/DestinationNotAllowed'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/DidOwnedByOtherConsumer'}
         '422': {$ref: '#/components/responses/UrlNotAllowed'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     get:
       tags:
@@ -568,6 +599,7 @@ paths:
               schema: {$ref: '#/components/schemas/Did'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags:
@@ -580,6 +612,7 @@ paths:
           description: Released.
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/health:
     get:
@@ -612,6 +645,7 @@ paths:
                 consumer:
                   externalValue: fixtures/health-response-consumer.json
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
   /v1/admin/drain:
     post:
@@ -649,6 +683,7 @@ paths:
                   externalValue: fixtures/admin-drain-response.json
         '400': {$ref: '#/components/responses/InvalidRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/AuthFailuresThrottled'}
         '500': {$ref: '#/components/responses/InternalError'}
 webhooks:
   inbound-offer:
@@ -865,7 +900,7 @@ components:
       schema: {$ref: '#/components/schemas/common__BootId'}
     TraceId:
       description: |
-        W3C trace id of the request's trace (the incoming `traceparent`'s, or a new one).
+        W3C trace id of the request's trace (the incoming `traceparent`'s when the request authenticated, or on `GET /v1/health`, which makes no span; otherwise a new one).
         Present while the edge exports traces; absent otherwise.
       schema:
         type: string
@@ -886,7 +921,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: See "Idempotency". Strongly recommended for every dial.
+      description: See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
       schema:
         type: string
         pattern: '^[\x21-\x7E]{1,255}$'
@@ -982,6 +1017,8 @@ components:
           examples:
             e:
               externalValue: fixtures/error-invalid_request.json
+            number_not_dialable_on_trunk:
+              externalValue: fixtures/error-invalid_request-number_not_dialable_on_trunk.json
     Unauthorized:
       description: unauthorized
       headers:
@@ -1004,6 +1041,8 @@ components:
           examples:
             e:
               externalValue: fixtures/error-destination_not_allowed.json
+            did_outside_consumer_prefixes:
+              externalValue: fixtures/error-destination_not_allowed-did_outside_consumer_prefixes.json
     NotFound:
       description: not_found
       content:
@@ -1068,6 +1107,16 @@ components:
               externalValue: fixtures/error-quota_exceeded.json
             rate_limited:
               externalValue: fixtures/error-rate_limited.json
+    AuthFailuresThrottled:
+      description: rate_limited
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/error'}
+          examples:
+            e:
+              externalValue: fixtures/error-rate_limited-auth_failures.json
     InternalError:
       description: internal_error
       content:
@@ -2313,7 +2362,7 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
           allOf:
             - description: "A conflict carries only its documented details keys."

@@ -176,7 +176,7 @@ func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer
 		state:     core.StateDialing,
 		dir:       dir,
 		createdAt: now,
-		sipCallID: strings.ToLower(ulid16()) + "@" + m.cfg.ExternalIP.String(),
+		sipCallID: strings.ToLower(core.NewULID()) + "@" + m.cfg.ExternalIP.String(),
 		rtpReport: adapters.NewRTPReporter(m.d.Metrics, cons.ID, req.TrunkID),
 	}
 	c.ringTimeout = req.RingTimeout
@@ -204,17 +204,16 @@ func (m *Manager) newCall(ctx context.Context, dir core.Direction, cons Consumer
 }
 
 // setSIPCallID sets the SIP Call-ID and adds it to every later log line of the call. Its
-// spans get only the part before the '@' (spanCallID, ADR 0036).
+// spans get the local part of our own Call-ID, or a fingerprint of the trunk's
+// (spanCallID, ADR 0040).
 func (c *call) setSIPCallID(id string) {
 	c.sipCallID = id
-	c.spanSIPCallID = spanCallID(id)
+	c.spanSIPCallID = spanCallID(id, c.dir)
 	c.log = c.logBase.With("sip_call_id", id)
 	if c.spanRec {
 		c.span.SetAttributes(attribute.String(attrSIPCallID, c.spanSIPCallID))
 	}
 }
-
-func ulid16() string { return strings.TrimPrefix(newCallID(), "call_") }
 
 // releaseResources frees what Dial took before the actor started (registration refused):
 // result is why, on the call span that ends here.
@@ -331,6 +330,11 @@ func (c *call) onEvent(ev dialog.Event) {
 		return
 	}
 	c.inviteEvent(ev)
+	if _, ok := ev.(dialog.Answered); ok && c.in2 != nil {
+		// The caller's ACK of our 200: the call is confirmed and no longer counts against
+		// the unconfirmed inbound caps (ADR 0038).
+		c.in2.lease.Confirm()
+	}
 	if _, ok := ev.(dialog.Answered); ok && c.dir == core.DirectionOutbound {
 		// The trunk's 2xx (inbound: the caller's ACK of our 200, counted when sent). A 2xx
 		// with an unusable answer is not counted (failure-mapping.md: answer_unusable).

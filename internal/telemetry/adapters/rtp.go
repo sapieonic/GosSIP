@@ -46,6 +46,7 @@ func (r *RTPReporter) Report(s rtp.Stats) {
 		r.m.RTPLost(c, t, s.Lost-prev.Lost)
 	}
 	r.m.RTPForeignDrops(c, udelta(s.ForeignDrops, prev.ForeignDrops))
+	r.m.RTPDTMFForeignSSRCDrops(c, udelta(s.DTMFForeignSSRCDrops, prev.DTMFForeignSSRCDrops))
 	r.m.RTPInvalidDrops(c, udelta(s.InvalidDrops, prev.InvalidDrops))
 	r.m.RTPUnderruns(c, udelta(s.Underruns, prev.Underruns))
 	if s.PacketsIn > prev.PacketsIn {

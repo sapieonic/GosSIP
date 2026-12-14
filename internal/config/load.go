@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // Error lists every configuration problem found by Load.
@@ -167,7 +169,8 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 	l.validateOTel(cfg)
 
 	sumReserved := 0
-	tokens := map[string]string{} // token value → variable that holds it
+	bucketOwner := map[string]string{} // recording bucket → expected owner account
+	tokens := map[string]string{}      // secret value (token or callback secret) → variable that holds it
 	if !cfg.AdminToken.IsZero() {
 		tokens[cfg.AdminToken.Reveal()] = Prefix + "ADMIN_TOKEN"
 	}
@@ -190,15 +193,64 @@ func (l *loader) validate(cfg *Config, ids []core.ConsumerID) {
 			}
 			tokens[t.Reveal()] = tokVar
 		}
-		if c.RecordingBucket == "" && (c.RecordingPrefix != "" || c.RecordingRegion != "") {
+		switch {
+		case c.RecordingBucket == "" && c.RecordingBucketOwner != "":
+			l.addf(ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), "set without RECORDING_BUCKET")
+		case c.RecordingBucket == "" && (c.RecordingPrefix != "" || c.RecordingRegion != ""):
 			l.addf(ConsumerVarName(id, "RECORDING_BUCKET"), "required when RECORDING_PREFIX or RECORDING_REGION is set")
-		}
-		if c.RecordingBucket != "" && c.RecordingRegion == "" {
-			l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
+		case c.RecordingBucket != "":
+			if prev, ok := bucketOwner[c.RecordingBucket]; ok && prev != c.RecordingBucketOwner {
+				l.addf(ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), "differs from the owner another consumer gives for the same bucket")
+			}
+			bucketOwner[c.RecordingBucket] = c.RecordingBucketOwner
+			if c.RecordingRegion == "" {
+				l.addf(ConsumerVarName(id, "RECORDING_REGION"), "required when RECORDING_BUCKET is set")
+			}
 		}
 	}
+	// A callback secret is a signing key given to one consumer team: it must not
+	// equal any token (which would hand that team a control or the admin token) or another
+	// consumer's callback secret (which would let one consumer sign as the other). Checked
+	// after every token is known, so the error names the callback variable. ADR 0041.
+	for _, id := range ids {
+		secVar := ConsumerVarName(id, "CALLBACK_SECRETS")
+		for _, sec := range cfg.Consumers[id].CallbackSecrets {
+			// guard:M51 — no secret value is held by two variables.
+			if other, dup := tokens[sec.Reveal()]; dup {
+				l.addf(secVar, "a secret is also used by %s; every secret value must be unique", other)
+				continue
+			}
+			tokens[sec.Reveal()] = secVar
+		}
+	}
+	l.validateSharedHosts(cfg, ids)
 	if cfg.GlobalChannels > 0 && sumReserved > cfg.GlobalChannels {
 		l.addf(Prefix+"CONSUMER_<ID>_RESERVED_CHANNELS", "sum of reservations (%d) exceeds GOSSIP_GLOBAL_CHANNELS (%d)",
 			sumReserved, cfg.GlobalChannels)
+	}
+}
+
+// validateSharedHosts refuses two consumers whose allowed URL prefixes name the same host
+// and port (ADR 0041). The allowlist compares paths, but a server routes paths its own way:
+// on a shared host, one consumer could be handed a URL that the server routes to the other
+// consumer's endpoint, signed by the edge.
+func (l *loader) validateSharedHosts(cfg *Config, ids []core.ConsumerID) {
+	owner := map[string]string{} // host:port → variable of the consumer that lists it
+	for _, id := range ids {
+		v := ConsumerVarName(id, "ALLOWED_URL_PREFIXES")
+		mine := map[string]bool{}
+		for _, pre := range cfg.Consumers[id].AllowedURLPrefixes {
+			host, port, ok := urlpolicy.Authority(pre)
+			k := net.JoinHostPort(host, port)
+			if !ok || mine[k] {
+				continue
+			}
+			mine[k] = true
+			if other, dup := owner[k]; dup {
+				l.addf(v, "%s is also allowed for %s; consumers must not share a host and port", k, other)
+				continue
+			}
+			owner[k] = v
+		}
 	}
 }

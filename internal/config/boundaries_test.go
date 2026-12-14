@@ -117,6 +117,10 @@ func TestIntegerBoundaries(t *testing.T) {
 		{name: "GOSSIP_SIP_UDP_PORT", ok: []string{"1", "65535"}, bad: []string{"0", "65536"}},
 		{name: "GOSSIP_SIP_TCP_PORT", ok: []string{"1", "65535"}, bad: []string{"0", "65536"}},
 		{name: "GOSSIP_GLOBAL_CHANNELS", ok: []string{"5000"}, bad: []string{"0", "5001"}}, // 10000-19999 holds 5000 pairs
+		// Two HTTP servers at their cap stay within half of the 65536 descriptors the
+		// process shares with RTP and SIP TCP (review nit 8).
+		{name: "GOSSIP_HTTP_MAX_CONNS", ok: []string{"1", "16384"}, bad: []string{"0", "16385", "100000"}},
+		{name: "GOSSIP_HTTP_MAX_CONNS_PER_IP", ok: []string{"1", "16384"}, bad: []string{"0", "16385"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, v := range tc.ok {
@@ -134,5 +138,15 @@ func TestIntegerBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEveryDurationHasDocumentedMaximum: no duration variable is open-ended; each says
+// "at most …", which TestDurationBoundaries then enforces (audit DOS-5).
+func TestEveryDurationHasDocumentedMaximum(t *testing.T) {
+	for _, v := range Describe() {
+		if strings.Contains(v.Description, "duration or seconds") && atMost.FindStringSubmatch(v.Description) == nil {
+			t.Errorf("%s has no documented maximum", v.Name)
+		}
 	}
 }

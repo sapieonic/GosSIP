@@ -268,6 +268,7 @@ func (c *call) startRecorder() {
 		CallbackURLs: c.req.CallbackURLs,
 		Bucket:       c.cons.RecordingBucket,
 		Region:       c.cons.RecordingRegion,
+		BucketOwner:  c.cons.RecordingBucketOwner,
 		Prefix:       c.cons.RecordingPrefix,
 		NextSequence: c.emitted + 1,
 		TraceParent:  c.traceParent(),

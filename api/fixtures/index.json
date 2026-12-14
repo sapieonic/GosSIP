@@ -260,6 +260,12 @@
       "http_status": 409
     },
     {
+      "fixture": "error-destination_not_allowed-did_outside_consumer_prefixes.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 403
+    },
+    {
       "fixture": "error-destination_not_allowed.json",
       "kind": "error",
       "schema": "schemas/error.json",
@@ -288,6 +294,12 @@
       "kind": "error",
       "schema": "schemas/error.json",
       "http_status": 500
+    },
+    {
+      "fixture": "error-invalid_request-number_not_dialable_on_trunk.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 400
     },
     {
       "fixture": "error-invalid_request.json",
@@ -321,6 +333,12 @@
     },
     {
       "fixture": "error-quota_exceeded.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 429
+    },
+    {
+      "fixture": "error-rate_limited-auth_failures.json",
       "kind": "error",
       "schema": "schemas/error.json",
       "http_status": 429

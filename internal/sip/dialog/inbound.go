@@ -12,6 +12,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sdp"
 	"github.com/sapieonic/gossip/internal/sip"
 )
@@ -250,11 +251,25 @@ func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
 	respond(l.log, tx, siplib.NewResponseFromRequest(req, 100, "Trying", nil))
 	d.arm(tAnswerGuard, d.l.cfg.InboundAnswerTimeout) // before run: no race
 	go d.run()
-	go (*hp)(&InboundDialog{d: d, info: info})
+	go l.routeInbound(*hp, &InboundDialog{d: d, info: info})
 	select {
 	case <-u.finalDone:
 	case <-tx.Done():
 	}
+}
+
+// routeInbound runs the inbound handler (the app's router) on its own goroutine. A panic
+// there is logged without the request, counted (sip_panics_total{component="inbound"})
+// and the caller gets 500, unless the call was already answered or refused; the edge
+// serves on (audit DOS-7, ADR 0042).
+func (l *Layer) routeInbound(h InboundHandler, in *InboundDialog) {
+	defer func() {
+		if core.Contained(l.log, core.ComponentInbound, "panic routing an inbound SIP call", recover()) != nil {
+			defer func() { _ = recover() }()
+			_ = in.Reject(500, sip.Reason{})
+		}
+	}()
+	h(in)
 }
 
 // checkInvite validates a new INVITE before anyone sees it. A non-nil
@@ -314,7 +329,7 @@ func (l *Layer) checkInvite(req *siplib.Request) (*siplib.Response, IncomingCall
 func (l *Layer) newInboundDialog(req *siplib.Request, tx siplib.ServerTransaction, info IncomingCall) *dialog {
 	d := &dialog{
 		l:          l,
-		key:        dialogKey{callID: info.CallID, localTag: siplib.GenerateTagN(16)},
+		key:        dialogKey{callID: info.CallID, localTag: core.NewSIPTag()},
 		transport:  info.Transport,
 		target:     Target{Addrs: []netip.Addr{info.Source.Addr()}, Transport: info.Transport},
 		dest:       info.Source,

@@ -22,6 +22,11 @@ const (
 	// of file descriptors or socket buffers (EMFILE, ENFILE, ENOBUFS).
 	LimitRTPPorts        Limit = "rtp_ports"
 	LimitSystemResources Limit = "system_resources"
+	// Inbound admission (ADR 0038). They refuse inbound INVITEs only (SIP 503 with
+	// Retry-After), never an API request.
+	LimitInboundTrunkCPS            Limit = "inbound_trunk_cps"
+	LimitInboundUnconfirmedTrunk    Limit = "inbound_unconfirmed_trunk"
+	LimitInboundUnconfirmedConsumer Limit = "inbound_unconfirmed_consumer"
 )
 
 // QuotaError means the consumer's own channel maximum or CPS budget is

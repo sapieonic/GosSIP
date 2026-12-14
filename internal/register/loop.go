@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/trunks"
 )
 
@@ -45,10 +46,8 @@ func (l *loop) target() trunks.Target { return l.binding.Target }
 
 // run registers until the loop is stopped, then removes the binding. prev,
 // when not nil, is the previous generation's loop: wait for it to finish
-// unregistering first.
+// unregistering first. The manager closes l.done after it.
 func (l *loop) run(ctx context.Context, prev <-chan struct{}, startDelay time.Duration) {
-	defer l.m.wg.Done()
-	defer close(l.done)
 	if prev != nil {
 		select {
 		case <-prev:
@@ -61,7 +60,7 @@ func (l *loop) run(ctx context.Context, prev <-chan struct{}, startDelay time.Du
 	next := startDelay
 	n423 := 0
 	for l.wait(ctx, next) {
-		res := l.m.cfg.Sender.Send(ctx, l.binding, l.expires)
+		res := l.send(ctx)
 		if ctx.Err() != nil {
 			break // stopped while sending: the outcome no longer matters
 		}
@@ -199,4 +198,13 @@ func (l *loop) unregister(ctx context.Context) {
 	t := l.target()
 	l.m.log.Info("unregistered", "consumer", t.Key.Consumer, "trunk", t.Key.ID,
 		"status", res.Status, "error", res.Err)
+}
+
+// send sends one REGISTER. A panic in it (it parses the registrar's challenge, Expires and
+// Min-Expires) is logged, counted (sip_panics_total{component="register"}) and makes the
+// attempt a failure, which the loop retries with back-off (audit DOS-7, ADR 0042).
+func (l *loop) send(ctx context.Context) Result {
+	return core.Guard(l.m.log, core.ComponentRegister, "panic sending a REGISTER",
+		func(pe *core.PanicError) Result { return Result{Err: pe} },
+		func() Result { return l.m.cfg.Sender.Send(ctx, l.binding, l.expires) })
 }

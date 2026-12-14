@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -136,7 +135,7 @@ type Options struct {
 }
 
 // NewBootID returns a new boot id: "boot_" followed by a ULID (ADR 0003).
-func NewBootID() string { return "boot_" + ulid.Make().String() }
+func NewBootID() string { return "boot_" + core.NewULID() }
 
 // App is the whole edge. Build it with New, then Start and Stop it once each.
 type App struct {
@@ -146,9 +145,14 @@ type App struct {
 	bootID    string
 	startedAt time.Time
 
-	metrics     *telemetry.Metrics
-	ownMetric   bool
-	filter      *netguard.SourceFilter
+	metrics   *telemetry.Metrics
+	ownMetric bool
+	filter    *netguard.SourceFilter
+	// trunkGuard classifies trunk addresses (trunk hosts, inbound sources, and the
+	// destinations of recovered BYEs).
+	trunkGuard trunks.HostGuard
+	// urls is the consumers' URL policy (allowed prefixes, ADR 0022).
+	urls        *urlpolicy.Policy
 	stack       *sip.Stack
 	layer       *dialog.Layer
 	ports       *rtp.PortPool
@@ -274,6 +278,11 @@ func (a *App) buildSIP() error {
 	}
 	a.stack = stack
 	a.onUndo(func() { _ = stack.Close() })
+	// Process-wide, like sipgo's package-level logger that carries the TCP lines.
+	sip.OnParseFailure(a.metrics.SIPParseError)
+	// Panics contained on goroutines that serve no single call (the SIP stack, probes,
+	// REGISTER loops, boot recovery, uploads; ADR 0042) count with consumer none.
+	core.SetPanicCounter(func(component string) { a.metrics.Panic(telemetry.ConsumerNone, component) })
 	dcfg := a.opts.Dialog
 	dcfg.Logger = a.log
 	if dcfg.SessionExpires == 0 && cfg.SessionExpires > 0 {
@@ -355,7 +364,10 @@ func (a *App) buildTrunks() error {
 	for id, c := range cfg.Consumers {
 		quotas[id] = limits.ConsumerQuota{Reserved: c.ReservedChannels, Max: c.MaxChannels, CPS: c.CPS}
 	}
-	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas})
+	lim, err := limits.New(limits.Config{GlobalChannels: cfg.GlobalChannels, Consumers: quotas,
+		InboundTrunkCPS:            cfg.InboundCPSPerTrunk,
+		InboundUnconfirmedTrunk:    cfg.InboundUnconfirmedPerTrunk,
+		InboundUnconfirmedConsumer: cfg.InboundUnconfirmedPerConsumer})
 	if err != nil {
 		return err
 	}
@@ -369,6 +381,7 @@ func (a *App) buildTrunks() error {
 		}
 		guard = pg
 	}
+	a.trunkGuard = guard
 	// The registry and the DID table need each other (DELETE of a trunk that DIDs use;
 	// a DID's trunk must exist), and the register manager needs the registry while the
 	// registry's hooks kick the manager: late-bound through these two.
@@ -405,7 +418,7 @@ func (a *App) buildTrunks() error {
 		return fmt.Errorf("app: fallback clips: %w", err)
 	}
 	a.clips = lib
-	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), Logger: a.log,
+	a.dids = dids.New(dids.Config{Trunks: a.trunks, Clips: lib, MaxDIDs: maxDIDs(cfg), AllowedPrefixes: didPrefixes(cfg), Logger: a.log,
 		OnPut: func(c core.ConsumerID, r dids.PutResult) { a.metrics.DIDPut(string(c), string(r)) }})
 	didCount.set(a.dids)
 	adapters.Inventory(a.metrics, cfg.ConsumerIDs(), a.trunks, a.dids)
@@ -444,6 +457,9 @@ func (a *App) buildTrunks() error {
 }
 
 func (a *App) buildRecording() error {
+	// The consumers' URL policy: the call manager checks URLs at call time with it, and
+	// the uploader re-checks the URLs stored in spool items it resumes (ADR 0042).
+	a.urls = urlpolicy.New(allowedPrefixes(a.cfg), a.cfg.AllowInsecureURLs)
 	spool, err := recording.NewSpool(recording.SpoolOptions{Dir: a.cfg.SpoolDir, Logger: a.log,
 		OnPanic: a.countPanic(core.ComponentRecorder)})
 	if err != nil {
@@ -452,7 +468,7 @@ func (a *App) buildRecording() error {
 	a.spool = spool
 	a.store = a.opts.ObjectStore
 	if a.store == nil {
-		s3, err := recording.NewS3Store(context.Background(), recording.S3Options{})
+		s3, err := recording.NewS3Store(context.Background(), recording.S3Options{BucketOwners: bucketOwners(a.cfg)})
 		if err != nil {
 			return err
 		}
@@ -466,6 +482,9 @@ func (a *App) buildRecording() error {
 		InitialBackoff: a.opts.UploadInitialBackoff, MaxBackoff: a.opts.UploadMaxBackoff,
 		Observer: obs, Logger: a.log,
 		TracerProvider: a.tracerProvider(),
+		CallbackURLAllowed: func(c core.ConsumerID, raw string) bool {
+			return a.urls.Allowed(c, raw, urlpolicy.HTTP)
+		},
 	})
 	if err != nil {
 		return err
@@ -506,7 +525,7 @@ func (a *App) buildCalls() error {
 		Offers: callbacks.NewOfferClient(callbacks.OfferClientOptions{Logger: a.log, HTTPClient: a.egressClient(),
 			TracerProvider: a.tracerProvider()}),
 		Clips:   a.clips,
-		URLs:    urlpolicy.New(allowedPrefixes(cfg), cfg.AllowInsecureURLs),
+		URLs:    a.urls,
 		Metrics: a.metrics, Logger: a.log,
 		Journal:        a.dialogJournal(),
 		TracerProvider: a.tracerProvider(),
@@ -545,12 +564,18 @@ func (a *App) buildControl() error {
 	if err != nil {
 		return fmt.Errorf("app: control listener: %w", err)
 	}
+	cl := newLimitListener(a.controlLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	cl.refused = func(reason string) { a.metrics.HTTPConnectionRefused(telemetry.HTTPServerControl, reason) }
+	a.controlLn = cl
 	ctl := a.controlLn
 	a.onUndo(func() { _ = ctl.Close() })
 	a.opsLn, err = lc.Listen(context.Background(), "tcp", a.cfg.OpsAddr.String())
 	if err != nil {
 		return fmt.Errorf("app: ops listener: %w", err)
 	}
+	ol := newLimitListener(a.opsLn, a.cfg.HTTPMaxConns, a.cfg.HTTPMaxConnsPerIP)
+	ol.refused = func(reason string) { a.metrics.HTTPConnectionRefused(telemetry.HTTPServerOps, reason) }
+	a.opsLn = ol
 	ops := a.opsLn
 	a.onUndo(func() { _ = ops.Close() })
 	errLog := slog.NewLogLogger(a.log.Handler(), slog.LevelWarn)
@@ -788,4 +813,16 @@ func (a *App) rtpConfig() rtp.Config {
 // countPanic counts panics a component contains itself (sip_panics_total).
 func (a *App) countPanic(component string) func(core.ConsumerID) {
 	return func(c core.ConsumerID) { a.metrics.Panic(string(c), component) }
+}
+
+// bucketOwners maps each consumer's recording bucket to its expected owner account
+// (GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER), for S3's ExpectedBucketOwner.
+func bucketOwners(cfg config.Config) map[string]string {
+	m := map[string]string{}
+	for _, c := range cfg.Consumers {
+		if c.RecordingBucket != "" && c.RecordingBucketOwner != "" {
+			m[c.RecordingBucket] = c.RecordingBucketOwner
+		}
+	}
+	return m
 }

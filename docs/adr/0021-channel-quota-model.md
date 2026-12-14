@@ -1,6 +1,7 @@
 # 0021. Channel quotas: reserved, shared and maximum
 
-- Status: Accepted
+- Status: Accepted; the inbound "channels only, no CPS" part is superseded by
+  [0038](0038-inbound-admission.md)
 - Date: 2026-12-08
 - Deciders: lead (confirmed)
 

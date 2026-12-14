@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sapieonic/gossip/internal/core"
 )
 
 // Bounds of GOSSIP_SESSION_EXPIRES: RFC 4028's smallest Min-SE, and the largest Min-SE
@@ -100,10 +102,16 @@ func (l *loader) readFileVariant(name string) (val string, set, handled bool) {
 	return val, true, true
 }
 
+// TestPortalConsumer is the consumer id the manual test portal uses (ADR 0031).
+const TestPortalConsumer core.ConsumerID = "testportal"
+
 // Warnings returns the configuration choices that are valid but risky in production, one
 // sentence each, for the start-up log: no edge-wide destination allowlist (toll fraud
 // with a leaked token), with two or more consumers a consumer without reserved channels
-// whose ceiling is the whole edge (it can starve the others), and OTEL_* variables set
+// whose ceiling is the whole edge (it can starve the others), no cap on inbound calls that
+// are not yet ACKed (spoofed INVITEs can hold the pool), a recording bucket without its
+// expected owner account, a "testportal" consumer outside local development (ADR 0041;
+// the staging edge that runs the portal shows it too, on purpose), and OTEL_* variables set
 // while OTEL_ENABLED is not true (ADR 0032).
 func (c Config) Warnings() []string {
 	var out []string
@@ -113,14 +121,30 @@ func (c Config) Warnings() []string {
 	if len(c.AllowedDestinationPrefixes) == 0 {
 		out = append(out, Prefix+"ALLOWED_DESTINATION_PREFIXES is empty: any destination may be dialled on a trunk without allowed_prefixes; set it (for example +91) to limit toll fraud with a leaked token")
 	}
+	if _, ok := c.Consumers[TestPortalConsumer]; ok && !c.AllowPrivateExternalIP {
+		out = append(out, fmt.Sprintf("consumer %q is configured: the manual test portal belongs on a staging edge on test days only (docs/test-portal.md); remove it from %sCONSUMERS on a production edge", TestPortalConsumer, Prefix))
+	}
+	for _, id := range c.ConsumerIDs() {
+		if cons := c.Consumers[id]; cons.RecordingBucket != "" && cons.RecordingBucketOwner == "" {
+			out = append(out, fmt.Sprintf("%s is not set: uploads to %s do not name the account that must own the bucket, so a bucket of that name re-created in another account would receive recordings; set the 12-digit account id (docs/operations.md, IAM)",
+				ConsumerVarName(id, "RECORDING_BUCKET_OWNER"), ConsumerVarName(id, "RECORDING_BUCKET")))
+		}
+	}
 	if len(c.Consumers) >= 2 {
 		for _, id := range c.ConsumerIDs() {
 			cons := c.Consumers[id]
 			if cons.ReservedChannels == 0 && cons.MaxChannels >= c.GlobalChannels {
-				out = append(out, fmt.Sprintf("%s is 0 and %s equals %sGLOBAL_CHANNELS (%d): one consumer can take every channel and starve the others; set a reservation or a lower ceiling (docs/operations.md, \"Channel quotas\")",
+				out = append(out, fmt.Sprintf("%s is 0 and %s equals %sGLOBAL_CHANNELS (%d): one consumer can take every channel and starve the others, and so can spoofed inbound INVITEs for its DIDs that are never ACKed (each holds a channel for up to 36 s, bounded only by GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK and _PER_CONSUMER); set a reservation or a lower ceiling (docs/operations.md, \"Channel quotas\")",
 					ConsumerVarName(id, "RESERVED_CHANNELS"), ConsumerVarName(id, "MAX_CHANNELS"), Prefix, c.GlobalChannels))
 			}
+			if len(cons.DIDPrefixes) == 0 {
+				out = append(out, fmt.Sprintf("%s is empty: after a restart another consumer can claim this consumer's numbers before it re-pushes them and take their inbound calls; set the number ranges the consumer owns (ADR 0039)",
+					ConsumerVarName(id, "DID_PREFIXES")))
+			}
 		}
+	}
+	if c.InboundUnconfirmedPerTrunk == 0 && c.InboundUnconfirmedPerConsumer == 0 {
+		out = append(out, Prefix+"INBOUND_UNCONFIRMED_PER_TRUNK and "+Prefix+"INBOUND_UNCONFIRMED_PER_CONSUMER are 0: INVITEs from a spoofed trunk address that are never ACKed can hold every channel of the edge for up to 36 s each (ADR 0038)")
 	}
 	return out
 }

@@ -7,7 +7,7 @@ import (
 
 // FuzzParseNumber: numbers come from carriers' user parts. ParseNumber
 // never panics, returns "+" and 1 to 15 digits when it accepts, and what
-// FormatNumber writes for a trunk is read back by ParseNumber as the same
+// formatNumber writes for a trunk is read back by ParseNumber as the same
 // E.164 number for every format.
 func FuzzParseNumber(f *testing.F) {
 	for _, s := range []string{"+919812345678", "09812345678", "9812345678", "00441234567", "anonymous", "+91 (98) 123-45.678", "", "+", "0", "%2B91"} {
@@ -32,7 +32,7 @@ func FuzzParseNumber(f *testing.F) {
 				continue
 			}
 			for _, out := range formats {
-				w := FormatNumber(n, out, cc)
+				w := formatNumber(n, out, cc)
 				back, ok := ParseNumber(w, out, cc)
 				if !ok || back != n {
 					t.Fatalf("%q → %s %q → %q, %v; want %q", user, out, w, back, ok, n)

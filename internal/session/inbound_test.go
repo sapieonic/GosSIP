@@ -508,7 +508,12 @@ func TestInboundOfferAndStart(t *testing.T) {
 	ans := streamAnswer()
 	ans.Record = true
 	ans.CallbackURLs = callbacks.CallbackURLs{Default: "https://agency.internal/cb"}
+	if n := r.lim.confirmed.Load(); n != 0 {
+		t.Fatalf("lease confirmed %d times before the ACK", n)
+	}
 	b := r.stream(d, oc, ans)
+	// The caller's ACK confirms the call: it no longer counts as unconfirmed (ADR 0038).
+	eventually(t, "lease confirmed at the ACK", func() bool { return r.lim.confirmed.Load() == 1 })
 	if d.ringing != 1 {
 		t.Fatalf("%d 180s", d.ringing)
 	}
@@ -583,6 +588,37 @@ func TestInboundRefusals(t *testing.T) {
 				t.Errorf("sip_invites_total{inbound,%s} = %v, want %v", result, got, want)
 			}
 		}
+	})
+	t.Run("inbound admission refusals", func(t *testing.T) {
+		// Above the trunk's inbound call rate or the unconfirmed-call caps (ADR 0038): 503
+		// with Retry-After, counted in sip_limit_refusals_total by limit.
+		var mt *telemetry.Metrics
+		r := newInRig(t, withMetrics(t, &mt))
+		for _, err := range []error{
+			&limits.CapacityError{Limit: limits.LimitInboundTrunkCPS},
+			&limits.CapacityError{Limit: limits.LimitInboundUnconfirmedTrunk},
+			&limits.QuotaError{Limit: limits.LimitInboundUnconfirmedConsumer},
+		} {
+			r.lim.err = err
+			d := newFakeInDialog()
+			r.m.AcceptInbound(d, InboundRoute{DID: testDID("")})
+			if got := d.rejected(); !slices.Equal(got, []int{503}) || d.extra[0][0].Name() != "Retry-After" {
+				t.Fatalf("%v: rejects %v %v", err, got, d.extra)
+			}
+			var l string
+			var ce *limits.CapacityError
+			var qe *limits.QuotaError
+			switch {
+			case errors.As(err, &ce):
+				l = string(ce.Limit)
+			case errors.As(err, &qe):
+				l = string(qe.Limit)
+			}
+			if got := counterSum(t, mt, "sip_limit_refusals_total", map[string]string{"consumer": string(agency), "limit": l}); got != 1 {
+				t.Errorf("sip_limit_refusals_total{limit=%s} = %v, want 1", l, got)
+			}
+		}
+		r.checkReleased()
 	})
 	t.Run("stream_url outside the allowlist", func(t *testing.T) {
 		r := newInRig(t)

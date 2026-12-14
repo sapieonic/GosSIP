@@ -96,9 +96,10 @@ func newITEdge(t *testing.T, ic itConfig) *itEdge {
 	store := recording.NewMemStore()
 	cfg := config.Config{
 		ExternalIP: lo, BindIP: lo,
-		RTPPorts:              itRTPRange(),
-		ControlAddr:           netip.AddrPortFrom(lo, 0),
-		OpsAddr:               netip.AddrPortFrom(lo, 0),
+		RTPPorts:     itRTPRange(),
+		ControlAddr:  netip.AddrPortFrom(lo, 0),
+		OpsAddr:      netip.AddrPortFrom(lo, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: 256, // the configuration defaults
 		AdminToken:            itAdmin,
 		GlobalChannels:        50,
 		DialResponseTimeout:   2 * time.Second,

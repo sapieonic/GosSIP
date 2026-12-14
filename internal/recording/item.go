@@ -24,6 +24,11 @@ type Meta struct {
 	CallbackURLs callbacks.CallbackURLs
 	// Bucket, Region and Prefix are the consumer's recording destination.
 	Bucket, Region, Prefix string
+	// BucketOwner is the AWS account id expected to own Bucket
+	// (GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER); empty: no expectation. It is stored
+	// with the destination, so every upload of this recording is checked against the
+	// account it was recorded for, even after the consumer's bucket changes (audit COV-2).
+	BucketOwner string
 	// NextSequence is the callback sequence the recording callback will carry if the
 	// process dies before the call closes. The session updates it with the value
 	// returned by Dispatcher.EndCall before Enqueue.
@@ -69,6 +74,11 @@ type SpoolItem struct {
 	Bucket       string                 `json:"bucket"`
 	Region       string                 `json:"region"`
 	Prefix       string                 `json:"prefix"`
+	// BucketOwner is the account id expected to own Bucket, fixed with the destination
+	// when recording starts and sent as ExpectedBucketOwner on every upload of the item
+	// ("" when the consumer had none). nil: the item was spooled by a version that did not
+	// store it; the store then falls back to its owner table for the bucket (ADR 0042).
+	BucketOwner *string `json:"bucket_owner,omitempty"`
 	// Key is the object key, fixed when recording starts.
 	Key string `json:"key"`
 	// EventID is the recording callback's event_id, fixed when recording starts so a
@@ -110,6 +120,9 @@ type SpoolItem struct {
 }
 
 const itemVersion = 1
+
+// ownerUnknown reports an item spooled before the bucket owner was stored with it.
+func (it SpoolItem) ownerUnknown() bool { return it.BucketOwner == nil }
 
 // Location returns where the recording is (or will be) stored.
 func (it SpoolItem) Location() Location {

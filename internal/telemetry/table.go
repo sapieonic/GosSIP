@@ -96,6 +96,7 @@ const (
 	mRTPPacketsLost
 	mRTPJitter
 	mRTPForeignDrops
+	mRTPDTMFForeignSSRCDrops
 	mRTPInvalidDrops
 	mRTPUnderruns
 	mMediaWSDropped
@@ -108,6 +109,7 @@ const (
 	mRecordingSpoolFiles
 	mRecordingSpoolBytes
 	mUnknownSourceDrops
+	mParseErrors
 	mCallbacksDelivered
 	mCallbackDeliverySeconds
 	mCallbacksRetried
@@ -125,6 +127,7 @@ const (
 	mDIDs
 	mBuildInfo
 	mPanics
+	mHTTPConnsRefused
 	// Call setup and media quality (design §3.1).
 	mPostDialDelay
 	mAnswerDelay
@@ -211,6 +214,9 @@ var table = [numMetrics]Def{
 	mRTPForeignDrops: {"sip_rtp_foreign_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer},
 		"RTP packets dropped because they came from a source latching refused.", nil},
+	mRTPDTMFForeignSSRCDrops: {"sip_rtp_dtmf_foreign_ssrc_drops_total", Counter, "{packet}",
+		[]string{LabelConsumer},
+		"RFC 4733 telephone-event packets from the latched source dropped because their SSRC was not the call's audio SSRC (also in sip_rtp_foreign_drops_total); a steady rate means a gateway that sends DTMF as a separate RTP stream, whose digits are lost.", nil},
 	mRTPInvalidDrops: {"sip_rtp_invalid_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer},
 		"Packets on an RTP port dropped as invalid (not RTP, unknown payload type or size).", nil},
@@ -246,7 +252,10 @@ var table = [numMetrics]Def{
 		"Bytes of recordings waiting in the local spool (consumer is always none: one total for the process).", nil},
 	mUnknownSourceDrops: {"sip_unknown_source_drops_total", Counter, "{packet}",
 		[]string{LabelConsumer, LabelTransport, LabelReason},
-		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited or too_many_connections).", nil},
+		"SIP packets or connections dropped by the source filter (consumer is always none; reason unknown_source, rate_limited, too_many_connections, stray_response or too_large).", nil},
+	mParseErrors: {"sip_parse_errors_total", Counter, "{message}",
+		[]string{LabelConsumer},
+		"SIP messages from allowed sources that could not be parsed (consumer is always none). Each is logged without its content, at most a few lines a second (ADR 0040).", nil},
 	mCallbacksDelivered: {"sip_callbacks_delivered_total", Counter, "{callback}",
 		[]string{LabelConsumer, LabelEvent},
 		"Callbacks the consumer acknowledged with 2xx.", nil},
@@ -273,10 +282,10 @@ var table = [numMetrics]Def{
 		"Requests that reused an Idempotency-Key (replayed, conflict, in_progress).", nil},
 	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelLimit},
-		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
+		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports, system_resources; inbound only: inbound_trunk_cps, inbound_unconfirmed_trunk, inbound_unconfirmed_consumer), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},
 	mDIDPuts: {"sip_did_puts_total", Counter, "{request}",
 		[]string{LabelConsumer, LabelResult},
-		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached); a rising owned_by_other rate suggests number enumeration.", nil},
+		"PUT /v1/dids/{number} requests, by result (created, replaced, owned_by_other, trunk_not_found, invalid, limit_reached, not_allowed: outside the consumer's GOSSIP_CONSUMER_<ID>_DID_PREFIXES); a rising owned_by_other rate suggests number enumeration.", nil},
 	mDrainState: {"sip_drain_state", Gauge, "{state}",
 		[]string{LabelConsumer},
 		"1 while the process is draining, 0 while serving (consumer is always none).", nil},
@@ -297,7 +306,10 @@ var table = [numMetrics]Def{
 		"Always 1; the labels carry the running version and Go version (the only metric without a consumer label).", nil},
 	mPanics: {"sip_panics_total", Counter, "{panic}",
 		[]string{LabelConsumer, LabelComponent},
-		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound); the call ends with internal_error, or for callbacks and recorder only the event or recording is lost.", nil},
+		"Panics recovered in a per-call goroutine (component session, dialog, media, rtp, ws, callbacks, recorder or inbound; the call ends with internal_error, or for callbacks and recorder only the event or recording is lost) or, with consumer none, on a goroutine that serves no single call (component sip: that request gets 500 or that datagram is dropped; inbound: the new call gets 500; trunks: the probe counts as an error; register: the attempt fails and is retried; recovery: that BYE counts as failed; uploader: the attempt counts as failed and is retried, or given up at the maximum spool age).", nil},
+	mHTTPConnsRefused: {"sip_http_connections_refused_total", Counter, "{connection}",
+		[]string{LabelConsumer, LabelComponent, LabelReason},
+		"Connections the control or ops HTTP server (component control or ops) closed at accept because they would exceed a cap: reason per_ip (GOSSIP_HTTP_MAX_CONNS_PER_IP) or total (GOSSIP_HTTP_MAX_CONNS); consumer is always none. A steady per_ip rate is often consumers behind one NAT address sharing the per-IP cap.", nil},
 	mPostDialDelay: {"sip_post_dial_delay_seconds", Histogram, "s",
 		[]string{LabelConsumer, LabelTrunk},
 		"Outbound calls: time from sending the INVITE to the first 180 or 183 (post-dial delay), once per call that rang.", postDialBuckets},

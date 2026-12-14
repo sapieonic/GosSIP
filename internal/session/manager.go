@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sapieonic/gossip/internal/callbacks"
@@ -45,6 +44,9 @@ type Consumer struct {
 	InboundOfferURL string
 	// Recording destination; an empty bucket means the consumer cannot record.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
+	// RecordingBucketOwner is the account id expected to own RecordingBucket; it is
+	// stored with each recording (empty: no expectation).
+	RecordingBucketOwner string
 }
 
 // ConsumersFromConfig builds the consumer table from the edge configuration.
@@ -54,6 +56,7 @@ func ConsumersFromConfig(cs map[core.ConsumerID]config.Consumer) map[core.Consum
 		out[id] = Consumer{
 			ID: id, Secrets: c.CallbackSecrets, InboundOfferURL: c.InboundOfferURL,
 			RecordingBucket: c.RecordingBucket, RecordingPrefix: c.RecordingPrefix, RecordingRegion: c.RecordingRegion,
+			RecordingBucketOwner: c.RecordingBucketOwner,
 		}
 	}
 	return out
@@ -265,8 +268,8 @@ func (m *Manager) Close() {
 	m.bg.Wait()
 }
 
-func newCallID() string   { return "call_" + ulid.Make().String() }
-func newStreamID() string { return "str_" + ulid.Make().String() }
+func newCallID() string   { return "call_" + core.NewULID() }
+func newStreamID() string { return "str_" + core.NewULID() }
 
 // lookup returns the consumer's call and its actor (nil once ended); another consumer's
 // call is not found (ADR 0019), nor is one that ended Retention ago or was evicted.
@@ -510,9 +513,13 @@ func (m *Manager) trunkDownRetry(key core.TrunkKey) int {
 	return secondsCeil(m.cfg.TrunkDownRetryAfter)
 }
 
+// ProblemNumberNotDialable is details.problem of a dial whose to or from the trunk's
+// number_format would turn into another number (400 invalid_request, ADR 0037).
+const ProblemNumberNotDialable = "number_not_dialable_on_trunk"
+
 // Dial places an outbound call and returns at the first 1xx (the call in state
 // core.StateDialing or core.StateRinging), with a typed error for a failure before the INVITE (not_found for the trunk,
-// destination_not_allowed, draining, trunk_down, limits errors), or with a *Pre1xxFailure
+// invalid_request for a number the trunk cannot carry unchanged, destination_not_allowed, draining, trunk_down, limits errors), or with a *Pre1xxFailure
 // for an attempt that ended before any 1xx. It bounds its own wait (DialResponseTimeout).
 func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) (CallView, error) {
 	cons, ok := m.cfg.Consumers[c]
@@ -527,6 +534,15 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 	tgt, ok := m.d.Trunks.Target(key)
 	if !ok {
 		return CallView{}, notFound("trunk", req.TrunkID)
+	}
+	// The allowlists below match E.164 strings; they hold for what the carrier dials only
+	// when the trunk's number format carries the number unchanged (ADR 0037).
+	for _, n := range [...]struct{ field, number string }{{"to", req.To}, {"from", req.From}} {
+		if !tgt.Dialable(n.number) {
+			return CallView{}, &Error{Code: core.ErrInvalidRequest,
+				Message: n.field + " cannot be written in this trunk's number_format without changing the number",
+				Details: map[string]any{"field": n.field, "problem": ProblemNumberNotDialable}}
+		}
 	}
 	if !tgt.DestinationAllowed(req.To) {
 		return CallView{}, &Error{Code: core.ErrDestinationNotAllowed, Message: "destination is not allowed on this trunk",

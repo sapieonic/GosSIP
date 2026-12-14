@@ -51,8 +51,13 @@ func TestSIPCallID(t *testing.T) {
 	}
 }
 
-func knownSet(ids ...string) func([]byte) bool {
-	return func(b []byte) bool {
+// knownSet holds one dialog per Call-ID in ids, each with local tag "1" (the To tag of
+// byeKnown).
+func knownSet(ids ...string) func(callID, toTag []byte) bool {
+	return func(b, tag []byte) bool {
+		if len(tag) > 0 && string(tag) != "1" {
+			return false
+		}
 		for _, id := range ids {
 			if string(b) == id {
 				return true
@@ -71,29 +76,68 @@ func TestClassifySIPKnown(t *testing.T) {
 	}{
 		{"known BYE", byeKnown, TrafficKnown},
 		{"forged BYE goes to the tight bucket", byeForged, TrafficNew},
-		{"known in-dialog OPTIONS", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		// A live Call-ID with a To tag the edge did not issue is not a known dialog (DOS-1).
+		{"forged To tag on a live Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=2", "Call-ID: live-1"), TrafficNew},
+		{"forged To tag on a live re-INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=2", "Call-ID: live-1"), TrafficNew},
+		{"tag sipgo reads with a trailing space", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1 ;x=y", "Call-ID: live-1"), TrafficNew},
+		{"known BYE, tag then other parameter", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1;x=y", "Call-ID: live-1"), TrafficKnown},
+		// Any request a peer may send inside a dialog the edge holds is known with the
+		// edge's tag: an in-dialog OPTIONS keep-alive must not take from the bucket new
+		// INVITEs need (ADR 0042). REGISTER and PUBLISH never belong to a dialog.
+		{"in-dialog OPTIONS keep-alive", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog MESSAGE", msg("MESSAGE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog NOTIFY", msg("NOTIFY sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog REFER", msg("REFER sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"in-dialog SUBSCRIBE", msg("SUBSCRIBE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"OPTIONS with a forged To tag on a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=2", "Call-ID: live-1"), TrafficNew},
+		{"tagged OPTIONS with an unknown Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: gone"), TrafficNew},
+		{"tagged REGISTER with a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"tagged PUBLISH with a live Call-ID", msg("PUBLISH sip:x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
+		{"known INFO", msg("INFO sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known UPDATE", msg("UPDATE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known PRACK", msg("PRACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		// Two To headers: sipgo reads the last (untagged) one, so this is a new INVITE.
+		{"two To headers with a live Call-ID", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "To: <sip:b@x>"), TrafficNew},
+		{"two To headers on a known BYE", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficNew},
 		{"unknown ACK", msg("ACK sip:a@x SIP/2.0", "Call-ID: gone"), TrafficNew},
-		{"known CANCEL", msg("CANCEL sip:a@x SIP/2.0", "Call-ID: live-1"), TrafficKnown},
+		// A CANCEL (and an ACK without a To tag) names no dialog: with a live Call-ID it
+		// takes from the dialog bucket, not from none.
+		{"known CANCEL", msg("CANCEL sip:a@x SIP/2.0", "Call-ID: live-1"), TrafficDialog},
 		{"new INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: fresh"), TrafficNew},
+		// A live Call-ID exempts only in-dialog requests (VOIP-2): anything that could start
+		// a dialog or is out of dialog takes the tight bucket whatever its Call-ID.
+		{"new INVITE reusing a live Call-ID", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"OPTIONS reusing a live Call-ID", msg("OPTIONS sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"REGISTER reusing a live Call-ID", msg("REGISTER sip:x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"BYE without To tag reusing a live Call-ID", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficNew},
+		{"known re-INVITE", msg("INVITE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
+		{"known ACK without To tag", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>", "Call-ID: live-1"), TrafficDialog},
+		{"known ACK", msg("ACK sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1"), TrafficKnown},
 		{"duplicate Call-ID never known", msg("BYE sip:a@x SIP/2.0", "To: <sip:b@x>;tag=1", "Call-ID: live-1", "Call-ID: x"), TrafficNew},
-		{"response untouched", msg("SIP/2.0 200 OK", "Call-ID: x"), TrafficResponse},
+		{"response untouched", msg("SIP/2.0 200 OK", via, "Call-ID: x"), TrafficResponse},
 		{"keep-alive untouched", "\r\n\r\n", TrafficDialog},
 		{"garbage with known Call-ID", msg("garbage", "Call-ID: live-1"), TrafficNew},
 		{"known behind forged", byeKnown + byeForged, TrafficNew},
 		{"forged behind known", byeForged + byeKnown, TrafficNew},
-		{"response then known", msg("SIP/2.0 200 OK", "Content-Length: 0") + byeKnown, TrafficKnown},
+		{"response then known", msg("SIP/2.0 200 OK", via, "Content-Length: 0") + byeKnown, TrafficKnown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := ClassifySIPKnown([]byte(tt.in), known); got != tt.want {
 				t.Fatalf("ClassifySIPKnown = %v, want %v", got, tt.want)
 			}
+			if got := ClassifySIPDatagram([]byte(tt.in), known); got != tt.want {
+				t.Fatalf("ClassifySIPDatagram = %v, want %v", got, tt.want)
+			}
 		})
 	}
 	// Without a lookup nothing changes.
 	for _, tt := range classifyCases {
-		if got := ClassifySIPKnown([]byte(tt.in), nil); got != tt.want {
-			t.Errorf("%s: ClassifySIPKnown(nil) = %v, want %v", tt.name, got, tt.want)
+		if got := ClassifySIPDatagram([]byte(tt.in), nil); got != tt.want {
+			t.Errorf("%s: ClassifySIPDatagram(nil) = %v, want %v", tt.name, got, tt.want)
+		}
+		if got, want := ClassifySIPKnown([]byte(tt.in), nil), ClassifySIP([]byte(tt.in)); got != want {
+			t.Errorf("%s: ClassifySIPKnown(nil) = %v, ClassifySIP %v", tt.name, got, want)
 		}
 	}
 }
@@ -119,6 +163,36 @@ func TestKnownDialogSurvivesSpoofedFlood(t *testing.T) {
 	}
 	if v := f.Check(netip.MustParseAddr("81.2.69.11"), TrafficKnown, now); v != DropUnknown {
 		t.Fatalf("known dialog from an unknown source = %v, want unknown_source", v)
+	}
+}
+
+// Requests of a known dialog take from a bucket of their own (DOS-1, ADR 0042): a source
+// that floods them in a dialog it holds is limited, and neither the tight nor the dialog
+// bucket pays for it.
+func TestKnownDialogBucket(t *testing.T) {
+	f := NewSourceFilter(Limits{Rate: 1, Burst: 3, DialogRate: 1, DialogBurst: 3, KnownRate: 1, KnownBurst: 10})
+	ip := netip.MustParseAddr("81.2.69.10")
+	f.Update([]netip.Prefix{netip.PrefixFrom(ip, 32)})
+	now := time.Unix(1000, 0)
+	k := ClassifySIPKnown([]byte(byeKnown), knownSet("live-1"))
+	if k != TrafficKnown {
+		t.Fatalf("known BYE = %v", k)
+	}
+	for i := range 10 {
+		if v := f.Check(ip, k, now); v != Allowed {
+			t.Fatalf("known request %d = %v, want allowed", i, v)
+		}
+	}
+	if v := f.Check(ip, k, now); v != DropRateLimited {
+		t.Fatalf("known request over the bucket = %v, want rate_limited", v)
+	}
+	for _, other := range []Traffic{TrafficNew, TrafficDialog} {
+		if v := f.Check(ip, other, now); v != Allowed {
+			t.Fatalf("%v after the known bucket ran dry = %v, want allowed", other, v)
+		}
+	}
+	if v := f.Check(ip, k, now.Add(time.Second)); v != Allowed {
+		t.Fatalf("known request after refill = %v, want allowed", v)
 	}
 }
 
@@ -258,14 +332,15 @@ func FuzzClassifySIPKnown(f *testing.F) {
 	}
 	f.Add([]byte(byeKnown + byeForged))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if k := ClassifySIPKnown(b, func([]byte) bool { return false }); k == TrafficKnown ||
+		if k := ClassifySIPKnown(b, func(_, _ []byte) bool { return false }); k == TrafficKnown ||
 			k == TrafficDialog && len(bytes.Trim(b, "\r\n")) > 0 && ClassifySIP(b) != TrafficDialog {
 			t.Fatalf("nothing known, classified %v", k)
 		}
-		var seen []byte // the first message's Call-ID: the one sipgo parses
-		k := ClassifySIPKnown(b, func(id []byte) bool {
+		var seen, seenTag []byte // the first message's Call-ID and To tag: the ones sipgo parses
+		k := ClassifySIPKnown(b, func(id, tag []byte) bool {
 			if seen == nil {
 				seen = append([]byte{}, id...)
+				seenTag = append([]byte{}, tag...)
 			}
 			return true
 		})
@@ -282,6 +357,21 @@ func FuzzClassifySIPKnown(f *testing.F) {
 		}
 		if h := req.CallID(); h == nil || h.Value() != string(seen) {
 			t.Fatalf("known Call-ID %q, sipgo parsed %v", seen, h)
+		}
+		// Only an in-dialog request of a dialog-layer method, named by the To tag sipgo
+		// sees, takes the known bucket (VOIP-2, DOS-1).
+		switch req.Method {
+		case siplib.ACK, siplib.BYE, siplib.INVITE, siplib.UPDATE, siplib.INFO, siplib.PRACK:
+		default:
+			t.Fatalf("known %s", req.Method)
+		}
+		if n := len(req.GetHeaders("To")); n != 1 {
+			t.Fatalf("known %s with %d To headers", req.Method, n)
+		}
+		if to := req.To(); to == nil {
+			t.Fatalf("known %s without To", req.Method)
+		} else if tag, _ := to.Params.Get("tag"); tag == "" || tag != string(seenTag) {
+			t.Fatalf("known %s with tag %q, sipgo sees To tag %q in %q", req.Method, seenTag, tag, to.Value())
 		}
 	})
 }

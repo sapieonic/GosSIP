@@ -534,9 +534,10 @@ func (f *fakeCallbacks) began(id string) bool {
 // ---- limits and trunks ----
 
 type fakeLimits struct {
-	err    error
-	active atomic.Int64
-	taken  atomic.Int64
+	err       error
+	active    atomic.Int64
+	taken     atomic.Int64
+	confirmed atomic.Int64
 }
 
 type fakeLease struct {
@@ -545,6 +546,9 @@ type fakeLease struct {
 }
 
 func (l *fakeLease) Release() { l.once.Do(func() { l.l.active.Add(-1) }) }
+
+// Confirm counts the inbound calls confirmed by the caller's ACK.
+func (l *fakeLease) Confirm() { l.l.confirmed.Add(1) }
 
 func (f *fakeLimits) AcquireOutbound(context.Context, core.ConsumerID, limits.Trunk) (limits.Lease, error) {
 	if f.err != nil {
@@ -555,8 +559,13 @@ func (f *fakeLimits) AcquireOutbound(context.Context, core.ConsumerID, limits.Tr
 	return &fakeLease{l: f}, nil
 }
 
-func (f *fakeLimits) AcquireInbound(core.ConsumerID, limits.Trunk) (limits.Lease, error) {
-	return f.AcquireOutbound(context.Background(), "", limits.Trunk{})
+func (f *fakeLimits) AcquireInbound(core.ConsumerID, limits.Trunk) (limits.InboundLease, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.active.Add(1)
+	f.taken.Add(1)
+	return &fakeLease{l: f}, nil
 }
 
 type fakeTrunks struct {
@@ -714,7 +723,7 @@ func newRig(t *testing.T, mods ...func(*Config, *Deps)) *rig {
 		ExternalIP: netip.MustParseAddr("198.51.100.7"),
 		Consumers: map[core.ConsumerID]Consumer{
 			agency: {ID: agency, Secrets: []core.Secret{"s1"}, RecordingBucket: "agency-rec",
-				RecordingPrefix: "gossip/", RecordingRegion: "ap-south-1"},
+				RecordingPrefix: "gossip/", RecordingRegion: "ap-south-1", RecordingBucketOwner: "111122223333"},
 			voiceCore: {ID: voiceCore, Secrets: []core.Secret{"s2"}},
 		},
 	}

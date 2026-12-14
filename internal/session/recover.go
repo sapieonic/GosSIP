@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/sapieonic/gossip/internal/sip"
 	"github.com/sapieonic/gossip/internal/sip/dialog"
 	"github.com/sapieonic/gossip/internal/telemetry"
+	"github.com/sapieonic/gossip/internal/urlpolicy"
 )
 
 // journalDialog saves the call in the crash-recovery journal (ADR 0030) once its dialog
@@ -79,6 +82,11 @@ type RecoverOptions struct {
 	ByeAttempts int
 	// Parallel caps the calls recovered at once (default 32).
 	Parallel int
+	// DestProblem, if set, checks each entry's BYE destination (Dest, and Redial when
+	// set) as a trunk address is checked at call time: "" allows it, anything else is
+	// the reason it is refused (trunks.HostGuard.DestinationProblem). A refused Dest skips
+	// the BYE; a refused Redial is dropped. nil checks nothing (tests).
+	DestProblem func(netip.Addr) string
 	// Done, if set, is called for each entry once its BYE was attempted and its callback
 	// queued (the journal removes the entry there).
 	Done func(callID string)
@@ -95,8 +103,10 @@ type RecoverReport struct {
 	// the dialog); ByeChallenged: 401/407, which a restart cannot answer (the trunk's
 	// credentials come back only when its consumer re-pushes it, after recovery, and the
 	// journal never stores them): the leg may stay up until the carrier's timers end it;
-	// ByeFailed: no response, a transport error or an unusable record.
-	ByeOK, ByeRefused, ByeChallenged, ByeFailed int
+	// ByeFailed: no response, a transport error or an unusable record; ByeSkipped: the
+	// entry's destination is not an address a trunk can have (DestProblem), so no BYE
+	// was sent.
+	ByeOK, ByeRefused, ByeChallenged, ByeFailed, ByeSkipped int
 	// RecordingsPending counts calls whose recording callback follows.
 	RecordingsPending int
 }
@@ -137,10 +147,9 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 			break
 		}
 		wg.Add(1)
-		go func() {
-			defer func() { <-sem; wg.Done() }()
+		core.Go(m.log, core.ComponentRecovery, "panic recovering a crashed call", func() { // audit DOS-7
 			span := m.startRecoverSpan(ctx, e, o.Link)
-			bye := m.recoverBye(ctx, e, o, span.SpanContext())
+			bye := m.safeRecoverBye(ctx, e, o, span.SpanContext())
 			pending := m.recoverCallback(e, restart, o.Recordings, span.SpanContext())
 			if span.IsRecording() {
 				span.SetAttributes(attribute.String("bye", bye.String()), attribute.Bool("recording_pending", pending))
@@ -155,6 +164,8 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 				rep.ByeRefused++
 			case byeChallenged:
 				rep.ByeChallenged++
+			case byeSkipped:
+				rep.ByeSkipped++
 			default:
 				rep.ByeFailed++
 			}
@@ -165,7 +176,7 @@ func (m *Manager) RecoverDialogs(ctx context.Context, entries []journal.Entry, o
 			if o.Done != nil {
 				o.Done(e.CallID)
 			}
-		}()
+		}, func() { <-sem; wg.Done() })
 	}
 	wg.Wait()
 	return rep
@@ -197,6 +208,7 @@ const (
 	byeOK
 	byeRefused
 	byeChallenged
+	byeSkipped
 )
 
 // String is the bye attribute of call.recover.
@@ -208,8 +220,19 @@ func (b byeOutcome) String() string {
 		return "refused"
 	case byeChallenged:
 		return "challenged"
+	case byeSkipped:
+		return "skipped"
 	}
 	return "failed"
+}
+
+// safeRecoverBye is recoverBye with a panic (in the journal record or the trunk's answer)
+// logged, counted (sip_panics_total{component="recovery"}) and taken as a failed BYE, so
+// the call's final callback still goes out (audit DOS-7, ADR 0042).
+func (m *Manager) safeRecoverBye(ctx context.Context, e journal.Entry, o RecoverOptions, sc trace.SpanContext) byeOutcome {
+	return core.Guard(m.log, core.ComponentRecovery, "panic sending the BYE of a crashed call",
+		func(*core.PanicError) byeOutcome { return byeFailed },
+		func() byeOutcome { return m.recoverBye(ctx, e, o, sc) })
 }
 
 func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOptions, sc trace.SpanContext) byeOutcome {
@@ -218,6 +241,20 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 	}
 	log := telemetry.LoggerWithSpan(m.log, sc).With("call_id", e.CallID, "consumer", string(e.Consumer), "sip_call_id", e.Dialog.CallID)
 	r := e.Dialog
+	if o.DestProblem != nil { // guard:M59
+		if p := o.DestProblem(r.Dest.Addr()); p != "" {
+			log.Warn("recovered call: journal BYE destination is not an address a trunk can have; no BYE sent",
+				"dest", r.Dest.String(), "problem", p)
+			return byeSkipped
+		}
+		if r.Redial.IsValid() {
+			if p := o.DestProblem(r.Redial.Addr()); p != "" {
+				log.Warn("recovered call: journal redial address is not an address a trunk can have; dropped",
+					"redial", r.Redial.String(), "problem", p)
+				r.Redial = netip.AddrPort{}
+			}
+		}
+	}
 	for attempt := 1; ; attempt++ {
 		actx, cancel := context.WithTimeout(ctx, o.ByeTimeout)
 		err := o.Byer.ByeFromRecord(actx, r, RestartReason)
@@ -241,6 +278,26 @@ func (m *Manager) recoverBye(ctx context.Context, e journal.Entry, o RecoverOpti
 		}
 		r.CSeq++ // a new transaction
 	}
+}
+
+// recoveredURLs returns the per-call callback URLs of a journal entry that the consumer's
+// current allowed prefixes still accept (ADR 0022): an entry outlives configuration
+// changes, and the journal is trusted for its shape only (audit COV-1). A refused URL is
+// dropped, so its event goes to the consumer's configured URL instead. An unknown consumer
+// keeps none; the dispatcher drops its events anyway.
+func (m *Manager) recoveredURLs(e journal.Entry, log *slog.Logger) callbacks.CallbackURLs {
+	u := e.CallbackURLs
+	for _, f := range u.Fields() {
+		if *f == "" {
+			continue
+		}
+		if m.d.URLs == nil || !m.d.URLs.Allowed(e.Consumer, *f, urlpolicy.HTTP) { // guard:M66
+			log.Warn("recovered call: stored callback URL outside the consumer's allowed prefixes; dropped",
+				"call_id", e.CallID, "consumer", string(e.Consumer), "url", urlpolicy.Redact(*f))
+			*f = ""
+		}
+	}
+	return u
 }
 
 // recoverCallback emits the final callback of a recovered call and stores its ended view.
@@ -282,7 +339,7 @@ func (m *Manager) recoverCallback(e journal.Entry, restart time.Time, recs Recor
 	} else {
 		ev = &callbacks.Hangup{Envelope: env, Leg: leg, Outcome: out}
 	}
-	m.d.Callbacks.BeginCall(e.CallID, callbacks.CallConfig{URLs: e.CallbackURLs, NextSequence: max(e.NextSequence, 1), Trace: sc})
+	m.d.Callbacks.BeginCall(e.CallID, callbacks.CallConfig{URLs: m.recoveredURLs(e, log), NextSequence: max(e.NextSequence, 1), Trace: sc})
 	m.d.Callbacks.Emit(ev)
 	next := m.d.Callbacks.EndCall(e.CallID)
 	if pending && next > e.NextSequence+1 {

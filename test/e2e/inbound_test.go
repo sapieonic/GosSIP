@@ -126,6 +126,32 @@ func TestInbound(t *testing.T) {
 		}
 	})
 
+	// A caller who withheld their number (Privacy: id, ADR 0040) reaches the consumer as
+	// anonymous, in the offer and in the inbound-status callback, not as the asserted
+	// number.
+	t.Run("withheld_caller_id_is_anonymous", func(t *testing.T) {
+		t.Parallel()
+		did("+918000000009", "withheld", nil)
+		e.agency.SetOfferPolicyFor("withheld", fakeconsumer.Reject(486))
+		c, err := tr.Dial(ctxT(t, 10*time.Second), simtrunk.DialOptions{Target: target, To: "+918000000009", From: "anonymous",
+			Headers: []simtrunk.Header{{Name: "P-Asserted-Identity", Value: "\"Jane Caller\" <sip:+919812399999@127.0.0.5>"}, {Name: "Privacy", Value: "id"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.WaitEnded(ctxT(t, 10*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		ev := inboundStatus(t, e.agency, "+918000000009")
+		if got := ev.String("from"); got != "anonymous" {
+			t.Errorf("inbound-status from = %q, want anonymous", got)
+		}
+		for _, x := range e.agency.Events(ev.CallID) {
+			if strings.Contains(string(x.Body), "9812399999") || strings.Contains(string(x.Body), "Jane Caller") {
+				t.Errorf("withheld caller in %s: %s", x.Event, x.Body)
+			}
+		}
+	})
+
 	t.Run("consumer_reject", func(t *testing.T) {
 		t.Parallel()
 		did("+918000000002", "reject", nil)

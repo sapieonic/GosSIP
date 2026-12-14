@@ -32,12 +32,12 @@ func ParseNumberFormat(s string) (NumberFormat, error) {
 // format (ITU-T E.164 recommendation, and India's prefix).
 const internationalPrefix = "00"
 
-// FormatNumber writes an E.164 number ("+" and digits) in format f, using
+// formatNumber writes an E.164 number ("+" and digits) in format f, using
 // country code cc for the national formats. A number in another country
 // cannot be written nationally; it gets the international prefix "00"
 // instead. Input that is not "+" followed by digits is returned unchanged
 // (callers validate numbers against the contract before dialling).
-func FormatNumber(e164 string, f NumberFormat, cc string) string {
+func formatNumber(e164 string, f NumberFormat, cc string) string {
 	digits, ok := strings.CutPrefix(e164, "+")
 	if !ok || !isDigits(digits) {
 		return e164
@@ -57,6 +57,21 @@ func FormatNumber(e164 string, f NumberFormat, cc string) string {
 	default:
 		return "+" + digits
 	}
+}
+
+// DialString writes e164 in format f with country code cc, as formatNumber does, and
+// reports whether the result reads back (ParseNumber, the way a carrier with that format
+// reads a user part) as exactly e164. It is false for input that is not "+" and digits,
+// and for numbers that a national format cannot carry unchanged: with country code 91,
+// +910441234567 is written "00441234567" in national_0, which reads back as the
+// international number +441234567, and +9100441234567 likewise in national (ADR 0037).
+// It is also false for real numbers whose national significant number starts with 0
+// (Italy +39 0…, Côte d'Ivoire +225 0…), which a national format cannot write
+// unambiguously; such numbers need an e164_* format.
+func DialString(e164 string, f NumberFormat, cc string) (string, bool) {
+	s := formatNumber(e164, f, cc)
+	back, ok := ParseNumber(s, f, cc)
+	return s, ok && back == e164
 }
 
 // ParseNumber turns a number received from a trunk (a SIP user part) into

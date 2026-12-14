@@ -1676,7 +1676,7 @@ type Error struct {
 		// Code Typed control API error code. Each code maps to exactly one HTTP status; see api/failure-mapping.md section 4 and the ErrorCode table in openapi.yaml.
 		Code CommonErrorCode `json:"code"`
 
-		// Details Code-specific structured data. Documented keys: field and problem (invalid_request); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed); number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
+		// Details Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
 		Details map[string]any `json:"details"`
 
 		// Message Human-readable English text for logs. Not stable.
@@ -1779,6 +1779,9 @@ type SigTimestamp = string
 // Examples: vobiz-mumbai-1
 type TrunkId = CommonTrunkId
 
+// AuthFailuresThrottled Body of every non-2xx control API response (except 302 and 204). Clients must switch on error.code, not on message text. Clients must ignore unknown fields and treat an unknown code like its HTTP status class.
+type AuthFailuresThrottled = Error
+
 // Conflict Body of every non-2xx control API response (except 302 and 204). Clients must switch on error.code, not on message text. Clients must ignore unknown fields and treat an unknown code like its HTTP status class.
 type Conflict = Error
 
@@ -1826,7 +1829,7 @@ type UrlNotAllowed = Error
 
 // CreateCallParams defines parameters for CreateCall.
 type CreateCallParams struct {
-	// IdempotencyKey See "Idempotency". Strongly recommended for every dial.
+	// IdempotencyKey See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -3883,6 +3886,15 @@ func RingingCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(
 	return h
 }
 
+type AuthFailuresThrottledResponseHeaders struct {
+	RetryAfter *int
+}
+type AuthFailuresThrottledJSONResponse struct {
+	Body Error
+
+	Headers AuthFailuresThrottledResponseHeaders
+}
+
 type ConflictResponseHeaders struct {
 	RetryAfter *int
 }
@@ -4003,6 +4015,31 @@ func (response StartDrain401JSONResponse) VisitStartDrainResponse(w http.Respons
 		}
 	}
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartDrain429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response StartDrain429JSONResponse) VisitStartDrainResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4369,6 +4406,31 @@ func (response HangUpCall404JSONResponse) VisitHangUpCallResponse(w http.Respons
 	return err
 }
 
+type HangUpCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response HangUpCall429JSONResponse) VisitHangUpCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type HangUpCall500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response HangUpCall500JSONResponse) VisitHangUpCallResponse(w http.ResponseWriter) error {
@@ -4468,6 +4530,31 @@ func (response GetCall404JSONResponse) VisitGetCallResponse(w http.ResponseWrite
 	return err
 }
 
+type GetCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response GetCall429JSONResponse) VisitGetCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCall500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response GetCall500JSONResponse) VisitGetCallResponse(w http.ResponseWriter) error {
@@ -4538,6 +4625,31 @@ func (response HandoffCall404JSONResponse) VisitHandoffCallResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HandoffCall429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response HandoffCall429JSONResponse) VisitHandoffCallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4660,6 +4772,31 @@ func (response GetRecording409JSONResponse) VisitGetRecordingResponse(w http.Res
 	return err
 }
 
+type GetRecording429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response GetRecording429JSONResponse) VisitGetRecordingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetRecording500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response GetRecording500JSONResponse) VisitGetRecordingResponse(w http.ResponseWriter) error {
@@ -4770,6 +4907,31 @@ func (response StartRecording409JSONResponse) VisitStartRecordingResponse(w http
 	return err
 }
 
+type StartRecording429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response StartRecording429JSONResponse) VisitStartRecordingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartRecording500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response StartRecording500JSONResponse) VisitStartRecordingResponse(w http.ResponseWriter) error {
@@ -4843,6 +5005,31 @@ func (response ListDids401JSONResponse) VisitListDidsResponse(w http.ResponseWri
 	return err
 }
 
+type ListDids429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response ListDids429JSONResponse) VisitListDidsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDids500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response ListDids500JSONResponse) VisitListDidsResponse(w http.ResponseWriter) error {
@@ -4906,6 +5093,31 @@ func (response DeleteDid404JSONResponse) VisitDeleteDidResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response DeleteDid429JSONResponse) VisitDeleteDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4979,6 +5191,31 @@ func (response GetDid404JSONResponse) VisitGetDidResponse(w http.ResponseWriter)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response GetDid429JSONResponse) VisitGetDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5071,6 +5308,22 @@ func (response PutDid401JSONResponse) VisitPutDidResponse(w http.ResponseWriter)
 	return err
 }
 
+type PutDid403JSONResponse struct {
+	DestinationNotAllowedJSONResponse
+}
+
+func (response PutDid403JSONResponse) VisitPutDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.DestinationNotAllowedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PutDid404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response PutDid404JSONResponse) VisitPutDidResponse(w http.ResponseWriter) error {
@@ -5111,6 +5364,31 @@ func (response PutDid422JSONResponse) VisitPutDidResponse(w http.ResponseWriter)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutDid429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response PutDid429JSONResponse) VisitPutDidResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5199,6 +5477,31 @@ func (response GetHealth401JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	return err
 }
 
+type GetHealth429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response GetHealth429JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetHealth500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response GetHealth500JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
@@ -5268,6 +5571,31 @@ func (response ListTrunks401JSONResponse) VisitListTrunksResponse(w http.Respons
 		}
 	}
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTrunks429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response ListTrunks429JSONResponse) VisitListTrunksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5362,6 +5690,31 @@ func (response DeleteTrunk409JSONResponse) VisitDeleteTrunkResponse(w http.Respo
 	return err
 }
 
+type DeleteTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response DeleteTrunk429JSONResponse) VisitDeleteTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteTrunk500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response DeleteTrunk500JSONResponse) VisitDeleteTrunkResponse(w http.ResponseWriter) error {
@@ -5431,6 +5784,31 @@ func (response GetTrunk404JSONResponse) VisitGetTrunkResponse(w http.ResponseWri
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response GetTrunk429JSONResponse) VisitGetTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5537,6 +5915,31 @@ func (response PutTrunk422JSONResponse) VisitPutTrunkResponse(w http.ResponseWri
 	return err
 }
 
+type PutTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response PutTrunk429JSONResponse) VisitPutTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PutTrunk500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response PutTrunk500JSONResponse) VisitPutTrunkResponse(w http.ResponseWriter) error {
@@ -5606,6 +6009,31 @@ func (response CheckTrunk404JSONResponse) VisitCheckTrunkResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckTrunk429JSONResponse struct {
+	AuthFailuresThrottledJSONResponse
+}
+
+func (response CheckTrunk429JSONResponse) VisitCheckTrunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }

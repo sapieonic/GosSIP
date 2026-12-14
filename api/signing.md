@@ -59,7 +59,8 @@ v1
 | `BODY_SHA256` | Lower-case hex SHA-256 of the raw body bytes as sent on the wire (after any `Content-Encoding` is undone; the edge does not compress). For an empty body (the WebSocket upgrade) this is `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. |
 
 All fields are ASCII except the URL, which is used as UTF-8 bytes if it ever contains non-ASCII
-characters (the edge only sends URLs it was given; consumers should give percent-encoded URLs).
+characters (the edge only sends URLs it was given, and since ADR 0041 it refuses a URL whose path is not
+percent-encoded exactly as it is sent, so in practice the path is ASCII; the query is sent as given).
 
 Hashing the body, rather than putting it in the string, makes the canonical string the same size
 for every request and keeps raw (possibly binary) bodies out of the string.
@@ -109,6 +110,12 @@ Notes:
   de-duplication, not the nonce.
 * **Multiple consumers.** If one service verifies for several consumer ids, keep secrets per
   consumer id and include the consumer id in the replay key.
+* **Several replicas.** If more than one process or host verifies for the same consumer (several
+  pods behind a load balancer), they must share **one** replay cache (Redis, the database, …).
+  With a cache per replica, a captured request, including a media WebSocket upgrade, can be
+  replayed to another replica within the ±300 s window and is accepted there. The upgrade's
+  `X-Gossip-Call-Id` header is not signed: bind a socket to a call only from the signed `start`
+  frame. (Security audit 2026-12, finding CRYPTO-4.)
 
 ## 6. WebSocket upgrade
 

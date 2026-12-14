@@ -128,3 +128,49 @@ func TestPortPoolConcurrent(t *testing.T) {
 		t.Fatalf("free %d, size %d", p.Free(), p.Size())
 	}
 }
+
+// The order in which pairs are handed out is not a fixed ring (audit VOIP-7): someone who
+// watched one full cycle of allocations (each released at once) cannot predict the next.
+func TestPortPoolOrderNotPredictable(t *testing.T) {
+	p, err := NewPortPool(10000, 10199) // 100 pairs
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []int
+	for range p.Size() {
+		pr, err := p.Allocate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, pr.RTP)
+		p.Release(pr)
+	}
+	hits := 0
+	for i := range p.Size() {
+		pr, _ := p.Allocate()
+		if pr.RTP == seen[i] {
+			hits++
+		}
+		p.Release(pr)
+	}
+	if hits > p.Size()/10 {
+		t.Errorf("predicted %d of %d later RTP ports from one observed cycle", hits, p.Size())
+	}
+}
+
+// A released pair rests: with n pairs free it is not handed out again for at least n/2
+// allocations, so late packets of a finished call do not reach the next one (PA-5).
+func TestPortPoolReleasedPairRests(t *testing.T) {
+	p, _ := NewPortPool(10000, 10199) // 100 pairs
+	for round := range 200 {
+		a, _ := p.Allocate()
+		p.Release(a) // now the newest of 100 free pairs
+		for i := range 49 {
+			pr, _ := p.Allocate()
+			if pr == a {
+				t.Fatalf("round %d: released pair reused after %d allocations", round, i)
+			}
+			p.Release(pr)
+		}
+	}
+}

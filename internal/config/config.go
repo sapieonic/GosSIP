@@ -62,10 +62,20 @@ type Config struct {
 	ControlAddr netip.AddrPort
 	// OpsAddr serves /metrics and /healthz; always private.
 	OpsAddr netip.AddrPort
+	// HTTPMaxConns and HTTPMaxConnsPerIP bound the connections the control and the ops
+	// server each keep open, in total and per client IP (ADR 0042). 0 means the app's
+	// default (1024 and 256).
+	HTTPMaxConns, HTTPMaxConnsPerIP int
 	// AdminToken authorises /v1/admin/* and the admin view of /v1/health.
 	AdminToken core.Secret
 	// GlobalChannels is the ceiling of simultaneous calls on the edge.
 	GlobalChannels int
+	// InboundCPSPerTrunk is each trunk's inbound call rate, and InboundUnconfirmedPerTrunk
+	// and InboundUnconfirmedPerConsumer cap the inbound calls not yet confirmed by an ACK
+	// (ADR 0038); 0 disables each. Load sets the defaults (10, 20, 50); the zero Config has
+	// them off.
+	InboundCPSPerTrunk                                        float64
+	InboundUnconfirmedPerTrunk, InboundUnconfirmedPerConsumer int
 
 	// DialResponseTimeout is how long POST /v1/calls waits for a first 1xx.
 	DialResponseTimeout time.Duration
@@ -161,10 +171,16 @@ type Consumer struct {
 	CPS float64
 	// Recording destination; RecordingBucket empty disables uploads.
 	RecordingBucket, RecordingPrefix, RecordingRegion string
+	// RecordingBucketOwner is the AWS account id (12 digits) expected to own
+	// RecordingBucket; empty sends no expectation.
+	RecordingBucketOwner string
 	// MaxTrunks bounds the consumer's trunks (each runs probe loops and metric series).
 	MaxTrunks int
 	// MaxDIDs bounds the consumer's DIDs.
 	MaxDIDs int
+	// DIDPrefixes, when not empty, are the E.164 prefixes of the numbers the consumer may
+	// claim (GOSSIP_CONSUMER_<ID>_DID_PREFIXES, ADR 0039); empty allows any number.
+	DIDPrefixes []string
 	// MaxInboundSourceCIDRs bounds the inbound_source_cidrs entries over all the consumer's trunks.
 	MaxInboundSourceCIDRs int
 }

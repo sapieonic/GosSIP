@@ -32,6 +32,8 @@ func touchAll(m *Metrics) {
 	m.RTPLost("acme", "t1", 2)
 	m.RTPJitter("acme", "t1", 0.004)
 	m.RTPForeignDrops("acme", 1)
+	m.RTPDTMFForeignSSRCDrops("acme", 1)
+	m.HTTPConnectionRefused(HTTPServerControl, HTTPRefusedPerIP)
 	m.RTPInvalidDrops("acme", 1)
 	m.RTPUnderruns("acme", 3)
 	m.MediaWSDropped("acme", DirectionToConsumer, 4)
@@ -43,6 +45,7 @@ func touchAll(m *Metrics) {
 	m.RecordingTruncated("acme")
 	m.RecordingSpool(ConsumerNone, 2, 2048)
 	m.UnknownSourceDrop("unknown_source", "udp")
+	m.SIPParseError()
 	m.CallbackDelivered("acme", "answer", 0.2)
 	m.CallbackRetried("acme", "answer", "http_5xx")
 	m.CallbackDropped("acme", "hangup", "retries_exhausted")
@@ -260,6 +263,8 @@ func TestValues(t *testing.T) {
 			map[string]string{"consumer": "unknown"}, 1},
 		{"source drop has consumer none", func() { m.UnknownSourceDrop("banned", "tcp") }, "sip_unknown_source_drops_total",
 			map[string]string{"consumer": "none", "transport": "tcp", "reason": "banned"}, 1},
+		{"parse error has consumer none", func() { m.SIPParseError(); m.SIPParseError() }, "sip_parse_errors_total",
+			map[string]string{"consumer": "none"}, 2},
 		{"zero and negative counts ignored", func() { m.RTPLost("z", "t", 0); m.RTPLost("z", "t", -3); m.RTPLost("z", "t", 5) },
 			"sip_rtp_packets_lost_total", map[string]string{"consumer": "z", "trunk": "t"}, 5},
 		{"trunk down", func() { m.TrunkUp("a", "t2", true); m.TrunkUp("a", "t2", false) }, "sip_trunk_up",

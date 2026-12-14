@@ -28,3 +28,19 @@ func TestHasIP(t *testing.T) {
 		}
 	}
 }
+
+// Carrier Call-IDs and similar ids join an address to other text with '-' or '_'
+// (ADR 0040).
+func TestHasIPSplitsAtDashAndUnderscore(t *testing.T) {
+	for s, want := range map[string]bool{
+		"198.51.100.7_5060_abc":   true,
+		"10.20.30.40-5060-a1b2c3": true,
+		"abc-198.51.100.7":        true,
+		"x_[2001:db8::1]_y":       true,
+		"01jf3kq8-zv9x_2m4n":      false,
+	} {
+		if got := HasIP(s); got != want {
+			t.Errorf("HasIP(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

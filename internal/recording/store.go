@@ -23,6 +23,10 @@ type Object struct {
 	// SHA256 is the lower-case hex SHA-256 of the body; the store has it checked by the
 	// server.
 	SHA256 string
+	// BucketOwner is the AWS account id expected to own Bucket, as stored with the
+	// recording ("": no expectation). nil: not known (an item spooled before owners were
+	// stored); S3Store then uses its owner table for the bucket.
+	BucketOwner *string
 }
 
 // ObjectStore stores recordings and presigns downloads. S3Store is the production

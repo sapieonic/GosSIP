@@ -348,11 +348,12 @@ func TestErrorContract(t *testing.T) {
 func TestConsumersFromConfig(t *testing.T) {
 	got := ConsumersFromConfig(map[core.ConsumerID]config.Consumer{
 		"agency": {ID: "agency", CallbackSecrets: []core.Secret{"s"}, InboundOfferURL: "https://a/offer",
-			RecordingBucket: "b", RecordingPrefix: "p/", RecordingRegion: "r"},
+			RecordingBucket: "b", RecordingPrefix: "p/", RecordingRegion: "r", RecordingBucketOwner: "111122223333"},
 	})
 	c := got["agency"]
 	if len(got) != 1 || c.ID != "agency" || len(c.Secrets) != 1 || c.InboundOfferURL != "https://a/offer" ||
-		c.RecordingBucket != "b" || c.RecordingPrefix != "p/" || c.RecordingRegion != "r" {
+		c.RecordingBucket != "b" || c.RecordingPrefix != "p/" || c.RecordingRegion != "r" ||
+		c.RecordingBucketOwner != "111122223333" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -562,7 +563,7 @@ type gatedInLimits struct {
 	release chan struct{}
 }
 
-func (g *gatedInLimits) AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.Lease, error) {
+func (g *gatedInLimits) AcquireInbound(c core.ConsumerID, t limits.Trunk) (limits.InboundLease, error) {
 	g.entered <- struct{}{}
 	<-g.release
 	return g.fakeLimits.AcquireInbound(c, t)

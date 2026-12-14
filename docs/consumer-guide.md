@@ -26,10 +26,24 @@ The operator configures your consumer in GosSIP (never through the API):
 | Callback secret (1 or 2) | Verifies callbacks, inbound offers and WebSocket upgrades. |
 | Default callback URL | Where callbacks go unless you override per call. |
 | Default inbound offer URL | Where inbound offers go unless a DID overrides it. |
-| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. |
+| Allowed URL prefixes | Every URL you pass (stream, callbacks, offer) must start with one, or you get `422 url_not_allowed`. Ask the operator before using a new host or path. The URL must also be in canonical form: its path percent-encoded exactly as it is sent (`%20`, not a space; `%C3%A9`, not `é`), with no `.`/`..` segments, no `;` path parameters, no backslash, no `%2F`, `%2E`, `%5C`, `%00` or full-width `.`, `/` or `\` in the path, and no segment ending in a dot or encoded white space (`a.`, `..%20`); otherwise it is `422 url_not_allowed` too (ADR 0041). The query is not restricted. |
+| Your own host and port | No two consumers may have allowed URL prefixes on the same host and port: the edge refuses to start if they do (ADR 0041). If you share an API gateway with another consumer, you need your own host name on it (or your own port), and all your callback, offer and stream URLs must use it. |
 | Quotas | Reserved channels, maximum channels and CPS. |
 | Recording bucket, prefix, region | Where your recordings land. GosSIP's role needs `s3:PutObject` there. |
 | Control API base URL | A private address, for example `http://10.0.1.20:8080`. |
+
+**BREAKING in the 2026-12 security audit release** (for some deployments; the API contract is
+unchanged):
+
+* **Shared host and port.** If your allowed URL prefixes name the same host and port as
+  another consumer's (for example both behind one API gateway), the edge no longer starts.
+  You and the operator must move your URLs to a host name or port of your own (row "Your own
+  host and port" above) before that release is deployed.
+* **Stricter URL paths.** A URL whose path has a segment ending in a dot or encoded white
+  space (`a.`, `..%20`, `x%09`), an encoded NUL (`%00`) or a full-width `.`, `/` or `\` is
+  now `422 url_not_allowed`. Check the stream, callback and offer URLs you pass; rename any
+  path segment that ends in a dot. The operator's configured URLs follow the same rule (the
+  edge refuses to start otherwise).
 
 ## 2. Mapping to your existing carrier shape
 
@@ -68,6 +82,14 @@ Content-Type: application/json
 ```
 
 Numbers are E.164 with `+`; GosSIP rewrites them to the trunk's `number_format` on the wire.
+A `to` or `from` that the format would turn into a different number is refused with `400
+invalid_request`, `details.field` `to` or `from`, `details.problem:
+number_not_dialable_on_trunk`, and nothing is sent. On a `national_0` or `national` trunk with
+country code 91, `+910441234567` or `+9100441234567` would be written `00441234567`, which the
+carrier dials as the international number +44…. Real numbers whose national part starts with 0
+after the country code (Italy +39 06…, Côte d'Ivoire +225 0…) are refused the same way on
+`national` and `national_0` trunks, because those formats cannot represent them unambiguously;
+dial them on a trunk with an `e164_plus` or `e164_digits` format.
 
 The request **blocks** until the first SIP 1xx (usually 100 Trying, well under a second), a final
 response, or about 4 s:
@@ -114,7 +136,9 @@ then shows `recording.status: failed` if it was asked for).
 ## 4. Idempotency
 
 Send an `Idempotency-Key` header on every `POST /v1/calls` (1–255 printable ASCII; use your own
-attempt id). Keys are per consumer, kept 24 h in memory.
+attempt id). Keys are per consumer, kept 24 h in memory. An `Idempotency-Key` header that is
+present but empty (or only white space) is refused with `400 invalid_request`
+(`details.field: Idempotency-Key`); leave the header out if you have no key.
 
 | Situation | Answer |
 |---|---|
@@ -175,7 +199,9 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
   invalid_request`, problem `pattern`, otherwise): both are written into SIP URIs (From, To,
   Contact) and the username into the digest header, unescaped. An account name with `@` or
   spaces cannot be used.
-* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`.
+* `number_format`: `e164_plus`, `e164_digits`, `national_0` or `national`. A dial whose `to`
+  or `from` would not read back as the same number in this format is refused (`400
+  invalid_request`, problem `number_not_dialable_on_trunk`).
 * `caller_id_header`: `from`, `p_asserted_identity` or `p_preferred_identity`. Which one works
   is per trunk; the phase-0 spike records it.
 * `allowed_prefixes` is a destination allowlist (toll-fraud guard). Set it. The operator may
@@ -196,8 +222,11 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 
 1. Claim your numbers: `PUT /v1/dids/+918047112233` with `{"trunk_id":"airtel-pri-1",
    "offer_url":"…","fallback_clip_id":"busy-hi-en"}`. Claim only numbers your product owns:
-   the edge does not check number ranges, it only makes sure a number has one owner at a time
-   (first claim wins). A `409 did_owned_by_other_consumer` means another consumer holds the
+   the edge makes sure a number has one owner at a time (first claim wins), and checks number
+   ranges only when the operator has set them for you (`GOSSIP_CONSUMER_<ID>_DID_PREFIXES`,
+   ADR 0039): then a number outside them gets `403 destination_not_allowed` with
+   `details.reason: did_outside_consumer_prefixes` and `details.allowed_prefixes` (your
+   ranges); ask the operator to add a range when you buy or port numbers outside it. A `409 did_owned_by_other_consumer` means another consumer holds the
    number; settle it with that consumer (it must delete its DID before you can claim it). You
    can hold at most your `MAX_DIDS` numbers (`400 invalid_request`, problem `limit_reached`).
    Claim numbers in E.164 as your carrier means them. When your trunk and another consumer's
@@ -210,7 +239,13 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    its DID.
 2. When a call arrives GosSIP sends `100 Trying` to the trunk and POSTs a signed
    `inbound-offer` to the DID's `offer_url` (else your default). The body has `call_id`, `did`,
-   `from`, `to`, `trunk_id` and `offer_deadline_at`.
+   `from`, `to`, `trunk_id` and `offer_deadline_at`. `from` is the caller (from
+   `P-Asserted-Identity`, then `P-Preferred-Identity`, then `From`), normalised to E.164 when the
+   trunk's number format allows. When the caller withheld their number (the INVITE carries
+   `Privacy: id`, `user` or `header`), `from` is `anonymous`, as the schema says, even if the
+   carrier sent the real number in `P-Asserted-Identity`: the edge never passes a withheld
+   number on (ADR 0040). Treat `anonymous`, and any `from` that is not E.164, as "no caller ID"
+   and do not show or dial it.
 3. Answer **within 4 s of the INVITE** (check `offer_deadline_at`) with a 2xx status (200
    recommended) and exactly one of:
 
@@ -338,7 +373,9 @@ Steps (full text in [`api/signing.md`](../api/signing.md) §5):
 5. Compute `HMAC-SHA256(secret, canonical)` for each of your secrets and compare with every `v1=`
    entry in constant time. No match → 401.
 6. Only then check the nonce against a replay cache keyed by (consumer, nonce), kept ≥ 600 s.
-   Seen → 401. Otherwise store it.
+   Seen → 401. Otherwise store it. Every replica that verifies for the same consumer must use
+   the **same** cache (for example Redis); a cache per replica lets a captured request,
+   including a media WebSocket upgrade, be replayed to another replica (`api/signing.md` §5).
 7. De-duplicate events by `event_id` (retries have a new nonce but the same `event_id`).
 
 Node.js sketch:
@@ -427,6 +464,10 @@ call was answered: at its next start it ended the trunk leg with BYE and sent yo
 `talk_ms` and `duration_s` include the time GosSIP was down: treat them as an upper bound. The
 media socket got no `stop` frame. A `recording` callback follows when `recording_pending` is
 `true`. Calls still ringing at the crash, or answered a moment before it, get no callback.
+A per-call callback URL that your allowed URL prefixes (set by the operator) no longer accept
+at the restart is not used: that callback goes to your configured callback URL instead. The
+same holds for a `recording` callback sent after a restart from a recording that was waiting
+in the edge's spool.
 
 Precedence: an end caused by you or GosSIP wins; a far-end BYE after answer is always
 `completed`; then an informative Q.850 cause wins over the SIP code (Indian carriers often send
@@ -439,7 +480,7 @@ always has the same HTTP status.
 
 | code | HTTP | What to do |
 |---|---|---|
-| `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. |
+| `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. `problem` is a short code (for a schema violation the rule that failed: `pattern`, `format`, `required`, ...) and `message` is `<field>: <problem>`; the edge never echoes the value you sent, so match on `field` and `problem`, not on the text. |
 | `unauthorized` | 401 | Wrong or missing token. Check configuration. |
 | `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |
@@ -447,9 +488,9 @@ always has the same HTTP status.
 | `idempotency_conflict` | 409 | See section 4. |
 | `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
 | `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
-| `url_not_allowed` | 422 | A URL is outside your allowed prefixes. Ask the operator. |
+| `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
-| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. |
+| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
 | `internal_error` | 500 | Bug. Retry once with the same key, then report. |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
@@ -518,16 +559,18 @@ own trace. It is optional on both sides: nothing changes if you ignore it.
 
 **Send `traceparent` on control API requests.** Put the `traceparent` (and `tracestate`, if you
 have one) of the span that makes the request on every control call; any OpenTelemetry HTTP
-client instrumentation does this. GosSIP continues that trace: the request's span, and for
+client instrumentation does this. When your bearer token is valid, GosSIP continues that trace: the request's span, and for
 `POST /v1/calls` the whole call (SIP set-up, your callbacks, the media socket, the recording
 upload), become children of your span, even though the call outlives your request. Without a
-`traceparent` every request starts a new trace. GosSIP's sampler follows yours: a
+`traceparent` every request starts a new trace. A request that does not authenticate (401, or
+429 `auth_failures`) also starts a new trace: your `traceparent` is only linked to it, and
+`X-Gossip-Trace-Id` names GosSIP's trace (ADR 0041). GosSIP's sampler follows yours: a
 `traceparent` whose sampled flag is `00` is not recorded at the edge either, unless the
 operator chose to sample independently (ADR 0035).
 
 **Read `X-Gossip-Trace-Id` from responses.** While tracing is on, every response carries
 `X-Gossip-Trace-Id`, the request's trace id (32 lower-case hex digits, yours when you sent a
-`traceparent`), next to `X-Request-Id`. Log it with the `call_id`, and quote both when you
+`traceparent` and your token is valid), next to `X-Request-Id`. Log it with the `call_id`, and quote both when you
 report a problem: the operator opens the trace first. Do not require the header; it is absent
 when tracing is off.
 

@@ -209,6 +209,7 @@ Checked in this order before any INVITE is built:
 | Body does not match the schema | `invalid_request` | 400 | — |
 | `stream_url` or a callback URL outside the consumer's allowed URL prefixes | `url_not_allowed` | 422 | — |
 | `trunk_id` unknown for this consumer | `not_found` (`details.resource = "trunk"`) | 404 | — |
+| `to` or `from` would read back as another number in the trunk's `number_format` (ADR 0037) | `invalid_request` (`details.field` = `to` / `from`, `details.problem` = `number_not_dialable_on_trunk`) | 400 | — |
 | `to` outside the trunk's `allowed_prefixes` | `destination_not_allowed` | 403 | — |
 | Edge is draining | `draining` | 503 | seconds until the drain deadline, at least 1 |
 | Trunk is `down` (three failed OPTIONS in a row) | `trunk_down` | 503 | the trunk's probe interval |

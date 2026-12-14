@@ -78,6 +78,7 @@ func TestRequestFixturesThroughTheApp(t *testing.T) {
 		ExternalIP: lo, BindIP: lo,
 		RTPPorts:    config.PortRange{Min: 45000, Max: 45099},
 		ControlAddr: netip.AddrPortFrom(lo, 0), OpsAddr: netip.AddrPortFrom(lo, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: 256, // the configuration defaults
 		AdminToken: admin, GlobalChannels: 20,
 		DialResponseTimeout: 500 * time.Millisecond, OfferBudget: time.Second, DrainDeadline: time.Second,
 		NoRTPTimeout: 5 * time.Second, SpoolDir: t.TempDir(), ClipsDir: clips,

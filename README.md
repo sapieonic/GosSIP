@@ -211,19 +211,24 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `GOSSIP_RTP_PORTS` | `10000-19999` | no | Inclusive RTP/RTCP UDP port range MIN-MAX; must hold at least GOSSIP_GLOBAL_CHANNELS even/odd pairs. |
 | `GOSSIP_CONTROL_ADDR` | `127.0.0.1:8080` | no | Control API listen address (IP:port); must be private or loopback. |
 | `GOSSIP_OPS_ADDR` | `127.0.0.1:9090` | no | Ops listen address for /metrics and /healthz (IP:port); must be private or loopback. |
+| `GOSSIP_HTTP_MAX_CONNS` | `1024` | no | Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042). At most 16384: both servers at the cap then use half of the 65536 file descriptors the process shares with RTP and SIP TCP. |
+| `GOSSIP_HTTP_MAX_CONNS_PER_IP` | `256` | no | Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool). At most 16384. |
 | `GOSSIP_ADMIN_TOKEN` | — | **yes** | Operator token for /v1/admin/* and /v1/health (at least 32 characters). May instead be read from the file named by GOSSIP_ADMIN_TOKEN_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_GLOBAL_CHANNELS` | `100` | no | Ceiling of simultaneous calls on the edge. |
-| `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds). |
-| `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds). |
+| `GOSSIP_INBOUND_CPS_PER_TRUNK` | `10` | no | New inbound calls per second accepted on each trunk (token bucket, burst max(1, rate)), separate from the trunk's outbound cps; above it an INVITE gets 503 with Retry-After (sip_limit_refusals_total limit inbound_trunk_cps); 0 disables (ADR 0038). |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK` | `20` | no | Most inbound calls per trunk that hold a channel before the caller's ACK (offered, or answered and not yet ACKed); more get 503 with Retry-After (limit inbound_unconfirmed_trunk), so spoofed INVITEs that never ACK cannot hold the channel pool; 0 disables (ADR 0038). |
+| `GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER` | `50` | no | Most inbound calls per consumer, over all its trunks, that hold a channel before the caller's ACK; more get 503 with Retry-After (limit inbound_unconfirmed_consumer); 0 disables (ADR 0038). |
+| `GOSSIP_DIAL_RESPONSE_TIMEOUT` | `4s` | no | How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds, at most 60s). |
+| `GOSSIP_OFFER_BUDGET` | `4s` | no | How long an inbound call waits for the consumer's offer answer (duration or seconds, at most 30s). |
 | `GOSSIP_DRAIN_DEADLINE` | `600s` | no | Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s). |
 | `GOSSIP_SHUTDOWN_CALLBACK_FLUSH` | `30s` | no | How long shutdown waits for queued callbacks to be delivered before dropping them (duration or seconds, at most 600s). |
-| `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds). |
+| `GOSSIP_NO_RTP_TIMEOUT` | `30s` | no | An answered call with no RTP for this long ends as media_timeout (duration or seconds, at most 3600s). |
 | `GOSSIP_STREAM_RECONNECT_WINDOW` | `10s` | no | How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect). |
 | `GOSSIP_SPOOL_DIR` | `/var/spool/gossip` | no | Directory where recordings wait for upload. |
 | `GOSSIP_DIALOG_JOURNAL` | `true` | no | Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it. |
-| `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds). |
-| `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds). |
-| `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds). |
+| `GOSSIP_RECORDING_PRESIGN_TTL` | `5m` | no | Validity of presigned recording URLs (duration or seconds, at most 168h). |
+| `GOSSIP_RECORDING_MAX_SPOOL_AGE` | `168h` | no | How long a recording upload is retried before it is marked failed (duration or seconds, at most 720h). |
+| `GOSSIP_CALL_RETENTION` | `24h` | no | How long GET /v1/calls/{id} still finds an ended call (duration or seconds, at most 168h). |
 | `GOSSIP_ENDED_CALLS_PER_CONSUMER` | `200000` | no | Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early. |
 | `GOSSIP_IDEMPOTENCY_KEYS_PER_CONSUMER` | `100000` | no | Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early. |
 | `GOSSIP_CLIPS_DIR` | — | no | Directory of inbound fallback clips by id; empty disables fallback clips. |
@@ -246,19 +251,21 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 | `OTEL_TRACES_EXPORTER` | `otlp` | no | Traces exporter: otlp or none. |
 | `OTEL_METRICS_EXPORTER` | `otlp` | no | Metrics exporter: otlp or none (the Prometheus page on GOSSIP_OPS_ADDR stays either way). |
 | `OTEL_LOGS_EXPORTER` | `otlp` | no | Logs exporter: otlp or none (ADR 0033; turn one path off when a host agent also ships stdout). |
-| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
-| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_TOKENS` | — | **yes** | Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters, unique across consumers, the admin token and every callback secret. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_TOKENS_FILE (surrounding white space trimmed); setting both is an error. |
+| `GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS` | — | **yes** | Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters, each different from every token and every other consumer's callback secret. May instead be read from the file named by GOSSIP_CONSUMER_<ID>_CALLBACK_SECRETS_FILE (surrounding white space trimmed); setting both is an error. |
 | `GOSSIP_CONSUMER_<ID>_CALLBACK_URL` | — | **yes** | Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS). |
 | `GOSSIP_CONSUMER_<ID>_INBOUND_OFFER_URL` | — | no | Default inbound offer URL; empty when the consumer takes no inbound calls. |
-| `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. |
+| `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES` | — | **yes** | Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. Paths must be canonical (percent-encoded as sent; no dot segments, ';', backslash, %2F, %2E or %5C), and no two consumers may list the same host and port. |
 | `GOSSIP_CONSUMER_<ID>_RESERVED_CHANNELS` | `0` | no | Channels always available to this consumer; the sum over consumers must not exceed GOSSIP_GLOBAL_CHANNELS. |
 | `GOSSIP_CONSUMER_<ID>_MAX_CHANNELS` | `GOSSIP_GLOBAL_CHANNELS` | no | Ceiling of simultaneous calls for this consumer (reserved plus shared pool). |
 | `GOSSIP_CONSUMER_<ID>_CPS` | `5` | no | New outbound calls per second for this consumer (token bucket, burst max(1, CPS)). |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET` | — | no | S3 bucket for recordings; empty disables recording uploads. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_PREFIX` | — | no | Key prefix inside the recording bucket. |
 | `GOSSIP_CONSUMER_<ID>_RECORDING_REGION` | — | no | AWS region of the recording bucket; required with RECORDING_BUCKET. |
+| `GOSSIP_CONSUMER_<ID>_RECORDING_BUCKET_OWNER` | — | no | 12-digit AWS account id that owns the recording bucket; stored with each recording when it starts and sent as the expected bucket owner on every upload of it, so S3 refuses it if the bucket name now belongs to another account. Optional; a bucket without it draws a start-up warning. |
 | `GOSSIP_CONSUMER_<ID>_MAX_TRUNKS` | `50` | no | Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached). |
 | `GOSSIP_CONSUMER_<ID>_MAX_DIDS` | `10000` | no | Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached). |
+| `GOSSIP_CONSUMER_<ID>_DID_PREFIXES` | — | no | Comma-separated E.164 prefixes (for example +9180001) of the numbers this consumer may claim as DIDs; a PUT /v1/dids/{number} outside them gets 403 destination_not_allowed (details.reason did_outside_consumer_prefixes). Empty allows any number, as before; with two or more consumers a start-up warning names each consumer without it, because after a restart the first PUT of a number wins (ADR 0039). |
 | `GOSSIP_CONSUMER_<ID>_MAX_INBOUND_SOURCE_CIDRS` | `256` | no | Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached). |
 <!-- config-table:end -->
 

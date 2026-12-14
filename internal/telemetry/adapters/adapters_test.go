@@ -211,7 +211,7 @@ func TestRTPReporterDeltas(t *testing.T) {
 	m := newMetrics(t)
 	r := NewRTPReporter(m, "acme", "t1")
 	r.Report(rtp.Stats{PacketsIn: 100, PacketsOut: 90, Lost: 2, Jitter: 4 * time.Millisecond, ForeignDrops: 1, Underruns: 1})
-	r.Report(rtp.Stats{PacketsIn: 150, PacketsOut: 140, Lost: 5, Jitter: 6 * time.Millisecond, ForeignDrops: 1, InvalidDrops: 2, Underruns: 3})
+	r.Report(rtp.Stats{PacketsIn: 150, PacketsOut: 140, Lost: 5, Jitter: 6 * time.Millisecond, ForeignDrops: 1, DTMFForeignSSRCDrops: 1, InvalidDrops: 2, Underruns: 3})
 	r.Report(rtp.Stats{PacketsIn: 150, PacketsOut: 150, Lost: 0, ForeignDrops: 1, InvalidDrops: 2, Underruns: 3}) // source changed: Lost restarts
 	r.Report(rtp.Stats{PacketsIn: 160, PacketsOut: 160, Lost: 1, Jitter: time.Millisecond, ForeignDrops: 1, InvalidDrops: 2, Underruns: 3})
 	c := map[string]string{"consumer": "acme"}
@@ -220,6 +220,7 @@ func TestRTPReporterDeltas(t *testing.T) {
 	expect(t, m, "sip_rtp_packets_sent_total", ct, 160)
 	expect(t, m, "sip_rtp_packets_lost_total", ct, 6)
 	expect(t, m, "sip_rtp_foreign_drops_total", c, 1)
+	expect(t, m, "sip_rtp_dtmf_foreign_ssrc_drops_total", c, 1)
 	expect(t, m, "sip_rtp_invalid_drops_total", c, 2)
 	expect(t, m, "sip_rtp_underruns_total", c, 3)
 	expect(t, m, "sip_rtp_jitter_seconds", ct, 3) // no sample when nothing was received

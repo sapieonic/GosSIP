@@ -3,13 +3,12 @@ package trunks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
-	"github.com/emiago/sipgo"
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/sip"
 )
 
@@ -24,7 +23,8 @@ var errNoAddress = errors.New("trunks: no pinned address")
 // SIPStack is what SIPProber needs from the SIP stack; *sip.Stack
 // implements it.
 type SIPStack interface {
-	Client(t sip.Transport) *sipgo.Client
+	Do(ctx context.Context, t sip.Transport, req *siplib.Request) (*siplib.Response, error)
+	DoDigest(ctx context.Context, t sip.Transport, req *siplib.Request, res *siplib.Response, username, password string) (*siplib.Response, error)
 	Contact(t sip.Transport, user string) *siplib.ContactHeader
 }
 
@@ -60,24 +60,17 @@ func (p *SIPProber) Probe(ctx context.Context, t Target, kind ProbeKind) Outcome
 	if len(t.Addresses) == 0 {
 		return Outcome{Result: ResultError, Err: errNoAddress}
 	}
-	cli := p.stack.Client(t.Transport)
-	if cli == nil {
-		return Outcome{Result: ResultError, Err: fmt.Errorf("trunks: no client for transport %q", t.Transport)}
-	}
 	req := p.build(t, kind)
 
 	start := time.Now()
-	res, err := cli.Do(ctx, req)
+	res, err := p.stack.Do(ctx, t.Transport, req)
 	if err != nil {
 		return failure(err)
 	}
 	if (res.StatusCode == 401 || res.StatusCode == 407) && t.Auth.Username != "" && !t.Auth.Password.IsZero() {
 		if _, rerr := sip.CheckRealm(res, t.Auth.Realm); rerr == nil {
 			start = time.Now()
-			res2, err := cli.DoDigestAuth(ctx, req, res, sipgo.DigestAuth{
-				Username: t.Auth.Username,
-				Password: t.Auth.Password.Reveal(),
-			})
+			res2, err := p.stack.DoDigest(ctx, t.Transport, req, res, t.Auth.Username, t.Auth.Password.Reveal())
 			if err != nil {
 				return failure(err)
 			}
@@ -121,7 +114,7 @@ func (p *SIPProber) build(t Target, kind ProbeKind) *siplib.Request {
 	// From: our account at the trunk's domain. To: the trunk itself.
 	req := sip.NewRequest(siplib.OPTIONS, t.RequestURI(""), t.Destinations()[0], t.Transport)
 	from := &siplib.FromHeader{Address: t.accountURI(), Params: siplib.NewParams()}
-	from.Params.Add("tag", siplib.GenerateTagN(16))
+	from.Params.Add("tag", core.NewSIPTag())
 	req.AppendHeader(from)
 	req.AppendHeader(&siplib.ToHeader{Address: siplib.Uri{Scheme: "sip", Host: t.Host}, Params: siplib.NewParams()})
 	req.AppendHeader(p.stack.Contact(t.Transport, t.accountUser()))
@@ -144,7 +137,7 @@ func NewRegisterRequest(t Target, contact *siplib.ContactHeader, expires time.Du
 	aor := t.accountURI()
 	req := sip.NewRequest(siplib.REGISTER, t.RequestURI(""), t.Destinations()[0], t.Transport)
 	from := &siplib.FromHeader{Address: aor, Params: siplib.NewParams()}
-	from.Params.Add("tag", siplib.GenerateTagN(16))
+	from.Params.Add("tag", core.NewSIPTag())
 	req.AppendHeader(from)
 	req.AppendHeader(&siplib.ToHeader{Address: aor, Params: siplib.NewParams()})
 	req.AppendHeader(contact)

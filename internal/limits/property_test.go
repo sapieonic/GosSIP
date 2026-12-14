@@ -67,7 +67,7 @@ func TestChannelModelProperty(t *testing.T) {
 			mx := max(res, 1) + rng.IntN(global-max(res, 1)+1)
 			quotas[c] = ConsumerQuota{Reserved: res, Max: mx}
 		}
-		lim, err := New(Config{GlobalChannels: global, Consumers: quotas, Clock: newFakeClock()})
+		lim, err := New(Config{GlobalChannels: global, Consumers: quotas, Clock: newFakeClock()}) // no inbound caps: channel model only (ADR 0038 caps: inbound_test.go)
 		if err != nil {
 			t.Fatalf("seed %d: %v (%+v)", seed, err, quotas)
 		}

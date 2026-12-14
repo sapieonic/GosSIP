@@ -40,6 +40,9 @@ type InboundRoute struct {
 type inboundState struct {
 	dlg   InboundDialog
 	route InboundRoute
+	// lease counts the call against the unconfirmed inbound caps until the caller's
+	// ACK (ADR 0038).
+	lease limits.InboundLease
 
 	offers       chan offerResult // cap 1
 	offerPending bool
@@ -74,7 +77,8 @@ func PartyNumber(user string, t trunks.Target) string {
 }
 
 // AcceptInbound takes over an inbound INVITE routed to a DID (phase 3). It refuses with
-// 503 (Retry-After) while draining or when the channel lease or RTP ports cannot be had;
+// 503 (Retry-After) while draining or when the channel lease (channels, and the inbound
+// call rate and unconfirmed-call caps of ADR 0038) or RTP ports cannot be had;
 // otherwise the call is created (GET shows it in state offering), the signed inbound offer
 // is posted to the owning consumer within OfferBudget of the INVITE, and the consumer's
 // answer decides: stream (180, 200 with our SDP, then at the ACK the media socket and
@@ -121,9 +125,36 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	stream, err := m.d.Streams.Allocate()
-	if err != nil {
+	// Until the call's actor runs, AcceptInbound owns the lease and the port pair: a
+	// refusal below, or a panic (contained by the router, which answers 500), releases them
+	// here, or a crafted INVITE that trips a bug here at line rate would use up the channel
+	// pool and the inbound unconfirmed-call cap (review D5, ADR 0042). Lease.Release and
+	// releaseResources are safe to call once more.
+	var (
+		stream     MediaStream
+		cl         *call
+		registered bool
+		handedOver bool
+		released   = "internal_error" // the call span's result when released here
+	)
+	defer func() {
+		if handedOver { // guard:M55 a panic before the actor owns them releases the lease and ports
+			return
+		}
+		if cl != nil {
+			cl.releaseResources(released)
+			if registered {
+				m.retire(cl.e)
+			}
+			return
+		}
+		if stream != nil {
+			_ = stream.Close()
+		}
 		lease.Release()
+	}()
+	st, err := m.d.Streams.Allocate()
+	if err != nil {
 		refused("capacity_exceeded")
 		if l, ok := resourceLimit(err); ok {
 			m.d.Metrics.LimitRefusal(string(c), string(l))
@@ -134,7 +165,8 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	cl := m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
+	stream = st
+	cl = m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
 	cl.did = r.DID.Number
 	if cl.spanRec {
 		cl.span.SetAttributes(attribute.String(attrDIDMasked, telemetry.MaskE164(cl.did)))
@@ -143,17 +175,19 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.replied = true
 	cl.setSIPCallID(d.Info().CallID)
 	cl.dlg = inboundDialog{d: d, rejected: func(code int) { cl.countFinal(code, nil) }}
-	cl.in2 = &inboundState{dlg: d, route: r, offers: make(chan offerResult, 1)}
+	cl.in2 = &inboundState{dlg: d, route: r, lease: lease, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
-		cl.releaseResources("draining")
+		released = "draining"
 		refused("draining")
 		reject(503, m.retryAfter())
 		return
 	}
+	registered = true
 	cl.startInvite(trace.SpanKindServer)
 	cl.event("sip.invite.sent")
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionInbound), 1)
+	handedOver = true // the actor owns the lease, the ports and the registry entry from here
 	go cl.run()
 }
 
@@ -291,12 +325,12 @@ func (c *call) onOffer(r offerResult) {
 // against the consumer's URL allowlist (ADR 0022). It returns the first entry that is not
 // allowed and false, or "" and true when all are allowed.
 func (c *call) disallowedCallbackURL(u callbacks.CallbackURLs) (string, bool) {
-	for _, raw := range []string{u.Default, u.Ringing, u.Answer, u.Hangup, u.Recording, u.InboundStatus} {
-		if raw == "" {
+	for _, raw := range u.Fields() {
+		if *raw == "" {
 			continue
 		}
-		if c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, raw, urlpolicy.HTTP) {
-			return raw, false
+		if c.m.d.URLs == nil || !c.m.d.URLs.Allowed(c.cons.ID, *raw, urlpolicy.HTTP) {
+			return *raw, false
 		}
 	}
 	return "", true

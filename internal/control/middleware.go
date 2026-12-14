@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/sapieonic/gossip/internal/contract"
+	"github.com/sapieonic/gossip/internal/control/api"
 	"github.com/sapieonic/gossip/internal/core"
 )
 
@@ -215,16 +216,16 @@ func rawBodyFrom(ctx context.Context) []byte {
 }
 
 // invalidRequest turns a contract validation failure into invalid_request with
-// details.field and details.problem from its first violation.
+// details.field and details.problem from its first violation. The problem is the rule
+// that failed ("pattern", "format", "required", "unknown_path", ...), never the
+// validator's text, which quotes the submitted value (ADR 0022: a stream URL is never
+// echoed; ADR 0040) and names the library.
 func invalidRequest(ce *contract.Error) *Error {
 	v := ce.First()
 	field := fieldName(v.Location)
-	problem := v.Reason
-	if len(problem) > 256 {
-		problem = problem[:256]
-	}
+	problem := v.Rule // guard:M48 — never the validator's text
 	if problem == "" {
-		problem = "invalid"
+		problem = contract.RuleInvalid
 	}
 	return &Error{
 		Code:    core.ErrInvalidRequest,
@@ -232,6 +233,37 @@ func invalidRequest(ce *contract.Error) *Error {
 		Details: map[string]any{"field": field, "problem": problem},
 		Err:     ce,
 	}
+}
+
+// invalidParameter maps an error of the generated router's parameter binding to
+// invalid_request with the parameter's name and a short problem, never the library's text
+// (which quotes the value).
+func invalidParameter(err error) *Error {
+	field, problem := "parameter", contract.RuleInvalid
+	var (
+		format   *api.InvalidParamFormatError
+		required *api.RequiredParamError
+		header   *api.RequiredHeaderError
+		many     *api.TooManyValuesForParamError
+		unmarsh  *api.UnmarshalingParamError
+		cookie   *api.UnescapedCookieParamError
+	)
+	switch {
+	case errors.As(err, &many):
+		field, problem = many.ParamName, "multiple_values"
+	case errors.As(err, &format):
+		field, problem = format.ParamName, "format"
+	case errors.As(err, &required):
+		field, problem = required.ParamName, "required"
+	case errors.As(err, &header):
+		field, problem = header.ParamName, "required"
+	case errors.As(err, &unmarsh):
+		field, problem = unmarsh.ParamName, "format"
+	case errors.As(err, &cookie):
+		field, problem = cookie.ParamName, "format"
+	}
+	return &Error{Code: core.ErrInvalidRequest, Message: field + ": " + problem,
+		Details: map[string]any{"field": field, "problem": problem}, Err: err}
 }
 
 // fieldName turns a violation location into a dotted field name: "/callback_urls/default"

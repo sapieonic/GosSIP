@@ -425,3 +425,33 @@ func TestDialogPanicEndsOnlyThatCall(t *testing.T) {
 		p.checkReleased()
 	})
 }
+
+// panicInfoDialog is an inbound dialog whose Info panics: it stands for a bug in
+// AcceptInbound after the channel lease and the RTP ports were taken, before the call owns
+// them.
+type panicInfoDialog struct{ *fakeInDialog }
+
+func (panicInfoDialog) Info() dialog.IncomingCall { panic("injected panic reading the dialog") }
+
+// A panic in AcceptInbound after the channel lease and the RTP port pair were taken, but
+// before the call owns them, releases both (review D5): the panic is contained by the
+// router (the trunk gets 500), and a crafted INVITE that trips such a bug at line rate must
+// not use up the channel pool and the inbound unconfirmed-call cap.
+func TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts(t *testing.T) {
+	r := newInRig(t)
+	tgt, _ := r.trunks.Target(core.TrunkKey{Consumer: agency, ID: trunkID})
+	for range 3 {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("injected panic did not reach the caller")
+				}
+			}()
+			r.m.AcceptInbound(panicInfoDialog{newFakeInDialog()}, InboundRoute{DID: testDID(""), Trunk: tgt, To: testDID("").Number, From: "+919812345678"})
+		}()
+	}
+	if got := r.alloc.allocated.Load(); got != 3 {
+		t.Fatalf("%d port pairs allocated, want 3", got)
+	}
+	r.checkReleased()
+}

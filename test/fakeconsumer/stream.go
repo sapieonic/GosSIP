@@ -239,7 +239,7 @@ func (s *Stream) sendJSON(ctx context.Context, v any) error {
 		return err
 	}
 	if err := contract.ValidateFrame(contract.ConsumerToEdge, b); err != nil {
-		return fmt.Errorf("fakeconsumer: test bug, frame breaks the contract (use SendRaw on purpose): %w", err)
+		return fmt.Errorf("fakeconsumer: test bug, frame breaks the contract (use SendRaw on purpose): %s: %w", contract.Detail(err), err)
 	}
 	return s.SendRaw(ctx, b)
 }
@@ -439,7 +439,7 @@ type frameFields struct {
 func (s *Stream) record(data []byte) (Frame, bool) {
 	where := "stream " + s.Label
 	if err := contract.ValidateFrame(contract.EdgeToConsumer, data); err != nil {
-		s.c.violate(where, s.CallID(), "invalid frame: %v", err)
+		s.c.violate(where, s.CallID(), "invalid frame: %s", contract.Detail(err))
 		return Frame{}, false
 	}
 	var ff frameFields

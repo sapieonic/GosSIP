@@ -3,10 +3,13 @@ package sip
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,7 +132,7 @@ func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
 		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
 		c.Filter = f
 		c.Now = func() time.Time { return now }
-		c.KnownDialog = func(id string) bool { return id == "live-1" }
+		c.KnownDialog = knownDialog("live-1", "x")
 	})
 	p := newUDPPeer(t, loopback)
 	for range 20 {
@@ -144,6 +147,74 @@ func TestKnownDialogBYESurvivesForgedFlood(t *testing.T) {
 	for i := range 10 {
 		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "BYE", from: p.addr(), toTag: "x", callID: "live-1", cseq: 10 + i}))
 		p.mustResponse(481) // reached the stack (no dialog layer here)
+	}
+}
+
+// Carriers send in-dialog OPTIONS as a keep-alive for every live call, often from one SBC
+// address. With the Call-ID and the To tag the edge issued they take from the known-dialog
+// bucket, so a flood of them neither goes unanswered nor starves new INVITEs from the same
+// address (ADR 0042).
+func TestInDialogOptionsDoNotStarveNewInvites(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var invites atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now } // no refill during the test
+		c.KnownDialog = knownDialog("live-1", "x")
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		invites.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	const n = 40
+	for i := range n {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), toTag: "x", callID: "live-1", cseq: 100 + i}))
+	}
+	if got, codes := answeredFinal(p); codes[200] != n {
+		t.Fatalf("%d of %d in-dialog OPTIONS answered (%v), want all 200", got, n, codes)
+	}
+	for range 3 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "INVITE", from: p.addr()}))
+		p.mustResponse(486)
+	}
+	if got := invites.Load(); got != 3 {
+		t.Fatalf("%d new INVITEs reached the handler after the keep-alives, want 3", got)
+	}
+}
+
+// A live Call-ID exempts only in-dialog requests from the per-IP bucket (VOIP-2, guard
+// M41): new INVITEs (no To tag) that reuse one still take a token each, so a source that
+// knows or has just created a live Call-ID cannot send new calls at any rate.
+func TestKnownCallIDDoesNotExemptNewInvites(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var got atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now } // no refill during the test
+		c.KnownDialog = knownDialog("live-1", "x")
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		got.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	for range 30 {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "INVITE", from: p.addr(), callID: "live-1"}))
+	}
+	// Every INVITE is either dropped by the filter or reaches the handler: wait until all
+	// 30 are accounted for, so the check below cannot run before a late one passes.
+	waitFor(t, "every INVITE dropped or handled", func() bool { return dropsWith(s, "rate_limited")+int(got.Load()) >= 30 })
+	if n := got.Load(); n > 5 {
+		t.Fatalf("%d new INVITEs with a live Call-ID passed a bucket of 5", n)
 	}
 }
 
@@ -196,5 +267,106 @@ func TestReadTimeoutLogDemoted(t *testing.T) {
 	}
 	if demote(rec("something else", timeoutError{})) {
 		t.Error("other message demoted")
+	}
+}
+
+// knownDialog is a Config.KnownDialog that holds one dialog, callID with local tag tag.
+func knownDialog(callID, tag string) func(id, localTag []byte) bool {
+	return func(id, t []byte) bool { return string(id) == callID && (len(t) == 0 || string(t) == tag) }
+}
+
+// answeredFinal counts the final responses p receives until it has been quiet for a while.
+func answeredFinal(p *udpPeer) (n int, codes map[int]int) {
+	codes = map[int]int{}
+	for {
+		m, _ := p.recv(300 * time.Millisecond)
+		if m == nil {
+			return n, codes
+		}
+		if r, ok := m.(*siplib.Response); ok && r.StatusCode >= 200 {
+			n++
+			codes[r.StatusCode]++
+		}
+	}
+}
+
+// A To tag the edge did not issue does not make a request part of a known dialog, whatever
+// its method: with a live Call-ID and a forged tag it still takes from the tight bucket
+// (audit DOS-1).
+func TestKnownCallIDForgedToTagIsLimited(t *testing.T) {
+	for _, m := range []string{"OPTIONS", "INVITE", "BYE", "INFO", "MESSAGE"} {
+		t.Run(m, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+			s := newTestStack(t, func(c *Config) {
+				f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+				f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+				c.Filter = f
+				c.Now = func() time.Time { return now } // no refill
+				c.KnownDialog = knownDialog("live-1", "x")
+			})
+			p := newUDPPeer(t, loopback)
+			const n = 60
+			for i := range n {
+				p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: m, from: p.addr(), callID: "live-1",
+					cseq: 100 + i, toTag: "forged" + strconv.Itoa(i)}))
+			}
+			got, codes := answeredFinal(p)
+			if got > 5 {
+				t.Fatalf("%d of %d %s with a live Call-ID and a forged To tag answered (%v), want <= burst 5", got, n, m, codes)
+			}
+		})
+	}
+}
+
+// A request with two To headers is refused with 400 and never reaches a handler as a new
+// INVITE: the read filter cannot tell which To header sipgo uses (it keeps the last), so it
+// may not be in-dialog either (audit DOS-1).
+func TestRepeatedToHeaderNeverInDialog(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var reached atomic.Int64
+	s := newTestStack(t, func(c *Config) {
+		f := netguard.NewSourceFilter(netguard.Limits{Rate: 1, Burst: 5, DialogRate: 1, DialogBurst: 5})
+		f.Update([]netip.Prefix{netip.PrefixFrom(loopback, 32)})
+		c.Filter = f
+		c.Now = func() time.Time { return now }
+		c.KnownDialog = knownDialog("live-1", "x")
+	})
+	if err := s.Handle(siplib.INVITE, func(req *siplib.Request, tx siplib.ServerTransaction) {
+		reached.Add(1)
+		_ = tx.Respond(siplib.NewResponseFromRequest(req, 486, "Busy Here", nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newUDPPeer(t, loopback)
+	const n = 40
+	for i := range n {
+		p.send(s.LocalAddr(UDP), fmt.Sprintf("INVITE sip:gossip@127.0.0.1 SIP/2.0\r\n"+
+			"Via: SIP/2.0/UDP %s;branch=z9hG4bKdbl%d\r\nMax-Forwards: 70\r\nFrom: <sip:x@b>;tag=f%d\r\n"+
+			"To: <sip:a@b>;tag=forged\r\nCall-ID: live-1\r\nTo: <sip:a@b>\r\nCSeq: %d INVITE\r\nContent-Length: 0\r\n\r\n",
+			p.addr(), i, i, i+1))
+	}
+	got, codes := answeredFinal(p)
+	if got > 5 || codes[400] != got {
+		t.Fatalf("%d of %d answered %v, want at most 5, all 400", got, n, codes)
+	}
+	if r := reached.Load(); r != 0 {
+		t.Fatalf("%d INVITEs with two To headers reached the INVITE handler", r)
+	}
+}
+
+// sane refuses a request that repeats To, From, Call-ID or CSeq (any spelling) with 400.
+func TestSaneRefusesRepeatedDialogHeaders(t *testing.T) {
+	s := newTestStack(t, nil)
+	p := newUDPPeer(t, loopback)
+	for _, extra := range []string{
+		"t: <sip:other@127.0.0.1>\r\n",
+		"From: <sip:other@127.0.0.1>;tag=2\r\n",
+		"i: other-call\r\n",
+		"CSeq: 7 OPTIONS\r\n",
+	} {
+		p.send(s.LocalAddr(UDP), buildRequest(reqOpts{method: "OPTIONS", from: p.addr(), extra: extra}))
+		if res := p.mustResponse(400); res.Reason == "" {
+			t.Fatalf("%q: 400 without reason", extra)
+		}
 	}
 }

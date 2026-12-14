@@ -208,9 +208,10 @@ func newEdge(t testing.TB, ec edgeConfig) *edge {
 	}
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
-		RTPPorts:              ec.rtpPorts,
-		ControlAddr:           netip.AddrPortFrom(loopback, 0),
-		OpsAddr:               netip.AddrPortFrom(loopback, 0),
+		RTPPorts:     ec.rtpPorts,
+		ControlAddr:  netip.AddrPortFrom(loopback, 0),
+		OpsAddr:      netip.AddrPortFrom(loopback, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: 256, // the configuration defaults
 		AdminToken:            adminTok,
 		GlobalChannels:        ec.globalChannels,
 		DialResponseTimeout:   ec.dialTimeout,

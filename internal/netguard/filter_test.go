@@ -71,7 +71,7 @@ func TestSourceFilterUnknownSourceDropsEveryKind(t *testing.T) {
 	f := NewSourceFilter(Limits{})
 	f.Update(prefixes("52.66.1.20/32"))
 	stranger := netip.MustParseAddr("52.66.1.21")
-	for _, k := range []Traffic{TrafficNew, TrafficDialog, TrafficResponse, TrafficConn, Traffic(99)} {
+	for _, k := range []Traffic{TrafficNew, TrafficDialog, TrafficResponse, TrafficConn, TrafficKnown, Traffic(99)} {
 		if v := f.Check(stranger, k, t0); v != DropUnknown {
 			t.Errorf("%v from unknown source: %v", k, v)
 		}

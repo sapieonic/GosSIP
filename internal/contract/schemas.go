@@ -131,14 +131,14 @@ func (s *SchemaSet) Validate(name string, doc []byte) error {
 	}
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(doc))
 	if err != nil {
-		return &Error{Subject: name, Violations: []Violation{{Reason: "not valid JSON: " + err.Error()}}}
+		return &Error{Subject: name, Violations: []Violation{{Rule: RuleInvalidJSON, Reason: "not valid JSON: " + err.Error()}}}
 	}
 	if err := sch.Validate(inst); err != nil {
 		var ve *jsonschema.ValidationError
 		if errors.As(err, &ve) {
 			return &Error{Subject: name, Violations: violationsFrom(ve)}
 		}
-		return &Error{Subject: name, Violations: []Violation{{Reason: err.Error()}}}
+		return &Error{Subject: name, Violations: []Violation{{Rule: RuleInvalid, Reason: err.Error()}}}
 	}
 	return nil
 }
@@ -148,11 +148,11 @@ func (s *SchemaSet) Validate(name string, doc []byte) error {
 func (s *SchemaSet) ValidateCallback(body []byte) error {
 	ev, err := eventOf(body)
 	if err != nil {
-		return &Error{Subject: "callback", Violations: []Violation{{Location: "/event", Reason: err.Error()}}}
+		return &Error{Subject: "callback", Violations: []Violation{{Location: "/event", Rule: RuleInvalid, Reason: err.Error()}}}
 	}
 	name := "callback-" + ev + ".json"
 	if _, ok := s.byName[name]; !ok || ev == "envelope" {
-		return &Error{Subject: "callback", Violations: []Violation{{Location: "/event", Reason: fmt.Sprintf("unknown callback event %q", ev)}}}
+		return &Error{Subject: "callback", Violations: []Violation{{Location: "/event", Rule: RuleUnknownEvent, Reason: fmt.Sprintf("unknown callback event %q", ev)}}}
 	}
 	return s.Validate(name, body)
 }
@@ -163,11 +163,11 @@ func (s *SchemaSet) ValidateCallback(body []byte) error {
 func (s *SchemaSet) ValidateFrame(dir Direction, frame []byte) error {
 	ev, err := eventOf(frame)
 	if err != nil {
-		return &Error{Subject: "ws frame", Violations: []Violation{{Location: "/event", Reason: err.Error()}}}
+		return &Error{Subject: "ws frame", Violations: []Violation{{Location: "/event", Rule: RuleInvalid, Reason: err.Error()}}}
 	}
 	name, ok := frameDefs[ev][dir]
 	if !ok {
-		return &Error{Subject: "ws frame", Violations: []Violation{{Location: "/event", Reason: fmt.Sprintf("event %q is not sent %s", ev, dir)}}}
+		return &Error{Subject: "ws frame", Violations: []Violation{{Location: "/event", Rule: RuleWrongDirection, Reason: fmt.Sprintf("event %q is not sent %s", ev, dir)}}}
 	}
 	return s.Validate(name, frame)
 }
@@ -197,7 +197,11 @@ func violationsFrom(ve *jsonschema.ValidationError) []Violation {
 			if len(e.InstanceLocation) > 0 {
 				loc = "/" + strings.Join(escapeAll(e.InstanceLocation), "/")
 			}
-			out = append(out, Violation{Location: loc, Reason: e.ErrorKind.LocalizedString(printer)})
+			rule := RuleInvalid
+			if kw := e.ErrorKind.KeywordPath(); len(kw) > 0 {
+				rule = ruleWord(kw[len(kw)-1])
+			}
+			out = append(out, Violation{Location: loc, Rule: rule, Reason: e.ErrorKind.LocalizedString(printer)})
 			return
 		}
 		for _, c := range e.Causes {

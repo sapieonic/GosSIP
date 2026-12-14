@@ -68,11 +68,11 @@ func TestSchemaSetNamesAndLookups(t *testing.T) {
 		t.Errorf("schemas/ prefix: %v", err)
 	}
 	var ce *Error
-	if err := ValidateSchema("common.json#/$defs/E164", []byte(`"+9`)); !errors.As(err, &ce) || !strings.Contains(ce.Error(), "not valid JSON") {
+	if err := ValidateSchema("common.json#/$defs/E164", []byte(`"+9`)); !errors.As(err, &ce) || !strings.Contains(ce.Detail(), "not valid JSON") || ce.First().Rule != RuleInvalidJSON {
 		t.Errorf("invalid instance: %v", err)
 	}
 	// The envelope schema is not a callback of its own.
-	if err := ValidateCallback([]byte(`{"event":"envelope"}`)); err == nil || !strings.Contains(err.Error(), "unknown callback event") {
+	if err := ValidateCallback([]byte(`{"event":"envelope"}`)); err == nil || !strings.Contains(Detail(err), "unknown callback event") {
 		t.Errorf("envelope as a callback: %v", err)
 	}
 	for _, body := range []string{`[]`, `{}`, `{"event":"teleport"}`} {
@@ -83,7 +83,7 @@ func TestSchemaSetNamesAndLookups(t *testing.T) {
 			t.Errorf("frame %s accepted", body)
 		}
 	}
-	if err := ValidateFrame(EdgeToConsumer, []byte(`{"event":"clear"}`)); err == nil || !strings.Contains(err.Error(), "edge_to_consumer") {
+	if err := ValidateFrame(EdgeToConsumer, []byte(`{"event":"clear"}`)); err == nil || !strings.Contains(Detail(err), "edge_to_consumer") {
 		t.Errorf("clear from the edge: %v", err)
 	}
 	if Direction(9).String() != "Direction(9)" || ConsumerToEdge.String() != "consumer_to_edge" {
@@ -149,14 +149,22 @@ func TestFromValidatorErrors(t *testing.T) {
 		{SchemaValidationErrors: []*verrors.SchemaValidationFailure{
 			{Reason: "bad", InstancePath: []string{"a/b", "c~d"}},
 			{Reason: "field", FieldPath: "$.x"},
+			{Reason: "'x?token=t' does not match", InstancePath: []string{"u"}, KeywordLocation: "/properties/u/$ref/pattern"},
+			{Reason: "odd", InstancePath: []string{"v"}, KeywordLocation: "/properties/v/'quoted value'"},
 		}},
+		{Message: "POST Path '/v1/./x' not found", ValidationType: "path", ValidationSubType: "missing"},
+		{Message: "bad type", ValidationType: "request", ValidationSubType: "contentType"},
 	})
 	want := []Violation{
-		{Location: "header X", Reason: "missing header: header X is required"},
-		{Location: "", Reason: "same"},
-		{Location: "query limit", Reason: "must be >= 1"},
-		{Location: "/a~1b/c~0d", Reason: "bad"},
-		{Location: "$.x", Reason: "field"},
+		{Location: "header X", Rule: RuleInvalid, Reason: "missing header: header X is required"},
+		{Location: "", Rule: RuleInvalid, Reason: "same"},
+		{Location: "query limit", Rule: RuleInvalid, Reason: "must be >= 1"},
+		{Location: "/a~1b/c~0d", Rule: RuleInvalid, Reason: "bad"},
+		{Location: "$.x", Rule: RuleInvalid, Reason: "field"},
+		{Location: "/u", Rule: "pattern", Reason: "'x?token=t' does not match"},
+		{Location: "/v", Rule: RuleInvalid, Reason: "odd"},
+		{Location: "path", Rule: RuleUnknownPath, Reason: "POST Path '/v1/./x' not found"},
+		{Location: "", Rule: RuleContentType, Reason: "bad type"},
 	}
 	if len(e.Violations) != len(want) {
 		t.Fatalf("violations %+v", e.Violations)
@@ -165,6 +173,12 @@ func TestFromValidatorErrors(t *testing.T) {
 		if e.Violations[i] != want[i] {
 			t.Errorf("violation %d = %+v, want %+v", i, e.Violations[i], want[i])
 		}
+	}
+	// Error never holds a Reason (they quote values); Detail does. "u" is not a property
+	// name of the contract, so Error shows it as "*".
+	if strings.Contains(e.Error(), "token") || strings.Contains(e.Error(), "not found") ||
+		!strings.Contains(e.Error(), "/*: pattern") || !strings.Contains(e.Detail(), "token=t") {
+		t.Errorf("Error %q / Detail %q", e.Error(), e.Detail())
 	}
 }
 
@@ -186,5 +200,31 @@ func TestHTTPValidatorParameterErrors(t *testing.T) {
 		if ce.First().Reason == "" {
 			t.Errorf("GET %s: violation without a reason: %+v", url, ce)
 		}
+	}
+}
+
+// Error, which is logged, names a location only by the contract's own property names and
+// array indexes: a key the client chose in a map-shaped field (stream_params) is shown as
+// "*", and Detail, for tests, keeps it (review nit 10, ADR 0040).
+func TestErrorLocationHidesClientChosenKeys(t *testing.T) {
+	e := &Error{Subject: "POST /v1/calls", Violations: []Violation{
+		{Location: "/stream_params/sk_live_SECRET~1x", Rule: "maxLength", Reason: "too long"},
+		{Location: "/callback_urls/default", Rule: "format", Reason: "bad"},
+		{Location: "/codecs/0", Rule: "enum", Reason: "bad"},
+		{Location: "$.stream_params.sk_live_SECRET", Rule: "maxLength", Reason: "too long"},
+		{Location: "query limit", Rule: RuleInvalid, Reason: "bad"},
+	}}
+	got := e.Error()
+	if strings.Contains(got, "SECRET") {
+		t.Fatalf("Error %q carries a client-chosen key", got)
+	}
+	for _, want := range []string{"/stream_params/*: maxLength", "/callback_urls/default: format", "/codecs/0: enum",
+		"$.stream_params.*: maxLength", "query limit: invalid"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Error %q lacks %q", got, want)
+		}
+	}
+	if !strings.Contains(e.Detail(), "sk_live_SECRET") {
+		t.Errorf("Detail %q lost the location", e.Detail())
 	}
 }

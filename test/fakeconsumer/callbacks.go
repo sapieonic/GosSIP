@@ -134,7 +134,7 @@ func (c *Consumer) receive(w http.ResponseWriter, r *http.Request, offer bool) (
 	d.Event, d.EventID, d.CallID = env.Event, env.EventID, env.CallID
 
 	if err := contract.ValidateCallback(body); err != nil {
-		c.violate(where, env.CallID, "invalid callback body: %v", err)
+		c.violate(where, env.CallID, "invalid callback body: %s", contract.Detail(err))
 		c.answer(w, d, http.StatusBadRequest)
 		return nil, false
 	}

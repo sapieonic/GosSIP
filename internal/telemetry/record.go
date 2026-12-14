@@ -3,6 +3,8 @@ package telemetry
 import (
 	"runtime"
 	"strconv"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Label values used by more than one caller.
@@ -115,6 +117,12 @@ func (m *Metrics) RTPForeignDrops(consumer string, n int64) {
 	m.add(mRTPForeignDrops, n, consumer)
 }
 
+// RTPDTMFForeignSSRCDrops adds telephone-events dropped because their SSRC was not the
+// call's audio SSRC.
+func (m *Metrics) RTPDTMFForeignSSRCDrops(consumer string, n int64) {
+	m.add(mRTPDTMFForeignSSRCDrops, n, consumer)
+}
+
 // RTPInvalidDrops adds packets dropped as invalid on an RTP port.
 func (m *Metrics) RTPInvalidDrops(consumer string, n int64) {
 	m.add(mRTPInvalidDrops, n, consumer)
@@ -179,8 +187,33 @@ func (m *Metrics) RecordingSpool(consumer string, files, bytes int64) {
 // UnknownSourceDrop counts a SIP packet or connection the source filter
 // dropped. The consumer label is ConsumerNone; the source IP is not a label.
 func (m *Metrics) UnknownSourceDrop(reason, transport string) {
+	if set, ok := dropAttrs[[2]string{transport, reason}]; ok {
+		m.addSet(mUnknownSourceDrops, 1, set)
+		return
+	}
 	m.add(mUnknownSourceDrops, 1, ConsumerNone, transport, reason)
 }
+
+// SIPParseError counts a SIP message from an allowed source that could not be
+// parsed. The consumer label is ConsumerNone.
+func (m *Metrics) SIPParseError() {
+	m.addSet(mParseErrors, 1, parseErrorAttrs)
+}
+
+// The attribute sets of the counters a flood can drive at line rate (a drop per packet, a
+// parse error per datagram), built once rather than per event.
+var (
+	parseErrorAttrs = attrs(mParseErrors, []string{ConsumerNone})
+	dropAttrs       = func() map[[2]string]attribute.Set {
+		sets := map[[2]string]attribute.Set{}
+		for _, t := range []string{"udp", "tcp"} {
+			for _, r := range []string{"unknown_source", "rate_limited", "stray_response", "too_large", "too_many_connections"} {
+				sets[[2]string{t, r}] = attrs(mUnknownSourceDrops, []string{ConsumerNone, t, r})
+			}
+		}
+		return sets
+	}()
+)
 
 // CallbackDelivered counts a delivered callback and records its queue-to-2xx
 // time.
@@ -209,7 +242,7 @@ func (m *Metrics) ControlRequest(consumer, route, method string, code int, secon
 
 // ControlAuthFailure counts a request refused by authentication or signature
 // checks (reason: missing_token, bad_token, bad_signature, stale_timestamp,
-// replayed_nonce, ...).
+// replayed_nonce, throttled when a source is over its failed-token budget, ...).
 func (m *Metrics) ControlAuthFailure(consumer, reason string) {
 	m.add(mControlAuthFailures, 1, consumer, reason)
 }
@@ -226,7 +259,9 @@ const LimitTrunkDown = "trunk_down"
 
 // LimitRefusal counts a call refused by a limit; limit is a limits.Limit
 // value (consumer_channels, consumer_cps, trunk_channels, trunk_cps,
-// global_channels, rtp_ports, system_resources) or LimitTrunkDown.
+// global_channels, rtp_ports, system_resources, and for inbound INVITEs
+// inbound_trunk_cps, inbound_unconfirmed_trunk, inbound_unconfirmed_consumer) or
+// LimitTrunkDown.
 func (m *Metrics) LimitRefusal(consumer, limit string) {
 	m.add(mLimitRefusals, 1, consumer, limit)
 }
@@ -321,4 +356,19 @@ func (m *Metrics) SetInventory(inv Inventory) {
 // Panic counts a panic recovered in a per-call goroutine of component.
 func (m *Metrics) Panic(consumer, component string) {
 	m.add(mPanics, 1, consumer, component)
+}
+
+// HTTP servers and the reasons HTTPConnectionRefused takes.
+const (
+	HTTPServerControl = "control"
+	HTTPServerOps     = "ops"
+	HTTPRefusedPerIP  = "per_ip"
+	HTTPRefusedTotal  = "total"
+)
+
+// HTTPConnectionRefused counts a connection the control or ops server (HTTPServerControl,
+// HTTPServerOps) closed at accept over a cap (HTTPRefusedPerIP, HTTPRefusedTotal). The
+// consumer label is ConsumerNone.
+func (m *Metrics) HTTPConnectionRefused(server, reason string) {
+	m.add(mHTTPConnsRefused, 1, ConsumerNone, server, reason)
 }

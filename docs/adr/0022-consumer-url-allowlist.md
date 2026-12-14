@@ -1,6 +1,7 @@
 # 0022. Consumer URLs must match configured prefixes
 
-- Status: Accepted
+- Status: Accepted; amended by [0041](0041-control-api-hardening.md) (security audit 2026-12:
+  canonical URLs, and no two consumers on one host and port)
 - Date: 2026-12-08
 - Deciders: lead
 

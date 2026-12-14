@@ -64,11 +64,14 @@ and RTP ports return to their idle level; it does not replace the staging soak o
 | Callbacks not persisted across restarts (`NopStore` ships) | open: ADR 0028; a durable store is not implemented |
 | Panics in a call goroutine kill the process | **fixed**: each per-call goroutine (the SIP dialog's state machine, transaction readers and sender included) recovers, counts `sip_panics_total{component}` and ends only that call `internal_error` (callbacks and recorder panics lose only the event or recording); alert `GossipPanics`; decision record in operations.md §6 |
 | Control API is plain HTTP in the VPC | accepted for phases 1–3 (brief) |
-| Any client can send a `traceparent` before it is authenticated (the control API span starts before auth), forcing `sampled=01` or joining a known trace id | **to do**: harmless at the default sampler ratio of 1 (every call is sampled anyway). Before lowering `OTEL_TRACES_SAMPLER_ARG`, strip `traceparent`/`tracestate` at the gateway, or start a new root with a span link for unauthenticated requests. ADR 0035 item 6 |
+| Any client can send a `traceparent` before it is authenticated (the control API span starts before auth), forcing `sampled=01` or joining a known trace id | **fixed**: the bearer token is checked before the span starts; a request that does not authenticate gets a new root span, sampled by the operator's ratio alone, with the incoming `traceparent` kept only as a span link (no `tracestate`). Authenticated consumers still continue their own trace (and, as ADR 0035 item 2 says, their sampled flag). ADR 0041 (amends ADR 0035 item 6); `TestTracingUnauthenticatedParentIsOnlyALink` |
+| Security audit 2026-12 ([`security/audit-2026-12.md`](security/audit-2026-12.md)): 51 findings over two rounds (1 high toll-fraud bypass through national number formats; 9 medium: rate-limit bypass with a live Call-ID, spoofed INVITEs holding channels, DID squatting after a restart, raw SIP in logs, withheld caller ID ignored, an auth-throttle lock-out, and three regressions of the audit's own fixes found by the second code review: in-dialog OPTIONS throttled, DTMF lost after an SSRC switch, a stray response closing a SIP TCP connection; 20 low; 21 info) | **40 fixed** with regression and mutation tests (ADRs 0037–0043; guards M40–M67); 7 accepted ([`security/threat-model.md`](security/threat-model.md) §7.3); open: pin Actions by SHA and the Go build image by digest, add a workflow linter, a green govulncheck run on the release commit, a release pipeline (SBOM, signing) and a LICENSE file; **BREAKING**: two consumers on one host and port stop start-up, and stricter URL paths ([audit report](security/audit-2026-12.md#changes-consumers-can-see)); 15 product questions in the audit report |
 
 ## Go-live checklist
 
-Before the first real call, in order.
+Before the first real call, in order. The security hardening checklist is in
+[`security/audit-2026-12.md`](security/audit-2026-12.md#hardening-checklist); work through it with
+the items below.
 
 1. **Alerts.** Load the corrected alert rules of [`operations.md`](operations.md) §6 into
    Prometheus, with the missing ones (callbacks retrying, inbound offer timeouts, unplanned
@@ -93,8 +96,9 @@ Before the first real call, in order.
    re-push on a new boot id (with `allowed_prefixes` and `allowed_caller_ids` on every trunk),
    time-outs for missing `hangup`s. *Open, outside this repository: nothing works without them.*
 6. **Deploy artefact.** *Fixed in the compose file:* image by digest from `${GOSSIP_IMAGE:?}`,
-   `GOSSIP_VERSION` required, `build:` removed (commented). *To do:* CI builds and pushes the
-   image; the pipeline runs `gossip-smoke -expect-version "$GOSSIP_VERSION" -wait-trunks-up 2m`.
+   `GOSSIP_VERSION` required, `build:` removed (commented). *To do:* CI only builds `gossip:ci`
+   and pushes nothing; a trusted release pipeline must build and push the image by digest (with
+   an SBOM and a signature, audit open question 12); the pipeline runs `gossip-smoke -expect-version "$GOSSIP_VERSION" -wait-trunks-up 2m`.
 7. **Host.** Sysctls ([`operations.md`](operations.md) §4); chrony on Amazon Time Sync; the
    spool on its own EBS volume with a free-space alarm; Docker `live-restore: true` and a
    `docker.service` drop-in `TimeoutStopSec` ≥ 13 min, or a drain through the admin API before

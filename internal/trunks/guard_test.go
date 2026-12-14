@@ -201,3 +201,35 @@ func TestDevelopmentGuard(t *testing.T) {
 		t.Error("production guard accepted a private host")
 	}
 }
+
+// TestDestinationProblem: a single address (a recovered BYE's destination, audit COV-1)
+// is classified as ResolveHost classifies each resolved address: the production guard
+// accepts public addresses only; the development guard adds loopback and private ones, but
+// never link-local, the edge's own addresses, multicast or unspecified.
+func TestDestinationProblem(t *testing.T) {
+	own := netip.MustParseAddr("203.0.113.10")
+	prod := PublicGuard{Own: []netip.Addr{own}}
+	dev := prod.AllowPrivateForDevelopment()
+	for _, tc := range []struct {
+		addr      string
+		prod, dev string
+	}{
+		{"8.8.8.8", "", ""},
+		{"::ffff:8.8.8.8", "", ""},
+		{"10.0.0.1", netguard.ProblemPrivate, ""},
+		{"127.0.0.2", netguard.ProblemLoopback, ""},
+		{"169.254.169.254", netguard.ProblemLinkLocal, netguard.ProblemLinkLocal},
+		{"203.0.113.10", netguard.ProblemOwn, netguard.ProblemOwn},
+		{"192.0.2.10", netguard.ProblemReserved, netguard.ProblemReserved},
+		{"224.0.0.1", netguard.ProblemReserved, netguard.ProblemReserved},
+		{"0.0.0.0", netguard.ProblemReserved, netguard.ProblemReserved},
+	} {
+		a := netip.MustParseAddr(tc.addr)
+		if got := prod.DestinationProblem(a); got != tc.prod {
+			t.Errorf("production guard, %s: %q, want %q", tc.addr, got, tc.prod)
+		}
+		if got := dev.DestinationProblem(a); got != tc.dev {
+			t.Errorf("development guard, %s: %q, want %q", tc.addr, got, tc.dev)
+		}
+	}
+}

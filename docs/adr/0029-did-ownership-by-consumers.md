@@ -1,7 +1,8 @@
 # 0029. DID ownership is controlled by consumers
 
 - Status: Accepted (partially supersedes [0002](0002-multi-consumer-model.md): who decides which
-  numbers a consumer owns)
+  numbers a consumer owns); amended by [0039](0039-optional-operator-did-ranges.md) (optional
+  operator DID ranges per consumer)
 - Date: 2026-12-08
 - Deciders: product owner
 

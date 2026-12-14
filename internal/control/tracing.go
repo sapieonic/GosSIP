@@ -17,9 +17,12 @@ import (
 // spanUnmatched names the span of a request that matched no operation.
 const spanUnmatched = "unmatched"
 
-// tracingMiddleware makes one SERVER span per request (ADR 0034 §6), parented on the
-// traceparent and tracestate the propagator extracts (none when prop is nil), and puts the
-// trace id in X-Gossip-Trace-Id before any handler writes. The span is renamed to the
+// tracingMiddleware makes one SERVER span per request (ADR 0034 §6) and puts the trace id
+// in X-Gossip-Trace-Id before any handler writes. For a request whose bearer token
+// authenticated (identifyMiddleware runs first), the span is parented on the traceparent
+// and tracestate the propagator extracts (none when prop is nil). Any other request cannot
+// choose its trace or force sampling (ADR 0041): its span is a new root, sampled by the
+// operator's ratio alone, and a valid incoming traceparent is kept only as a span link. The span is renamed to the
 // matched route pattern ("POST /v1/calls"), or "unmatched", once the request is served, and
 // gets the method, route, status, request id, authenticated consumer and, for 4xx and 5xx,
 // the API error code as error.type. It never records the raw path, the query, the client
@@ -33,15 +36,27 @@ func tracingMiddleware(tp trace.TracerProvider, prop propagation.TextMapPropagat
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
+			remote := ctx
 			if prop != nil {
-				ctx = prop.Extract(ctx, boundedCarrier{propagation.HeaderCarrier(r.Header)})
+				remote = prop.Extract(ctx, boundedCarrier{propagation.HeaderCarrier(r.Header)})
 			}
 			if r.Method == http.MethodGet && isHealthPath(r.URL.Path) {
-				setTraceIDHeader(w, trace.SpanContextFromContext(ctx))
-				next.ServeHTTP(w, r.WithContext(ctx))
+				// No span: the client only gets its own trace id back.
+				setTraceIDHeader(w, trace.SpanContextFromContext(remote))
+				next.ServeHTTP(w, r.WithContext(remote))
 				return
 			}
-			ctx, span := tracer.Start(ctx, spanUnmatched, trace.WithSpanKind(trace.SpanKindServer))
+			opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindServer)}
+			if authResultFrom(ctx).authenticated() {
+				ctx = remote
+			} else {
+				// An unauthenticated traceparent is a link, never the parent (ADR 0041).
+				opts = append(opts, trace.WithNewRoot())
+				if sc := trace.SpanContextFromContext(remote); sc.IsValid() {
+					opts = append(opts, trace.WithLinks(trace.Link{SpanContext: sc.WithTraceState(trace.TraceState{})}))
+				}
+			}
+			ctx, span := tracer.Start(ctx, spanUnmatched, opts...)
 			defer span.End()
 			if span.IsRecording() { // the request id of an unrecorded span is not worked out
 				span.SetAttributes(

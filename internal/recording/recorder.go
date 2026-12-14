@@ -126,10 +126,12 @@ func (s *Spool) start(m Meta) (*Recorder, error) {
 		return nil, ErrAlreadyStarted
 	}
 	now := s.clock.Now()
+	owner := m.BucketOwner
 	it := SpoolItem{
 		Version: itemVersion, State: StateRecording,
 		CallID: m.CallID, Consumer: m.Consumer, Direction: m.Direction, ClientRef: m.ClientRef,
 		CallbackURLs: m.CallbackURLs, Bucket: m.Bucket, Region: m.Region, Prefix: m.Prefix,
+		BucketOwner:  &owner, // guard:M58
 		Key:          ObjectKey(m.Prefix, m.CallID, now),
 		EventID:      callbacks.NewEventID(),
 		NextSequence: max(m.NextSequence, 1),

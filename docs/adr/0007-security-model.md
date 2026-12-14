@@ -1,6 +1,8 @@
 # 0007. Security model: no SIP-to-SIP, silent drop, per-IP limits, resolve and pin
 
-- Status: Accepted
+- Status: Accepted; lead decision D4 (known dialogs) amended by
+  [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) and
+  [0042](0042-robustness-and-flood-limits.md) item 1 (security audit 2026-12)
 - Date: 2026-12-08
 - Deciders: product owner (brief §2)
 

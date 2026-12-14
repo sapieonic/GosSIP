@@ -83,6 +83,11 @@ func withFileNote(v Var, file bool) Var {
 // Name of the variable listing consumers; validation messages refer to it.
 const varConsumers = Prefix + "CONSUMERS"
 
+// maxHTTPConns is the largest GOSSIP_HTTP_MAX_CONNS(_PER_IP): the control and the ops
+// server at that cap use 32768 file descriptors, half of the 65536 (docs/operations.md
+// §2) the process shares with RTP (two per call) and SIP over TCP (review nit 8).
+const maxHTTPConns = 16384
+
 var globalVars = []globalVar{
 	{Var{Prefix + "EXTERNAL_IP", "", "Public IPv4 address written into Via, Contact and SDP (the EIP); loopback, private, link-local and shared (CGNAT) addresses are refused unless GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP is set.", true},
 		func(v string, c *Config) (err error) { c.ExternalIP, err = parseExternalIP(v); return }},
@@ -118,14 +123,36 @@ var globalVars = []globalVar{
 		func(v string, c *Config) (err error) { c.ControlAddr, err = parsePrivateAddrPort(v); return }},
 	{Var{Prefix + "OPS_ADDR", "127.0.0.1:9090", "Ops listen address for /metrics and /healthz (IP:port); must be private or loopback.", false},
 		func(v string, c *Config) (err error) { c.OpsAddr, err = parsePrivateAddrPort(v); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS", "1024", "Most connections the control server, and separately the ops server, keeps open at once; more are closed at accept (ADR 0042). At most 16384: both servers at the cap then use half of the 65536 file descriptors the process shares with RTP and SIP TCP.", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConns, err = parseInt(v, 1, maxHTTPConns); return }},
+	{Var{Prefix + "HTTP_MAX_CONNS_PER_IP", "256", "Most connections one client IP keeps open at once on the control server, and separately on the ops server; more are closed at accept. Keep it above a consumer's concurrent requests (about its calls per second times GOSSIP_DIAL_RESPONSE_TIMEOUT, plus its keep-alive pool). At most 16384.", false},
+		func(v string, c *Config) (err error) { c.HTTPMaxConnsPerIP, err = parseInt(v, 1, maxHTTPConns); return }},
 	{Var{Prefix + "ADMIN_TOKEN", "", "Operator token for /v1/admin/* and /v1/health (at least 32 characters).", true},
 		func(v string, c *Config) (err error) { c.AdminToken, err = parseSecret(v); return }},
 	{Var{Prefix + "GLOBAL_CHANNELS", "100", "Ceiling of simultaneous calls on the edge.", false},
 		func(v string, c *Config) (err error) { c.GlobalChannels, err = parseInt(v, 1, 100000); return }},
-	{Var{Prefix + "DIAL_RESPONSE_TIMEOUT", "4s", "How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.DialResponseTimeout, err = parseDuration(v); return }},
-	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.OfferBudget, err = parseDuration(v); return }},
+	{Var{Prefix + "INBOUND_CPS_PER_TRUNK", "10", "New inbound calls per second accepted on each trunk (token bucket, burst max(1, rate)), separate from the trunk's outbound cps; above it an INVITE gets 503 with Retry-After (sip_limit_refusals_total limit inbound_trunk_cps); 0 disables (ADR 0038).", false},
+		func(v string, c *Config) (err error) { c.InboundCPSPerTrunk, err = parseFloat(v, 0, 10000); return }},
+	{Var{Prefix + "INBOUND_UNCONFIRMED_PER_TRUNK", "20", "Most inbound calls per trunk that hold a channel before the caller's ACK (offered, or answered and not yet ACKed); more get 503 with Retry-After (limit inbound_unconfirmed_trunk), so spoofed INVITEs that never ACK cannot hold the channel pool; 0 disables (ADR 0038).", false},
+		func(v string, c *Config) (err error) {
+			c.InboundUnconfirmedPerTrunk, err = parseInt(v, 0, 100000)
+			return
+		}},
+	{Var{Prefix + "INBOUND_UNCONFIRMED_PER_CONSUMER", "50", "Most inbound calls per consumer, over all its trunks, that hold a channel before the caller's ACK; more get 503 with Retry-After (limit inbound_unconfirmed_consumer); 0 disables (ADR 0038).", false},
+		func(v string, c *Config) (err error) {
+			c.InboundUnconfirmedPerConsumer, err = parseInt(v, 0, 100000)
+			return
+		}},
+	{Var{Prefix + "DIAL_RESPONSE_TIMEOUT", "4s", "How long POST /v1/calls waits for a first 1xx before not_sent (duration or seconds, at most 60s).", false},
+		func(v string, c *Config) (err error) {
+			c.DialResponseTimeout, err = parseDurationMax(v, maxDialResponseTimeout)
+			return
+		}},
+	{Var{Prefix + "OFFER_BUDGET", "4s", "How long an inbound call waits for the consumer's offer answer (duration or seconds, at most 30s).", false},
+		func(v string, c *Config) (err error) {
+			c.OfferBudget, err = parseDurationMax(v, maxOfferBudget)
+			return
+		}},
 	{Var{Prefix + "DRAIN_DEADLINE", "600s", "Default time live calls get once draining starts, and the most a SIGTERM waits for them (duration or seconds, at most 86400s).", false},
 		func(v string, c *Config) (err error) {
 			c.DrainDeadline, err = parseDurationMax(v, MaxDrainDeadline)
@@ -136,8 +163,11 @@ var globalVars = []globalVar{
 			c.ShutdownCallbackFlush, err = parseDurationMax(v, maxShutdownCallbackFlush)
 			return
 		}},
-	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.NoRTPTimeout, err = parseDuration(v); return }},
+	{Var{Prefix + "NO_RTP_TIMEOUT", "30s", "An answered call with no RTP for this long ends as media_timeout (duration or seconds, at most 3600s).", false},
+		func(v string, c *Config) (err error) {
+			c.NoRTPTimeout, err = parseDurationMax(v, maxNoRTPTimeout)
+			return
+		}},
 	{Var{Prefix + "STREAM_RECONNECT_WINDOW", "10s", "How long the edge keeps redialling stream_url after the media WebSocket drops mid-call before the call ends as stream_lost (duration or seconds, at most 300s; 0 disables reconnect).", false},
 		func(v string, c *Config) (err error) {
 			c.StreamReconnectWindow, err = parseDurationOrZero(v, maxStreamReconnectWindow)
@@ -147,15 +177,21 @@ var globalVars = []globalVar{
 		func(v string, c *Config) error { c.SpoolDir = v; return nil }},
 	{Var{Prefix + "DIALOG_JOURNAL", "true", "Journal every answered call under GOSSIP_SPOOL_DIR/journal so that after a crash the next start sends BYE for it and its final callback (reason edge_restart); false disables it.", false},
 		func(v string, c *Config) (err error) { c.DialogJournal, err = parseBool(v); return }},
-	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds).", false},
+	{Var{Prefix + "RECORDING_PRESIGN_TTL", "5m", "Validity of presigned recording URLs (duration or seconds, at most 168h).", false},
 		func(v string, c *Config) (err error) {
 			c.RecordingPresignTTL, err = parseDurationMax(v, maxPresignTTL)
 			return
 		}},
-	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.RecordingMaxSpoolAge, err = parseDuration(v); return }},
-	{Var{Prefix + "CALL_RETENTION", "24h", "How long GET /v1/calls/{id} still finds an ended call (duration or seconds).", false},
-		func(v string, c *Config) (err error) { c.CallRetention, err = parseDuration(v); return }},
+	{Var{Prefix + "RECORDING_MAX_SPOOL_AGE", "168h", "How long a recording upload is retried before it is marked failed (duration or seconds, at most 720h).", false},
+		func(v string, c *Config) (err error) {
+			c.RecordingMaxSpoolAge, err = parseDurationMax(v, maxRecordingMaxSpoolAge)
+			return
+		}},
+	{Var{Prefix + "CALL_RETENTION", "24h", "How long GET /v1/calls/{id} still finds an ended call (duration or seconds, at most 168h).", false},
+		func(v string, c *Config) (err error) {
+			c.CallRetention, err = parseDurationMax(v, maxCallRetention)
+			return
+		}},
 	{Var{Prefix + "ENDED_CALLS_PER_CONSUMER", "200000", "Most ended calls kept per consumer for GET; beyond it the consumer's oldest are dropped early.", false},
 		func(v string, c *Config) (err error) { c.EndedCallsPerConsumer, err = parseInt(v, 1, 10000000); return }},
 	{Var{Prefix + "IDEMPOTENCY_KEYS_PER_CONSUMER", "100000", "Most completed Idempotency-Keys kept per consumer (each for 24 h); beyond it the consumer's oldest are forgotten early.", false},
@@ -191,9 +227,9 @@ var globalVars = []globalVar{
 }
 
 var consumerVars = []consumerVar{
-	{Var{Description: "Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "TOKENS",
+	{Var{Description: "Comma-separated control API bearer tokens, 1 or 2 (rotation), each at least 32 characters, unique across consumers, the admin token and every callback secret.", Required: true}, "TOKENS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.Tokens, err = parseSecrets(v); return }},
-	{Var{Description: "Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters.", Required: true}, "CALLBACK_SECRETS",
+	{Var{Description: "Comma-separated callback signing secrets, 1 or 2 (rotation), each at least 32 characters, each different from every token and every other consumer's callback secret.", Required: true}, "CALLBACK_SECRETS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.CallbackSecrets, err = parseSecrets(v); return }},
 	{Var{Description: "Default callback URL (https, or http with GOSSIP_ALLOW_INSECURE_URLS).", Required: true}, "CALLBACK_URL",
 		func(v string, cfg *Config, c *Consumer) (err error) {
@@ -205,7 +241,7 @@ var consumerVars = []consumerVar{
 			c.InboundOfferURL, err = parseURL(v, cfg.AllowInsecureURLs, httpSchemes)
 			return
 		}},
-	{Var{Description: "Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with.", Required: true}, "ALLOWED_URL_PREFIXES",
+	{Var{Description: "Comma-separated URL prefixes that every consumer-supplied URL (stream, callbacks, offer) must start with. Paths must be canonical (percent-encoded as sent; no dot segments, ';', backslash, %2F, %2E or %5C), and no two consumers may list the same host and port.", Required: true}, "ALLOWED_URL_PREFIXES",
 		func(v string, cfg *Config, c *Consumer) (err error) {
 			c.AllowedURLPrefixes, err = parseURLPrefixes(v, cfg.AllowInsecureURLs)
 			return
@@ -228,10 +264,17 @@ var consumerVars = []consumerVar{
 		func(v string, _ *Config, c *Consumer) error { c.RecordingPrefix = v; return nil }},
 	{Var{Description: "AWS region of the recording bucket; required with RECORDING_BUCKET."}, "RECORDING_REGION",
 		func(v string, _ *Config, c *Consumer) error { c.RecordingRegion = v; return nil }},
+	{Var{Description: "12-digit AWS account id that owns the recording bucket; stored with each recording when it starts and sent as the expected bucket owner on every upload of it, so S3 refuses it if the bucket name now belongs to another account. Optional; a bucket without it draws a start-up warning."}, "RECORDING_BUCKET_OWNER",
+		func(v string, _ *Config, c *Consumer) (err error) {
+			c.RecordingBucketOwner, err = parseAWSAccountID(v)
+			return
+		}},
 	{Var{Default: "50", Description: "Most trunks this consumer may create; a PUT creating one more gets 400 invalid_request (problem limit_reached)."}, "MAX_TRUNKS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.MaxTrunks, err = parseInt(v, 1, 10000); return }},
 	{Var{Default: "10000", Description: "Most DIDs this consumer may claim; a PUT claiming one more gets 400 invalid_request (problem limit_reached)."}, "MAX_DIDS",
 		func(v string, _ *Config, c *Consumer) (err error) { c.MaxDIDs, err = parseInt(v, 1, 10000000); return }},
+	{Var{Description: "Comma-separated E.164 prefixes (for example +9180001) of the numbers this consumer may claim as DIDs; a PUT /v1/dids/{number} outside them gets 403 destination_not_allowed (details.reason did_outside_consumer_prefixes). Empty allows any number, as before; with two or more consumers a start-up warning names each consumer without it, because after a restart the first PUT of a number wins (ADR 0039)."}, "DID_PREFIXES",
+		func(v string, _ *Config, c *Consumer) (err error) { c.DIDPrefixes, err = parseE164Prefixes(v); return }},
 	{Var{Default: "256", Description: "Most inbound_source_cidrs entries over all of this consumer's trunks; a trunk PUT going over gets 400 invalid_request (problem limit_reached)."}, "MAX_INBOUND_SOURCE_CIDRS",
 		func(v string, _ *Config, c *Consumer) (err error) {
 			c.MaxInboundSourceCIDRs, err = parseInt(v, 0, 100000)

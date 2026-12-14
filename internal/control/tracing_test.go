@@ -322,3 +322,54 @@ func TestTracingOffWithoutProvider(t *testing.T) {
 		t.Errorf("%s = %q on health without a tracer provider", telemetry.HeaderTraceID, got)
 	}
 }
+
+// TestTracingUnauthenticatedParentIsOnlyALink: a request that does not authenticate cannot
+// choose its trace (ADR 0041, amending ADR 0035 item 6). Its span is a new root, sampled
+// by the operator's ratio alone, and the incoming traceparent is kept only as a span link;
+// X-Gossip-Trace-Id names the edge's new trace. An authenticated consumer still continues
+// its own trace (TestTracingCreateCallContinuesTraceparent).
+func TestTracingUnauthenticatedParentIsOnlyALink(t *testing.T) {
+	const badToken = "not-a-valid-token-but-long-enough-0123456789"
+
+	// With roots sampled at (almost) zero, a forced sampled flag records nothing.
+	rec := tracetest.NewSpanRecorder()
+	lowTP := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec),
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0.000001))))
+	t.Cleanup(func() { _ = lowTP.Shutdown(context.Background()) })
+	h := newHarness(t, func(o *Options) { o.TracerProvider, o.Propagator = lowTP, propagation.TraceContext{} })
+	for _, tok := range []string{"", badToken} {
+		r := h.do(tok, http.MethodPost, drainPath, nil, "traceparent", incomingTP, "tracestate", "vendor=x")
+		expectError(t, r, http.StatusUnauthorized, core.ErrUnauthorized)
+		if got := r.header.Get(telemetry.HeaderTraceID); got == incomingTraceID {
+			t.Errorf("token %q: %s is the client's trace id", tok, telemetry.HeaderTraceID)
+		}
+	}
+	if n := len(rec.Ended()); n != 0 {
+		t.Fatalf("%d spans recorded for unauthenticated requests under a ~0 ratio, want 0", n)
+	}
+
+	// Recorded (always on), the span is a root with a link to the client's span context.
+	h, rec = tracedHarness(t, propagation.TraceContext{})
+	for _, tok := range []string{"", badToken} {
+		h.do(tok, http.MethodGet, "/v1/trunks", nil, "traceparent", incomingTP, "tracestate", "vendor=x")
+		s := onlySpan(t, rec)
+		if s.Parent().IsValid() || s.SpanContext().TraceID().String() == incomingTraceID {
+			t.Errorf("token %q: span trace %s parent %v: the unauthenticated traceparent was the parent",
+				tok, s.SpanContext().TraceID(), s.Parent())
+		}
+		if s.SpanContext().TraceState().Len() != 0 {
+			t.Errorf("token %q: tracestate %q kept", tok, s.SpanContext().TraceState())
+		}
+		links := s.Links()
+		if len(links) != 1 || links[0].SpanContext.TraceID().String() != incomingTraceID ||
+			links[0].SpanContext.SpanID().String() != incomingParent {
+			t.Errorf("token %q: links %+v, want one link to the client's span context", tok, links)
+		}
+	}
+
+	// The admin token is authenticated: its traceparent is the parent.
+	h.do(tokAdmin, http.MethodPost, drainPath, []byte(`{}`), "traceparent", incomingTP)
+	if s := onlySpan(t, rec); s.SpanContext().TraceID().String() != incomingTraceID || len(s.Links()) != 0 {
+		t.Errorf("admin request: trace %s links %v, want the incoming trace and no link", s.SpanContext().TraceID(), s.Links())
+	}
+}

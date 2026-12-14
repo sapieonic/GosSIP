@@ -140,7 +140,7 @@ func (c *Consumer) handleOffer(w http.ResponseWriter, r *http.Request) {
 			c.violate(rc.where, rc.env.CallID, "test bug: marshalling offer reply: %v", err)
 		}
 		if err := contract.ValidateSchema("inbound-offer-response.json", b); err != nil {
-			c.violate(rc.where, rc.env.CallID, "test bug: offer reply breaks the contract (use Raw on purpose): %v", err)
+			c.violate(rc.where, rc.env.CallID, "test bug: offer reply breaks the contract (use Raw on purpose): %s", contract.Detail(err))
 		}
 		body = b
 	}

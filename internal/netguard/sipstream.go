@@ -22,10 +22,10 @@ const MaxSIPMessage = 65535
 // closes it too. A message is charged when its header section is complete, before sipgo
 // can act on it, because the read that completes it passes Feed first.
 type SIPStream struct {
-	// Known, when set, sorts every message as ClassifySIPKnown does: a
-	// request of a known dialog is charged as TrafficKnown, any other
+	// Known, when set, sorts every message as ClassifySIPKnown does: an
+	// in-dialog request of a known dialog is charged as TrafficKnown, any other
 	// in-dialog-looking request as TrafficNew. Set it before the first Feed.
-	Known func(callID []byte) bool
+	Known func(callID, toTag []byte) bool
 
 	carry   []byte // the current message from its first byte (CRLFs skipped) while its header section is incomplete
 	off     int    // offset in carry of the first header line not yet parsed (0: start line not parsed)
@@ -104,7 +104,7 @@ func (s *SIPStream) feed(b []byte, charge func(Traffic) bool) bool {
 		if s.clen < 0 || s.skipped+end+s.clen > MaxSIPMessage || rest > len(b) {
 			return s.breakStream()
 		}
-		if !charge(classifyKnown(buf[:end], s.Known)) {
+		if !charge(classifyOne(buf[:end], s.Known)) { // never TrafficStray: see ClassifySIPDatagram
 			return false
 		}
 		s.body, s.skipped = s.clen, 0

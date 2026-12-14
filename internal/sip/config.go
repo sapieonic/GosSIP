@@ -36,15 +36,17 @@ func (t Transport) Network() string { return strings.ToLower(string(t)) }
 
 // SourceChecker decides on every packet and every TCP connection before any
 // parsing; k is the packet's kind from netguard.ClassifySIP, or
-// netguard.TrafficConn for a connection. *netguard.SourceFilter implements
-// it.
+// netguard.TrafficConn for a connection. Allowed is the allowlist alone, which
+// the read filter asks first so that an unknown source's bytes are never
+// read. *netguard.SourceFilter implements it.
 type SourceChecker interface {
 	Check(ip netip.Addr, k netguard.Traffic, now time.Time) netguard.Verdict
+	Allowed(ip netip.Addr) bool
 }
 
 // DropFunc is told about every packet or connection the source check drops.
-// reason is a netguard.Verdict label (unknown_source or rate_limited) or
-// ReasonTooManyConnections.
+// reason is a netguard.Verdict label (unknown_source or rate_limited),
+// ReasonStray, ReasonTooManyConnections or ReasonTooLarge.
 // It runs on a transport read goroutine: it must be fast and must not block.
 type DropFunc func(ip netip.Addr, transport Transport, reason string)
 
@@ -52,6 +54,17 @@ type DropFunc func(ip netip.Addr, transport Transport, reason string)
 // closed at accept because its source IP, or the edge, already has the
 // most connections allowed (Config.MaxTCPConnsPerIP, Config.MaxTCPConns).
 const ReasonTooManyConnections = "too_many_connections"
+
+// ReasonStray is the DropFunc reason for a UDP datagram from an allowed source
+// holding a response no client transaction of the edge can match
+// (netguard.TrafficStray): it is dropped before parsing (audit DOS-2).
+const ReasonStray = "stray_response"
+
+// ReasonTooLarge is the DropFunc reason for a UDP datagram of MaxUDPReceive
+// bytes or more from an allowed source: sipgo reads UDP into a buffer of
+// that size, so the kernel may have cut it, and it is dropped before
+// parsing (ADR 0042).
+const ReasonTooLarge = "too_large"
 
 // Config configures a Stack.
 type Config struct {
@@ -84,15 +97,20 @@ type Config struct {
 	// TCPWriteTimeout bounds one TCP write. Default 5 s.
 	TCPWriteTimeout time.Duration
 
-	// KnownDialog reports whether callID belongs to a live or pending dialog
-	// (dialog.Layer.HasCallID). When set, requests of a known dialog pass the
-	// source filter without taking a rate-limit token, and in-dialog-looking
-	// requests of an unknown dialog take from the tight per-IP bucket, so a
-	// spoofed source cannot starve a trunk's real in-dialog requests (ADR
-	// 0007). It runs on a transport read goroutine: it must be fast and must
-	// not block or call into the Stack. Optional; nil keeps the plain
-	// netguard.ClassifySIP split.
-	KnownDialog func(callID string) bool
+	// KnownDialog reports whether the edge holds a live or pending dialog
+	// with this Call-ID whose local tag (the To tag of a request the peer
+	// sends in it) is localTag; with an empty localTag, whether it holds any
+	// dialog with this Call-ID (dialog.Layer.KnownBytes). When set, in-dialog
+	// requests of a known dialog take from their own per-IP bucket
+	// (netguard.Limits.KnownRate), and in-dialog-looking requests of an
+	// unknown dialog take from the tight per-IP bucket, so a spoofed source
+	// that does not know the edge's tags cannot starve a trunk's real
+	// in-dialog requests (ADRs 0007, 0042). It runs on a transport read
+	// goroutine: it must be fast and must not block or call into the Stack.
+	// It gets the bytes of the datagram, so a lookup needs no allocation
+	// (dialog.Layer.KnownBytes); it must not retain or change them.
+	// Optional; nil keeps the plain netguard.ClassifySIP split.
+	KnownDialog func(callID, localTag []byte) bool
 
 	// TCPIdleTimeout closes a TCP connection, accepted or dialled, on which
 	// nothing has been read for this long (sipgo's ReadTimeout), unless

@@ -16,6 +16,7 @@ import (
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/netguard"
+	"github.com/sapieonic/gossip/internal/sip"
 )
 
 func TestCrossConsumerIsolation(t *testing.T) {
@@ -367,8 +368,8 @@ func TestDialTarget(t *testing.T) {
 	if !tg.Auth.Digest() || tg.Auth.Username != "acct_1" || tg.Auth.Password.Reveal() != "pw-for-tests" || tg.Auth.Realm != "carrier" {
 		t.Fatalf("auth %+v", tg.Auth)
 	}
-	if got := tg.FormatNumber("+919812345678"); got != "09812345678" {
-		t.Fatalf("FormatNumber = %s", got)
+	if got, ok := sip.DialString("+919812345678", tg.NumberFormat, tg.CountryCode); !ok || got != "09812345678" {
+		t.Fatalf("DialString = %s %v", got, ok)
 	}
 	if got, ok := tg.ParseNumber("09812345678"); !ok || got != "+919812345678" {
 		t.Fatalf("ParseNumber = %s %v", got, ok)

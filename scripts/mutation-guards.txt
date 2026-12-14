@@ -15,8 +15,8 @@
 M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./internal/signing | ^(TestVectorsVerify|TestVerifyTable|TestVerifyTamper|TestVerifyReplay)$
 M1      | internal/signing/verify.go    | // guard:M1 | s/^.*$// | ./test/e2e | ^TestSignatureMismatch$
 
-M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./internal/netguard | ^(TestSourceFilterMembership|TestSourceFilterUnknownSourceDropsEveryKind)$
-M2      | internal/netguard/filter.go   | // guard:M2 | s/if !f\.set\.Load\(\)\.contains\(ip\) \{/if false {/ | ./test/e2e | ^TestInbound$/^unknown_source_gets_nothing$
+M2      | internal/netguard/filter.go   | // guard:M2 | s/return f\.set\.Load\(\)\.contains\(ip\)/return true/ | ./internal/netguard | ^(TestSourceFilterMembership|TestSourceFilterUnknownSourceDropsEveryKind)$
+M2      | internal/netguard/filter.go   | // guard:M2 | s/return f\.set\.Load\(\)\.contains\(ip\)/return true/ | ./test/e2e | ^TestInbound$/^unknown_source_gets_nothing$
 M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./internal/sip | ^(TestUnknownSourceGetsNothingUDP|TestUnknownSourceGetsNothingTCP|TestRateLimitNewRequestsButNeverResponses)$
 M2      | internal/sip/filter.go        | // guard:M2 | s/if v == netguard\.Allowed \{/if true {/ | ./test/e2e | ^TestInboundTCP$/^unknown_source$
 
@@ -28,8 +28,8 @@ M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, 
 M3-api  | internal/control/auth.go      | // guard:M3-api | s/principalKey\{\}, p\)/principalKey{}, Principal{Role: p.Role})/ | ./test/e2e | ^TestQuotaIsolation$
 M3-idem | internal/control/idempotency.go | // guard:M3-idem | s/l\.Front\(\)/s.order.Front()/ | ./internal/control | ^TestIdemStoreBoundIsPerConsumer$
 
-M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./internal/dids | ^(TestSingleOwnership|TestConcurrentOwnership)$
-M4      | internal/dids/table.go        | // guard:M4 | s/if exists && old\.Consumer != c \{/if false {/ | ./test/e2e | ^TestInbound$/^did_ownership$
+M4      | internal/dids/table.go        | // guard:M4 single ownership | s/if exists && old\.Consumer != c \{/if false {/ | ./internal/dids | ^(TestSingleOwnership|TestConcurrentOwnership)$
+M4      | internal/dids/table.go        | // guard:M4 single ownership | s/if exists && old\.Consumer != c \{/if false {/ | ./test/e2e | ^TestInbound$/^did_ownership$
 
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/netguard | ^TestResolvePublic$
 M5      | internal/netguard/resolve.go  | // guard:M5 | s/^.*$// | ./internal/trunks | ^TestPutRefusesNonPublicHosts$
@@ -84,3 +84,69 @@ M32     | internal/session/trace.go | guard:M32 — to_masked and from_masked | 
 
 # -- P5: bounded labels (M33)
 M33     | internal/telemetry/metrics.go | // guard:M33 | s/if !allowedLabel\(l\) \{/if false {/ | ./internal/telemetry | ^TestForbiddenLabelRefused$
+
+# -- Control API hardening (ADR 0041, audit 2026-12 group C)
+M50     | internal/control/auth.go | // guard:M50 | s/if ok, retry := a\.limit\.charge\(src\); !ok \{/if ok, retry := a.limit.charge(src); false \&\& !ok {/ | ./internal/control | ^(TestAuthFailuresThrottledPerSource|TestAuthValidTokenAcceptedWhileNeighbourFails)$
+M51     | internal/config/load.go | // guard:M51 | s/if other, dup := tokens\[sec\.Reveal\(\)\]; dup \{/if other, dup := tokens[sec.Reveal()]; false \&\& dup {/ | ./internal/config | ^TestSecretsNotReusedAcrossRoles$
+M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/urlpolicy | ^TestAllowedRefusesAmbiguousOrNonCanonicalPaths$
+M52     | internal/urlpolicy/urlpolicy.go | // guard:M52 | s/if why := ambiguousSegment\(seg\); why != "" \{/if why := ambiguousSegment(seg); false \&\& why != "" {/ | ./internal/config | ^TestConsumerURLsCanonical$
+
+# -- Audit 2026-12, privacy of SIP diagnostics (ADR 0040)
+M45     | internal/sip/log.go | guard:M45 — no raw message | s/; hasRaw \|\| reasonLine \{/; (hasRaw || reasonLine) \&\& false {/ | ./internal/sip | ^(TestMalformedUDPMessageNotLoggedRaw|TestMalformedTCPMessageNotLoggedRaw|TestLogHandlerDropsRawMessageByKey)$
+M53     | internal/sip/log.go | guard:M53 — parse failure lines are rate-limited | s/; !ok \{/; !ok \&\& false {/ | ./internal/sip | ^(TestLogHandlerParseFailuresRateLimited|TestParseFailureLogRefillsAndCounts)$
+M54     | internal/core/panics.go | guard:M54 — panic lines are rate-limited | s/if !ok \{/if !ok \&\& false {/ | ./internal/core | ^TestContainedPanicLogIsRateLimited$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./internal/sip | ^TestCallerIDHonoursPrivacy$
+M46     | internal/sip/callerid.go | // guard:M46 | s/if PrivacyRequested\(req\) \{/if false {/ | ./test/e2e | ^TestInbound$/^withheld_caller_id_is_anonymous$
+M49     | internal/session/trace.go | guard:M49 — no trunk Call-ID text on a span | s/if dir == core\.DirectionInbound \{/if false {/ | ./internal/session | ^(TestInboundSpanCallIDCarriesNoTrunkText|TestSpanCallID)$
+M47     | internal/contract/errors.go | guard:M47 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/callbacks | ^TestOfferAnswerErrorNeverCarriesSubmittedValues$
+M47     | internal/contract/errors.go | guard:M47 — no submitted value in a contract error | s/return v\.rule\(\)/return v.Reason/ | ./internal/contract | ^TestFromValidatorErrors$
+M48     | internal/control/middleware.go | guard:M48 — never the validator's text | s/problem := v\.Rule/problem := v.Reason/ | ./internal/control | ^(TestInvalidRequestNeverEchoesValues|TestInvalidRequestCarriesNoLibraryText)$
+
+# -- Security audit 2026-12, telephony (ADR 0037-0039)
+M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/session | ^TestDialRefusedBeforeInvite$
+M40     | internal/trunks/target.go | // guard:M40 | s/return ok \/\/ guard:M40/return ok || true \/\/ guard:M40/ | ./internal/trunks | ^TestDialableKeepsAllowedNumbersInsideTheAllowlist$
+M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && p\.inDialog/exact || true/ | ./internal/netguard | ^TestClassifySIPKnown$
+M41     | internal/netguard/traffic.go | guard:M41 | s/len\(tag\) > 0 && exact && p\.inDialog/exact || true/ | ./internal/sip | ^TestKnownCallIDDoesNotExemptNewInvites$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per consumer | s/l\.inUnconfConsumer > 0 && /false \&\& / | ./internal/limits | ^TestInboundUnconfirmedCaps$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/limits | ^(TestInboundUnconfirmedCaps|TestInboundConfirm)$
+M42     | internal/limits/limits.go | guard:M42 — unconfirmed inbound calls per trunk | s/l\.inUnconfTrunk > 0 && /false \&\& / | ./internal/app | ^TestSpoofedInvitesCannotStarveOtherConsumer$
+M42     | internal/limits/limits.go | guard:M42 — the trunk's inbound call rate | s/if ts\.inCPS\.wait\(now\) > 0 \{/if false {/ | ./internal/limits | ^TestInboundTrunkCPS$
+M43     | internal/dids/table.go | // guard:M43 | s/len\(prefixes\) > 0 && !slices\.ContainsFunc/false \&\& !slices.ContainsFunc/ | ./internal/dids | ^TestDIDPrefixes$
+M44     | internal/rtp/stream.go | guard:M44 DTMF only | s/case isDTMF: \/\/ guard:M44/case false \&\& isDTMF: \/\/ guard:M44/ | ./internal/rtp | ^(TestStreamDTMFOnlyFromTheAudioSSRC|TestStreamSpoofedAudioDoesNotTakeOverDTMF)$
+M44     | internal/rtp/stream.go | guard:M44 — no SSRC switch | s/ && now\.Sub\(s\.streamSSRCAt\) >= ssrcSwitchSilence \{/ {/ | ./internal/rtp | ^(TestStreamAudioBurstInOneGapDoesNotTakeOverDTMF)$
+
+# Audit DOS-1 (ADR 0042): a known Call-ID exempts only in-dialog methods named by the edge's
+# own To tag, a repeated dialog header is never in-dialog, and known-dialog requests take
+# from a bucket of their own.
+M60     | internal/netguard/traffic.go | // guard:M60 | s/if m\.nTo > 1 \|\| m\.nFrom > 1 \|\| m\.nCallID > 1 \|\| m\.nCSeq > 1 \{/if false {/ | ./internal/netguard | ^(TestClassifySIP|TestClassifySIPKnown)$
+M60     | internal/sip/handlers.go | // guard:M60 | s/case repeatedDialogHeader\(req\):/case false:/ | ./internal/sip | ^(TestSaneRefusesRepeatedDialogHeaders|TestRepeatedToHeaderNeverInDialog)$
+M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/netguard | ^TestClassifySIPKnown$
+M61     | internal/netguard/traffic.go | // guard:M61 | s/if known\(id, tag\) \{/if known(id, nil) {/ | ./internal/sip | ^TestKnownCallIDForgedToTagIsLimited$
+M62     | internal/netguard/filter.go | // guard:M62 | s/ok = s\.known\.take\(f\.knownReq, ns\)/ok = true/ | ./internal/netguard | ^TestKnownDialogBucket$
+
+# Audit DOS-2 and DOS-6 (ADR 0042): stray responses and oversized UDP datagrams are
+# dropped before parsing; sipgo's transaction failure lines carry no peer text.
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if datagram && !m\.branch \{/if false {/ | ./internal/netguard | ^TestClassifySIP$
+M63     | internal/netguard/traffic.go | // guard:M63 | s/if datagram && !m\.branch \{/if false {/ | ./internal/sip | ^TestStrayResponsesDroppedBeforeParsing$
+M63     | internal/sip/filter.go | // guard:M63 | s/if len\(data\) >= MaxUDPReceive \{/if false {/ | ./internal/sip | ^TestUDPDatagramOverReceiveLimitDropped$
+M65     | internal/sip/log.go | guard:M65 — no peer text in a transaction failure | s/if txFailure\(r\) \{/if txFailure(r) \&\& false {/ | ./internal/sip | ^TestLogHandlerReducesTransactionFailures$
+
+# Audit DOS-3 (ADR 0042): connection caps on the control and ops servers, and an
+# unauthenticated client does not keep its connection.
+M64     | internal/app/connlimit.go | // guard:M64 | s/if over == "" \{/if true {/ | ./internal/app | ^(TestLimitListenerTotalCapAndRelease|TestHTTPConnectionsCappedPerIP)$
+M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/control | ^TestUnauthenticatedAnswersCloseTheConnection$
+M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/app | ^TestUnauthenticatedResponseClosesConnection$
+
+# Second code review of the 2026-12 audit (ADR 0042 amendments).
+M55     | internal/session/call_inbound.go | // guard:M55 | s/if handedOver \{ \/\/ guard:M55/if handedOver || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
+M56     | internal/contract/location.go | // guard:M56 | s/if !isIndex\(name\) && /if false \&\& !isIndex(name) \&\& / | ./internal/contract | ^TestErrorLocationHidesClientChosenKeys$
+M57     | internal/control/authlimit.go | // guard:M57 | s/cmp\.Compare\(y\.tokens, x\.tokens\)/cmp.Compare(x.tokens, y.tokens)/ | ./internal/control | ^TestAuthLimiterEvictionKeepsThrottledSources$
+
+# Coverage review of the 2026-12 audit (ADR 0042 items 10 to 12).
+M58     | internal/recording/s3store.go | // guard:M58 | s/if obj\.BucketOwner != nil \{/if false {/ | ./internal/recording | ^TestSpooledRecordingKeepsItsBucketOwner$
+M58     | internal/recording/recorder.go | // guard:M58 | s/BucketOwner:  &owner,/BucketOwner:  func() *string { _ = owner; return nil }(),/ | ./internal/recording | ^TestSpoolStartStoresBucketOwner$
+M59     | internal/session/recover.go | // guard:M59 | s/if o\.DestProblem != nil \{/if false {/ | ./internal/session | ^TestRecoverChecksJournalDestinations$
+M59     | internal/session/recover.go | // guard:M59 | s/if o\.DestProblem != nil \{/if false {/ | ./internal/app | ^TestDialogJournalRecoveryReappliesCallTimeRules$
+M66     | internal/session/recover.go | // guard:M66 | s/if m\.d\.URLs == nil \|\| !m\.d\.URLs\.Allowed\(e\.Consumer, \*f, urlpolicy\.HTTP\) \{/if false {/ | ./internal/session | ^TestRecoverDropsCallbackURLsNoLongerAllowed$
+M66     | internal/session/recover.go | // guard:M66 | s/if m\.d\.URLs == nil \|\| !m\.d\.URLs\.Allowed\(e\.Consumer, \*f, urlpolicy\.HTTP\) \{/if false {/ | ./internal/app | ^TestDialogJournalRecoveryReappliesCallTimeRules$
+M67     | internal/recording/uploader.go | // guard:M67 | s/if \*f != "" && !u\.o\.CallbackURLAllowed\(it\.Consumer, \*f\) \{/if false {/ | ./internal/app | ^TestSpoolResumeReappliesCallbackURLRules$

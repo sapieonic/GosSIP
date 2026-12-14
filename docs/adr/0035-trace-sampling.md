@@ -1,6 +1,8 @@
 # 0035. Trace sampling: parent-based ratio, every call by default
 
-- Status: Accepted
+- Status: Accepted; item 6 (untrusted parent) amended by
+  [0041](0041-control-api-hardening.md) (security audit 2026-12: only an authenticated
+  caller's `traceparent` parents its span)
 - Date: 2026-12-12
 - Deciders: lead, product owner (brief: "default all calls")
 

@@ -10,6 +10,7 @@ import (
 
 	siplib "github.com/emiago/sipgo/sip"
 
+	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/netguard"
 )
 
@@ -31,38 +32,94 @@ func addrOf(a net.Addr) netip.Addr {
 // check runs the source filter on one packet or connection of kind k and
 // reports drops.
 func (s *Stack) check(ip netip.Addr, k netguard.Traffic, t Transport) bool {
-	v := s.cfg.Filter.Check(ip, k, s.cfg.Now())
+	return s.verdict(ip, t, s.cfg.Filter.Check(ip, k, s.cfg.Now()))
+}
+
+// allowedSource checks ip against the allowlist alone, before its bytes are
+// read, and reports a drop.
+func (s *Stack) allowedSource(ip netip.Addr, t Transport) bool {
+	v := netguard.DropUnknown
+	if s.cfg.Filter.Allowed(ip) {
+		v = netguard.Allowed
+	}
+	return s.verdict(ip, t, v)
+}
+
+// verdict reports a drop unless v is Allowed.
+func (s *Stack) verdict(ip netip.Addr, t Transport, v netguard.Verdict) bool {
 	if v == netguard.Allowed { // guard:M2
 		return true
 	}
-	if s.cfg.OnDrop != nil {
-		s.cfg.OnDrop(ip, t, v.String())
-	}
+	s.dropped(ip, t, v.String())
 	return false
+}
+
+func (s *Stack) dropped(ip netip.Addr, t Transport, reason string) {
+	if s.cfg.OnDrop != nil {
+		s.cfg.OnDrop(ip, t, reason)
+	}
 }
 
 // readFilter runs on raw bytes before parsing and before any transaction
 // exists (sip.WithTransportLayerReadFilter). Every datagram or read must
-// come from an allowed source; the rate limit depends on the traffic kind:
-// responses are never limited, in-dialog requests share a large bucket and
-// only new requests meet the tight one. With Config.KnownDialog, requests
-// of a known dialog take no token and in-dialog-looking requests of an
-// unknown one meet the tight bucket (netguard.ClassifySIPKnown). A datagram is sorted by
-// netguard.ClassifySIP. A TCP read is framed per connection by
+// come from an allowed source, checked before anything else, so an unknown
+// source costs one lookup; the rate limit depends on the traffic kind:
+// responses are never limited (a UDP response no transaction of ours can
+// match is dropped as stray; on TCP, which cannot be spoofed blind, sipgo
+// parses and ignores it), in-dialog requests share a large bucket and only new
+// requests meet the tight one. With Config.KnownDialog, requests of a known
+// dialog take from a bucket of their own and in-dialog-looking requests of
+// an unknown one meet the tight bucket (netguard.ClassifySIPKnown). A
+// datagram is sorted by netguard.ClassifySIPDatagram, and a stray response
+// in it drops it (ReasonStray); one of MaxUDPReceive bytes or
+// more is charged as a new request and dropped (ReasonTooLarge). A TCP read is framed per connection by
 // netguard.SIPStream and every message completed in it is charged, so a
 // peer cannot slip requests past the limit behind a response or across
 // segment boundaries. A dropped UDP datagram is discarded silently; a
 // dropped TCP read closes the connection, because a byte stream cannot skip
 // a chunk and stay framed.
-func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) ([]byte, error) {
+func (s *Stack) readFilter(p siplib.TransportReadProps, data []byte) (out []byte, err error) {
+	// It runs on sipgo's read loop, with no recover: a panic would stop all SIP on that
+	// transport. A panic drops the datagram, or closes the TCP connection (audit DOS-7).
+	defer func() {
+		if core.Contained(s.log, core.ComponentSIP, "panic in the SIP read filter", recover()) != nil {
+			out, err = nil, nil
+			if p.Transport != string(UDP) {
+				// The framing state may be half-updated (and its lock held): forget it.
+				if key, ok := streamKeyOf(p.LocalAddr, p.RemoteAddr); ok {
+					s.streams.forget(key)
+				}
+				err = errDropped
+			}
+		}
+	}()
 	ip := addrOf(p.RemoteAddr)
 	if p.Transport == string(UDP) {
-		if s.check(ip, netguard.ClassifySIPKnown(data, s.known), UDP) {
+		// Never an error on UDP.
+		if !s.allowedSource(ip, UDP) {
+			return nil, nil
+		}
+		if len(data) >= MaxUDPReceive { // guard:M63 a datagram sipgo may have cut is never parsed
+			if s.check(ip, netguard.TrafficNew, UDP) {
+				s.dropped(ip, UDP, ReasonTooLarge)
+			}
+			return nil, nil
+		}
+		switch k := netguard.ClassifySIPDatagram(data, s.known); {
+		case k == netguard.TrafficStray:
+			s.dropped(ip, UDP, ReasonStray) // no bucket: it can match no transaction of ours
+		case s.check(ip, k, UDP):
 			return data, nil
 		}
-		return nil, nil // never an error on UDP
+		return nil, nil
 	}
 	key, ok := streamKeyOf(p.LocalAddr, p.RemoteAddr)
+	if !s.allowedSource(ip, TCP) {
+		if ok {
+			s.streams.forget(key)
+		}
+		return nil, errDropped
+	}
 	if !ok {
 		// Not a TCP connection we can tell apart: frame this read on its own.
 		if s.check(ip, netguard.ClassifySIPKnown(data, s.known), TCP) {
@@ -116,7 +173,7 @@ const streamIdleTTL = 5 * time.Minute
 
 // tcpStreams maps open TCP connections to their framing state.
 type tcpStreams struct {
-	known     func([]byte) bool // SIPStream.Known of new states; set before use
+	known     func(callID, toTag []byte) bool // SIPStream.Known of new states; set before use
 	mu        sync.Mutex
 	m         map[streamKey]*tcpStream
 	lastSweep time.Time

@@ -8,7 +8,9 @@
 //
 // Rates: each consumer and each trunk has a token bucket (burst max(1, cps)).
 // AcquireOutbound waits up to one second for both tokens, respecting the
-// context; AcquireInbound takes channels only.
+// context. AcquireInbound takes channels, never waits, and applies inbound
+// admission (ADR 0038): a per-trunk inbound call rate and caps on inbound calls
+// not yet confirmed by the caller's ACK, per trunk and per consumer.
 //
 // Checks run in the contract order (api/failure-mapping.md §4.1): consumer
 // channels, consumer CPS, trunk channels, global channels, trunk CPS.

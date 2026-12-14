@@ -15,6 +15,11 @@ func trunkQuota(cfg config.Config) func(core.ConsumerID) trunks.Quota {
 	}
 }
 
+// didPrefixes returns each consumer's DID allowlist (GOSSIP_CONSUMER_<ID>_DID_PREFIXES).
+func didPrefixes(cfg config.Config) func(core.ConsumerID) []string {
+	return func(c core.ConsumerID) []string { return cfg.Consumers[c].DIDPrefixes }
+}
+
 // maxDIDs returns each consumer's DID limit (GOSSIP_CONSUMER_<ID>_MAX_DIDS).
 func maxDIDs(cfg config.Config) func(core.ConsumerID) int {
 	return func(c core.ConsumerID) int { return cfg.Consumers[c].MaxDIDs }

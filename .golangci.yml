@@ -17,7 +17,31 @@ linters:
     - unconvert
     - unparam
     - copyloopvar
+    - forbidigo
   settings:
+    # Generators that draw from math/rand where the edge needs unguessable values (audit
+    # VOIP-8, red team RT-02). Every id comes from core.NewULID, every SIP tag and Via
+    # branch from core.NewSIPTag and core.NewSIPBranch (crypto/rand); a request is sent
+    # with sip.Stack.Do, the one caller of sipgo's Client.Do. Tests may use all of them, and
+    # code under test/ (the simulated trunk) the sipgo generators (see exclusions).
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^ulid\.(Make|DefaultEntropy|MustNewDefault)$
+          pkg: ^github\.com/oklog/ulid/v2$
+          msg: "uses math/rand entropy seeded with the start time; use core.NewULID (audit VOIP-8)"
+        - pattern: ^sip\.(GenerateTag|GenerateTagN|GenerateBranch|GenerateBranchN)$
+          pkg: ^github\.com/emiago/sipgo/sip$
+          msg: "sipgo-random: uses math/rand; use core.NewSIPTag or core.NewSIPBranch (red team RT-02)"
+        - pattern: ^(sipgo\.)?(\*?Client\.)?(DoDigestAuth|TransactionDigestAuth)$
+          pkg: ^github\.com/emiago/sipgo$
+          msg: "sipgo-random: adds a Via branch from math/rand; use sip.Stack.DoDigest (red team RT-02)"
+        - pattern: ^(sipgo\.)?(\*?Client\.)?Do$
+          pkg: ^github\.com/emiago/sipgo$
+          msg: "sipgo-random: Client.Do adds a Via branch from math/rand; use sip.Stack.Do (red team RT-02)"
+        - pattern: ^sipgo\.ClientRequestAddVia$
+          pkg: ^github\.com/emiago/sipgo$
+          msg: "sipgo-random: adds a Via branch from math/rand; use sip.Stack.Do (red team RT-02)"
     misspell:
       locale: UK
     gosec:
@@ -42,6 +66,14 @@ linters:
         linters: [gosec, noctx, unparam, prealloc]
       - path: test/
         linters: [gosec, noctx, unparam, prealloc]
+      - path: _test\.go
+        linters: [forbidigo]
+      - path: ^test/
+        linters: [forbidigo]
+        text: sipgo-random
+      - path: ^internal/sip/branch\.go$
+        linters: [forbidigo]
+        text: Client\.Do adds
 formatters:
   enable:
     - gofmt

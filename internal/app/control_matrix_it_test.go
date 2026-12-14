@@ -64,6 +64,9 @@ func TestControlErrorMatrix(t *testing.T) {
 		v.MaxChannels, v.ReservedChannels = 1, 0
 		v.RecordingBucket = "" // voice-core cannot record
 		c.Consumers[itVoice] = v
+		a := c.Consumers[itAgency]
+		a.DIDPrefixes = []string{"+918000000"} // ADR 0039
+		c.Consumers[itAgency] = a
 		c.DialResponseTimeout = 700 * time.Millisecond
 	}})
 	ctx := itCtx(t, 90*time.Second)
@@ -229,6 +232,7 @@ func TestControlErrorMatrix(t *testing.T) {
 	expect(t, "putDid", ag, "PUT", "/v1/dids/12345", did, nil, 400, "invalid_request")
 	expect(t, "putDid", anon, "PUT", "/v1/dids/+918000000002", did, nil, 401, unauth)
 	expect(t, "putDid", ag, "PUT", "/v1/dids/+918000000002", api.DidPutRequest{TrunkId: "nope", OfferUrl: &offer}, nil, 404, "not_found")
+	expect(t, "putDid", ag, "PUT", "/v1/dids/+918100000001", did, nil, 403, "destination_not_allowed")
 	voffer := e.voice.OfferURL()
 	expect(t, "putDid", vc, "PUT", "/v1/dids/+918000000001", api.DidPutRequest{TrunkId: "vsim", OfferUrl: &voffer}, nil, 409, "did_owned_by_other_consumer")
 	evil := "https://evil.example/offer"
@@ -247,6 +251,50 @@ func TestControlErrorMatrix(t *testing.T) {
 	expect(t, "startDrain", e.adminCtl, "POST", "/v1/admin/drain", map[string]any{"deadline_s": -1}, nil, 400, "invalid_request")
 	expect(t, "startDrain", e.adminCtl, "POST", "/v1/admin/drain", map[string]any{"deadline_s": 30}, nil, 202, "")
 	expect(t, "createCall", ag, "POST", "/v1/calls", dialBody("sim", "+919800000011", "x"), nil, 503, "draining")
+
+	// --- failed-authentication throttle (ADR 0041), last: it holds this source address ---
+	// Every operation answers a failing token with 429 rate_limited once the address has
+	// used its failed-token budget; a valid token from the same address is still accepted.
+	// Each try first spends one more failure, so a budget slot that refilled in between
+	// cannot turn the bad token's answer into a 401.
+	for range 25 {
+		raw(t, bad, "GET", "/v1/trunks", nil, nil)
+	}
+	for _, op := range []struct {
+		id, method, path string
+		ctl              *fakeconsumer.Control
+	}{
+		{"createCall", "POST", "/v1/calls", ag}, {"getCall", "GET", "/v1/calls/" + missingCall, ag},
+		{"hangUpCall", "DELETE", "/v1/calls/" + missingCall, ag},
+		{"startRecording", "POST", "/v1/calls/" + missingCall + "/recording", ag},
+		{"getRecording", "GET", "/v1/calls/" + missingCall + "/recording", ag},
+		{"handoffCall", "POST", "/v1/calls/" + missingCall + "/handoff", ag},
+		{"listTrunks", "GET", "/v1/trunks", ag}, {"putTrunk", "PUT", "/v1/trunks/sim", ag},
+		{"getTrunk", "GET", "/v1/trunks/sim", ag}, {"deleteTrunk", "DELETE", "/v1/trunks/sim", ag},
+		{"checkTrunk", "POST", "/v1/trunks/sim/check", ag}, {"listDids", "GET", "/v1/dids", ag},
+		{"putDid", "PUT", "/v1/dids/+918000000003", ag}, {"getDid", "GET", "/v1/dids/+918000000001", ag},
+		{"deleteDid", "DELETE", "/v1/dids/+918000000001", ag}, {"getHealth", "GET", "/v1/health", ag},
+		{"startDrain", "POST", "/v1/admin/drain", e.adminCtl},
+	} {
+		var got int
+		var ec string
+		for range 3 {
+			raw(t, bad, "GET", "/v1/trunks", nil, nil)
+			if got, ec, _ = raw(t, bad, op.method, op.path, nil, nil); got == 429 {
+				break
+			}
+		}
+		if got != 429 || ec != "rate_limited" {
+			t.Errorf("%s from a throttled address: %d %q, want 429 rate_limited", op.id, got, ec)
+			continue
+		}
+		seen[op.id+" 429 rate_limited"] = true
+		if op.method == "GET" {
+			if got, ec, _ := raw(t, op.ctl, op.method, op.path, nil, nil); got == 429 {
+				t.Errorf("%s with a valid token from a throttled address: %d %q", op.id, got, ec)
+			}
+		}
+	}
 
 	var missing []string
 	for k := range want {

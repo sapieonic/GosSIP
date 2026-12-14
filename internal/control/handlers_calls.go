@@ -67,12 +67,16 @@ func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject
 	if req.Body == nil {
 		return nil, &Error{Code: core.ErrInvalidRequest, Details: map[string]any{"field": "body", "problem": "required"}}
 	}
-	key := ""
-	if req.Params.IdempotencyKey != nil {
-		key = *req.Params.IdempotencyKey
-	}
-	if key == "" {
+	if req.Params.IdempotencyKey == nil {
 		return s.dial(ctx, c, req.Body), nil
+	}
+	// A header that is present but empty (or only white space, which the server trims) is
+	// not "no key": the contract's pattern is 1–255 characters, and treating it as absent
+	// would silently drop the client's retry protection (ADR 0041).
+	key := *req.Params.IdempotencyKey
+	if key == "" {
+		return nil, &Error{Code: core.ErrInvalidRequest, Message: "Idempotency-Key is empty",
+			Details: map[string]any{"field": "Idempotency-Key", "problem": "pattern"}}
 	}
 	res, stored := s.idem.begin(c, key, bodyHash(rawBodyFrom(ctx)))
 	switch res {

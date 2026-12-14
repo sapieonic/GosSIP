@@ -10,7 +10,8 @@ import (
 	"github.com/sapieonic/gossip/internal/dids"
 )
 
-// didAPI adapts *dids.Table to control.DIDs. Errors: ErrOwnedByOther →
+// didAPI adapts *dids.Table to control.DIDs. Errors: *dids.PrefixError →
+// destination_not_allowed (details.number, allowed_prefixes, reason), ErrOwnedByOther →
 // did_owned_by_other_consumer (details.number), ErrTrunkNotFound → not_found
 // (details.resource = "trunk"), *dids.ValidationError → invalid_request.
 type didAPI struct{ t *dids.Table }
@@ -53,12 +54,21 @@ func (d didAPI) List(_ context.Context, c core.ConsumerID, f control.DIDFilter) 
 	return recode[api.DidList](dids.NewList(items, next))
 }
 
+// DIDOutsidePrefixes is details.reason of a DID PUT outside the consumer's
+// GOSSIP_CONSUMER_<ID>_DID_PREFIXES (403 destination_not_allowed, ADR 0039).
+const DIDOutsidePrefixes = "did_outside_consumer_prefixes"
+
 func didError(err error, number, trunkID string) error {
 	var ve *dids.ValidationError
 	if errors.As(err, &ve) {
 		f := ve.First()
 		return &control.Error{Code: core.ErrInvalidRequest, Message: f.Message,
 			Details: map[string]any{"field": f.Field, "problem": f.Problem}, Err: err}
+	}
+	var pe *dids.PrefixError
+	if errors.As(err, &pe) {
+		return &control.Error{Code: core.ErrDestinationNotAllowed, Message: "this number is outside the ranges the operator assigned to this consumer",
+			Details: map[string]any{"number": pe.Number, "allowed_prefixes": pe.Prefixes, "reason": DIDOutsidePrefixes}, Err: err}
 	}
 	switch {
 	case errors.Is(err, dids.ErrOwnedByOther):

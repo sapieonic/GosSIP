@@ -1,6 +1,8 @@
 # 0023. Strict symmetric RTP latching
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) (security audit
+  2026-12: SSRC binding and random port order)
 - Date: 2026-12-08
 - Deciders: lead
 

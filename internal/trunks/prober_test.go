@@ -11,6 +11,7 @@ import (
 
 	"github.com/sapieonic/gossip/internal/contract"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/testutil"
 )
 
 func TestHealthApply(t *testing.T) {
@@ -427,5 +428,29 @@ func TestDefaultJitter(t *testing.T) {
 	}
 	if defaultJitter(0, true) != 0 || defaultJitter(5, false) != 5 {
 		t.Fatal("degenerate intervals")
+	}
+}
+
+// A panic in a probe (it reads the trunk's response) is contained: the probe counts as an
+// error, the registry keeps serving and the next probe runs (audit DOS-7).
+func TestProbePanicIsAnError(t *testing.T) {
+	n := testutil.CountPanics(t, core.ComponentTrunks)
+	rig := newProbeRig(t)
+	spec := validSpec()
+	spec.Options = &OptionsSpec{Enabled: ptr(false)}
+	mustPut(t, rig.r, agency, "main", spec)
+	rig.prober.mu.Lock()
+	rig.prober.panics = 1
+	rig.prober.mu.Unlock()
+	res, err := rig.r.Check(context.Background(), agency, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Result != ResultError || n.Load() != 1 {
+		t.Fatalf("check after a probe panic: %+v, %d counted", res, n.Load())
+	}
+	res, err = rig.r.Check(context.Background(), agency, "main")
+	if err != nil || res.Result != ResultOK {
+		t.Fatalf("next check: %+v, %v", res, err)
 	}
 }

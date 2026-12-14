@@ -132,9 +132,10 @@ func newEdge(t *testing.T) *edge {
 	fc.SetStreamBehaviour("", fakeconsumer.StreamBehaviour{Echo: true})
 	cfg := config.Config{
 		ExternalIP: loopback, BindIP: loopback,
-		RTPPorts:             rtpRange,
-		ControlAddr:          netip.AddrPortFrom(loopback, 0),
-		OpsAddr:              netip.AddrPortFrom(loopback, 0),
+		RTPPorts:     rtpRange,
+		ControlAddr:  netip.AddrPortFrom(loopback, 0),
+		OpsAddr:      netip.AddrPortFrom(loopback, 0),
+		HTTPMaxConns: 1024, HTTPMaxConnsPerIP: 256, // the configuration defaults
 		AdminToken:           adminTok,
 		GlobalChannels:       channels,
 		DialResponseTimeout:  10 * time.Second,
