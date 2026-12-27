@@ -34,6 +34,9 @@ testdata/fuzz/**/corpus-cache/
 grafana/terraform/.terraform*
 terraform.tfvars
 *.tfstate*
+# deploy/terraform keeps its lock files in git: it runs production.
+/deploy/terraform/**/.terraform/
+/deploy/terraform/**/backend.hcl
 
 # Node tooling for the commit hook and releases (package.json, .github/release)
 node_modules/

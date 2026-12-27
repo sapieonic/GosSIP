@@ -1,0 +1,57 @@
+#!/bin/bash
+# First boot of the GosSIP host (docs/operations.md sections 4 and 5): packages, kernel and
+# Docker settings, and the data volume. Log: /var/log/cloud-init-output.log. The application is
+# deployed afterwards by gossip-deploy.sh, which waits for the marker file written at the end.
+set -euo pipefail
+
+for try in $(seq 1 20); do
+  dnf install -y docker jq tcpdump && break
+  [ "$try" -lt 20 ] || { echo "packages could not be installed" >&2; exit 1; }
+  sleep 15
+done
+
+cat > /etc/sysctl.d/90-gossip.conf <<'CONF'
+# Socket buffers (defaults apply to every RTP socket).
+net.core.rmem_default = 1048576
+net.core.wmem_default = 1048576
+net.core.rmem_max = 8388608
+net.core.wmem_max = 8388608
+# Queue between the NIC and the sockets.
+net.core.netdev_max_backlog = 10000
+# Keep ephemeral ports (outbound TCP to consumers and S3) out of the RTP range.
+net.ipv4.ip_local_port_range = 32768 60999
+CONF
+sysctl --system >/dev/null
+
+# Calls survive a restart of the Docker daemon, and a host shutdown leaves time to drain.
+mkdir -p /etc/docker /etc/systemd/system/docker.service.d
+echo '{ "live-restore": true }' > /etc/docker/daemon.json
+printf '[Service]\nTimeoutStopSec=13min\n' > /etc/systemd/system/docker.service.d/gossip-stop-timeout.conf
+
+# The data volume is attached after the instance starts. Nitro shows it under its volume id.
+dev=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(data_volume_id, "-", "")}
+for _ in $(seq 1 120); do [ -e "$dev" ] && break; sleep 5; done
+[ -e "$dev" ] || { echo "data volume ${data_volume_id} did not appear" >&2; exit 1; }
+
+# Format only a volume that is certainly empty: blkid -p exits 2 when it finds no signature.
+# Any other failure stops here instead of risking recordings.
+rc=0; blkid -p "$dev" || rc=$?
+case $rc in
+  0) echo "data volume already has a filesystem" ;;
+  2) mkfs.ext4 -L gossip-data "$dev" ;;
+  *) echo "cannot read the data volume (blkid exit $rc)" >&2; exit 1 ;;
+esac
+
+mkdir -p /var/lib/gossip
+uuid=$(blkid -p -s UUID -o value "$dev")
+grep -q "UUID=$uuid " /etc/fstab ||
+  echo "UUID=$uuid /var/lib/gossip ext4 defaults,nofail,x-systemd.device-timeout=60s 0 2" >> /etc/fstab
+systemctl daemon-reload
+mountpoint -q /var/lib/gossip || mount /var/lib/gossip
+install -d -m 0750 -o 65532 -g 65532 /var/lib/gossip/spool
+
+systemctl enable --now docker
+
+install -d -m 0700 /etc/gossip
+touch /etc/gossip/host-ready
+echo "host ready"
