@@ -413,6 +413,9 @@ func TestBridgeRecorderAlignment(t *testing.T) {
 	h.bridge.SetRecorder(nil)
 	h.settle()
 	h.trunk.pull(t)
+	// The bridge has taken the settling frame but may not have handled it yet: attached too early,
+	// rec2 below would see it too.
+	eventually(t, "the detached frame", func() bool { return h.bridge.Stats().FramesToConsumer == 8 })
 	if tr, co := rec.counts(); tr != 7 || co != 7 {
 		t.Fatalf("detached tap still called: %d/%d", tr, co)
 	}
