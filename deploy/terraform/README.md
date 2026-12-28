@@ -216,4 +216,5 @@ the second may hold recordings that were never uploaded. Remove those two blocks
 
 `make deploy-check` runs what CI runs, without credentials: formatting, `terraform validate`,
 `terraform test` ([`tests/module.tftest.hcl`](tests/module.tftest.hcl)) and the deploy script against
-fake commands ([`tests/deploy-script-test.sh`](tests/deploy-script-test.sh)).
+fake commands ([`tests/deploy-script-test.sh`](tests/deploy-script-test.sh)). The modules accept Terraform
+1.11, but their tests need a later version (CI uses 1.17), because 1.11 cannot mock ephemeral resources.
