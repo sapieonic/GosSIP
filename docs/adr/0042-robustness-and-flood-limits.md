@@ -178,7 +178,9 @@ should:
    descriptor each time. `AcceptInbound` holds the channel lease (with its unconfirmed-call
    slot, ADR 0038) and the RTP port pair until the call's actor runs; a panic before then,
    which the inbound router contains and answers `500`, now releases both (and the call's
-   registry entry, if it was made). Guard M55.
+   registry entry, if it was made). Guard M55. *(Amended 2026-12-30.)* `Dial` does the same: the
+   control server contains a panic there, and without the release each one cost a channel until
+   the next restart.
 
    *(Amended after the red-team review, RT-03, 2026-12-13.)* Panic log lines, in a call or
    outside one, are limited across the process to a burst of 10, then 1 a second, as parse

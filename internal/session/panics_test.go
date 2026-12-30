@@ -455,3 +455,46 @@ func TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts(t *testing.T) {
 	}
 	r.checkReleased()
 }
+
+type panicAllocator struct{}
+
+func (panicAllocator) Allocate() (MediaStream, error) {
+	panic("injected panic allocating the RTP ports")
+}
+
+// TestPanicBeforeTheActorReleasesTheChannel: a panic in Dial between the channel lease and the
+// start of the call's actor (contained by the control server, which answers 500) gives back
+// what was taken so far, or each one costs a channel until the edge restarts.
+func TestPanicBeforeTheActorReleasesTheChannel(t *testing.T) {
+	r := newRig(t, func(_ *Config, d *Deps) { d.Streams = panicAllocator{} })
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("injected panic did not reach the caller")
+			}
+		}()
+		_, _ = r.m.Dial(context.Background(), agency, baseReq())
+	}()
+	r.checkReleased()
+
+	// Registered, but not started.
+	tgt, _ := r.trunks.Target(core.TrunkKey{Consumer: agency, ID: trunkID})
+	lease, err := r.lim.AcquireOutbound(context.Background(), agency, tgt.Limits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := r.alloc.Allocate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.m.newCall(context.Background(), core.DirectionOutbound, r.m.cfg.Consumers[agency], baseReq(), tgt, lease, stream)
+	if err := r.m.register(c.e); err != nil {
+		t.Fatal(err)
+	}
+	u := unstarted{m: r.m, lease: lease, stream: stream, call: c, registered: true}
+	u.release()
+	r.checkReleased()
+	if v, ok := r.m.Get(agency, c.e.id); ok {
+		t.Errorf("a call that never started is kept as %s", v.State)
+	}
+}

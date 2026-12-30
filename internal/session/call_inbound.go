@@ -125,35 +125,9 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	// Until the call's actor runs, AcceptInbound owns the lease and the port pair: a
-	// refusal below, or a panic (contained by the router, which answers 500), releases them
-	// here, or a crafted INVITE that trips a bug here at line rate would use up the channel
-	// pool and the inbound unconfirmed-call cap (review D5, ADR 0042). Lease.Release and
-	// releaseResources are safe to call once more.
-	var (
-		stream     MediaStream
-		cl         *call
-		registered bool
-		handedOver bool
-		released   = "internal_error" // the call span's result when released here
-	)
-	defer func() {
-		if handedOver { // guard:M55 a panic before the actor owns them releases the lease and ports
-			return
-		}
-		if cl != nil {
-			cl.releaseResources(released)
-			if registered {
-				m.retire(cl.e)
-			}
-			return
-		}
-		if stream != nil {
-			_ = stream.Close()
-		}
-		lease.Release()
-	}()
-	st, err := m.d.Streams.Allocate()
+	u := unstarted{m: m, lease: lease, result: "internal_error"}
+	defer u.release()
+	stream, err := m.d.Streams.Allocate()
 	if err != nil {
 		refused("capacity_exceeded")
 		if l, ok := resourceLimit(err); ok {
@@ -165,8 +139,9 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 		reject(503, retryAfterHeader(1))
 		return
 	}
-	stream = st
-	cl = m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
+	u.stream = stream
+	cl := m.newCall(context.Background(), core.DirectionInbound, cons, DialRequest{To: r.To, From: r.From, TrunkID: r.DID.TrunkID}, r.Trunk, lease, stream)
+	u.call = cl
 	cl.did = r.DID.Number
 	if cl.spanRec {
 		cl.span.SetAttributes(attribute.String(attrDIDMasked, telemetry.MaskE164(cl.did)))
@@ -178,16 +153,16 @@ func (m *Manager) AcceptInbound(d InboundDialog, r InboundRoute) {
 	cl.in2 = &inboundState{dlg: d, route: r, lease: lease, offers: make(chan offerResult, 1)}
 	cl.e.view = cl.snapshot()
 	if err := m.register(cl.e); err != nil {
-		released = "draining"
+		u.result = "draining"
 		refused("draining")
 		reject(503, m.retryAfter())
 		return
 	}
-	registered = true
+	u.registered = true
 	cl.startInvite(trace.SpanKindServer)
 	cl.event("sip.invite.sent")
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionInbound), 1)
-	handedOver = true // the actor owns the lease, the ports and the registry entry from here
+	u.handedOver = true
 	go cl.run()
 }
 

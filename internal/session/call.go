@@ -217,7 +217,7 @@ func (c *call) setSIPCallID(id string) {
 	}
 }
 
-// releaseResources frees what Dial took before the actor started (registration refused):
+// releaseResources frees what a call took before its actor started (unstarted.release):
 // result is why, on the call span that ends here.
 func (c *call) releaseResources(result string) {
 	if c.spanRec {
