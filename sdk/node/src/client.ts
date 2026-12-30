@@ -8,6 +8,7 @@ import {
 } from './errors.js';
 import { BOOT_ID, CALL_ID, E164, IDEMPOTENCY_KEY, TRUNK_ID } from './ids.js';
 import { guarded, type Logger } from './logger.js';
+import { numberProblem, type NumberRange } from './options.js';
 import {
   callShape,
   type Check,
@@ -177,6 +178,8 @@ export class GossipClient {
     if (typeof options.token !== 'function' && !isToken(options.token)) {
       throw new GossipInputError('GossipClient', 'token', 'is empty or has characters a header cannot carry');
     }
+    checkOption('GossipClient', 'timeoutMs', options.timeoutMs);
+    checkOption('GossipClient', 'dialTimeoutMs', options.dialTimeoutMs);
     this.#options = options;
     this.#logger = guarded(options.logger);
     const send: Send = (spec, opts) => this.#send(spec, opts);
@@ -266,6 +269,7 @@ export class GossipClient {
     seen: { response?: Response; bootId?: string },
   ): Promise<Answer<T>> {
     const { operation } = spec;
+    checkOption(operation, 'timeoutMs', options.timeoutMs);
     const external = options.signal;
     if (external?.aborted) throw new GossipConnectionError('aborted', operation, 'not_sent');
 
@@ -426,6 +430,7 @@ export class CallsApi {
     if (!IDEMPOTENCY_KEY.test(key)) {
       throw new GossipInputError('createCall', 'idempotencyKey', 'must be 1 to 255 printable ASCII characters without spaces');
     }
+    checkOption('createCall', 'recoverMs', options.recoverMs);
     const bootBefore = this.#deps.bootId();
     try {
       return await this.#dial(request, key, options);
@@ -654,7 +659,7 @@ export function isNotFound(error: unknown, resource: 'call' | 'trunk' | 'did'): 
   return error instanceof GossipApiError && error.code === 'not_found' && error.details['resource'] === resource;
 }
 
-function listPage<T>(
+async function listPage<T>(
   send: Send,
   operation: Operation,
   path: string,
@@ -662,6 +667,7 @@ function listPage<T>(
   options: ListOptions,
   extra: Record<string, string> = {},
 ): Promise<Answer<Page<T>>> {
+  checkOption(operation, 'limit', options.limit, { max: LIST_PAGE, integer: true });
   const query = new URLSearchParams(extra);
   if (options.limit !== undefined) query.set('limit', String(options.limit));
   if (options.cursor !== undefined) query.set('cursor', options.cursor);
@@ -753,6 +759,11 @@ function checkBaseUrl(baseUrl: string): string {
     throw new GossipInputError('GossipClient', 'baseUrl', 'must not have credentials, a query or a fragment');
   }
   return (url.origin + url.pathname).replace(/\/+$/, '');
+}
+
+function checkOption(operation: string, field: string, value: number | undefined, range?: NumberRange): void {
+  const problem = value === undefined ? undefined : numberProblem(value, range);
+  if (problem) throw new GossipInputError(operation, field, problem);
 }
 
 function isToken(value: unknown): value is string {

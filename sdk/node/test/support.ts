@@ -1,5 +1,6 @@
 import { type AddressInfo, createServer } from 'node:net';
-import { GossipClient, type GossipClientOptions, type LogFields, type Logger, type TrunkConfig } from '../src/index.js';
+import { expect } from 'vitest';
+import { GossipClient, type GossipClientOptions, GossipError, type LogFields, type Logger, type TrunkConfig } from '../src/index.js';
 import type { FakeEdge } from '../src/testing/index.js';
 
 export { fixture, readApi } from './media/support.js';
@@ -45,4 +46,15 @@ export async function freePort(): Promise<number> {
   const { port } = server.address() as AddressInfo;
   await new Promise((resolve) => server.close(resolve));
   return port;
+}
+
+/** The error a promise rejects with. */
+export async function failure<E extends GossipError = GossipError>(work: Promise<unknown>): Promise<E> {
+  try {
+    await work;
+  } catch (error) {
+    expect(error).toBeInstanceOf(GossipError);
+    return error as E;
+  }
+  throw new Error('did not reject');
 }

@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { NonceStore } from './nonce-store.js';
+import { numberProblem } from './options.js';
 
 // api/signing.md, version 1. The checks run in the same order as in the edge's own verifier
 // (internal/signing/verify.go), so both give the same reason for the same request.
@@ -7,6 +8,7 @@ import type { NonceStore } from './nonce-store.js';
 const VERSION = 'v1';
 const MAX_ENTRIES = 5;
 const DEFAULT_TOLERANCE_S = 300;
+const MAX_TOLERANCE_S = 3600;
 const MIN_NONCE_TTL_S = 600;
 
 export type VerifyFailure =
@@ -54,7 +56,7 @@ export interface VerifyRequestInput {
   secrets: readonly string[];
   /** Remembers nonces. All replicas that verify for one consumer must share one store. */
   nonceStore: NonceStore;
-  /** Accepted clock difference. Default 300 s. */
+  /** Accepted clock difference, 1 to 3600 s. Default 300 s. */
   toleranceS?: number;
   /** Current time in milliseconds; for tests. */
   now?: () => number;
@@ -63,7 +65,7 @@ export interface VerifyRequestInput {
 /**
  * Verifies that a callback, an inbound offer or a WebSocket upgrade comes from the edge and is new.
  * It never throws for a bad request; it throws a `TypeError` for a wrong set-up (no secrets, a
- * parsed body), which must not look like an attack.
+ * parsed body, a tolerance that is not a number), which must not look like an attack.
  */
 export async function verifyRequest(input: VerifyRequestInput): Promise<VerifyResult> {
   const { secrets, rawBody } = input;
@@ -73,6 +75,9 @@ export async function verifyRequest(input: VerifyRequestInput): Promise<VerifyRe
   if (rawBody !== undefined && typeof rawBody !== 'string' && !(rawBody instanceof Uint8Array)) {
     throw new TypeError('verifyRequest: rawBody must be the bytes as received, not a parsed body');
   }
+  const tolerance = input.toleranceS ?? DEFAULT_TOLERANCE_S;
+  const problem = numberProblem(tolerance, { max: MAX_TOLERANCE_S });
+  if (problem) throw new TypeError(`verifyRequest: toleranceS ${problem}`);
 
   const consumer = single(input.headers, 'x-gossip-consumer');
   const timestamp = single(input.headers, 'x-gossip-timestamp');
@@ -84,9 +89,9 @@ export async function verifyRequest(input: VerifyRequestInput): Promise<VerifyRe
   if (consumer !== input.consumer) return fail('consumer_mismatch');
 
   if (!/^[0-9]{1,12}$/.test(timestamp)) return fail('bad_timestamp');
-  const tolerance = input.toleranceS ?? DEFAULT_TOLERANCE_S;
   const now = Math.floor((input.now ?? Date.now)() / 1000);
-  if (Math.abs(now - Number(timestamp)) > tolerance) return fail('timestamp_out_of_window');
+  // Written so that a clock that gives NaN refuses, too.
+  if (!(Math.abs(now - Number(timestamp)) <= tolerance)) return fail('timestamp_out_of_window');
 
   const entries = signature.split(',');
   if (entries.length > MAX_ENTRIES) return fail('too_many_signatures');

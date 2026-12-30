@@ -1,9 +1,11 @@
 import type { Logger } from '../logger.js';
+import { checkNumber } from '../options.js';
 import { ClipPlayback, type ClipOptions } from './clip.js';
 import { SafeEmitter } from './emitter.js';
 import type { DtmfFrame, StartFrame } from './frames.js';
 import { safeLogger } from './log.js';
 import {
+  checkSessionOptions,
   MediaSession,
   type AudioEvent,
   type MediaErrorEvent,
@@ -342,10 +344,13 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
     this.#options = options;
     this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
-    this.#rememberMs = positive('rememberEndedMs', options.rememberEndedMs ?? 900_000);
-    this.#maxRemembered = positive('maxRemembered', options.maxRemembered ?? 30_000);
+    // Now, and not when the first call comes.
+    checkSessionOptions('MediaCallRegistry', options);
+    const check = (name: string, value: number) => checkNumber('MediaCallRegistry', name, value);
+    this.#rememberMs = check('rememberEndedMs', options.rememberEndedMs ?? 900_000);
+    this.#maxRemembered = check('maxRemembered', options.maxRemembered ?? 30_000);
     this.#owner = {
-      reconnectWindowMs: options.reconnectWindowMs ?? 10_000,
+      reconnectWindowMs: check('reconnectWindowMs', options.reconnectWindowMs ?? 10_000),
       expired: (call) => this.#end(call.callId, 'lost', null),
       stopped: (call, reason) => this.#end(call.callId, 'stop', reason),
     };
@@ -491,10 +496,4 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
       this.emit('error', { code: 'listener_error', detail: `listener for ${event} failed`, cause: err });
     }
   }
-}
-
-/** At start-up, so that a wrong setting is not found out by calls that end twice. */
-function positive(name: string, value: number): number {
-  if (!(value >= 1)) throw new RangeError(`MediaCallRegistry: ${name} must be at least 1`);
-  return value;
 }

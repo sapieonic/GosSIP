@@ -1,8 +1,9 @@
 import type { ParsedCallback } from '../callbacks.js';
 import { errorName, type GossipClient } from '../client.js';
-import { GossipError } from '../errors.js';
+import { GossipError, GossipInputError } from '../errors.js';
 import { BOOT_ID } from '../ids.js';
 import { guarded, type Logger } from '../logger.js';
+import { numberProblem, type NumberRange } from '../options.js';
 import { maskNumber } from '../redact.js';
 import { type Desired, Digester, readDesired } from './desired.js';
 import { Pass, type PassContext } from './pass.js';
@@ -30,6 +31,14 @@ const UNKNOWN_TRUNK_GAP_MS = 10_000;
  * book-keeping of failures costs one run a second and not as many as the edge can answer.
  */
 const TIMER_GAP_MS = 1_000;
+
+type NumericOption =
+  | 'checkIntervalMs'
+  | 'retryBaseMs'
+  | 'retryMaxMs'
+  | 'authRetryMs'
+  | 'concurrency'
+  | 'sourceTimeoutMs';
 
 /**
  * Keeps the trunks and numbers of one consumer on the edge equal to the application's database,
@@ -93,14 +102,20 @@ export class TrunkSync {
   #empty = { trunk: false, did: false };
 
   constructor(options: TrunkSyncOptions) {
+    const given = (name: NumericOption, otherwise: number, range?: NumberRange): number => {
+      const value = options[name] ?? otherwise;
+      const problem = numberProblem(value, range);
+      if (problem) throw new GossipInputError('TrunkSync', name, problem);
+      return value;
+    };
     this.#o = {
       ...options,
-      checkIntervalMs: options.checkIntervalMs ?? 300_000,
-      retryBaseMs: options.retryBaseMs ?? 1_000,
-      retryMaxMs: options.retryMaxMs ?? 30_000,
-      authRetryMs: options.authRetryMs ?? 60_000,
-      concurrency: Math.max(1, options.concurrency ?? 4),
-      sourceTimeoutMs: options.sourceTimeoutMs ?? 30_000,
+      checkIntervalMs: given('checkIntervalMs', 300_000, { min: TIMER_GAP_MS }),
+      retryBaseMs: given('retryBaseMs', 1_000),
+      retryMaxMs: given('retryMaxMs', 30_000),
+      authRetryMs: given('authRetryMs', 60_000),
+      concurrency: given('concurrency', 4, { max: 100, integer: true }),
+      sourceTimeoutMs: given('sourceTimeoutMs', 30_000),
       deleteUnknown: options.deleteUnknown ?? true,
       allowEmpty: options.allowEmpty ?? false,
     };

@@ -28,7 +28,7 @@ export interface TrunkSyncOptions {
    * holder is paused, and the edge has no way to refuse the late holder.
    */
   lock?: SyncLock;
-  /** Safety check. Default 5 minutes; each wait is 75 to 100 % of it, so replicas spread out. */
+  /** Safety check. Default 5 minutes, at least 1 s; each wait is 75 to 100 % of it, so replicas spread out. */
   checkIntervalMs?: number;
   /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`. */
   retryBaseMs?: number;
@@ -36,7 +36,7 @@ export interface TrunkSyncOptions {
   retryMaxMs?: number;
   /** Wait after a 401. Default 60 s: only a new token helps, and the edge throttles wrong ones. */
   authRetryMs?: number;
-  /** Requests at the same time. Default 4. */
+  /** Requests at the same time, 1 to 100. Default 4. */
   concurrency?: number;
   /** Longest time the source may take. Default 30 s. */
   sourceTimeoutMs?: number;

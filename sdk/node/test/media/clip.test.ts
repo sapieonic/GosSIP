@@ -141,6 +141,15 @@ describe('playClip', () => {
     t.edge.stop();
   });
 
+  it('plays with the normal lead when the lead is not a number', async () => {
+    const t = open();
+    const playback = t.session.playClip(Buffer.alloc(3000 * 8), { leadMs: Number.NaN });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await playback.done).toEqual({ outcome: 'played', playedMs: 3000 });
+    expect(t.edge.dropped).toBe(0);
+    t.edge.stop();
+  });
+
   it('goes on after other audio took all the room behind its last mark', async () => {
     const t = open();
     const playback = t.session.playClip(Buffer.alloc(3000 * 8), { leadMs: 1500 });

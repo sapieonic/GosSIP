@@ -86,7 +86,9 @@ export class ClipPlayback {
   constructor(port: ClipPort | undefined, clip: Uint8Array, options: ClipOptions = {}) {
     this.#port = port;
     this.#clip = clip;
-    this.#leadMs = Math.min(MAX_LEAD_MS, Math.max(MIN_LEAD_MS, options.leadMs ?? DEFAULT_LEAD_MS));
+    const { leadMs = DEFAULT_LEAD_MS } = options;
+    // playClip never throws, so what is not a number counts as not given.
+    this.#leadMs = Number.isNaN(leadMs) ? DEFAULT_LEAD_MS : Math.min(MAX_LEAD_MS, Math.max(MIN_LEAD_MS, leadMs));
     this.done = new Promise((resolve) => {
       this.#resolve = resolve;
     });

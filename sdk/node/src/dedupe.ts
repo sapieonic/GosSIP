@@ -1,3 +1,5 @@
+import { checkNumber } from './options.js';
+
 /**
  * State of an event while several replicas may receive it. Every step must be atomic.
  */
@@ -15,9 +17,9 @@ export interface EventStore {
 
 export interface OnceOptions {
   store: EventStore;
-  /** How long a finished event is remembered. Default 24 hours; the edge retries for 10 minutes. */
+  /** How long a finished event is remembered, in whole seconds. Default 24 hours; the edge retries for 10 minutes. */
   ttlSeconds?: number;
-  /** Longest time a handler may take before another delivery may try. Default 60 s. */
+  /** Longest time a handler may take before another delivery may try, in whole seconds. Default 60 s. */
   leaseSeconds?: number;
 }
 
@@ -37,7 +39,9 @@ export async function handleOnce(
   options: OnceOptions,
 ): Promise<'handled' | 'duplicate' | 'busy'> {
   const { store } = options;
-  const claim = await store.claim(eventId, options.leaseSeconds ?? 60);
+  const leaseSeconds = checkNumber('handleOnce', 'leaseSeconds', options.leaseSeconds ?? 60, { integer: true });
+  const ttlSeconds = checkNumber('handleOnce', 'ttlSeconds', options.ttlSeconds ?? 86_400, { integer: true });
+  const claim = await store.claim(eventId, leaseSeconds);
   if (claim === 'done') return 'duplicate';
   if (claim === 'busy') return 'busy';
   try {
@@ -51,7 +55,7 @@ export async function handleOnce(
     throw error;
   }
   try {
-    await store.complete(eventId, options.ttlSeconds ?? 86_400);
+    await store.complete(eventId, ttlSeconds);
   } catch {
     // The work is done, so the answer must be 2xx: an error here would make the edge send the
     // event again and the work would be done twice once the lease has run out.
@@ -67,7 +71,7 @@ export class MemoryEventStore implements EventStore {
 
   /** @param options.maxEntries Default 100 000; beyond it the oldest events are forgotten. */
   constructor(options: { maxEntries?: number; now?: () => number } = {}) {
-    this.#maxEntries = options.maxEntries ?? 100_000;
+    this.#maxEntries = checkNumber('MemoryEventStore', 'maxEntries', options.maxEntries ?? 100_000, { integer: true });
     this.#now = options.now ?? Date.now;
   }
 

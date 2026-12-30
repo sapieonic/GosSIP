@@ -1,4 +1,5 @@
 import type { Logger } from '../logger.js';
+import { checkNumber } from '../options.js';
 import { ClipPlayback, type ClipOptions, type ClipPort, type MarkOutcome } from './clip.js';
 import { SafeEmitter } from './emitter.js';
 import {
@@ -176,6 +177,12 @@ interface PendingMark {
   cleared: boolean;
 }
 
+/** @internal */
+export function checkSessionOptions(where: string, options: MediaSessionOptions): void {
+  const names = ['maxBufferedBytes', 'maxMessageBytes', 'pingIntervalMs', 'idleTimeoutMs', 'startTimeoutMs', 'closeTimeoutMs'] as const;
+  for (const name of names) if (options[name] !== undefined) checkNumber(where, name, options[name]);
+}
+
 /**
  * One media WebSocket: checks and decodes what the edge sends, and encodes what you send.
  *
@@ -236,6 +243,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
 
   constructor(socket: MediaSocket, options: MediaSessionOptions = {}) {
     super();
+    checkSessionOptions('MediaSession', options);
     this.#socket = socket;
     this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;

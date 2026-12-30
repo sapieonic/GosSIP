@@ -1,3 +1,5 @@
+import { checkNumber } from './options.js';
+
 /**
  * Remembers keys for a while. `verifyRequest` uses it against replays. Checking and storing must be
  * one atomic step, and a store that cannot answer must reject, never guess: the request is then
@@ -19,7 +21,7 @@ export class MemoryNonceStore implements NonceStore {
 
   /** @param options.maxEntries Default 100 000. A full store rejects instead of forgetting a live nonce. */
   constructor(options: { maxEntries?: number; now?: () => number } = {}) {
-    this.#maxEntries = options.maxEntries ?? 100_000;
+    this.#maxEntries = checkNumber('MemoryNonceStore', 'maxEntries', options.maxEntries ?? 100_000, { integer: true });
     this.#now = options.now ?? Date.now;
   }
 

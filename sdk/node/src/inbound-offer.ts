@@ -1,3 +1,4 @@
+import { checkNumber } from './options.js';
 import type { InboundOfferAnswer, InboundOfferCallback, InboundOfferReject, InboundOfferStream } from './types.js';
 
 /** The edge gives the consumer 4 s from the INVITE; the answer needs some of it to travel back. */
@@ -132,9 +133,10 @@ export async function answerInboundOffer(
   decide: (offer: InboundOfferCallback, signal: AbortSignal) => Promise<InboundOfferAnswer> | InboundOfferAnswer,
   options: AnswerOfferOptions = {},
 ): Promise<OfferResponse> {
+  const marginMs = checkNumber('answerInboundOffer', 'marginMs', options.marginMs ?? DEFAULT_MARGIN_MS, { min: 0, max: MAX_BUDGET_MS });
   const length = Date.parse(offer.offer_deadline_at) - Date.parse(offer.occurred_at);
   const total = Number.isFinite(length) && length > 0 ? Math.min(length, MAX_BUDGET_MS) : MAX_BUDGET_MS;
-  const budget = Math.max(0, total - (options.marginMs ?? DEFAULT_MARGIN_MS));
+  const budget = Math.max(0, total - marginMs);
 
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;

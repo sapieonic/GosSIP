@@ -8,13 +8,12 @@ import {
   GossipClient,
   GossipConnectionError,
   type GossipClientOptions,
-  GossipError,
   GossipInputError,
   GossipResponseError,
   isGossipError,
 } from '../src/index.js';
 import { FakeEdge, newId } from '../src/testing/index.js';
-import { BASE_URL, clientFor, fixture, number, readApi, recordingLogger, trunk } from './support.js';
+import { BASE_URL, clientFor, failure, fixture, number, readApi, recordingLogger, trunk } from './support.js';
 
 const dial: CallCreateRequest = {
   to: number(1),
@@ -22,17 +21,6 @@ const dial: CallCreateRequest = {
   trunk_id: 'main',
   stream_url: 'wss://voice.example.com/media?token=stream-secret',
 };
-
-/** The error a promise rejects with. */
-async function failure<E extends GossipError = GossipError>(work: Promise<unknown>): Promise<E> {
-  try {
-    await work;
-  } catch (error) {
-    expect(error).toBeInstanceOf(GossipError);
-    return error as E;
-  }
-  throw new Error('did not reject');
-}
 
 const answering = (status: number, body: string, headers: Record<string, string> = {}): typeof fetch =>
   async () => new Response(status === 204 || status === 302 ? null : body, { status, headers });
