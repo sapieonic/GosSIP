@@ -321,8 +321,9 @@ nothing to configure.
   the boot id notices the restart; ask it to answer 2xx and act on the event.
 * To see whether consumers were told after a deploy:
   `sip_callbacks_delivered_total{event="edge-started"}` is 1 per consumer. If it is not, look at
-  `sip_callbacks_retried_total` and the `callback retry` lines (endpoint down) or the drop above
-  (a `401` there means the signing secret does not match). `GossipConsumerHasNoTrunks` pages when a
+  `sip_callbacks_retried_total` (endpoint down; the `callback retry` lines that give the reason of
+  each attempt are at debug level, `GOSSIP_LOG_LEVEL=debug`) or the drop above (a `401` there means
+  the signing secret does not match). `GossipConsumerHasNoTrunks` pages when a
   consumer has pushed no trunk after 5 minutes.
 
 ### Liveness and readiness (`/healthz`, `/readyz`)
@@ -497,7 +498,9 @@ Recordings already in the spool are uploaded after the restart (start-up scan), 
 the consumer's current `ALLOWED_URL_PREFIXES`, as for journal entries: one that no longer
 passes is dropped (`recording spool: stored callback URL outside the consumer's allowed
 prefixes`), and that recording callback goes to the consumer's configured `CALLBACK_URL`.
-Idempotency keys are lost, so a consumer retry after a restart may dial again.
+Idempotency keys are lost, so a consumer retry after a restart dials again unless it carries
+`X-Gossip-Expected-Boot-Id` (ADR 0046); then it gets `409 boot_id_mismatch`, counted in
+`sip_control_idempotency_hits_total{outcome="boot_id_mismatch"}`.
 
 **Backstop: session timers.** The journal cannot help when the host does not come back, or for
 legs orphaned in the short window above. On outbound calls the edge asks for

@@ -333,8 +333,9 @@ Rules:
   10 minutes, on 408, 429, 5xx, time-outs and connection errors. Other 4xx answers are dropped
   and counted. Every attempt is signed afresh.
 * The one event that belongs to no call, `edge-started`, has a queue of its own per consumer: it is
-  outside the pending bounds, never goes to the outbox, and is abandoned at once at shutdown
-  (ADR 0044).
+  never refused by the pending bounds (it does count as one pending event while it waits), never
+  goes to the outbox, and is abandoned when the dispatcher closes, after the drain, without using
+  the flush budget (ADR 0044).
 
 ## 6. Media path
 
@@ -488,7 +489,7 @@ recovery and once the control API serves, sends every consumer an `edge-started`
 | Trunk table (incl. digest passwords) | `trunks` registry, memory | yes: consumers re-push on a new boot id | consumers push to every instance, or a shared store |
 | DID table | `dids`, memory | yes: re-pushed after trunks | one authority for single ownership (shared store), plus routing of each DID's INVITEs |
 | Calls (id → owner, view kept 24 h) | `session` manager, memory | yes | call id → instance lookup (shared store) or route by id prefix; GET/DELETE proxied to the owner |
-| Idempotency keys (24 h) | `control`, memory | yes: a retry after restart may dial again | shared store with TTL, keys global per consumer |
+| Idempotency keys (24 h) | `control`, memory | yes: a retry after restart dials again unless it names the boot id it was meant for (ADR 0046) | shared store with TTL, keys global per consumer |
 | Channel and CPS counters | `limits`, memory | yes (calls are gone too) | shared counters, or split each quota per instance |
 | REGISTER bindings | `register` loops | re-registered at start | one registering instance per trunk (lease), or one Contact per instance |
 | Callback sequence per call | call actor | yes (call is gone) | unchanged: a call never moves between instances |
