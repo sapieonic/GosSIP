@@ -11,6 +11,7 @@ import (
 type Delivery struct {
 	Consumer core.ConsumerID
 	Event    EventName
+	// CallID and Sequence are zero for an event that belongs to no call (Announce).
 	CallID   string
 	EventID  string
 	Sequence int64

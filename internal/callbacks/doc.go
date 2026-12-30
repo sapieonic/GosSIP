@@ -1,5 +1,5 @@
 // Package callbacks delivers signed event callbacks (ringing, answer, hangup, recording,
-// inbound-status) to consumers and posts the request-response inbound offer.
+// inbound-status, edge-started) to consumers and posts the request-response inbound offer.
 //
 // Event types are hand-written Go structs whose JSON encoding matches
 // api/schemas/callback-*.json. A Dispatcher keeps one ordered queue per call with at most
@@ -17,6 +17,10 @@
 // Dispatcher saves each one on its call's goroutine before the first attempt, deletes it
 // once settled, and Restore re-queues what a previous process left behind, with the same
 // event_id and sequence. The default NopStore keeps nothing.
+//
+// EdgeStarted is the one event that belongs to no call (ADR 0044). Announce delivers it
+// apart from the calls' queues, outside their pending bounds and never through the outbox,
+// and Close abandons it at once: it is only true while this process lives.
 //
 // The OfferClient posts the inbound offer within the caller's deadline and strictly
 // validates the consumer's answer against api/schemas/inbound-offer-response.json.

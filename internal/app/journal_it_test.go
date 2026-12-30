@@ -124,6 +124,15 @@ func TestDialogJournalRecovery(t *testing.T) {
 	if got := journalFiles(t, spoolB); len(got) != 0 {
 		t.Fatalf("journal after recovery: %v", got)
 	}
+	// The recovered edge also announces itself, once and only after the recovery: the hangup
+	// and the edge-started event reach the consumer in either order. Edge A announced itself
+	// before the crash.
+	if _, err := a.agency.WaitEdgeStart(itCtx(t, 10*time.Second), bEdge.app.BootID()); err != nil {
+		t.Fatal(err)
+	}
+	if got := bootIDs(a.agency); len(got) != 2 || got[0] != a.app.BootID() || got[1] != bEdge.app.BootID() {
+		t.Errorf("edge-started boot ids %v, want one of A then one of B", got)
+	}
 	v, ok := bEdge.app.Calls().Get(core.ConsumerID(itAgency), id)
 	if !ok || v.Reason != core.ReasonEdgeRestart || !v.Ended() {
 		t.Fatalf("GET view %+v", v)

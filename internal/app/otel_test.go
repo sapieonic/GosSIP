@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
@@ -151,8 +152,20 @@ func TestOTelExportsAndFlushesOnStop(t *testing.T) {
 	if d := time.Since(start); d > HTTPShutdownTimeout+2*time.Second {
 		t.Errorf("Stop took %s", d)
 	}
-	if n := len(r.Spans()); n != 1 {
-		t.Errorf("%d spans after Stop", n)
+	// Besides the test's span there are only the attempts of the edge-started callback, which
+	// this configuration's consumer does not take.
+	n := 0
+	for _, s := range r.Spans() {
+		switch s.GetName() {
+		case "test.before_stop":
+			n++
+		case callbacks.SpanCallbackDeliver:
+		default:
+			t.Errorf("span %s after Stop", s.GetName())
+		}
+	}
+	if n != 1 {
+		t.Errorf("the span ended before Stop was exported %d times", n)
 	}
 	if len(r.Metrics()) == 0 {
 		t.Fatal("no metrics after Stop")
