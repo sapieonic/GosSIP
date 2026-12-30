@@ -99,7 +99,8 @@ response, or about 4 s:
 | `201` with the call (`id: call_…`, `state: dialing`, or `ringing` when the first 1xx was 180/183) | The trunk accepted the INVITE. | `ringing` (once), `answer`, then exactly one `hangup`. |
 | `502 refused` / `502 auth_rejected` / `429 rate_limited` | The trunk said no before any 1xx. `details.call_status` / `call_reason` still say "busy" or "invalid number". | **none** |
 | `504 not_sent` | No answer from the trunk in time, or DNS/connect failure. The attempt is abandoned. | **none** |
-| other 4xx/5xx | Refused locally; nothing was sent, no call exists. | none |
+| `500 internal_error` with `details.reason: invite_maybe_sent` | GosSIP failed when the INVITE may have been out: the phone may have rung. GosSIP ends that call itself. | `hangup` if `details.call_id` names a call; you never got a `201` for it |
+| other 4xx/5xx | Refused by GosSIP; this request sent nothing. | none |
 
 Handle the same outcome on both paths. A trunk that sends `180` and then a final failure
 within a millisecond or so can be seen in either order, so the same number may give a `502
@@ -145,23 +146,36 @@ present but empty (or only white space) is refused with `400 invalid_request`
 | Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. "Same" is the same JSON value: key order, whitespace, string escapes and number spelling (`1`, `1.0`, `1e0`) do not matter; numbers compare by exact value. |
 | Same key, different body | `409 idempotency_conflict`, `details.reason: body_mismatch`. |
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
-| Local refusal (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
-| After a GosSIP restart (new boot id) | Keys are gone: the same key **may dial again**. Check your own state before retrying across a boot id change. |
-| `500 internal_error` | Not stored, although the INVITE may have gone out: the same key **may dial again**. Treat the call as unknown and do not retry. |
+| Refusal by GosSIP (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
+| `500 internal_error` with `details.reason: invite_maybe_sent` | Stored: the same key replays it. The callee may have been called, so do not start a new attempt because of it. |
+| Any other `500 internal_error` | Nothing was sent and nothing is stored: the same key may be retried. |
+| After a GosSIP restart (new boot id) | Keys are gone: the same key **dials again**, unless the request carries `X-Gossip-Expected-Boot-Id` (below). |
+| `X-Gossip-Expected-Boot-Id` is not the boot id of the process that answers | `409 idempotency_conflict`, `details.reason: boot_id_mismatch`. This request dialled nothing and did not use the key. |
 
-So: on a new dial attempt use a **new** key. On a network error or timeout talking to GosSIP, retry
-with the **same** key, but only after you have made sure that it is still the same process:
+**New attempt:** use a **new** key, and send the boot id you know in `X-Gossip-Expected-Boot-Id`
+(`last_pushed_boot_id` of section 5). Keep both with the attempt.
 
-1. Keep the boot id you knew **before** you dialled.
-2. Read `GET /v1/health` now. Do not use the boot id of an earlier response: GosSIP may have
-   restarted since, and nothing told you.
-3. Same `boot_id`: send the same request with the same key. Another one, or none from before: do not.
-   The call, if there was one, ended with the old process.
+**No answer** (a network error or a time-out talking to GosSIP): you do not know whether the phone
+rang. Repeat the request with the **same** key, the same body and the **same**
+`X-Gossip-Expected-Boot-Id`, never a newer one:
 
-Only a `201`, or a refusal that GosSIP gives after it has looked the key up, answers the question.
-A `401`, a `429` with `details.reason: auth_failures` or a `409` with `body_mismatch` says nothing about the
-first call. One race is left: GosSIP can restart between steps 2 and 3, and then the retry dials
-a second time. If that must never happen, do not retry.
+1. Read `GET /v1/health`. If its `boot_id` is not the one you kept, or you kept none, stop: GosSIP
+   restarted, and the call, if there was one, ended with the old process.
+2. Send the request again. The header covers a restart between the two steps: the new process
+   answers `409 boot_id_mismatch` instead of dialling.
+
+| Answer | What it says about the first request |
+|---|---|
+| `201`, `502`, `504`, `429 rate_limited` with a `details.call_id`, `500` with `invite_maybe_sent` | The outcome. It is replayed, or the first request never arrived and this one dialled. |
+| `409` `in_progress` | It still waits for the trunk. Repeat after 1 s. |
+| `409` `boot_id_mismatch` | GosSIP restarted. The first request may have dialled: treat the attempt as unknown, and do not dial it again by yourself. If this was the first time you sent the request, nothing was dialled: sync (section 5) and send it with the new boot id. |
+| Another refusal by GosSIP (limits, `trunk_down`, `draining`, `404`, …), or any other `500` | The key was free, so the first request dialled nothing. |
+| `401`, `409` `body_mismatch`, `429` with `details.reason: auth_failures` | Nothing. Fix the request and repeat it. |
+
+**A GosSIP version from before the header** (before ADR 0046) ignores it, and nothing in its answers
+tells you. That is why step 1 stays. Against such a version a restart between steps 1 and 2 still
+dials twice, and any `500` may be a call that went out and whose key was dropped: do not retry a
+`500` until GosSIP is upgraded.
 
 ## 5. Push trunks and DIDs on every new boot id
 
@@ -170,28 +184,51 @@ GosSIP keeps trunks and DIDs in memory only. A process that starts has empty tab
 push your trunks and DIDs to it, and again after each restart. You do not need to poll for that:
 GosSIP tells you when it starts.
 
-**When to push.** Remember the boot id you last pushed everything to, and act on these:
+**When to push.** Remember two things: `last_pushed_boot_id`, the boot id of the process you last
+pushed everything to, and `dirty`, which says that this process may not have what your tables say.
 
 | Trigger | What to do |
 |---|---|
-| **You start** (deploy, crash, new replica) | Push everything, always, even if the boot id is one you know: your tables may have changed while you were down. |
+| **You start** (deploy, crash, new replica) | `dirty = true`, then sync. Push everything, always, even if the boot id is one you know: your tables may have changed while you were down. |
 | **An `edge-started` callback arrives** | Answer 2xx at once, then sync. |
-| **Any response has a new `X-Gossip-Boot-Id`** | Sync. |
-| **A dial gets `404 not_found` with `details.resource: trunk`** for a trunk you have | Sync; push that trunk even when the boot id is unchanged, then retry the dial. |
-| **You change a trunk or DID** | Push that one. If it fails, sync later. |
+| **A response has an `X-Gossip-Boot-Id` other than `last_pushed_boot_id`** | Sync. |
+| **A dial gets `404 not_found` with `details.resource: trunk`** for a trunk you have | Unless GosSIP refused that trunk in the last push: `dirty = true`, then sync. If the trunk's `PUT` succeeded, send the dial again, once. |
+| **You change a trunk or DID** | Change your table, then call `edit()`. |
 | **Every 5 minutes** | Sync. This only covers what all of the above missed. |
 
 ```
-sync():                                       (one at a time; a trigger during a sync runs it again)
+last_pushed_boot_id = none
+dirty = true                                  (at start-up: your tables may have changed)
+
+send(request):                                "done", "refused" or "later"
+    no response, 429, 5xx, or 422 invalid_trunk_host with details.problem unresolvable: "later"
+    401: report it: "later"                   (your token is wrong; the rest would fail too)
+    any other 4xx: report it: "refused"       (a DELETE answered 404 is "done")
+    2xx: "done"
+
+edit(item):                                   (one trunk or DID, after you changed your table)
+    PUT the item as your table has it now, or DELETE it if your table no longer has it
+    if "later": dirty = true, and sync with back-off
+
+sync():                                       (one at a time; see "One sync at a time" below)
     h = GET /v1/health                        (with your token: you also get your trunk states)
     if h failed: try again with back-off (1 s doubling to 1 min)
-    if h.boot_id == last_pushed_boot_id: done
-    for each trunk of yours:  PUT /v1/trunks/{id}     (full body, including the password)
-    for each DID of yours:    PUT /v1/dids/{number}
-    if any failed with a time-out, 429 or 5xx: try again with back-off
-    last_pushed_boot_id = h.boot_id
+    if h.boot_id == last_pushed_boot_id and not dirty: done
+    last_pushed_boot_id = none                (so a push that does not finish is not taken for one)
+    dirty = false                             (an edit that fails from here on sets it again)
+    for each item of GET /v1/dids that your table does not have:    DELETE /v1/dids/{number}
+    for each trunk of yours:                                        PUT /v1/trunks/{id}
+    for each DID of yours:                                          PUT /v1/dids/{number}
+    for each item of GET /v1/trunks that your table does not have:  DELETE /v1/trunks/{id}
+    at any response whose X-Gossip-Boot-Id is not h.boot_id: stop, and sync again at once
+    if any of these was "later":  sync again with back-off
+    else:                         last_pushed_boot_id = h.boot_id     (also when some were refused)
 ```
 
+* **One sync at a time.** A trigger that arrives while a sync runs is remembered, and the sync runs
+  once more after it. While a sync waits to try again, `edge-started` ends the wait; the other
+  triggers change nothing, or every dial would start a push while GosSIP is in trouble. The
+  responses of the sync's own requests are not triggers.
 * **`edge-started` is a hint.** Do not push because of its `boot_id`; push because
   `GET /v1/health` shows a boot id you have not pushed to. Then an event that is late, repeated
   or from a process that has died since does no harm. The event has no `call_id` and no
@@ -201,19 +238,34 @@ sync():                                       (one at a time; a trigger during a
   longer you miss it, and lose nothing: you push everything when you start.
 * **After a crash** the `hangup` callbacks of the calls it cut (`edge_restart`, section 9) come at
   about the same time, before or after `edge-started`. Neither needs the other.
-* **If GosSIP restarts again while you push**, the new process sends its own event, and its
-  responses show the new boot id: run the sync again. This is why a trigger during a sync must
-  not be dropped. If GosSIP restarts between your `GET` and your `PUT`s, the `PUT` responses
-  carry the new boot id; compare it with `h.boot_id` before you record the push as done.
+* **If GosSIP restarts again while you push**, part of the push went to a process that is gone.
+  The responses of the new one carry its boot id: compare every response with `h.boot_id`, as
+  above. The new process also sends its own event, so a trigger during a sync must not be
+  dropped.
+* **Without `dirty` a failed edit is lost.** GosSIP did not restart, so the boot id says that all is
+  well, and no later sync would send the change.
+* **Read before you send.** An edit can overtake a sync, and the sync's older copy would undo it.
+  Read each trunk or DID from your table right before its request, and again after it: if it has
+  changed, send it again. A lock shared by `edit` and `sync` does the same if all your replicas
+  use it.
 * **With several replicas** the event reaches one of them. That one can push for all; keep
-  `last_pushed_boot_id` where all of them see it, or in each (then each pushes when it notices).
+  `last_pushed_boot_id` and `dirty` where all of them see them, or in each (then each pushes when
+  it notices, and only the replica whose edit failed knows about it, so it must retry it).
   Pushing twice is harmless: the same body again changes nothing.
-* **Refusals are not retried.** A `PUT` answered 400, 403, 409 or 422 needs a change on your side.
-  Report it and go on with the other trunks and DIDs, so one bad trunk does not keep the rest out.
-* **Deletes are not part of the push.** After a GosSIP restart the tables are empty. But a trunk or
-  DID you removed while GosSIP was running and you could not reach it is still there: when you
-  start, compare `GET /v1/dids` and `GET /v1/trunks` with your own tables and delete what you no
-  longer have, DIDs first (a trunk with DIDs answers `409 conflict`, `details.did_count`).
+* **Refusals are not retried, with one exception.** A request answered 400, 403, 404, 409 or 422
+  needs a change on your side. Report it and go on with the other trunks and DIDs, so one bad
+  trunk does not keep the rest out. The exception is `422 invalid_trunk_host` with
+  `details.problem: unresolvable`: the DNS lookup failed, which is usually temporary, for example
+  when GosSIP and its host have just started. Retry it with back-off. Report it too if it goes on:
+  a misspelt host looks the same.
+  Its DIDs get `404 not_found` (`details.resource: trunk`) until it is in; the retry of the whole
+  push brings them.
+* **Deletes.** After a GosSIP restart the tables are empty. But a trunk or DID that you removed while
+  you could not reach GosSIP is still there, and a `PUT` never removes it. So a sync also deletes
+  what your tables do not have: DIDs before the trunks they use (a trunk with DIDs answers
+  `409 conflict`, `details.did_count`), and before new DIDs, which may need the room. Read every
+  page of the lists (`next_cursor`). If reading your own tables fails, stop: an empty result is
+  not an empty table. Leave the deletes out if another system pushes with the same consumer.
 
 Rules for the push:
 
@@ -243,7 +295,8 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 }
 ```
 
-* `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise). It is
+* `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise;
+  `details.problem` says why, and only `unresolvable` is worth retrying unchanged). It is
   resolved once at PUT; PUT again to re-resolve.
 * `auth.mode`: `ip` (the trunk trusts the edge's address) or `digest`.
 * `auth.username` and `register.contact_user` may use only `A-Z a-z 0-9 _ . + -` (`400
@@ -543,13 +596,13 @@ always has the same HTTP status.
 | `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
 | `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: push trunks and DIDs again (section 5). |
 | `conflict` | 409 | One `details` key says why: `did_count` (trunk still used by DIDs), `recording_status` (GET recording: not uploaded yet, with `retry_after_s`, or failed), `state: ending` / `ended` or `reason: no_recording_bucket` (POST recording). |
-| `idempotency_conflict` | 409 | See section 4. |
+| `idempotency_conflict` | 409 | `details.reason`: `body_mismatch`, `in_progress` or `boot_id_mismatch`. See section 4. |
 | `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
-| `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
+| `invalid_trunk_host` | 422 | `details.problem: unresolvable`: the DNS lookup failed, usually for a short time; retry with back-off (section 5). Any other `problem`: the host is not valid or resolves to an address that is not public (`private_address`, `loopback_address`, …). Fix the host. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
 | `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
-| `internal_error` | 500 | Bug. Retry once with the same key, then report. |
+| `internal_error` | 500 | Bug: report it. On a dial with `details.reason: invite_maybe_sent` the callee may have been called: do not dial again; the edge ends the call and `GET /v1/calls/{call_id}` shows how. Without that reason nothing was sent, and one retry with the same key is fine. From a GosSIP version before ADR 0046 treat every `500` on a dial as `invite_maybe_sent` (section 4). |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
 | `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
 | `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. |
