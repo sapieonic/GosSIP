@@ -8,12 +8,14 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as ws from 'ws';
 import { MEDIA_SUBPROTOCOL, MediaCallRegistry, type MediaCall } from '../../src/media/index.js';
+import { FakeMedia } from '../../src/testing/media.js';
 import { EdgePlayout, docsBlocks, resumedFrame, runSample, startFrame, stopFrame } from './support.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const { name } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string };
 // Development dependencies only for the Fastify variant.
 const hasFastify = ['fastify', '@fastify/websocket'].every((id) => existsSync(join(root, 'node_modules', id)));
+const hasFakeMedia = readFileSync(join(root, 'src/testing/index.ts'), 'utf8').includes("'./media.js'");
 
 type Verify = (input: Record<string, unknown>) => Promise<unknown>;
 const names = { consumer: 'agency', secrets: ['a secret'], nonceStore: {} };
@@ -76,7 +78,9 @@ describe('the code in docs/media.md', () => {
       declare const recogniser: { write(audio: Buffer): void }, menu: { press(digit: string): void };
       declare const prompts: { finished(name: string, cleared: boolean): void };
       declare const bot: { pause(): void; repeatLastPrompt(): void; dispose(): void };`;
-    const blocks = docsBlocks.filter((block) => hasFastify || !block.includes('@fastify'));
+    const blocks = docsBlocks.filter(
+      (block) => (hasFastify || !block.includes('@fastify')) && (hasFakeMedia || !block.includes('FakeMedia')),
+    );
     expect(blocks.length).toBeGreaterThanOrEqual(3);
     const files = new Map(
       blocks.map((block, i) => {
@@ -163,6 +167,16 @@ describe('the code in docs/media.md', () => {
     }
     expect(verify).not.toHaveBeenCalled();
     expect((await connect()).status).toBe(401);
+  });
+
+  it('shows how to test a call', async () => {
+    const media = new MediaCallRegistry();
+    const seen: string[] = [];
+    media.on('call', (call) => {
+      for (const event of ['audio', 'dtmf', 'interrupted', 'resumed', 'ended'] as const) call.on(event, () => seen.push(event));
+    });
+    await runSample('new FakeMedia', { [`${name}/testing`]: { FakeMedia } }, { media, alaw: Buffer.alloc(160) });
+    expect(seen).toEqual(['audio', 'dtmf', 'interrupted', 'resumed', 'ended']);
   });
 
   it.runIf(hasFastify)('does the same as routes of Fastify, next to another carrier', async () => {

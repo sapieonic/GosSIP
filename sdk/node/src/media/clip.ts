@@ -153,7 +153,8 @@ export class ClipPlayback {
       const early = port.queuedMs() + chunk.length / BYTES_PER_MS - this.#leadMs;
       if (early > 0) return this.#wait(Math.max(MIN_WAIT_MS, early));
       const result = port.send(chunk);
-      if (result === 'backpressure' || result === 'queue_full') return this.#wait(RETRY_MS);
+      // Not `queue_full`: the lead leaves room.
+      if (result === 'backpressure') return this.#wait(RETRY_MS);
       if (result !== 'sent') return this.end('ended');
       this.#sent += chunk.length;
     }

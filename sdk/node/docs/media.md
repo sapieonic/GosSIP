@@ -324,7 +324,27 @@ The module logs call ids, stream ids, codes and reasons. It never logs audio, me
 stream parameters, tokens or phone numbers. The `cause` of an `error` event is the original exception, so
 look before you log it.
 
-## Tests
+## Testing your media code
+
+`FakeMedia` of `@magick-comms/gossip-sdk/testing` is the edge's end of one call, without a network:
+
+```ts
+import { FakeMedia } from '@magick-comms/gossip-sdk/testing';
+
+const edge = new FakeMedia({ stream_params: { flow: 'survey' } });
+edge.connect(media); // `media` is your MediaCallRegistry: it emits `call` now
+edge.speak(alaw); // the caller says this
+edge.press('1');
+edge.heard; // the audio you have sent so far
+edge.drop(); // the connection breaks: `interrupted`
+edge.connect(media); // `resumed`
+edge.hangup(); // `stop`, then the close: `ended`
+```
+
+It plays your audio in real time, so marks and clips take as long as on a call; with fake timers they do not. It
+does not show what the network does, nor your upgrade handler.
+
+## Tests of this module
 
 `npm test` covers the module with a fake socket and runs the set-up code above. `npm run test:e2e` runs it
 against the real edge and the simulated trunk (needs Go); there the signature of the upgrade is checked as well.
