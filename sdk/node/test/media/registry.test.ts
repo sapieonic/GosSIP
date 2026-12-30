@@ -406,6 +406,30 @@ describe('a call lost from this process', () => {
   });
 });
 
+describe('what is kept', () => {
+  it('forgets a socket that closes before its start', async () => {
+    const { registry } = setup();
+    const socket = new FakeSocket();
+    const close = vi.spyOn(registry.accept(socket), 'close');
+    socket.drop();
+    registry.close(); // closes the sockets it still knows
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('does not keep the process alive, neither with a socket nor while waiting for one', () => {
+    const timers = [vi.spyOn(globalThis, 'setInterval'), vi.spyOn(globalThis, 'setTimeout')];
+    const running = (): boolean[] => timers.flatMap((spy) => spy.mock.results.map((r) => (r.value as NodeJS.Timeout).hasRef()));
+    const t = setup();
+    const socket = t.connect();
+    expect(running()).toEqual([false, false]); // the pings, and the time allowed for start
+    socket.receive(startFrame());
+    socket.drop();
+    expect(running()).toEqual([false, false, false]); // the grace period
+    t.registry.close();
+    for (const spy of timers) spy.mockRestore();
+  });
+});
+
 describe('the end of a call', () => {
   it.each([
     // The edge took part in the close, so its 10 s window is running too.

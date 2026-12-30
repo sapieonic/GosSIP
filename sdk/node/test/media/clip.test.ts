@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaSession, type MediaErrorEvent } from '../../src/media/index.js';
-import { EdgePlayout, startFrame, stopFrame } from './support.js';
+import { EdgePlayout, markEcho, startFrame, stopFrame } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -87,6 +87,25 @@ describe('playClip', () => {
     expect(t.edge.dropped).toBe(0);
     t.edge.stop();
   });
+
+  // A clip first sends a mark of its own if it does not know what is still in the edge's queue.
+  it.each([['which leaves nothing to wait for', false], ['also when an older mark comes back after it', true]])(
+    'starts at once after a clear, %s',
+    async (_name, marked) => {
+      const t = open();
+      t.edge.stalled = true;
+      t.session.sendAudio(Buffer.alloc(800 * 8));
+      if (marked) t.session.sendMark('m');
+      t.session.sendAudio(Buffer.alloc(800 * 8));
+      t.session.clear();
+      if (marked) t.edge.socket.receive(markEcho(2, 'm', true));
+      const before = t.edge.socket.sent.length;
+      t.session.playClip(Buffer.alloc(3000 * 8));
+      expect(t.edge.socket.frames[before]).toMatchObject({ event: 'media' });
+      t.edge.stop();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  );
 
   it('goes on after live audio took its turn for a while', async () => {
     const t = open();
