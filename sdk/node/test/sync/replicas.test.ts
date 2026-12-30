@@ -170,6 +170,42 @@ describe('the lock', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  it('that is never given back does not stop the sync', async () => {
+    const acquire = vi.fn(async () => () => new Promise<void>(() => {}));
+    const { edge, db, replica, sync } = setUp({ lock: { acquire } });
+    sync.start();
+    await settle();
+    db.trunks.set('main', trunk());
+    const report = sync.requestSync();
+    await pass(5_000);
+    expect(edge.trunkIds).toEqual(['main']);
+    expect(await reported(report, 5_000)).toMatchObject({ outcome: 'complete' });
+    expect(replica.errors.map((e) => e.phase)).toEqual(['lock', 'lock']);
+    expect(sync.status()).toMatchObject({ state: 'synced', running: false });
+  });
+
+  it('that is never free is waited for a minute, then left aside, and used again when it works', async () => {
+    let free = false;
+    const release = vi.fn();
+    const { edge, db, replica, sync } = setUp({ lock: { acquire: async () => (free ? release : null) } });
+    db.trunks.set('main', trunk());
+    sync.start();
+    const report = sync.requestSync();
+    await pass(55_000);
+    expect(edge.trunkIds).toEqual([]);
+    expect(await reported(report, 10_000)).toMatchObject({ outcome: 'complete' });
+    expect(edge.trunkIds).toEqual(['main']);
+    // It is said once, and the next run does not wait another minute.
+    db.trunks.set('main', trunk({ cps: 1 }));
+    await reported(sync.requestSync());
+    expect(edge.trunk('main')?.cps).toBe(1);
+    expect(replica.errors.map((e) => e.phase)).toEqual(['lock']);
+    expect(replica.logger.lines.filter((l) => /has been taken for 60 s/.test(l.message))).toHaveLength(1);
+    free = true;
+    await reported(sync.requestSync());
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it('is not taken just to look at the boot id', async () => {
     const acquire = vi.fn(async () => () => {});
     const { edge, db, sync } = setUp({ lock: { acquire } });

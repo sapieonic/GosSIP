@@ -11,7 +11,11 @@ import type { TrunkSourceData } from './desired.js';
 export type TrunkSource = (context: { signal: AbortSignal }) => Promise<TrunkSourceData>;
 
 export interface SyncLock {
-  /** Resolves to a release function, or to `null` when another replica holds the lock. */
+  /**
+   * Resolves to a release function, or to `null` when another replica holds the lock: the sync then
+   * asks again every second or two. After a minute of `null` it goes on without the lock and tells
+   * `onError`, as it does when this rejects or takes more than 10 s. Releasing may take 5 s.
+   */
   acquire(signal: AbortSignal): Promise<(() => Promise<void> | void) | null>;
 }
 
@@ -115,7 +119,8 @@ export interface SyncStatus {
   nextRunAt: Date | undefined;
   /** The source returned no trunks, or no numbers, while the edge had some; those were not deleted. */
   emptySource: boolean;
-  counts: Record<SyncItemStatus, number>;
+  /** How many items are in which state now. A deleted one is no longer an item; `onResult` tells of it. */
+  counts: Record<Exclude<SyncItemStatus, 'deleted'>, number>;
   /** The items that are not `synced`. */
   problems: SyncResult[];
 }

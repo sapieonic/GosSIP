@@ -71,6 +71,15 @@ describe('changes in the application', () => {
     expect(sync.status().state).toBe('synced');
   });
 
+  it('counts what there is; a deleted item is told once and then gone', async () => {
+    const { db, replica, sync } = await synced();
+    db.trunks.delete('b');
+    db.dids.delete(number(2));
+    expect(await reported(sync.requestSync())).toMatchObject({ deleted: 2 });
+    expect(replica.outcomes).toEqual([`did:${number(2)} deleted`, 'trunk:b deleted']);
+    expect(sync.status().counts).toEqual({ synced: 2, rejected: 0, failed: 0, blocked: 0 });
+  });
+
   it('moves a number to a new trunk before the old one goes', async () => {
     const { edge, db, sync } = await synced();
     db.trunks.delete('a');

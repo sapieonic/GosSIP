@@ -10,7 +10,6 @@ import { asRunFailure, BootChanged, emptyWork, Epoch, itemKey, jitter, merge, Ru
 import type {
   RequestSyncOptions,
   SyncErrorPhase,
-  SyncItemStatus,
   SyncReport,
   SyncResult,
   SyncStatus,
@@ -21,6 +20,9 @@ const MAX_BOOT_RESTARTS = 5;
 const MAX_PASSES = 5;
 const LOCK_RETRY_MS = 2_000;
 const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_RELEASE_TIMEOUT_MS = 5_000;
+/** A lock that is taken for this long is taken by nobody: a run of another replica is far shorter. */
+const LOCK_WAIT_MS = 60_000;
 const UNKNOWN_TRUNK_GAP_MS = 10_000;
 /**
  * Least time between the end of a run that the timer started and the next one it starts. No back-off
@@ -79,6 +81,10 @@ export class TrunkSync {
   #retryAt: number | undefined;
   #unknownTrunkAt: number | undefined;
   #lastUnknownTrunk = Number.NEGATIVE_INFINITY;
+
+  /** Since when the lock has been refused without a break. */
+  #lockedSince: number | undefined;
+  #lockGivenUp = false;
 
   #failures = 0;
   #lastOutcome: SyncReport['outcome'] | undefined;
@@ -141,6 +147,8 @@ export class TrunkSync {
     this.#owed = undefined;
     this.#retryAt = undefined;
     this.#unknownTrunkAt = undefined;
+    this.#lockedSince = undefined;
+    this.#lockGivenUp = false;
     this.#failures = 0;
   }
 
@@ -188,8 +196,8 @@ export class TrunkSync {
 
   status(): SyncStatus {
     const items = [...(this.#epoch?.items.values() ?? [])];
-    const counts: Record<SyncItemStatus, number> = { synced: 0, deleted: 0, rejected: 0, failed: 0, blocked: 0 };
-    for (const item of items) counts[item.status]++;
+    const counts: SyncStatus['counts'] = { synced: 0, rejected: 0, failed: 0, blocked: 0 };
+    for (const { status } of items) if (status !== 'deleted') counts[status]++;
     const problems = items.filter((i) => i.status !== 'synced');
     const synced = this.#epoch?.complete ?? false;
     const emptySource = this.#empty.trunk || this.#empty.did;
@@ -418,11 +426,7 @@ export class TrunkSync {
     try {
       await this.#converge(work, run, epoch);
     } finally {
-      try {
-        await release();
-      } catch (error) {
-        this.#error(error, 'lock');
-      }
+      await this.#release(release);
     }
     this.#throwIfOver(run);
     epoch.complete = true;
@@ -446,14 +450,28 @@ export class TrunkSync {
 
   /**
    * Waits for the lock. A lock that does not work must not keep trunks off the edge, so an error
-   * or no answer means going on without it.
+   * or no answer means going on without it, and so does a lock that nobody ever gives back.
    */
   async #acquire(run: Run): Promise<(() => Promise<void> | void) | null> {
     const { lock } = this.#o;
     if (!lock) return () => {};
     const attempt = (async () => lock.acquire(run.reads.signal))();
     try {
-      return await within(attempt, LOCK_TIMEOUT_MS, run.reads.signal);
+      const release = await within(attempt, LOCK_TIMEOUT_MS, run.reads.signal);
+      if (release !== null) {
+        this.#lockedSince = undefined;
+        this.#lockGivenUp = false;
+        return release;
+      }
+      this.#lockedSince ??= Date.now();
+      if (Date.now() - this.#lockedSince < LOCK_WAIT_MS) return null;
+      if (!this.#lockGivenUp) {
+        this.#lockGivenUp = true;
+        const text = `the sync lock has been taken for ${LOCK_WAIT_MS / 1000} s; going on without it`;
+        this.#log.error({}, `gossip: ${text}`);
+        this.#error(new Error(text), 'lock');
+      }
+      return () => {};
     } catch (error) {
       // It may still be granted; nobody would give it back then.
       attempt.then((release) => release?.()).catch(() => {});
@@ -461,6 +479,16 @@ export class TrunkSync {
       this.#log.warn(describe(error), 'gossip: the sync lock does not work; going on without it');
       this.#error(error, 'lock');
       return () => {};
+    }
+  }
+
+  /** Whatever becomes of the lock, the run is over and the next one must be able to start. */
+  async #release(release: () => Promise<void> | void): Promise<void> {
+    try {
+      await within((async () => release())(), LOCK_RELEASE_TIMEOUT_MS);
+    } catch (error) {
+      this.#log.warn(describe(error), 'gossip: the sync lock was not given back');
+      this.#error(error, 'lock');
     }
   }
 
@@ -585,18 +613,18 @@ function describe(error: unknown): Record<string, unknown> {
     : { error: errorName(error) };
 }
 
-function within<T>(work: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
+function within<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   let abort = () => {};
   const over = new Promise<never>((_resolve, reject) => {
     abort = () => reject(new Error('aborted'));
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    signal?.addEventListener('abort', abort, { once: true });
     timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
     timer.unref?.();
   });
   return Promise.race([work, over]).finally(() => {
     clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
+    signal?.removeEventListener('abort', abort);
   });
 }
