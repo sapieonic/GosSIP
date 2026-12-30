@@ -130,12 +130,10 @@ export class GossipApiError extends GossipError {
   constructor(fields: GossipApiErrorFields) {
     const { status, code, details } = fields;
     const dial = fields.operation === 'createCall';
-    const reason = details['reason'];
     const unknown =
       code === 'internal_error' ||
-      // The key belongs to an earlier dial, which may be ringing. Only the refusal of a dial that was
-      // meant for another process says that nothing happened.
-      (dial && code === 'idempotency_conflict' && reason !== 'boot_id_mismatch') ||
+      // The key belongs to an earlier dial, which may be ringing.
+      (dial && code === 'idempotency_conflict') ||
       // Every answer of the edge carries its boot id. Without one, something in between answered.
       (dial && fields.bootId === undefined);
     super(`${fields.operation}: ${status} ${code}: ${fields.message}`, {

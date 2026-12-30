@@ -498,6 +498,24 @@ describe('dialling', () => {
     expect(posts).toBe(2);
   });
 
+  it.each(['<html>', '{"error":{"code":"draining","message":"m"}}'])('a gateway that answers a repeat with 503 %s is asked again', async (body) => {
+    const { edge } = await ready();
+    let posts = 0;
+    const client = clientFor(edge, {
+      fetch: async (url, init) => {
+        if (init?.method !== 'POST') return edge.fetch(url, init);
+        posts++;
+        if (posts === 2) return new Response(body, { status: 503 });
+        const answer = await edge.fetch(url, init);
+        if (posts === 1) throw new TypeError('fetch failed');
+        return answer;
+      },
+    });
+    await client.health();
+    expect(await settle(client.calls.create(dial))).toMatchObject({ replayed: true, call: { id: edge.callIds[0] } });
+    expect(posts).toBe(3);
+  });
+
   it('names the boot id with every repeat, and only then', async () => {
     const { edge, client } = await ready();
     edge.fail({ method: 'POST', kind: 'lose_response' });
