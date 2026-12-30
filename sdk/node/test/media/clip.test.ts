@@ -184,6 +184,60 @@ describe('playClip', () => {
     t.edge.stop();
   });
 
+  it('sends the clear of a cancelled clip as soon as a full socket lets it', async () => {
+    const t = open();
+    const playback = t.session.playClip(Buffer.alloc(10_000 * 8));
+    await vi.advanceTimersByTimeAsync(1000);
+    t.edge.socket.bufferedAmount = 200_000;
+    playback.cancel();
+    expect((await playback.done).outcome).toBe('cancelled');
+    const before = t.edge.socket.sent.length;
+    // Nothing may get ahead of the clear, or it would be dropped as well.
+    expect(t.session.sendAudio(Buffer.alloc(160))).toBe('backpressure');
+    expect(t.session.sendMark('m')).toBe('backpressure');
+    const next = t.session.playClip(Buffer.alloc(800));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(t.edge.socket.sent).toHaveLength(before);
+
+    t.edge.socket.bufferedAmount = 0;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(t.edge.socket.frames[before]?.event).toBe('clear');
+    expect(t.edge.socket.of('clear')).toHaveLength(1);
+    expect((await next.done).outcome).toBe('played');
+    t.edge.stop();
+  });
+
+  it('sends that clear before whatever the application sends next', async () => {
+    const t = open();
+    const playback = t.session.playClip(Buffer.alloc(10_000 * 8));
+    t.edge.socket.bufferedAmount = 200_000;
+    playback.cancel();
+    const before = t.edge.socket.sent.length;
+    t.edge.socket.bufferedAmount = 0;
+    expect(t.session.sendAudio(Buffer.alloc(160))).toBe('sent');
+    expect(t.edge.socket.frames.slice(before).map((f) => f.event)).toEqual(['clear', 'media']);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.edge.socket.of('clear')).toHaveLength(1);
+    t.edge.stop();
+  });
+
+  it.each<[string, (t: ReturnType<typeof open>) => void]>([
+    ['the socket drops', (t) => t.edge.socket.drop()],
+    ['the edge sends stop', (t) => t.edge.socket.receive(stopFrame(500))],
+    ['the session is closed', (t) => t.session.close()],
+  ])('forgets that clear when %s', async (_name, act) => {
+    const t = open();
+    const playback = t.session.playClip(Buffer.alloc(10_000 * 8));
+    t.edge.socket.bufferedAmount = 200_000;
+    playback.cancel();
+    act(t);
+    t.edge.socket.bufferedAmount = 0;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.edge.socket.of('clear')).toHaveLength(0);
+    t.edge.stop();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
   it('ends as cleared the moment the application clears, before any echo', async () => {
     const t = open();
     const playback = t.session.playClip(Buffer.alloc(10_000 * 8));

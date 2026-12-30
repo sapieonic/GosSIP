@@ -155,6 +155,8 @@ const CLIP_MARK_PREFIX = 'gossip-sdk:clip:';
  */
 const MAX_PENDING_MARKS = 128;
 
+const CLEAR_RETRY_MS = 50;
+
 const CLOSE_NORMAL = 1000;
 const CLOSE_POLICY = 1008;
 /** What WebSocket libraries report when no close frame was received. */
@@ -212,6 +214,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   #confirmed = 0;
   #clip: ClipPlayback | undefined;
   #clipCount = 0;
+  /** Set while the clear of a cancelled clip waits for room in the socket. */
+  #owedClear: NodeJS.Timeout | undefined;
 
   readonly #loggedCodes = new Set<MediaErrorCode>();
   readonly #stats = {
@@ -298,7 +302,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     if (refused) return refused;
     if (audio.length === 0) return 'empty';
     if (audio.length > MAX_AUDIO_BYTES) return 'too_large';
-    if (this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered) {
+    this.#payClear();
+    if (this.#owedClear || this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered) {
       this.#stats.audioBytesRefused += audio.length;
       return 'backpressure';
     }
@@ -326,16 +331,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    * `cleared: true`, and a clip that is playing ends as `cleared`.
    */
   clear(): SendResult {
-    const refused = this.#refusal() ?? this.#controlRefusal();
-    if (refused) return refused;
-    if (!this.#write(encodeClear())) return 'closed';
-    this.#playoutEnds = 0;
-    this.#partialBytes = 0;
-    this.#overflowing = false;
-    this.#confirmed = this.#sent;
+    const result = this.#sendClear();
     // Now, not when the echo returns: a clip must not send more audio after the clear.
-    this.#clip?.end('cleared');
-    return 'sent';
+    if (result === 'sent') this.#clip?.end('cleared');
+    return result;
   }
 
   /**
@@ -351,7 +350,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const port: ClipPort = {
       send: (audio) => this.sendAudio(audio),
       mark: (n, settle) => this.#mark(prefix + n, settle),
-      clear: () => void this.clear(),
+      clear: () => this.#clearSoon(),
       queuedMs: () => this.queuedMs,
       unconfirmedBytes: () => this.#sent - this.#confirmed,
       finished: () => {
@@ -410,9 +409,40 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     return this.#socket.bufferedAmount > 2 * this.#maxBuffered ? 'backpressure' : undefined;
   }
 
-  #mark(name: string, settle?: PendingMark['settle']): SendResult {
+  #sendClear(): SendResult {
     const refused = this.#refusal() ?? this.#controlRefusal();
     if (refused) return refused;
+    if (!this.#write(encodeClear())) return 'closed';
+    clearTimeout(this.#owedClear);
+    this.#owedClear = undefined;
+    this.#playoutEnds = 0;
+    this.#partialBytes = 0;
+    this.#overflowing = false;
+    this.#confirmed = this.#sent;
+    return 'sent';
+  }
+
+  /**
+   * For a clip that is over already, so there is nobody to try again. Nothing else is sent before
+   * this clear: it would drop that too.
+   */
+  #clearSoon(): void {
+    clearTimeout(this.#owedClear);
+    this.#owedClear = undefined;
+    if (this.#sendClear() !== 'backpressure') return;
+    this.#owedClear = setTimeout(() => this.#clearSoon(), CLEAR_RETRY_MS);
+    this.#owedClear.unref();
+  }
+
+  #payClear(): void {
+    if (this.#owedClear) this.#clearSoon();
+  }
+
+  #mark(name: string, settle?: PendingMark['settle']): SendResult {
+    this.#payClear();
+    const refused = this.#refusal() ?? this.#controlRefusal();
+    if (refused) return refused;
+    if (this.#owedClear) return 'backpressure';
     if (this.#marks.length >= MAX_PENDING_MARKS) return 'backpressure';
     if (!this.#write(encodeMark(name))) return 'closed';
     // The edge fills an unfinished 20 ms frame with silence before a mark.
@@ -622,6 +652,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#clearDeadline();
     clearInterval(this.#pinger);
     this.#pinger = undefined;
+    clearTimeout(this.#owedClear);
+    this.#owedClear = undefined;
   }
 
   #reject(code: MediaErrorCode, detail: string): void {

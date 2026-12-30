@@ -36,6 +36,7 @@ export type MarkOutcome = 'played' | 'cleared';
 export interface ClipPort {
   send(audio: Uint8Array): string;
   mark(n: number, settle: (outcome: MarkOutcome) => void): string;
+  /** Now, or as soon as the socket has room. */
   clear(): void;
   queuedMs(): number;
   /** Bytes sent on the session, by anyone, that no echo has shown to be out of the edge's queue. */
@@ -104,7 +105,9 @@ export class ClipPlayback {
 
   /**
    * Stops the clip and sends `clear`, so the part not played yet is not heard. The clear drops
-   * everything queued on the socket, also other audio you sent. No effect once the clip is over.
+   * everything queued on the socket, also other audio you sent. If the socket is too full for it, it
+   * is sent as soon as there is room, and until then all else is refused with `backpressure`. No
+   * effect once the clip is over.
    */
   cancel(): void {
     if (this.#over) return;
