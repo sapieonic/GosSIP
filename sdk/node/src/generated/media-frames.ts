@@ -47,7 +47,7 @@ export interface components {
             /** @description Media time (ms since start) when the last audio before the mark was played, or when the clear was processed. */
             timestamp: number;
             name: string;
-            /** @description true if the mark is echoed because a clear flushed the audio before it, false if that audio was played. */
+            /** @description true if the audio before the mark was flushed, by a clear or because the socket dropped (ADR 0027), or if the mark was echoed early because too many were pending; false if that audio was played or none was queued. */
             cleared: boolean;
         };
         /** @description Edge to consumer. Exactly one 20 ms frame (160 bytes) of audio received from the trunk, after the jitter buffer. Open schema. */
