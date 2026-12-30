@@ -31,6 +31,13 @@
 // pinned trunk addresses are let through the source filter meanwhile, as no trunk is
 // configured yet) and its final callback, bounded by RecoveryTimeout.
 //
+// The last step of a successful Start sends every consumer one edge-started callback with
+// the boot id (ADR 0044), so that they push their trunks and DIDs without polling. It comes
+// after recovery and after the control API serves; the hangups of recovered calls have been
+// queued by then, but the two are delivered independently and may arrive in either order.
+// A New or Start that fails sends none. Stop gives up on one that is still being retried as
+// soon as it closes the dispatcher.
+//
 // Inbound INVITEs go to the inbound router (setupInbound): source → trunk → DID → owning
 // consumer's offer, then the call manager. Fallback clips are loaded from ClipsDir at New;
 // a clip that cannot be read fails start-up.

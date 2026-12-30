@@ -279,6 +279,21 @@ func (e TrunkState) Valid() bool {
 	}
 }
 
+// Defines values for CallbackEdgeStartedEvent.
+const (
+	EdgeStarted CallbackEdgeStartedEvent = "edge-started"
+)
+
+// Valid indicates whether the value is a known member of the CallbackEdgeStartedEvent enum.
+func (e CallbackEdgeStartedEvent) Valid() bool {
+	switch e {
+	case EdgeStarted:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CallbackEnvelopeEvent.
 const (
 	CallbackEnvelopeEventAnswer        CallbackEnvelopeEvent = "answer"
@@ -625,7 +640,7 @@ func (e InboundOfferResponseRejectSipStatus) Valid() bool {
 type Call struct {
 	Answered bool `json:"answered"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Codec Codec agreed with the trunk; null until answered.
@@ -693,7 +708,7 @@ type CallCreateRequest struct {
 	// CallbackUrls Per-call callback URL overrides. For each event the edge uses the event-specific URL, else 'default', else the consumer's configured callback URL.
 	CallbackUrls *CommonCallbackUrls `json:"callback_urls,omitempty"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// From Caller ID, E.164. Sent in the header named by the trunk's caller_id_header.
@@ -836,7 +851,7 @@ type HandoffRequest struct {
 	// CallbackUrls Per-call callback URL overrides. For each event the edge uses the event-specific URL, else 'default', else the consumer's configured callback URL.
 	CallbackUrls *CommonCallbackUrls `json:"callback_urls,omitempty"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// StreamParams Custom string parameters the consumer passes at dial time (or in the inbound offer answer). Copied verbatim into the start frame. At most 32 keys.
@@ -854,9 +869,16 @@ type HandoffRequest struct {
 // Health defines model for Health.
 type Health struct {
 	// BootId Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs.
-	BootId   CommonBootId `json:"boot_id"`
-	Drain    *DrainStatus `json:"drain"`
-	Draining bool         `json:"draining"`
+	BootId CommonBootId `json:"boot_id"`
+
+	// Consumer The consumer whose token was used. Absent without a token and with the admin token, and
+	// from an edge from before this field.
+	//
+	//
+	// Examples: agency, voice-core
+	Consumer *CommonConsumerId `json:"consumer,omitempty"`
+	Drain    *DrainStatus      `json:"drain"`
+	Draining bool              `json:"draining"`
 
 	// StartedAt RFC 3339 date-time in UTC with exactly three fractional digits (milliseconds).
 	//
@@ -1142,7 +1164,7 @@ type CallbackAnswer struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Codec Codec agreed with the trunk. Media frames to the consumer are always A-law; pcmu is converted by table.
@@ -1184,14 +1206,39 @@ type CallbackAnswer struct {
 	TrunkId CommonTrunkId `json:"trunk_id"`
 }
 
-// CallbackEnvelope Fields every callback event carries. Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1.
+// CallbackEdgeStarted The edge process has started and its control API is serving. Sent once per process start to every consumer that has a configured callback URL, and only to that URL (never a per-call one or an offer URL). A consumer-level event: it belongs to no call, so it does not carry the per-call envelope (no sequence, call_id, direction or client_ref) and has no order relative to call events. It is a hint, never state: confirm with GET /v1/health and act on the boot_id found there (push trunks, then DIDs, when it is new). Duplicates and late deliveries are then harmless, and it may never arrive, so do not depend on it alone. Direction: edge to consumer. Open like every edge-to-consumer payload: ignore fields you do not know. ADR 0044.
+type CallbackEdgeStarted struct {
+	// BootId Boot id of the process that sent the event, as in GET /v1/health and the X-Gossip-Boot-Id response header at that moment.
+	BootId CommonBootId `json:"boot_id"`
+
+	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
+	//
+	// Examples: agency, voice-core
+	Consumer CommonConsumerId `json:"consumer"`
+
+	// Event Event name. Also sent as the X-Gossip-Event header.
+	Event CallbackEdgeStartedEvent `json:"event"`
+
+	// EventId Unique identifier of one callback event: 'evt_' followed by a ULID. The same event keeps the same event_id across delivery retries, so consumers can drop duplicates.
+	EventId CommonEventId `json:"event_id"`
+
+	// OccurredAt When the edge began serving its control API.
+	//
+	// Examples: 2026-12-08T10:15:30.123Z
+	OccurredAt CommonTimestamp `json:"occurred_at"`
+}
+
+// CallbackEdgeStartedEvent Event name. Also sent as the X-Gossip-Event header.
+type CallbackEdgeStartedEvent string
+
+// CallbackEnvelope Fields every callback event of a call carries (every event except the consumer-level edge-started, which has a schema of its own). Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1.
 type CallbackEnvelope struct {
 	// CallId Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.
 	//
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1230,7 +1277,7 @@ type CallbackHangup struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1301,7 +1348,7 @@ type CallbackInboundOffer struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1354,7 +1401,7 @@ type CallbackInboundStatus struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1432,7 +1479,7 @@ type CallbackRecording struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1498,7 +1545,7 @@ type CallbackRinging struct {
 	// Examples: call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
 	CallId CommonCallId `json:"call_id"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1576,7 +1623,7 @@ type CommonCallbackUrls struct {
 	Ringing *CommonHttpUrl `json:"ringing,omitempty"`
 }
 
-// CommonClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+// CommonClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 type CommonClientRef = string
 
 // CommonConsumerId Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
@@ -1676,7 +1723,7 @@ type Error struct {
 		// Code Typed control API error code. Each code maps to exactly one HTTP status; see api/failure-mapping.md section 4 and the ErrorCode table in openapi.yaml.
 		Code CommonErrorCode `json:"code"`
 
-		// Details Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
+		// Details Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (internal_error on POST /v1/calls: invite_not_sent when certainly no INVITE was sent; invite_maybe_sent when one cannot be ruled out, then with call_id if there is a call; no reason means unknown); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
 		Details map[string]any `json:"details"`
 
 		// Message Human-readable English text for logs. Not stable.
@@ -1699,7 +1746,7 @@ type InboundOfferResponse struct {
 type InboundOfferResponseReject struct {
 	Action any `json:"action"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// SipStatus Final response to send to the trunk. Default 603.
@@ -1716,7 +1763,7 @@ type InboundOfferResponseStream struct {
 	// CallbackUrls Per-call callback URL overrides. For each event the edge uses the event-specific URL, else 'default', else the consumer's configured callback URL.
 	CallbackUrls *CommonCallbackUrls `json:"callback_urls,omitempty"`
 
-	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.
+	// ClientRef Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.
 	ClientRef *CommonClientRef `json:"client_ref"`
 
 	// MaxDurationS Hard limit on talk time. Default from edge configuration (3600).
@@ -1753,6 +1800,9 @@ type EventIdHeader = CommonEventId
 
 // EventName defines model for EventName.
 type EventName = string
+
+// ExpectedBootId Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs.
+type ExpectedBootId = CommonBootId
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -1831,6 +1881,11 @@ type UrlNotAllowed = Error
 type CreateCallParams struct {
 	// IdempotencyKey See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XGossipExpectedBootId Dial only if this is the boot id of the process that answers; otherwise 409
+	// idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+	// "Idempotency" for when to send it.
+	XGossipExpectedBootId *ExpectedBootId `json:"X-Gossip-Expected-Boot-Id,omitempty"`
 }
 
 // ListDidsParams defines parameters for ListDids.
@@ -1854,6 +1909,29 @@ type ListTrunksParams struct {
 
 // AnswerCallbackParams defines parameters for AnswerCallback.
 type AnswerCallbackParams struct {
+	XGossipConsumer SigConsumer `json:"X-Gossip-Consumer"`
+
+	// XGossipTimestamp Unix time in seconds, decimal. See api/signing.md.
+	XGossipTimestamp SigTimestamp `json:"X-Gossip-Timestamp"`
+
+	// XGossipNonce 32 lower-case hex characters (128 random bits). See api/signing.md.
+	XGossipNonce SigNonce `json:"X-Gossip-Nonce"`
+
+	// XGossipSignature One or two comma-separated v1=<hex> entries. See api/signing.md.
+	XGossipSignature SigSignature `json:"X-Gossip-Signature"`
+
+	// XGossipEvent Same as the body's event field (for routing without parsing).
+	XGossipEvent EventName `json:"X-Gossip-Event"`
+
+	// XGossipEventId Same as the body's event_id field.
+	XGossipEventId EventIdHeader `json:"X-Gossip-Event-Id"`
+
+	// XGossipDeliveryAttempt 1 for the first attempt, then 2, 3, … Not signed; information only.
+	XGossipDeliveryAttempt DeliveryAttempt `json:"X-Gossip-Delivery-Attempt"`
+}
+
+// EdgeStartedCallbackParams defines parameters for EdgeStartedCallback.
+type EdgeStartedCallbackParams struct {
 	XGossipConsumer SigConsumer `json:"X-Gossip-Consumer"`
 
 	// XGossipTimestamp Unix time in seconds, decimal. See api/signing.md.
@@ -2007,6 +2085,9 @@ type PutTrunkJSONRequestBody = TrunkPutRequest
 
 // AnswerCallbackJSONRequestBody defines body for AnswerCallback for application/json ContentType.
 type AnswerCallbackJSONRequestBody = CallbackAnswer
+
+// EdgeStartedCallbackJSONRequestBody defines body for EdgeStartedCallback for application/json ContentType.
+type EdgeStartedCallbackJSONRequestBody = CallbackEdgeStarted
 
 // HangupCallbackJSONRequestBody defines body for HangupCallback for application/json ContentType.
 type HangupCallbackJSONRequestBody = CallbackHangup
@@ -2190,6 +2271,25 @@ func (siw *ServerInterfaceWrapper) CreateCall(w http.ResponseWriter, r *http.Req
 		}
 
 		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Optional header parameter "X-Gossip-Expected-Boot-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Gossip-Expected-Boot-Id")]; found {
+		var XGossipExpectedBootId ExpectedBootId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Expected-Boot-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Expected-Boot-Id", valueList[0], &XGossipExpectedBootId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Expected-Boot-Id", Err: err})
+			return
+		}
+
+		params.XGossipExpectedBootId = &XGossipExpectedBootId
 
 	}
 
@@ -2785,6 +2885,9 @@ type WebhookReceiverInterface interface {
 	// Outbound call answered
 	// HandleAnswerCallbackWebhook handles the POST webhook for answer.
 	HandleAnswerCallbackWebhook(w http.ResponseWriter, r *http.Request, params AnswerCallbackParams)
+	// The edge (re)started and lost its trunks and DIDs
+	// HandleEdgeStartedCallbackWebhook handles the POST webhook for edge-started.
+	HandleEdgeStartedCallbackWebhook(w http.ResponseWriter, r *http.Request, params EdgeStartedCallbackParams)
 	// Outbound call ended
 	// HandleHangupCallbackWebhook handles the POST webhook for hangup.
 	HandleHangupCallbackWebhook(w http.ResponseWriter, r *http.Request, params HangupCallbackParams)
@@ -2979,6 +3082,186 @@ func AnswerCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(w
 		}
 
 		si.HandleAnswerCallbackWebhook(w, r, params)
+	})
+	for _, mw := range middlewares {
+		h = mw(h)
+	}
+	return h
+}
+
+// EdgeStartedCallbackWebhookHandler returns the http.Handler for the edge-started webhook.
+// Mount this at the URL path advertised to webhook senders. errHandler
+// may be nil; if so, parameter-binding errors return 400 with the error
+// message. Middlewares are applied in the order provided -- the last
+// argument becomes the outermost wrapper.
+func EdgeStartedCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(w http.ResponseWriter, r *http.Request, err error), middlewares ...WebhookReceiverMiddlewareFunc) http.Handler {
+	if errHandler == nil {
+		errHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+	}
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		_ = err
+
+		// Parameter object where we will unmarshal all parameters from the request.
+		var params EdgeStartedCallbackParams
+
+		// ------------- Required header parameter "X-Gossip-Consumer" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Consumer")]; found {
+			var XGossipConsumer SigConsumer
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Consumer", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Consumer", valueList[0], &XGossipConsumer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Consumer", Err: err})
+				return
+			}
+			params.XGossipConsumer = XGossipConsumer
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Consumer is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Consumer", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Timestamp" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Timestamp")]; found {
+			var XGossipTimestamp SigTimestamp
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Timestamp", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Timestamp", valueList[0], &XGossipTimestamp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Timestamp", Err: err})
+				return
+			}
+			params.XGossipTimestamp = XGossipTimestamp
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Timestamp is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Timestamp", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Nonce" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Nonce")]; found {
+			var XGossipNonce SigNonce
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Nonce", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Nonce", valueList[0], &XGossipNonce, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Nonce", Err: err})
+				return
+			}
+			params.XGossipNonce = XGossipNonce
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Nonce is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Nonce", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Signature" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Signature")]; found {
+			var XGossipSignature SigSignature
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Signature", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Signature", valueList[0], &XGossipSignature, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Signature", Err: err})
+				return
+			}
+			params.XGossipSignature = XGossipSignature
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Signature is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Signature", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Event" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Event")]; found {
+			var XGossipEvent EventName
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Event", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Event", valueList[0], &XGossipEvent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Event", Err: err})
+				return
+			}
+			params.XGossipEvent = XGossipEvent
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Event is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Event", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Event-Id" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Event-Id")]; found {
+			var XGossipEventId EventIdHeader
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Event-Id", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Event-Id", valueList[0], &XGossipEventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Event-Id", Err: err})
+				return
+			}
+			params.XGossipEventId = XGossipEventId
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Event-Id is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Event-Id", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Delivery-Attempt" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Delivery-Attempt")]; found {
+			var XGossipDeliveryAttempt DeliveryAttempt
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Delivery-Attempt", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Delivery-Attempt", valueList[0], &XGossipDeliveryAttempt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Delivery-Attempt", Err: err})
+				return
+			}
+			params.XGossipDeliveryAttempt = XGossipDeliveryAttempt
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Delivery-Attempt is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Delivery-Attempt", Err: err})
+			return
+		}
+
+		si.HandleEdgeStartedCallbackWebhook(w, r, params)
 	})
 	for _, mw := range middlewares {
 		h = mw(h)

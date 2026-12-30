@@ -108,7 +108,8 @@ type CallConfig struct {
 }
 
 // Dispatcher delivers callbacks with one ordered queue per call and at most one request
-// in flight per call. It is safe for concurrent use.
+// in flight per call. Events about the edge itself (Announce) are delivered apart from any
+// call. It is safe for concurrent use.
 type Dispatcher struct {
 	consumers Consumers
 	client    *http.Client
@@ -129,8 +130,11 @@ type Dispatcher struct {
 
 	ctx    context.Context // cancelled to abort in-flight work at the end of Close
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	stats  counters
+	// announceCtx, a child of ctx, is cancelled when Close begins (Announce).
+	announceCtx    context.Context
+	cancelAnnounce context.CancelFunc
+	wg             sync.WaitGroup
+	stats          counters
 
 	mu        sync.Mutex
 	calls     map[string]*callQueue
@@ -236,6 +240,7 @@ func NewDispatcher(opts Options) (*Dispatcher, error) {
 		d.storeTO = DefaultStoreTimeout
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
+	d.announceCtx, d.cancelAnnounce = context.WithCancel(d.ctx)
 	return d, nil
 }
 
@@ -406,11 +411,13 @@ func (d *Dispatcher) PendingFor(consumer core.ConsumerID) int {
 // waits are cancelled, the rest is dropped (DropShutdown) and ctx.Err() is returned.
 // Events emitted after Close are dropped (DropClosed); those that go through the outbox
 // Store (Emit, not EmitNotify) are saved to it first, so a durable Store hands them to
-// the next start's Restore.
+// the next start's Restore. Announcements (Announce) are abandoned as soon as Close begins:
+// they tell of a process that is about to be gone.
 func (d *Dispatcher) Close(ctx context.Context) error {
 	d.mu.Lock()
 	d.closed = true
 	d.mu.Unlock()
+	d.cancelAnnounce()
 	done := make(chan struct{})
 	go func() { d.wg.Wait(); close(done) }()
 	select {
@@ -424,7 +431,8 @@ func (d *Dispatcher) Close(ctx context.Context) error {
 	}
 }
 
-// run delivers one call's queue in order, then exits when the queue is empty.
+// run delivers one call's queue (or, with callID "", one announcement) in order, then exits
+// when the queue is empty.
 func (d *Dispatcher) run(callID string, q *callQueue) {
 	defer d.wg.Done()
 	for {
@@ -489,8 +497,7 @@ func (d *Dispatcher) contain(it *item, msg string, f func()) {
 			return
 		}
 		pe := core.NewPanicError(core.ComponentCallbacks, v)
-		pe.Log(d.log, msg, "consumer", string(it.consumer), "call_id", it.callID, "event", string(it.event),
-			"event_id", it.eventID, "sequence", it.seq)
+		pe.Log(d.log, msg, it.delivery().logAttrs()...)
 		if d.onPanic != nil {
 			d.onPanic(it.consumer)
 		}
@@ -502,17 +509,18 @@ func (d *Dispatcher) contain(it *item, msg string, f func()) {
 // and returns the final outcome.
 func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 	info := it.delivery()
+	life := d.lifetime(it)
 	start := d.clock.Now()
 	deadline := start.Add(d.retry.MaxElapsed)
 	for attempt := 1; ; attempt++ {
-		if d.ctx.Err() != nil {
+		if life.Err() != nil {
 			return d.dropped(info, DropShutdown, nil)
 		}
 		c, ok := d.consumers.Consumer(it.consumer)
 		if !ok {
 			return d.dropped(info, DropUnknownConsumer, nil)
 		}
-		ctx, span := d.startAttempt(it, attempt)
+		ctx, span := d.startAttempt(life, it, attempt)
 		sent := d.clock.Now()
 		status, err := d.send(ctx, it, c, attempt)
 		info.Attempt, info.HTTPStatus, info.Elapsed = attempt, status, d.clock.Now().Sub(it.queuedAt)
@@ -520,7 +528,7 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 		if ao, ok := d.obs.(AttemptObserver); ok {
 			ao.Attempted(info, v == verdictDelivered, d.clock.Now().Sub(sent))
 		}
-		if err != nil && d.ctx.Err() != nil {
+		if err != nil && life.Err() != nil {
 			telemetry.EndClientSpan(span, OutcomeDropped, string(DropShutdown), status, false)
 			return d.dropped(info, DropShutdown, err)
 		}
@@ -546,28 +554,29 @@ func (d *Dispatcher) deliver(it *item, q *callQueue) Result {
 		if d.obs != nil {
 			d.obs.Retried(info, reason)
 		}
-		d.log.Debug("callback retry", "consumer", it.consumer, "call_id", it.callID,
-			"event", it.event, "attempt", attempt, "reason", reason, "delay", delay)
+		d.log.Debug("callback retry", append(info.logAttrs(), "attempt", attempt, "reason", reason, "delay", delay)...)
 		// Events queued behind this one meanwhile reach the outbox before the wait.
 		d.saveQueued(q)
-		if d.clock.Sleep(d.ctx, delay) != nil {
+		if d.clock.Sleep(life, delay) != nil {
 			return d.dropped(info, DropShutdown, nil)
 		}
 	}
 }
 
 // startAttempt starts the callback.deliver span of one attempt, a child of the call's
-// span context, and returns a context under d.ctx that carries it (the egress transport
-// injects traceparent from it).
-func (d *Dispatcher) startAttempt(it *item, attempt int) (context.Context, trace.Span) {
-	ctx, span := telemetry.StartClientSpan(d.tracer, d.ctx, it.trace, SpanCallbackDeliver)
+// span context (an announcement's is a root), and returns a context under life that carries
+// it (the egress transport injects traceparent from it).
+func (d *Dispatcher) startAttempt(life context.Context, it *item, attempt int) (context.Context, trace.Span) {
+	ctx, span := telemetry.StartClientSpan(d.tracer, life, it.trace, SpanCallbackDeliver)
 	if span.IsRecording() {
-		attrs := make([]attribute.KeyValue, 5, 6)
+		attrs := make([]attribute.KeyValue, 4, 6)
 		attrs[0] = attribute.String("event", string(it.event))
-		attrs[1] = attribute.String("call_id", it.callID)
-		attrs[2] = attribute.String("consumer", string(it.consumer))
-		attrs[3] = attribute.Int("attempt", attempt)
-		attrs[4] = attribute.String("http.request.method", http.MethodPost)
+		attrs[1] = attribute.String("consumer", string(it.consumer))
+		attrs[2] = attribute.Int("attempt", attempt)
+		attrs[3] = attribute.String("http.request.method", http.MethodPost)
+		if it.callID != "" {
+			attrs = append(attrs, attribute.String("call_id", it.callID))
+		}
 		if kv, ok := telemetry.ServerAddressAttr(it.url); ok {
 			attrs = append(attrs, kv)
 		}
@@ -577,7 +586,7 @@ func (d *Dispatcher) startAttempt(it *item, attempt int) (context.Context, trace
 }
 
 // send makes one signed attempt and returns the HTTP status. parent carries the attempt's
-// span; its cancellation is d.ctx's.
+// span; its cancellation is the delivery's (lifetime).
 func (d *Dispatcher) send(parent context.Context, it *item, c Consumer, attempt int) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, d.timeout)
 	defer cancel()
@@ -611,9 +620,7 @@ func (d *Dispatcher) drop(info Delivery, reason DropReason, err error) {
 	if d.obs != nil {
 		d.obs.Dropped(info, reason)
 	}
-	attrs := []any{"consumer", info.Consumer, "call_id", info.CallID, "event", info.Event,
-		"event_id", info.EventID, "sequence", info.Sequence, "reason", reason,
-		"attempts", info.Attempt, "http_status", info.HTTPStatus}
+	attrs := append(info.logAttrs(), "reason", reason, "attempts", info.Attempt, "http_status", info.HTTPStatus)
 	if err != nil {
 		attrs = append(attrs, "error", redactURL(err).Error())
 	}

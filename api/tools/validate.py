@@ -113,6 +113,10 @@ x = load("callback-hangup-busy.json"); x["occurred_at"] = "2026-12-08T10:15:06Z"
 must_fail("timestamp without ms", ent["callback-hangup-busy.json"], x)
 x = load("error-not_found.json"); x["error"]["code"] = "gone"
 must_fail("unknown error code", ent["error-not_found.json"], x)
+x = load("callback-edge-started.json"); del x["boot_id"]
+must_fail("edge-started without boot_id", ent["callback-edge-started.json"], x)
+x = load("callback-edge-started.json"); x["boot_id"] = "boot_1"
+must_fail("edge-started with a malformed boot_id", ent["callback-edge-started.json"], x)
 x = load("callback-ringing.json"); x["unknown_future_field"] = True
 if list(validator_for(ent["callback-ringing.json"]).iter_errors(x)):
     print("FAIL edge->consumer payload should allow unknown fields"); failures += 1

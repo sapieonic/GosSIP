@@ -31,6 +31,7 @@ func (f failing) Get(context.Context, core.ConsumerID, string) (api.Call, error)
 func (f failing) Hangup(context.Context, core.ConsumerID, string) (api.Call, error) {
 	return api.Call{}, f.err
 }
+func (f failing) EndFailed(context.Context, core.ConsumerID, string) error { return f.err }
 func (f failing) StartRecording(context.Context, core.ConsumerID, string) (api.CallRecording, bool, error) {
 	return api.CallRecording{}, false, f.err
 }

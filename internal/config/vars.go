@@ -132,7 +132,7 @@ var globalVars = []globalVar{
 	{Var{Prefix + "GLOBAL_CHANNELS", "100", "Ceiling of simultaneous calls on the edge.", false},
 		func(v string, c *Config) (err error) { c.GlobalChannels, err = parseInt(v, 1, 100000); return }},
 	{Var{Prefix + "INBOUND_CPS_PER_TRUNK", "10", "New inbound calls per second accepted on each trunk (token bucket, burst max(1, rate)), separate from the trunk's outbound cps; above it an INVITE gets 503 with Retry-After (sip_limit_refusals_total limit inbound_trunk_cps); 0 disables (ADR 0038).", false},
-		func(v string, c *Config) (err error) { c.InboundCPSPerTrunk, err = parseFloat(v, 0, 10000); return }},
+		func(v string, c *Config) (err error) { c.InboundCPSPerTrunk, err = parseFloatOrZero(v, 10000); return }},
 	{Var{Prefix + "INBOUND_UNCONFIRMED_PER_TRUNK", "20", "Most inbound calls per trunk that hold a channel before the caller's ACK (offered, or answered and not yet ACKed); more get 503 with Retry-After (limit inbound_unconfirmed_trunk), so spoofed INVITEs that never ACK cannot hold the channel pool; 0 disables (ADR 0038).", false},
 		func(v string, c *Config) (err error) {
 			c.InboundUnconfirmedPerTrunk, err = parseInt(v, 0, 100000)

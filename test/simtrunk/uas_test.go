@@ -2,6 +2,7 @@ package simtrunk
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,55 @@ func TestAnswerCrossesCancel(t *testing.T) {
 			iCancel := slices.IndexFunc(msgs, SentResponse(200, sip.CANCEL))
 			if i200 < 0 || iCancel < 0 || i200 > iCancel {
 				t.Errorf("order: %s", codes(msgs))
+			}
+		})
+	}
+}
+
+// lateTx is an INVITE transaction on which a CANCEL arrives while the trunk is sending its
+// final response: sipgo has sent 487 and refuses the response.
+type lateTx struct {
+	sip.ServerTransaction
+	canceled func()
+}
+
+func (x lateTx) Respond(res *sip.Response) error {
+	if !res.IsProvisional() {
+		x.canceled()
+		return sip.ErrTransactionCanceled
+	}
+	return x.ServerTransaction.Respond(res)
+}
+
+// The record says what went out: when the CANCEL wins against the trunk's final response,
+// that is the 487, whatever the script wanted to send.
+func TestCancelBeatsFinalResponse(t *testing.T) {
+	for _, code := range []int{200, 486} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			ctx := testCtx(t)
+			s := RingForever()
+			tr := newTrunk(t, Options{DefaultScript: &s})
+			p := newPeer(t)
+			uc := p.invite(ctx, tr, "UDP", "x")
+			uc.waitCode(ctx, 180)
+			c, err := tr.WaitCall(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.mu.Lock()
+			tx := lateTx{ServerTransaction: c.inviteTx, canceled: c.onCanceled}
+			req := c.invite
+			c.mu.Unlock()
+			if code == 200 {
+				if c.sendAnswer(req, tx) {
+					t.Error("sendAnswer reports a 2xx that was not sent")
+				}
+			} else {
+				c.finalResponse(req, tx, Final{Code: code})
+			}
+			st, err := c.WaitEnded(ctx)
+			if err != nil || !st.Canceled || st.Answered || st.FinalCode != 487 || st.EndedBy != "peer" {
+				t.Errorf("state %+v %v, want canceled with 487", st, err)
 			}
 		})
 	}

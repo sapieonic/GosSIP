@@ -12,12 +12,18 @@ import (
 	"github.com/sapieonic/gossip/internal/signing"
 )
 
+// EventEdgeStarted is the consumer-level event the edge sends once per start
+// (schemas/callback-edge-started.json). It belongs to no call, so it is recorded apart from
+// the calls' events: see EdgeStarts.
+const EventEdgeStarted = "edge-started"
+
 // FailurePlan makes the callback receiver answer some deliveries with an error status or
 // slowly, to exercise the edge's retry policy. A plan matches a verified, valid callback
 // delivery when Event and CallID (each optional) match; each matching delivery uses up one
 // of Count.
 type FailurePlan struct {
-	// Event limits the plan to one event name ("" matches any).
+	// Event limits the plan to one event name ("" matches any event of a call; a plan for
+	// edge-started must name it).
 	Event string
 	// CallID limits the plan to one call ("" matches any).
 	CallID string
@@ -79,12 +85,13 @@ func (c *Consumer) ClearCallbackFailures() {
 	c.failures = nil
 }
 
-// FailNextCallbacks answers the next n callback deliveries (any event, any call) with status.
+// FailNextCallbacks answers the next n callback deliveries (any event of any call) with status.
 func (c *Consumer) FailNextCallbacks(n, status int) {
 	c.FailCallbacks(FailurePlan{Count: n, Status: status})
 }
 
-// envelope is the part of a callback body every event carries (schemas/callback-envelope.json).
+// envelope is the part of a callback body every event of a call carries
+// (schemas/callback-envelope.json). An edge-started event leaves the call's fields empty.
 type envelope struct {
 	Event     string `json:"event"`
 	EventID   string `json:"event_id"`
@@ -93,6 +100,9 @@ type envelope struct {
 	Consumer  string `json:"consumer"`
 	Direction string `json:"direction"`
 }
+
+// edgeLevel reports whether the event is about the edge itself, not about a call.
+func (e envelope) edgeLevel() bool { return e.Event == EventEdgeStarted }
 
 // received is a verified, schema-valid delivery.
 type received struct {
@@ -152,6 +162,9 @@ func (c *Consumer) receive(w http.ResponseWriter, r *http.Request, offer bool) (
 
 	c.mu.Lock()
 	c.checkEnvelopeLocked(where, r, env, body)
+	if env.edgeLevel() {
+		c.checkEdgeLevelLocked(where, r, fields)
+	}
 	done := c.beginLocked(where, env, offer)
 	c.mu.Unlock()
 
@@ -182,12 +195,32 @@ func (c *Consumer) checkEnvelopeLocked(where string, r *http.Request, env envelo
 		return
 	}
 	c.seen[env.EventID] = body
+	if env.edgeLevel() {
+		return // no call, so no sequence
+	}
 	last := c.seqs[env.CallID]
 	if env.Sequence != last+1 {
 		c.violateLocked(where, env.CallID, "event %s (%s) has sequence %d, want %d", env.EventID, env.Event, env.Sequence, last+1)
 	}
 	if env.Sequence > last {
 		c.seqs[env.CallID] = env.Sequence
+	}
+}
+
+// checkEdgeLevelLocked records violations of what sets edge-started apart from the callbacks
+// of a call: it names no call, in the body or in the headers, and it only ever goes to the
+// consumer's configured callback URL (CallbackURL), never to a per-call one.
+func (c *Consumer) checkEdgeLevelLocked(where string, r *http.Request, fields map[string]any) {
+	for _, k := range []string{"call_id", "sequence", "direction", "client_ref"} {
+		if _, ok := fields[k]; ok {
+			c.violateLocked(where, "", "%s carries the per-call field %s", EventEdgeStarted, k)
+		}
+	}
+	if _, ok := r.Header["X-Gossip-Call-Id"]; ok {
+		c.violateLocked(where, "", "%s carries X-Gossip-Call-Id", EventEdgeStarted)
+	}
+	if l := r.PathValue("label"); l != defaultLabel {
+		c.violateLocked(where, "", "%s sent to the callback URL %q, want the configured one", EventEdgeStarted, l)
 	}
 }
 
@@ -200,6 +233,9 @@ func (c *Consumer) beginLocked(where string, env envelope, offer bool) func() {
 	k := env.CallID
 	if offer {
 		k += "/offer"
+	}
+	if env.edgeLevel() { // ordered with nothing, not even with another boot's announcement
+		k = env.EventID
 	}
 	if other, ok := c.inflight[k]; ok && other != env.EventID {
 		c.violateLocked(where, env.CallID, "event %s delivered while %s is still in flight", env.EventID, other)
@@ -222,15 +258,16 @@ func (c *Consumer) accept(rc *received, d Delivery) {
 	defer c.mu.Unlock()
 	c.attempts[rc.env.EventID]++
 	n := c.attempts[rc.env.EventID]
-	c.deliveries = append(c.deliveries, d)
-	for i := range c.events {
-		if c.events[i].EventID == rc.env.EventID {
-			c.events[i].Deliveries = n
+	events, deliveries := c.recordLocked(rc)
+	*deliveries = append(*deliveries, d)
+	for i := range *events {
+		if (*events)[i].EventID == rc.env.EventID {
+			(*events)[i].Deliveries = n
 			c.notifyLocked()
 			return
 		}
 	}
-	c.events = append(c.events, Event{
+	*events = append(*events, Event{
 		Event: rc.env.Event, EventID: rc.env.EventID, Sequence: rc.env.Sequence,
 		CallID: rc.env.CallID, Consumer: rc.env.Consumer, Direction: rc.env.Direction,
 		Label: rc.label, Offer: rc.offer, Body: rc.body, Fields: rc.fields,
@@ -244,8 +281,18 @@ func (c *Consumer) fail(rc *received, d Delivery) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.attempts[rc.env.EventID]++
-	c.deliveries = append(c.deliveries, d)
+	_, deliveries := c.recordLocked(rc)
+	*deliveries = append(*deliveries, d)
 	c.notifyLocked()
+}
+
+// recordLocked returns where rc's event and delivery are recorded: with the calls' events,
+// or apart from them for an event of the edge itself.
+func (c *Consumer) recordLocked(rc *received) (*[]Event, *[]Delivery) {
+	if rc.env.edgeLevel() {
+		return &c.edgeStarts, &c.edgeDeliveries
+	}
+	return &c.events, &c.deliveries
 }
 
 // answer records a delivery that never got past verification or validation and writes status.
@@ -262,7 +309,7 @@ func (c *Consumer) takeFailure(env envelope) (FailurePlan, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, p := range c.failures {
-		if p.left <= 0 || (p.Event != "" && p.Event != env.Event) || (p.CallID != "" && p.CallID != env.CallID) {
+		if p.left <= 0 || (p.Event != env.Event && (p.Event != "" || env.edgeLevel())) || (p.CallID != "" && p.CallID != env.CallID) {
 			continue
 		}
 		p.left--

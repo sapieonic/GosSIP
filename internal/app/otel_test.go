@@ -5,11 +5,13 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/telemetry"
@@ -151,8 +153,20 @@ func TestOTelExportsAndFlushesOnStop(t *testing.T) {
 	if d := time.Since(start); d > HTTPShutdownTimeout+2*time.Second {
 		t.Errorf("Stop took %s", d)
 	}
-	if n := len(r.Spans()); n != 1 {
-		t.Errorf("%d spans after Stop", n)
+	// Besides the test's span there are only the attempts of the edge-started callback, which
+	// this configuration's consumer does not take.
+	n := 0
+	for _, s := range r.Spans() {
+		switch s.GetName() {
+		case "test.before_stop":
+			n++
+		case callbacks.SpanCallbackDeliver:
+		default:
+			t.Errorf("span %s after Stop", s.GetName())
+		}
+	}
+	if n != 1 {
+		t.Errorf("the span ended before Stop was exported %d times", n)
 	}
 	if len(r.Metrics()) == 0 {
 		t.Fatal("no metrics after Stop")
@@ -220,6 +234,13 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	r := otlptest.NewReceiver(t)
 	r.SetBlackhole(true)
 	cfg := otelConfig(t, r, true)
+	// A consumer that takes the edge-started callback at once: exactly one span of ours.
+	told := make(chan struct{}, 1)
+	consumer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { told <- struct{}{} }))
+	defer consumer.Close()
+	c := cfg.Consumers["agency"]
+	c.CallbackURL = consumer.URL + "/cb"
+	cfg.Consumers["agency"] = c
 	o, err := telemetry.NewOTel(t.Context(), OTelOptions(cfg, "v1", "boot_X"))
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +254,11 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	if err := a.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no edge-started callback")
+	}
 	for range 3 {
 		_, span := o.TracerProvider().Tracer(telemetry.ScopeName).Start(t.Context(), "x")
 		span.End()
@@ -244,7 +270,7 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	if d := time.Since(start); d > HTTPShutdownTimeout+2*time.Second {
 		t.Errorf("Stop took %s with the collector black-holed", d)
 	}
-	if s := o.Stats()[0]; s.Signal != telemetry.SignalTraces || s.Dropped[telemetry.DropShutdown] != 3 {
+	if s := o.Stats()[0]; s.Signal != telemetry.SignalTraces || s.Dropped[telemetry.DropShutdown] != 3+1 {
 		t.Errorf("traces %+v", s)
 	}
 }

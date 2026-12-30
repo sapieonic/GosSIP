@@ -56,7 +56,10 @@ Boundaries:
 * **Never SIP to SIP.** An inbound INVITE can only become a WebSocket stream; an outbound INVITE
   is only built from an authenticated control call. There is no proxy, redirect or refer path.
 * **Consumers own their engines.** GosSIP does no AMD, IVR, transcoding beyond G.711 μ-law ↔
-  A-law, or carrier XML. Consumer adapters live in the consumers' repositories.
+  A-law, or carrier XML. Consumer adapters live in the consumers' repositories. What every adapter needs of the
+  protocol (control client, push of trunks and DIDs, signature checks, media WebSocket) is in the Node.js SDK,
+  [`sdk/node`](../sdk/node/README.md) (ADR 0045). It is a client of the contracts in `api/`: no Go package uses it, and it is not in the
+  edge's image.
 
 ## 2. Packages
 
@@ -270,6 +273,9 @@ Other branches:
   to `stream`.
 * The caller sends CANCEL while the offer is pending → 200 to the CANCEL, 487 to the INVITE,
   `inbound-status` `canceled`.
+* The CANCEL is there before the dialog layer has taken the INVITE → 200 and 487 from the SIP
+  stack; the INVITE is not routed, so there is no call, no offer and no callback. It is logged
+  (`inbound INVITE cancelled before it was routed`) and not counted in `sip_invites_total`.
 * INVITEs on a registered trunk are matched through the registration: the registry adds the
   trunk's pinned addresses to its inbound sources.
 
@@ -332,6 +338,10 @@ Rules:
   flight per call, retries with back-off from 0.5 s doubling to 30 s plus jitter, for up to
   10 minutes, on 408, 429, 5xx, time-outs and connection errors. Other 4xx answers are dropped
   and counted. Every attempt is signed afresh.
+* The one event that belongs to no call, `edge-started`, has a queue of its own per consumer: it is
+  never refused by the pending bounds (it does count as one pending event while it waits), never
+  goes to the outbox, and is abandoned when the dispatcher closes, after the drain, without using
+  the flush budget (ADR 0044).
 
 ## 6. Media path
 
@@ -399,7 +409,8 @@ Key points (ADR 0005, 0023, 0025, 0027):
   comfort silence and drops (and counts) trunk audio, while the call actor redials `stream_url`
   with back-off for `GOSSIP_STREAM_RECONNECT_WINDOW` (default 10 s, at most 5 reconnects per
   call). A new socket gets a `start` with `resumed: true` and `previous_stream_id`, then the
-  held marks echoed `cleared: true`; if the window passes the call ends `stream_lost`.
+  echoes of the held marks (`cleared: true` where the drop flushed audio before the mark,
+  `cleared: false` where none was left); if the window passes the call ends `stream_lost`.
 * **Recorder tap.** Sees one trunk frame and one consumer frame (as played, silence included)
   per 20 ms tick, so the two channels stay aligned.
 
@@ -475,14 +486,16 @@ for the bounded steps of the shutdown.
 Everything lives in memory in one process, except recordings waiting in the spool and the
 crash-recovery journal of answered calls (ADR 0030), which a start after a crash uses to end
 the calls the dead process left up. The boot id
-(`boot_` + ULID, new for every start) tells consumers that the in-memory tables were lost.
+(`boot_` + ULID, new for every start) tells consumers that the in-memory tables were lost. The last step of a start, after crash
+recovery and once the control API serves, sends every consumer an `edge-started` callback with it
+(ADR 0044); they confirm with `GET /v1/health` and push again.
 
 | State | Where it lives today | Lost on restart? | With two instances |
 |---|---|---|---|
 | Trunk table (incl. digest passwords) | `trunks` registry, memory | yes: consumers re-push on a new boot id | consumers push to every instance, or a shared store |
 | DID table | `dids`, memory | yes: re-pushed after trunks | one authority for single ownership (shared store), plus routing of each DID's INVITEs |
 | Calls (id → owner, view kept 24 h) | `session` manager, memory | yes | call id → instance lookup (shared store) or route by id prefix; GET/DELETE proxied to the owner |
-| Idempotency keys (24 h) | `control`, memory | yes: a retry after restart may dial again | shared store with TTL, keys global per consumer |
+| Idempotency keys (24 h) | `control`, memory | yes: a retry after restart dials again unless it names the boot id it was meant for (ADR 0046) | shared store with TTL, keys global per consumer |
 | Channel and CPS counters | `limits`, memory | yes (calls are gone too) | shared counters, or split each quota per instance |
 | REGISTER bindings | `register` loops | re-registered at start | one registering instance per trunk (lease), or one Contact per instance |
 | Callback sequence per call | call actor | yes (call is gone) | unchanged: a call never moves between instances |

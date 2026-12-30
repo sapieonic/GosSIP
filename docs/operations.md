@@ -199,7 +199,8 @@ them when the entrypoint is executed. Use one of these instead:
 ## 5. Drain and restart
 
 GosSIP keeps trunks, DIDs, calls and idempotency keys in memory only. A restart loses them, and
-a new **boot id** (`boot_…`) tells consumers to push trunks and DIDs again (ADR 0003). Drain
+a new **boot id** (`boot_…`) tells consumers to push trunks and DIDs again (ADR 0003). Each start
+announces it to every consumer with an `edge-started` callback (ADR 0044, below). Drain
 makes planned restarts safe for live calls (ADR 0013).
 
 While draining:
@@ -246,7 +247,7 @@ While draining:
    A drain started through the API never stops the process by itself; always finish with
    SIGTERM.
 5. Start the new version: `docker compose -f deploy/docker-compose.yml up -d`.
-6. Check `GET /v1/health`: new `boot_id`, `status: ok`. Within a minute consumers should have
+6. Check `GET /v1/health`: new `boot_id`, `status: ok`. Within seconds consumers should have
    pushed their trunks and DIDs; with the admin token every trunk should be listed, `state: up`,
    and `registration_state: registered` for registering trunks. `gossip-smoke` (below) checks
    all of it, including `/readyz`, with `-wait-trunks-up 2m`.
@@ -297,10 +298,33 @@ and the next start would re-send them with the same `event_id` and `sequence`. O
 in-memory default (`NopStore`) ships, and no configuration variable selects a store, so the
 limitation above stands until a durable implementation (file, Redis, SQL) is added.
 
+### The `edge-started` callback
+
 Between the restart and the consumers' re-push, dials to unknown trunks get `404 not_found` and
-inbound INVITEs for unknown DIDs get 404. Keep this window short: consumers should poll
-`GET /v1/health` every few seconds and re-push as soon as the boot id changes
-([`consumer-guide.md`](consumer-guide.md#5-push-trunks-and-dids-on-every-new-boot-id)).
+inbound INVITEs are dropped, or get 404 once the trunk is back without its DIDs. To keep this
+window short, the last step of every successful start sends each consumer one signed
+`edge-started` callback with the boot id, at its `CALLBACK_URL`. The consumer confirms with
+`GET /v1/health` and pushes
+([`consumer-guide.md`](consumer-guide.md#5-push-trunks-and-dids-on-every-new-boot-id)). There is
+nothing to configure.
+
+* It goes out after crash recovery and once the control API serves. A process that fails to
+  start sends none.
+* It is retried for up to 10 minutes, apart from the calls' callbacks: a full callback queue does
+  not hold it back, and one consumer that is down does not delay another.
+* A shutdown gives up on one still being retried at once. It counts as
+  `sip_callbacks_dropped_total{event="edge-started",reason="shutdown"}`, but it is not a lost
+  callback: no `callbacks dropped at shutdown` line, exit code 0. The next start sends its own.
+* A consumer that does not know the event may answer 4xx. That costs one attempt per start, one
+  `callback dropped` line at warn level and one count with `reason="http_4xx"`. It raises no alert
+  (`GossipCallbacksDropped` leaves the event out). Such a consumer re-pushes when its own check of
+  the boot id notices the restart; ask it to answer 2xx and act on the event.
+* To see whether consumers were told after a deploy:
+  `sip_callbacks_delivered_total{event="edge-started"}` is 1 per consumer. If it is not, look at
+  `sip_callbacks_retried_total` (endpoint down; the `callback retry` lines that give the reason of
+  each attempt are at debug level, `GOSSIP_LOG_LEVEL=debug`) or the drop above (a `401` there means
+  the signing secret does not match). `GossipConsumerHasNoTrunks` pages when a
+  consumer has pushed no trunk after 5 minutes.
 
 ### Liveness and readiness (`/healthz`, `/readyz`)
 
@@ -474,7 +498,9 @@ Recordings already in the spool are uploaded after the restart (start-up scan), 
 the consumer's current `ALLOWED_URL_PREFIXES`, as for journal entries: one that no longer
 passes is dropped (`recording spool: stored callback URL outside the consumer's allowed
 prefixes`), and that recording callback goes to the consumer's configured `CALLBACK_URL`.
-Idempotency keys are lost, so a consumer retry after a restart may dial again.
+Idempotency keys are lost, so a consumer retry after a restart dials again unless it carries
+`X-Gossip-Expected-Boot-Id` (ADR 0046); then it gets `409 boot_id_mismatch`, counted in
+`sip_control_idempotency_hits_total{outcome="boot_id_mismatch"}`.
 
 **Backstop: session timers.** The journal cannot help when the host does not come back, or for
 legs orphaned in the short window above. On outbound calls the edge asks for
@@ -494,8 +520,8 @@ deploy, a new boot id, or `docker inspect` showing `OOMKilled: true` / exit code
 2. Check the recovery line `recovered calls of the previous run`: `bye_failed` and
    `bye_challenged` calls may still be up at the carrier; ask the carrier (or check its
    portal/CDRs) to clear them.
-3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push on the new boot
-   id).
+3. Check the edge is back: `gossip-smoke -wait-trunks-up 2m` (consumers re-push when the
+   `edge-started` callback tells them).
 4. Tell the consumers the crash time and both boot ids: answered calls got a `hangup` with
    `reason: edge_restart`, but calls that were still ringing got none.
 5. If the cause was memory, check `mem_limit`/`GOMEMLIMIT` against the measured RSS (section 9)
@@ -555,7 +581,7 @@ How the rules are written so they can fire:
 | `GossipMediaWebSocketReconnectsFailing` | `sum by (instance, consumer) (increase(sip_media_ws_reconnects_total{result="failed"}[15m])) > 0` | 0m | warn | A media socket dropped mid-call and the consumer did not accept a new one within `GOSSIP_STREAM_RECONNECT_WINDOW`: the call ended `stream_lost`. A high `result="ok"` rate means the consumer's sockets are unstable (restarts, load balancer idle timeouts). |
 | `GossipForeignRTP` | `sum by (instance) (rate(sip_rtp_foreign_drops_total[5m])) > 10` | 10m | info | RTP from unlatched sources: a trunk moving media without a re-INVITE, or RTP bleed attempts. |
 | `GossipCallbacksRetrying` | `sum by (instance, consumer) (rate(sip_callbacks_retried_total[5m])) > 0.2` | 5m | warn | Callbacks to the consumer fail and are being retried: its endpoint is down or answers 5xx. Catches the outage before callbacks are dropped (after 10 minutes of retries). |
-| `GossipCallbacksDropped` | `sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total[15m])) > 0` | 0m | warn | A single drop fires (a lost `hangup` matters). `http_4xx` usually means a signing secret mismatch (the consumer answers 401); `retries_exhausted`/`expired` that the consumer was down for over 10 minutes. |
+| `GossipCallbacksDropped` | `sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total{event!="edge-started"}[15m])) > 0` | 0m | warn | A single drop fires (a lost `hangup` matters). `http_4xx` usually means a signing secret mismatch (the consumer answers 401); `retries_exhausted`/`expired` that the consumer was down for over 10 minutes. `edge-started` is left out: a consumer that does not know the event may refuse it at every deploy, and a lost one loses no call data (section 5). |
 | `GossipRecordingUploadFailures` | `sum by (instance, consumer) (increase(sip_recording_upload_failures_total[30m])) > 0` | 0m | warn | S3 permissions (IAM role, bucket policy, KMS key), the VPC endpoint, or the bucket name. Uploads retry from the spool until `GOSSIP_RECORDING_MAX_SPOOL_AGE`. Page if it lasts 2 h. |
 | `GossipRecordingsGivenUp` | `sum by (instance, consumer) (increase(sip_recording_give_ups_total[1h])) > 0` | 0m | page | A recording was abandoned: its upload failed for `GOSSIP_RECORDING_MAX_SPOOL_AGE`, or its audio was lost. The consumer got a `recording` callback with `status: failed`. Fix the cause (as for upload failures, or the disk), then follow the `failed/` runbook in §9. |
 | `GossipRecordingsTruncated` | `sum by (instance, consumer) (increase(sip_recording_truncated_total[1h])) > 0` | 0m | warn | A spool write failed mid-call (disk full or I/O error), or the process stopped mid-call and the start-up scan repaired the file: the recording was uploaded with only the audio written until then, and the consumer got `truncated: true`. Free the spool disk (`GossipSpoolDiskFilling`) and check the kernel log for I/O errors. |
@@ -665,6 +691,7 @@ Call lines worth a dashboard (all at `info`):
 | `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms`; `pdd_ms` (outbound: INVITE to first 18x), `answer_delay_ms`, `first_audio_ms`, `rtp_packets_in`, `rtp_packets_out`, `rtp_loss_ratio`, `rtp_max_jitter_ms`, `media_ws_losses`, `media_ws_reconnects`; `trace_id` and `span_id` of the call span when tracing is on |
 | `call failed before any provisional response` | once per outbound call that ended before any 1xx (the dial got `auth_rejected`, `refused`, `rate_limited` or `not_sent`) | `code` (the API error code), `sip_status` (0 when nothing was received), `q850`, `status`, `reason`, `transport` (`response`, `transport_error`, `no_response`, ...) |
 | `inbound call routed` | once per inbound INVITE matched to a DID | `did` (this line has no `call_id` yet: match it on `sip_call_id`) |
+| `inbound INVITE cancelled before it was routed` | the caller's CANCEL was there before the edge had taken the INVITE: the trunk got 487, and there is no call, no offer, no callback and no count in `sip_invites_total` | `source` (none of the call fields but `sip_call_id`) |
 | `ending call` | when the edge or the consumer ends a call | `ending` |
 
 The same outcomes are counted in `sip_calls_ended_total{consumer,direction,status,reason}`.
@@ -1147,7 +1174,8 @@ address or headers. Each callback attempt is a `callback.deliver` span (`event`,
 `inbound.offer` span (`outcome` answered/invalid/refused/timeout/error), and each media socket
 upgrade a `media_ws.connect` span (`reconnect`, `outcome` open/refused/timeout/error); all three
 carry `traceparent` to the consumer and sit under the call's span. Callbacks restored from the
-outbox after a restart keep the call's trace. TraceQL: `{ name = "callback.deliver" && span.outcome = "dropped" }`.
+outbox after a restart keep the call's trace. Attempts of the `edge-started` callback belong to no
+call: each is a root span without `call_id`. TraceQL: `{ name = "callback.deliver" && span.outcome = "dropped" }`.
 
 ### 13.4 Metrics in Mimir
 

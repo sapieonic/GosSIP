@@ -261,7 +261,7 @@ minute. Metrics body read limit: 8 MiB.
 ### 4.4 Boot-id loop and re-push (`repush`)
 
 One goroutine. Every `SYNC_INTERVAL`, and at once when triggered (start-up, a new boot id seen
-on any response):
+on any response, a verified `edge-started` callback):
 
 1. `GET /v1/health` with the consumer token. Record `boot_id`, `version`, `draining`.
 2. If `boot_id != lastSynced`: take the pusher lock; PUT every desired trunk (full body, with
@@ -269,6 +269,9 @@ on any response):
    audit line (`user=system`); set `lastSynced` only if every PUT returned 200 or 201, else
    retry on the next tick.
 3. Keep a ring of 20 boot ids seen, with first-seen time and push result.
+
+The short interval feeds the Status page. The re-push does not need it: the edge announces each
+start (ADR 0044), and a product should not poll like this (consumer guide §5).
 
 The **pusher** (`repush.Pusher`) is also what the trunk and DID pages call, so an edit and a
 re-push never interleave (one mutex). Desired state lives in the store (§4.10). Trunk
@@ -295,7 +298,8 @@ Signature result mapping, shown on every event:
 unverified body is never applied to call state). Valid → record event, update call view
 (ringing, answer, hangup final fields, recording, inbound-status), validate the body with
 `contract.ValidateCallback` and attach any violation to the event, de-duplicate by `event_id`
-(a retry is recorded as "retry of seq n", not applied twice), answer 204. Invalid → 401,
+(a retry is recorded as "retry of seq n", not applied twice), answer 204. `edge-started` belongs to
+no call: it is recorded and wakes the re-push loop (§4.4). Invalid → 401,
 record in the **unverified ring** (§4.10) with the `call_id` parsed best-effort and marked
 untrusted; the call detail page shows those rows in red, "not applied".
 
@@ -1017,6 +1021,7 @@ stdout (one JSON line): {"udp":"127.0.0.2:5070","tcp":"127.0.0.2:5070","hook":"h
 | `+919990000009` | answer, pattern `0xD5` (silence RTP) | muted |
 | `+919990000019` | answer, no RTP at all | (shows `media_timeout`, contrast to muted) |
 | `+919990000010` | answer, DTMF `1 2 3 #` at 1 s | dtmf |
+| `+919990000012` | answer, echo, on hold from 1 s to 5 s | (hold) |
 | `+919990000011` | 180, 503 Q.850 34 | (congestion) |
 
 Hook (loopback only, no auth, dev and tests only): `POST /dial
@@ -1214,7 +1219,7 @@ summary) and, where useful, the simtrunk's view.
 | `TestCancel` | `…06`, hang up while ringing → `canceled/local`, no WS |
 | `TestFarEndHangup` | `…07` → `completed/remote` |
 | `TestInboundRouted` / `Rejected` / `Timeout` | simtrunk dials DIDs with the three policies; `inbound-status` as in §4.11 |
-| `TestRepushOnNewBootID` | SIGTERM the edge, start it again on the same ports, the portal re-pushes within 2 × `SYNC_INTERVAL`; a dial then succeeds |
+| `TestRepushOnNewBootID` | SIGTERM the edge, start it again on the same ports, the portal re-pushes within 5 s because of the `edge-started` callback (its `SYNC_INTERVAL` is 1 minute here); a dial then succeeds |
 | `TestBadCallbackSignature` | the test POSTs a callback for a live call signed with a wrong secret; detail shows `invalid (signature_mismatch)`, not applied; the real `hangup` still applies |
 | `TestGuidedExport` | run `busy`, mark pass with notes, `export.md` contains the 2.14 row with call id and notes |
 

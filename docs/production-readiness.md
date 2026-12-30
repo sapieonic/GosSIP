@@ -92,9 +92,11 @@ the items below.
    longer than 11 min if any trunk uses TCP; the kill test 2.18. Update `deploy/trunks/*.json`
    and the failure fixtures from the captures. *Open, external.*
 5. **Consumer side exists.** Agency and voice-core adapters: control client, signature
-   verification with a replay cache, WebSocket endpoint with `clear`/`mark`, health polling and
-   re-push on a new boot id (with `allowed_prefixes` and `allowed_caller_ids` on every trunk),
-   time-outs for missing `hangup`s. *Open, outside this repository: nothing works without them.*
+   verification with a replay cache, WebSocket endpoint with `clear`/`mark`, a push of
+   trunks and DIDs at start and on `edge-started` (consumer guide §5; with `allowed_prefixes` and `allowed_caller_ids` on every trunk),
+   time-outs for missing `hangup`s. The Node.js SDK ([`sdk/node`](../sdk/node/README.md), ADR 0045) has the protocol part;
+   shared stores (Redis) for nonces and events, the tables, the time-outs and the wiring are the consumer's.
+   *Open, outside this repository: nothing works without them.*
 6. **Deploy artefact.** *Fixed in the compose file:* image by digest from `${GOSSIP_IMAGE:?}`,
    `GOSSIP_VERSION` required, `build:` removed (commented). *To do:* CI only builds `gossip:ci`
    and pushes nothing; a trusted release pipeline must build and push the image by digest (with
@@ -130,6 +132,8 @@ test in CI, dashboards.
   from the carriers. Until the results table in the spike checklist is filled, every trunk
   setting is an assumption.
 * **Consumer adapters in Agency and voice-core** (checklist item 5). The edge does nothing
-  useful without a consumer that pushes trunks and DIDs on every boot id, verifies signatures,
-  serves the media WebSocket and times out calls whose `hangup` never comes (a crash sends
-  none).
+  useful without a consumer that pushes trunks and DIDs on every boot id (`edge-started` tells it
+  when), verifies signatures,
+  serves the media WebSocket and times out calls whose `hangup` never comes. After a crash the
+  next start sends the `hangup` of answered calls (`edge_restart`, ADR 0030), but calls that were
+  still ringing get none, and no call does when the host is lost with its disk.

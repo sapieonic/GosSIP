@@ -54,13 +54,13 @@ info:
     | `destination_not_allowed` | 403 | `to` does not match the trunk's `allowed_prefixes` or the edge-wide destination allowlist set by the operator (`GOSSIP_ALLOWED_DESTINATION_PREFIXES`). `details.allowed_prefixes` is the effective list (both applied). |
     | `not_found` | 404 | Unknown id, or it belongs to another consumer, or (DELETE call) the call has already ended. `details.resource`. Also a path or method that is not an operation of this document (`details.resource = route`); the edge does not answer 405. |
     | `conflict` | 409 | The request conflicts with the resource's state (trunk still used by DIDs, recording on an ended call, recording not uploaded yet). `details` holds one of `did_count`, `recording_status`, `state` or `reason` (see `error.json`). |
-    | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, or the first request is still in progress. `details.reason`. |
+    | `idempotency_conflict` | 409 | Same `Idempotency-Key` with a different body, the first request is still in progress, or `X-Gossip-Expected-Boot-Id` names another process. `details.reason`. |
     | `did_owned_by_other_consumer` | 409 | The number belongs to another consumer. |
-    | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). |
+    | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). `details.problem` says why; `unresolvable` (the DNS lookup failed or timed out) is usually temporary and the only one worth retrying unchanged. |
     | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes, or its path is not canonical: not percent-encoded exactly as it would be sent, or with a `.`/`..` segment, a `;` path parameter, a backslash, `%2F`, `%2E`, `%5C`, `%00` or a full-width `.`, `/` or `\`, or a segment that ends in a dot or encoded white space. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
-    | `internal_error` | 500 | Bug or unexpected failure in the edge. |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. A retry needs a new `Idempotency-Key`: the old one replays this answer. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
+    | `internal_error` | 500 | Bug or unexpected failure in the edge. On `POST /v1/calls` `details.reason` says whether an INVITE was sent: `invite_not_sent`, `invite_maybe_sent`, or no reason, which means unknown (see "POST /v1/calls outcomes"). |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
     | `refused` | 502 | The trunk answered 3xx, 403, any other 4xx, 5xx (without Retry-After) or 6xx before any 1xx. |
@@ -94,6 +94,20 @@ info:
       as `failed`/`not_sent` and no callbacks are sent.
     * **refused locally** (validation, limits, trunk down, draining) → error, no INVITE sent,
       no call id.
+    * **the edge fails** (a bug) → `500 internal_error`. `details.reason` says what is known:
+      * `invite_not_sent`: certainly no INVITE left, so the attempt is over. There is no call and no
+        callback will come. The same `Idempotency-Key` may dial. (Not to be confused with the
+        error code `not_sent`: there the INVITE got no response.)
+      * `invite_maybe_sent`: the INVITE may have been sent, so the callee's phone may ring.
+        `details.call_id` is the call, if there is one: the edge ends it itself and sends its
+        `hangup`, `GET /v1/calls/{id}` shows how it ended, and `DELETE` is allowed. Do not dial
+        that callee anew because of this answer. The same `Idempotency-Key` replays it.
+      * no reason: unknown. The edge failed where it could not tell, or it is a version that does
+        not send `invite_not_sent`. Treat it like `invite_maybe_sent`, and do not repeat it: the key
+        may not have been kept.
+
+    A response without `X-Gossip-Boot-Id`, such as a 502 or 504 of a proxy, is not from the edge and
+    says nothing about the call: treat it as no answer.
 
     502 is used for trunk refusals because the edge acted as a gateway and the upstream refused;
     429 for `rate_limited` so ordinary HTTP back-off logic applies; 504 for `not_sent` because the
@@ -117,13 +131,30 @@ info:
     * Same key while the first request is still waiting for its SIP outcome →
       `409 idempotency_conflict`, `details.reason = in_progress`, `retry_after_s = 1`.
     * Only outcomes produced **after an INVITE was sent** are stored (`201`, `auth_rejected`,
-      `refused`, `rate_limited`, `not_sent`). Errors where nothing was sent (`invalid_request`,
-      limits, `trunk_down`, `draining`, …) are not stored, so the same key can be retried.
-    * Keys are lost on restart (the boot id changes). A retry after a restart may dial again.
+      `refused`, `rate_limited`, `not_sent`, and a `500 internal_error` after which an INVITE
+      cannot be ruled out). Errors where nothing was sent (`invalid_request`, limits,
+      `trunk_down`, `draining`, `internal_error` with `invite_not_sent`, …) are not stored, so the same key
+      can be retried.
+    * A stored error is replayed for as long as the key is kept, even one with `retry_after_s`
+      (`rate_limited`). The same key asks for the outcome of that attempt; to dial again, after
+      waiting or after correcting the trunk, use a new key.
+    * Keys are lost on restart (the boot id changes), so a repeat after a restart would dial again.
+      To rule that out, send in `X-Gossip-Expected-Boot-Id` the boot id you knew (from any answer
+      of the edge) before the first request. You may send it with every dial or only with a
+      repeat, but never a newer one than that; if you knew none, send no header and do not repeat
+      the dial. When the process that answers has another one, the answer is
+      `409 idempotency_conflict`, `details.reason = boot_id_mismatch`: nothing is dialled or
+      stored, and the key stays unused. The header is optional, works with or without an
+      `Idempotency-Key`, and is checked right after the token and the request's form: before the
+      key is looked up, and also while the edge drains. A malformed or empty value is
+      `400 invalid_request` (`details.field = X-Gossip-Expected-Boot-Id`,
+      `details.problem = pattern`). An edge from before this header ignores it, so a client that
+      may talk to one must also compare the boot id of `GET /v1/health` before it repeats.
 
     ## Boot id
     Every response carries `X-Gossip-Boot-Id`. When it changes, the edge has restarted and lost
-    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs.
+    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs. The edge
+    also announces each start with the `edge-started` callback (see `webhooks`).
 
     ## Tracing
     Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
@@ -135,9 +166,11 @@ info:
     WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
 
     ## Callbacks
-    See `webhooks`. All callbacks are signed (`api/signing.md`), carry the envelope in
-    `schemas/callback-envelope.json`, and are retried with back-off on 408, 429, 5xx,
-    timeouts and connection errors, keeping per-call order.
+    See `webhooks`. All callbacks are signed (`api/signing.md`) and are retried with back-off on
+    408, 429, 5xx, timeouts and connection errors, keeping per-call order. Callbacks about a call
+    carry the envelope in `schemas/callback-envelope.json`; `edge-started` is about the edge
+    itself and has no call fields. **Answer 2xx to event names you do not know**: the edge may
+    add events within v1.
   contact:
     name: GosSIP maintainers
 servers:
@@ -171,7 +204,7 @@ paths:
       description: |
         Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
         outcomes" in the API description. Checks run in this order, and the first failure is
-        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
         `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
         in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -185,6 +218,7 @@ paths:
         CPS checks wait up to 1 s for a token before failing.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ExpectedBootId'
       requestBody:
         required: true
         content:
@@ -622,7 +656,8 @@ paths:
       summary: Boot id, drain state and (when authenticated) trunk states
       description: |
         Works without a token, for load balancers and probes: returns status, version, boot id
-        and drain state only. With a consumer token it also lists **that consumer's** trunks.
+        and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+        lists its trunks, so a client can check whose token it holds before it changes anything.
         With the admin token it lists every trunk with its consumer. A token that is present but
         invalid gets `401` (never a silent downgrade). Always 200 while the process serves
         HTTP, including while draining (`status: draining`).
@@ -884,6 +919,44 @@ webhooks:
             examples:
               completed:
                 externalValue: fixtures/callback-inbound-status-completed.json
+  edge-started:
+    post:
+      parameters:
+        - $ref: '#/components/parameters/SigConsumer'
+        - $ref: '#/components/parameters/SigTimestamp'
+        - $ref: '#/components/parameters/SigNonce'
+        - $ref: '#/components/parameters/SigSignature'
+        - $ref: '#/components/parameters/EventName'
+        - $ref: '#/components/parameters/EventIdHeader'
+        - $ref: '#/components/parameters/DeliveryAttempt'
+      operationId: edgeStartedCallback
+      summary: The edge (re)started and lost its trunks and DIDs
+      description: |
+        Sent once per edge process start to every consumer, at its configured callback URL (never a
+        per-call URL), as soon as the control API serves. It belongs to no call: no `call_id`,
+        `sequence`, `direction` or `client_ref`, and no order relative to call events (the
+        `hangup`s with `reason: edge_restart` of a crashed run may arrive before or after it).
+
+        It is a hint to look, not state to store. On receipt call `GET /v1/health` and, when the
+        boot id **found there** is not the one you last pushed to, push trunks, then DIDs. A
+        duplicate, replayed or late message is then harmless. It can also be missed (you were
+        unreachable for longer than the retry window; an older edge never sends it), so keep the
+        other triggers of `docs/consumer-guide.md` section 5.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/callback-edge-started'}
+            examples:
+              started:
+                externalValue: fixtures/callback-edge-started.json
+      responses:
+        '2XX':
+          description: Accepted. Any 2xx counts; the body is ignored. Answer before you push, not after.
+        '4XX':
+          description: Not retried (except 408 and 429, which are retried). The event is dropped and counted.
+        '5XX':
+          description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, or until the edge stops, then dropped and counted. It is never kept for the next process, which announces its own boot id.
 components:
   securitySchemes:
     consumerBearer:
@@ -925,6 +998,15 @@ components:
       schema:
         type: string
         pattern: '^[\x21-\x7E]{1,255}$'
+    ExpectedBootId:
+      name: X-Gossip-Expected-Boot-Id
+      in: header
+      required: false
+      description: |
+        Dial only if this is the boot id of the process that answers; otherwise 409
+        idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+        "Idempotency" for when to send it.
+      schema: {$ref: '#/components/schemas/common__BootId'}
     CallId:
       name: call_id
       in: path
@@ -1071,6 +1153,8 @@ components:
           examples:
             e:
               externalValue: fixtures/error-idempotency_conflict.json
+            boot_id_mismatch:
+              externalValue: fixtures/error-idempotency_conflict-boot_id_mismatch.json
     DidOwnedByOtherConsumer:
       description: did_owned_by_other_consumer
       content:
@@ -1125,6 +1209,10 @@ components:
           examples:
             e:
               externalValue: fixtures/error-internal_error.json
+            invite_maybe_sent:
+              externalValue: fixtures/error-internal_error-invite_maybe_sent.json
+            invite_not_sent:
+              externalValue: fixtures/error-internal_error-invite_not_sent.json
     NotImplemented:
       description: not_implemented
       content:
@@ -1857,6 +1945,11 @@ components:
           anyOf:
             - $ref: '#/components/schemas/DrainStatus'
             - type: 'null'
+        consumer:
+          description: |
+            The consumer whose token was used. Absent without a token and with the admin token, and
+            from an edge from before this field.
+          $ref: '#/components/schemas/common__ConsumerId'
         trunks:
           description: Absent without a token. The caller's own trunks with a consumer token; all trunks with the admin token.
           type: array
@@ -2305,6 +2398,27 @@ components:
               minimum: 0
         "recording_pending":
           type: "boolean"
+    callback-edge-started:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      title: "Callback: edge-started"
+      description: "The edge process has started and its control API is serving. Sent once per process start to every consumer that has a configured callback URL, and only to that URL (never a per-call one or an offer URL). A consumer-level event: it belongs to no call, so it does not carry the per-call envelope (no sequence, call_id, direction or client_ref) and has no order relative to call events. It is a hint, never state: confirm with GET /v1/health and act on the boot_id found there (push trunks, then DIDs, when it is new). Duplicates and late deliveries are then harmless, and it may never arrive, so do not depend on it alone. Direction: edge to consumer. Open like every edge-to-consumer payload: ignore fields you do not know. ADR 0044."
+      type: "object"
+      required:
+        - "event"
+        - "event_id"
+        - "consumer"
+        - "occurred_at"
+        - "boot_id"
+      properties:
+        "event":
+          description: "Event name. Also sent as the X-Gossip-Event header."
+          type: "string"
+          enum:
+            - "edge-started"
+        "event_id": {"$ref": "#/components/schemas/common__EventId"}
+        "consumer": {"$ref": "#/components/schemas/common__ConsumerId"}
+        "occurred_at": {"description": "When the edge began serving its control API.", "$ref": "#/components/schemas/common__Timestamp"}
+        "boot_id": {"description": "Boot id of the process that sent the event, as in GET /v1/health and the X-Gossip-Boot-Id response header at that moment.", "$ref": "#/components/schemas/common__BootId"}
     common__BootId:
       description: "Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs."
       type: "string"
@@ -2362,7 +2476,7 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (internal_error on POST /v1/calls: invite_not_sent when certainly no INVITE was sent; invite_maybe_sent when one cannot be ruled out, then with call_id if there is a call; no reason means unknown); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
           allOf:
             - description: "A conflict carries only its documented details keys."
@@ -2416,7 +2530,7 @@ components:
         "recording": {"$ref": "#/components/schemas/common__HttpUrl"}
         "inbound-status": {"$ref": "#/components/schemas/common__HttpUrl"}
     common__ClientRef:
-      description: "Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge."
+      description: "Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge."
       type:
         - "string"
         - "null"
@@ -2553,7 +2667,7 @@ components:
     callback-envelope:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback envelope"
-      description: "Fields every callback event carries. Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1."
+      description: "Fields every callback event of a call carries (every event except the consumer-level edge-started, which has a schema of its own). Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1."
       type: "object"
       required:
         - "event"

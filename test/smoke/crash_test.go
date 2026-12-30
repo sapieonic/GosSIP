@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/emiago/sipgo/sip"
 
 	"github.com/sapieonic/gossip/internal/control/api"
+	"github.com/sapieonic/gossip/test/fakeconsumer"
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
 
@@ -31,7 +33,8 @@ import (
 //     GOSSIP_RECORDING_MAX_SPOOL_AGE is short), sends its recording callback after the
 //     hangup, with the sequence after it;
 //   - answers GET /v1/calls/{id} with the recovered outcome, reports a new boot id with
-//     an empty trunk table, and leaves the journal empty.
+//     an empty trunk table, and leaves the journal empty;
+//   - tells each consumer once, with an edge-started callback, as the first process did.
 func TestSIGKILLAndRestart(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -186,6 +189,15 @@ func TestSIGKILLAndRestart(t *testing.T) {
 	if n, _ := resumed["items"].(float64); n != 1 {
 		t.Errorf("resumed %v items", resumed["items"])
 	}
+	for _, fc := range []*fakeconsumer.Consumer{e.agency, e.voice} {
+		if _, err := fc.WaitEdgeStart(ctxT(t, 10*time.Second), ready2.Str("boot_id")); err != nil {
+			t.Errorf("%s: no edge-started of the second process: %v", fc.ID(), err)
+		}
+		evs := fc.EdgeStarts()
+		if len(evs) != 2 || evs[0].BootID() != ready1.Str("boot_id") || evs[1].BootID() != ready2.Str("boot_id") {
+			t.Errorf("%s: edge-started events %v, want one per process", fc.ID(), evs)
+		}
+	}
 	_, hdr, hl := health(t, e, e.agency.Token())
 	if hl.BootId != ready2.Str("boot_id") || hdr.Get("X-Gossip-Boot-Id") != hl.BootId || hl.Trunks == nil || len(*hl.Trunks) != 0 {
 		t.Errorf("health after restart %v %+v", hdr, hl)
@@ -204,4 +216,110 @@ func journalEntries(t testing.TB, dir string) []string {
 		t.Fatal(err)
 	}
 	return m
+}
+
+// TestRepeatedDialAfterRestart: the edge dies while a dial of the consumer is unanswered as
+// far as the consumer knows. It repeats the request with the same key to the new process,
+// which has lost its keys. With the boot id the request was first meant for
+// (X-Gossip-Expected-Boot-Id, ADR 0046) nothing is dialled and the callee's phone does not
+// ring a second time.
+func TestRepeatedDialAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	p1, ready1 := startEdge(t, e)
+	tr := newTrunk(t)
+	const number, key = "+919812300041", "lead-41-attempt-1"
+	tr.SetScript(number, answered(0))
+	req := api.CallCreateRequest{To: number, From: fromNum, TrunkId: "carrier", StreamUrl: e.agency.StreamURL("again")}
+	dial := func(key, boot string) *api.CreateCallResponse {
+		t.Helper()
+		res, err := e.agencyCtl().CreateCallWithResponse(ctxT(t, 20*time.Second),
+			&api.CreateCallParams{IdempotencyKey: &key, XGossipExpectedBootId: &boot}, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	invited := func() int {
+		n := 0
+		for _, c := range tr.Calls() {
+			if c.State().To == number {
+				n++
+			}
+		}
+		return n
+	}
+
+	putTrunk(t, e.agencyCtl(), "carrier", trunkSpec(tr, false))
+	boot1 := ready1.Str("boot_id")
+	first := dial(key, boot1)
+	if first.JSON201 == nil {
+		t.Fatalf("first dial: %d %s", first.StatusCode(), first.Body)
+	}
+	p1.signal(syscall.SIGKILL)
+	p1.wait(10 * time.Second)
+
+	_, ready2 := startEdge(t, e)
+	putTrunk(t, e.agencyCtl(), "carrier", trunkSpec(tr, false))
+	again := dial(key, boot1)
+	if again.JSON409 == nil || again.JSON409.Error.Details["reason"] != "boot_id_mismatch" {
+		t.Fatalf("repeat with the old boot id: %d %s", again.StatusCode(), again.Body)
+	}
+	// The refusal is for the boot id alone and used nothing up: a new decision to call dials,
+	// even with the same key. It also gives a wrong second INVITE time to show up.
+	if res := dial(key, ready2.Str("boot_id")); res.JSON201 == nil || res.HTTPResponse.Header.Get("Idempotent-Replayed") != "" {
+		t.Fatalf("dial with the current boot id: %d %s", res.StatusCode(), res.Body)
+	}
+	if n := invited(); n != 2 {
+		t.Errorf("the trunk got %d calls to %s, want the first and the deliberate one", n, number)
+	}
+}
+
+// TestCrashLoopEdgeStarted: the edge is killed twice right after starting, while agency's
+// callback endpoint is down. A killed process never comes back through a later one: once
+// agency's endpoint is up again it gets the living process's boot id only, and voice-core,
+// which was up all along, got one event per process.
+func TestCrashLoopEdgeStarted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.agency.SetCallbackOutage(http.StatusServiceUnavailable)
+	var boots []string
+	for i := range 2 {
+		p, ready := startEdge(t, e)
+		boots = append(boots, ready.Str("boot_id"))
+		for _, fc := range []*fakeconsumer.Consumer{e.agency, e.voice} {
+			if _, err := fc.WaitEdgeStartDeliveries(ctxT(t, 10*time.Second), i+1); err != nil {
+				t.Fatalf("process %d, %s: %v", i+1, fc.ID(), err)
+			}
+		}
+		if _, err := e.voice.WaitEdgeStart(ctxT(t, 10*time.Second), ready.Str("boot_id")); err != nil {
+			t.Fatal(err)
+		}
+		p.signal(syscall.SIGKILL)
+		p.wait(10 * time.Second)
+	}
+	e.agency.EndCallbackOutage()
+	p, ready := startEdge(t, e)
+	boots = append(boots, ready.Str("boot_id"))
+	for _, fc := range []*fakeconsumer.Consumer{e.agency, e.voice} {
+		if _, err := fc.WaitEdgeStart(ctxT(t, 10*time.Second), ready.Str("boot_id")); err != nil {
+			t.Fatalf("%s: %v", fc.ID(), err)
+		}
+	}
+	p.signal(sigterm)
+	if code := p.wait(30 * time.Second); code != 0 {
+		t.Errorf("exit code %d", code)
+	}
+	ids := func(fc *fakeconsumer.Consumer) (out []string) {
+		for _, ev := range fc.EdgeStarts() {
+			out = append(out, ev.BootID())
+		}
+		return out
+	}
+	if got := ids(e.voice); !slices.Equal(got, boots) {
+		t.Errorf("voice-core boot ids %v, want %v", got, boots)
+	}
+	if got := ids(e.agency); !slices.Equal(got, boots[2:]) {
+		t.Errorf("agency boot ids %v, want only %v", got, boots[2:])
+	}
 }

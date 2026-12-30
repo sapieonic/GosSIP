@@ -12,8 +12,8 @@ import (
 // Version is reported by /v1/health when Options.Version is empty.
 const Version = "0.1.0"
 
-// GetHealth answers without a token (public view), with a consumer token (that consumer's
-// trunks) or with the admin token (every trunk). Always 200 while serving, also when
+// GetHealth answers without a token (public view), with a consumer token (that consumer and
+// its trunks) or with the admin token (every trunk). Always 200 while serving, also when
 // draining.
 func (h *strict) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (api.GetHealthResponseObject, error) {
 	s := h.s
@@ -34,6 +34,8 @@ func (h *strict) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (a
 	var trunks []api.TrunkHealth
 	switch p.Role {
 	case RoleConsumer:
+		id := string(p.Consumer)
+		out.Consumer = &id
 		trunks = s.opts.Trunks.Health(ctx, p.Consumer, false)
 	case RoleAdmin:
 		trunks = s.opts.Trunks.Health(ctx, "", true)

@@ -68,8 +68,10 @@ func (c *call) dialSocket() {
 		Reconnect:         c.reconnecting,
 	}
 	ctx, url, dialer := c.mediaCtx, c.req.StreamURL, c.m.d.Sockets
-	c.socketDial = true
 	c.socketDialAt = c.now()
+	// Right before the goroutine starts: the end of the call waits for its result, so a panic
+	// in between would leave the call, its channel and its actor waiting for ever.
+	c.socketDial = true
 	go func() {
 		defer recoverInto(core.ComponentWS, func(err error) { c.sockets <- socketResult{err: err} })
 		s, err := dialer.Dial(ctx, url, opts)

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Callback: edge-started",
+  "description": "The edge process has started and its control API is serving. Sent once per process start to every consumer that has a configured callback URL, and only to that URL (never a per-call one or an offer URL). A consumer-level event: it belongs to no call, so it does not carry the per-call envelope (no sequence, call_id, direction or client_ref) and has no order relative to call events. It is a hint, never state: confirm with GET /v1/health and act on the boot_id found there (push trunks, then DIDs, when it is new). Duplicates and late deliveries are then harmless, and it may never arrive, so do not depend on it alone. Direction: edge to consumer. Open like every edge-to-consumer payload: ignore fields you do not know. ADR 0044.",
+  "type": "object",
+  "required": [
+    "event",
+    "event_id",
+    "consumer",
+    "occurred_at",
+    "boot_id"
+  ],
+  "properties": {
+    "event": {
+      "description": "Event name. Also sent as the X-Gossip-Event header.",
+      "type": "string",
+      "enum": [
+        "edge-started"
+      ]
+    },
+    "event_id": {
+      "$ref": "common.json#/$defs/EventId"
+    },
+    "consumer": {
+      "$ref": "common.json#/$defs/ConsumerId"
+    },
+    "occurred_at": {
+      "description": "When the edge began serving its control API.",
+      "$ref": "common.json#/$defs/Timestamp"
+    },
+    "boot_id": {
+      "description": "Boot id of the process that sent the event, as in GET /v1/health and the X-Gossip-Boot-Id response header at that moment.",
+      "$ref": "common.json#/$defs/BootId"
+    }
+  }
+}

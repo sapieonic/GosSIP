@@ -1,9 +1,12 @@
 package dialog
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,6 +230,49 @@ func TestInboundCallerCancels(t *testing.T) {
 		t.Errorf("Accept after CANCEL = %v", err)
 	}
 	expectClosed(t, in)
+}
+
+// cancelledTx is the transaction of an INVITE whose CANCEL sipgo has already answered.
+type cancelledTx struct {
+	siplib.ServerTransaction
+	sent atomic.Int32
+}
+
+func (*cancelledTx) OnCancel(siplib.FnTxCancel) bool { return false }
+func (x *cancelledTx) Respond(*siplib.Response) error {
+	x.sent.Add(1)
+	return siplib.ErrTransactionCanceled
+}
+
+// A CANCEL right behind the INVITE can be answered before the layer listens for it. That
+// INVITE makes no call: the handler never sees it, so no consumer does, and the log says so.
+func TestInboundCancelledBeforeRouting(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	e, ch := inboundEnv(t, func(c *Config) { c.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+	r := newRawPeer(t, e)
+	inv := r.newInvite("in-early-cancel", callerOffer())
+	inv.SetTransport("UDP")
+	inv.SetSource(r.addr().String())
+	tx := &cancelledTx{}
+	e.layer.newInvite(inv, tx)
+	select {
+	case <-ch:
+		t.Error("a cancelled INVITE was routed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if n := tx.sent.Load(); n != 0 {
+		t.Errorf("%d responses after sipgo's 487", n)
+	}
+	e.layer.mu.Lock()
+	n := len(e.layer.table)
+	e.layer.mu.Unlock()
+	if n != 0 {
+		t.Errorf("the layer still holds %d entries", n)
+	}
+	if l := logs.String(); !strings.Contains(l, "cancelled before it was routed") || !strings.Contains(l, "sip_call_id=in-early-cancel") {
+		t.Errorf("log %q", l)
+	}
 }
 
 // A CANCEL racing our Accept resolves to exactly one outcome: either the

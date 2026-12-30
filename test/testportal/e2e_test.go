@@ -512,7 +512,8 @@ func TestRepushOnNewBootID(t *testing.T) {
 	}
 	restarted := time.Now()
 
-	// The edge starts empty; the portal sees the new boot id and pushes trunk and DID again.
+	// The edge starts empty and says so with its edge-started callback; the portal, whose own
+	// poll is a minute apart here, checks the boot id and pushes trunk and DID again.
 	deadline := restarted.Add(15 * time.Second)
 	for {
 		var trunks api.TrunkList
@@ -531,7 +532,7 @@ func TestRepushOnNewBootID(t *testing.T) {
 	}
 	t.Logf("re-pushed %v after the edge was ready again", time.Since(restarted).Round(time.Millisecond))
 	if d := time.Since(restarted); d > 5*time.Second {
-		t.Errorf("re-push took %v (SYNC_INTERVAL 1s)", d)
+		t.Errorf("re-push took %v (SYNC_INTERVAL 1m: the edge-started callback should drive it)", d)
 	}
 	waitBoot := time.Now().Add(10 * time.Second)
 	for text(findTestID(c.get("/").Doc(), "boot-id")) == bootBefore {

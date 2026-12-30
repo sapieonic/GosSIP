@@ -26,7 +26,19 @@ func (a Calls) Dial(ctx context.Context, c core.ConsumerID, req api.CallCreateRe
 	if err != nil {
 		return api.Call{}, dialError(err)
 	}
-	return CallToAPI(v), nil
+	return dialled(v, CallToAPI)
+}
+
+// dialled converts the call Dial returned. The call is live: a panic in the conversion must
+// not lose its id, or nobody could end it.
+func dialled(v session.CallView, convert func(session.CallView) api.Call) (call api.Call, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			call, err = api.Call{}, &control.Error{Code: core.ErrInternalError, InviteMaybeSent: true,
+				Details: map[string]any{"call_id": v.ID}, Err: core.NewPanicError(core.ComponentSession, p)}
+		}
+	}()
+	return convert(v), nil
 }
 
 // dialError turns a *session.Pre1xxFailure into the typed control error (with details
@@ -57,6 +69,11 @@ func (a Calls) Hangup(_ context.Context, c core.ConsumerID, id string) (api.Call
 		return api.Call{}, err
 	}
 	return CallToAPI(v), nil
+}
+
+// EndFailed implements control.Calls.
+func (a Calls) EndFailed(_ context.Context, c core.ConsumerID, id string) error {
+	return a.M.EndFailed(c, id)
 }
 
 // StartRecording implements control.Calls.

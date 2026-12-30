@@ -477,8 +477,10 @@ func startStack(name string) (st *stack, err error) {
 		"GOSSIP_TESTPORTAL_DATA_DIR":                     st.DataDir,
 		"GOSSIP_TESTPORTAL_DEV_SIMTRUNK_HOOK":            st.HookURL,
 		"GOSSIP_TESTPORTAL_CHECK_NUMBERS":                plan.CheckNumbersJSON(),
-		"GOSSIP_TESTPORTAL_SYNC_INTERVAL":                "1s",
-		"GOSSIP_TESTPORTAL_LOG_LEVEL":                    "info",
+		// The longest allowed: TestRepushOnNewBootID must be served by the edge-started
+		// callback, not by the poll.
+		"GOSSIP_TESTPORTAL_SYNC_INTERVAL": "1m",
+		"GOSSIP_TESTPORTAL_LOG_LEVEL":     "info",
 	}
 	st.portal, err = startProc(name+"/portal", bin("gossip-testportal"), processEnv(home, portalVars))
 	if err != nil {

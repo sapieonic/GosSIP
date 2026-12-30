@@ -110,6 +110,7 @@ func TestScripts(t *testing.T) {
 		Muted:               {prov: []int{180}, code: 200, after: time.Second, media: simtrunk.MediaPattern},
 		NoRTP:               {prov: []int{180}, code: 200, after: time.Second, media: simtrunk.MediaSilence},
 		DTMF:                {prov: []int{180}, code: 200, after: time.Second, media: simtrunk.MediaTone},
+		Hold:                {prov: []int{180}, code: 200, after: time.Second, media: simtrunk.MediaEcho},
 		Congestion:          {prov: []int{180}, code: 503, q850: 34, after: ringDelay},
 	}
 	if len(cases) != len(scripts) {
@@ -149,6 +150,11 @@ func TestScripts(t *testing.T) {
 	}
 	if digits != DTMFDigits {
 		t.Errorf("dtmf digits %q", digits)
+	}
+	if in := scripts[Hold].InDialog; len(in) != 2 ||
+		in[0].Method != sip.INVITE || !in[0].Hold || in[0].After != time.Second ||
+		in[1].Method != sip.INVITE || in[1].Hold || in[1].After != 5*time.Second {
+		t.Errorf("hold: in-dialog requests %+v, want hold at 1 s and resume at 5 s", in)
 	}
 	if d := DefaultScript(); d.Final.Code != 200 || d.Media.Mode != simtrunk.MediaEcho {
 		t.Errorf("default script %+v", d)

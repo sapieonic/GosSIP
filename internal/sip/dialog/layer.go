@@ -191,8 +191,10 @@ func (l *Layer) lookup(callID, localTag string) *dialog {
 // Invite sends an INVITE to t and returns the dialog once the request has
 // been handed to the transport. ctx bounds only that step (a TCP connect):
 // the call's lifetime is driven by Cancel, Abandon and Bye. An error means
-// nothing was sent (not_sent); no events follow.
-func (l *Layer) Invite(ctx context.Context, t Target, p InviteParams) (*OutboundDialog, error) {
+// nothing was sent (not_sent); no events follow. A panic while the request is
+// handed over is not an error, because the INVITE may have left: the dialog is
+// returned, cancels itself and ends its stream with the panic.
+func (l *Layer) Invite(ctx context.Context, t Target, p InviteParams) (od *OutboundDialog, err error) {
 	d, err := l.newOutbound(t, p)
 	if err != nil {
 		return nil, err
@@ -207,6 +209,12 @@ func (l *Layer) Invite(ctx context.Context, t Target, p InviteParams) (*Outbound
 		return nil, err
 	}
 	go d.run() //nolint:contextcheck // a dialog outlives the caller's context by design
+	defer func() {
+		if v := recover(); v != nil { // guard:M71 a sent INVITE is not reported as not sent
+			d.invitePanicked(core.NewPanicError(core.ComponentDialog, v))
+			od, err = &OutboundDialog{d: d}, nil
+		}
+	}()
 	tx, err := l.net.request(ctx, d.transport, req)
 	if err != nil {
 		d.post(closeMsg{})

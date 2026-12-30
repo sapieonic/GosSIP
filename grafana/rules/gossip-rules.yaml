@@ -503,7 +503,7 @@ rules:
     group: callbacks
     source: GossipCallbacksDropped
     expr: >-
-      sum by (service_name, consumer, reason) (((sip_callbacks_dropped_total{__SEL__} unless sip_callbacks_dropped_total{__SEL__} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_callbacks_dropped_total{__SEL__}[15m]))
+      sum by (service_name, consumer, reason) (((sip_callbacks_dropped_total{__SEL__,event!="edge-started"} unless sip_callbacks_dropped_total{__SEL__,event!="edge-started"} offset 15m) and on (service_name) group by (service_name) (gossip_build_info{__SEL__} offset 15m)) or increase(sip_callbacks_dropped_total{__SEL__,event!="edge-started"}[15m]))
     op: gt
     threshold: 0
     for: 0m
@@ -513,7 +513,8 @@ rules:
     description: >-
       A single drop fires (a lost hangup matters). http_4xx usually means a signing secret
       mismatch (the consumer answers 401); retries_exhausted or expired that the consumer was
-      down for over 10 minutes.
+      down for over 10 minutes. edge-started is left out: a consumer that does not know the
+      event may refuse it at every deploy, and a lost one loses no call data.
     runbook: docs/operations.md#6-alerts
 
   # ── recording ───────────────────────────────────────────────────────────────────────────────

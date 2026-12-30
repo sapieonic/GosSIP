@@ -54,6 +54,10 @@ type Config struct {
 	Clock     func() time.Time                     // time.Now when nil
 	After     func(time.Duration) <-chan time.Time // time.After when nil (held offers)
 	Log       *slog.Logger                         // discarded when nil
+	// OnEdgeStarted is called for a verified edge-started callback, once per event id; it
+	// must not block. The event is a hint, so it gets no boot id: whoever is told asks
+	// GET /v1/health. Nil ignores it (the event is still recorded and answered 204).
+	OnEdgeStarted func()
 }
 
 // Handler serves the three endpoints. Safe for concurrent use.

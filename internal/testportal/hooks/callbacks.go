@@ -13,6 +13,9 @@ import (
 	"github.com/sapieonic/gossip/internal/testportal/model"
 )
 
+// eventEdgeStarted is the one callback that belongs to no call (ADR 0044).
+const eventEdgeStarted = "edge-started"
+
 // callback is the portal's tolerant view of any callback body: every field optional, so a
 // body that breaks the schema is still recorded (with its violations).
 type callback struct {
@@ -25,6 +28,7 @@ type callback struct {
 	To         string    `json:"to"`
 	From       string    `json:"from"`
 	TrunkID    string    `json:"trunk_id"`
+	BootID     string    `json:"boot_id"` // edge-started
 	DID        *string   `json:"did"`
 	ClientRef  *string   `json:"client_ref"`
 	SIPStatus  *int      `json:"sip_status"`
@@ -103,6 +107,9 @@ func (h *Handler) applyCallback(body []byte) {
 	ev.Summary = summary(cb)
 	if cb.CallID != "" {
 		h.cfg.Store.UpdateCall(cb.CallID, func(c *model.CallView) { apply(c, cb, now) })
+	}
+	if cb.Event == eventEdgeStarted && h.cfg.OnEdgeStarted != nil {
+		h.cfg.OnEdgeStarted()
 	}
 	stored := h.cfg.Store.AppendEvent(ev)
 	if cb.EventID != "" {
@@ -188,6 +195,8 @@ func summary(cb callback) string {
 			s += ", truncated"
 		}
 		return s
+	case eventEdgeStarted:
+		return "edge started (" + cb.BootID + "), checking its health"
 	}
 	return cb.Event
 }

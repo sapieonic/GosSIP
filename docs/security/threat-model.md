@@ -203,7 +203,7 @@ Guard ids refer to `scripts/mutation-guards.txt`; each guard line in code carrie
 
 | STRIDE | Threat | Existing controls | Gaps and questions |
 |---|---|---|---|
-| S | Someone forges a callback or offer to a consumer | HMAC-SHA256 v1 over method, URL, timestamp, nonce, consumer and body hash (`signing.go:62-97`, ADR 0017); WebSocket upgrade signed too (`ws/dial.go:165`) | Verification is the consumer's job; adapters do not exist yet (`production-readiness.md` item 5). **Hunt:** review the consumer guide's verification steps against `signing/verify.go`. |
+| S | Someone forges a callback or offer to a consumer | HMAC-SHA256 v1 over method, URL, timestamp, nonce, consumer and body hash (`signing.go:62-97`, ADR 0017); WebSocket upgrade signed too (`ws/dial.go:165`) | Verification is the consumer's job; adapters do not exist yet (`production-readiness.md` item 5). The Node.js SDK verifies against the vectors of `api/fixtures/signing-vectors.json` and fails closed when its nonce store does (`sdk/node/src/signing.ts`, ADR 0045). **Hunt:** review the consumer guide's verification steps against `signing/verify.go`. |
 | S | Edge talks to an impostor consumer | TLS with system roots or `GOSSIP_CONSUMER_CA_FILE` (min TLS 1.2 when a CA file is set, `app.go:333`) | **Hunt:** the offer **answer** and media frames from the consumer are not signed; they rely on TLS only. Insecure URLs are possible in dev (refused with a public external IP). |
 | T | Replay of a signed request | ±300 s skew, nonce cache ≥ 600 s, checked after HMAC; cache full fails closed (`verify.go:96-121`, `nonce.go:52`) | **Hunt:** fail-closed cache turns a burst of valid signed requests into 401s for the edge's own retries (only a consumer-side DoS by the edge itself). |
 | T | Consumer answer redirects audio to another consumer or host | `stream_url` and callback URLs in the answer re-checked against **that** consumer's prefixes (`call_inbound.go:260-298`); `URLs == nil` fails closed | **Hunt:** check the reconnect path (`call_reconnect.go`) reuses the checked URL only. |
@@ -267,7 +267,7 @@ Guard ids refer to `scripts/mutation-guards.txt`; each guard line in code carrie
 
 | STRIDE | Threat | Existing controls | Gaps and questions |
 |---|---|---|---|
-| T | Malicious module or toolchain | `go.sum`; `GOTOOLCHAIN=local`; `govulncheck` in CI; `-trimpath`; distroless runtime pinned by digest (`deploy/Dockerfile`) | **Hunt:** build image `golang:1.27.5-bookworm` pinned by tag only (Dockerfile comment); GitHub Actions pinned by major tag (`actions/checkout@v7`, `golangci-lint-action@v9`, `setup-terraform@v3`), not SHA; Playwright installed from npm at a pinned version in CI. |
+| T | Malicious module or toolchain | `go.sum`; `GOTOOLCHAIN=local`; `govulncheck` in CI; `-trimpath`; distroless runtime pinned by digest (`deploy/Dockerfile`) | **Hunt:** build image `golang:1.27.5-bookworm` pinned by tag only (Dockerfile comment); GitHub Actions pinned by major tag (`actions/checkout@v7`, `golangci-lint-action@v9`, `setup-terraform@v3`), not SHA; Playwright installed from npm at a pinned version in CI. The Node.js SDK (`sdk/node`) has no runtime dependencies; its development tools are pinned by `package-lock.json` and run only in CI jobs that build nothing for the edge. |
 | T | CI token abuse | `permissions: contents: read`; no `pull_request_target` | Good. |
 | T | Deployed image is not the tested one | Compose requires `GOSSIP_IMAGE` by digest and `GOSSIP_VERSION` | Open: CI does not yet build and push the image (`production-readiness.md` item 6). |
 

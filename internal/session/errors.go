@@ -19,6 +19,9 @@ type Error struct {
 	RetryAfterS int
 	Details     map[string]any
 	Err         error
+	// MaybeSent marks an error of Dial after which an INVITE cannot be ruled out; Details
+	// then holds the call_id.
+	MaybeSent bool
 }
 
 func (e *Error) Error() string {
@@ -39,6 +42,11 @@ func (e *Error) ErrorDetails() map[string]any { return e.Details }
 
 // RetryAfterSeconds returns error.retry_after_s (0 for none).
 func (e *Error) RetryAfterSeconds() int { return e.RetryAfterS }
+
+// InviteMaybeSent reports MaybeSent to the control API, which then keeps the outcome under the
+// request's Idempotency-Key (ADR 0046). False is a promise that no INVITE was sent: the client is
+// told so and may dial again.
+func (e *Error) InviteMaybeSent() bool { return e.MaybeSent }
 
 // Pre1xxFailure is the error of Dial for an attempt that ended before any 1xx: a final
 // response, a transport failure or no response in time (api/failure-mapping.md §4). The

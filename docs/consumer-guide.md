@@ -4,6 +4,10 @@ How a product (Agency, voice-core, or a future one) integrates with GosSIP. GosS
 look like "one more carrier", so the integration should be a new carrier adapter next to the
 VoiceLink, Plivo, Twilio and VoBiz ones, not a new engine.
 
+**In Node.js, start with the SDK** in [`sdk/node`](../sdk/node/README.md). It has what this guide asks for:
+the push of trunks and DIDs (section 5), repeats of a dial (section 4), signature checks, callbacks and the
+media WebSocket. Read this guide for what they mean, and for other languages.
+
 The contracts are the source of truth; this guide explains how to use them:
 
 | Contract | What |
@@ -52,7 +56,7 @@ unchanged):
 | REST "make call" | `POST /v1/calls` with `to`, `from`, `trunk_id`, `stream_url`, optional `stream_params`, `callback_urls`, `ring_timeout_s`, `max_duration_s`, `record`, `client_ref`; `Idempotency-Key` header. |
 | Carrier account / SIP domain | A trunk you push with `PUT /v1/trunks/{id}` (host, auth, number format, caller-ID header, limits). |
 | REST "hang up" | `DELETE /v1/calls/{id}` (CANCEL before answer, BYE after). |
-| Signed status webhooks | Signed callbacks: `ringing`, `answer`, `hangup`, `recording`, `inbound-status`. |
+| Signed status webhooks | Signed callbacks: `ringing`, `answer`, `hangup`, `recording`, `inbound-status`; and `edge-started`, which is about GosSIP itself (section 5). |
 | Carrier opens a media WebSocket to you | GosSIP opens a WebSocket to the `stream_url` you gave, on answer. |
 | Inbound call webhook answered with XML | Signed `inbound-offer` POST answered with JSON `stream` or `reject`. |
 | Recording URL from the carrier | Recording in your own S3 bucket; `recording` callback; `GET /v1/calls/{id}/recording` gives a 302 to a presigned URL. |
@@ -99,7 +103,10 @@ response, or about 4 s:
 | `201` with the call (`id: call_…`, `state: dialing`, or `ringing` when the first 1xx was 180/183) | The trunk accepted the INVITE. | `ringing` (once), `answer`, then exactly one `hangup`. |
 | `502 refused` / `502 auth_rejected` / `429 rate_limited` | The trunk said no before any 1xx. `details.call_status` / `call_reason` still say "busy" or "invalid number". | **none** |
 | `504 not_sent` | No answer from the trunk in time, or DNS/connect failure. The attempt is abandoned. | **none** |
-| other 4xx/5xx | Refused locally; nothing was sent, no call exists. | none |
+| `500 internal_error` with `details.reason: invite_maybe_sent` | GosSIP failed when the INVITE may have been out: the phone may have rung. GosSIP ends that call itself. | `hangup` if `details.call_id` names a call; you never got a `201` for it |
+| `500 internal_error` with `details.reason: invite_not_sent` | GosSIP failed before the INVITE: nobody was called, the attempt is over. | **none** |
+| `500 internal_error` without a `details.reason` | Unknown (section 4). | do not wait for one |
+| other 4xx, `503` | Refused by GosSIP; this request sent nothing. | none |
 
 Handle the same outcome on both paths. A trunk that sends `180` and then a final failure
 within a millisecond or so can be seen in either order, so the same number may give a `502
@@ -145,37 +152,149 @@ present but empty (or only white space) is refused with `400 invalid_request`
 | Same key, same body | The stored answer is replayed byte for byte with `Idempotent-Replayed: true`. "Same" is the same JSON value: key order, whitespace, string escapes and number spelling (`1`, `1.0`, `1e0`) do not matter; numbers compare by exact value. |
 | Same key, different body | `409 idempotency_conflict`, `details.reason: body_mismatch`. |
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
-| Local refusal (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
-| After a GosSIP restart (new boot id) | Keys are gone: the same key **may dial again**. Check your own state before retrying across a boot id change. |
+| Refusal by GosSIP (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
+| The trunk's refusal or no response: `auth_rejected`, `refused`, `rate_limited`, `not_sent` | Stored: the same key replays it for 24 h, also after `retry_after_s`. Another attempt needs a new key. |
+| `500 internal_error` with `details.reason: invite_maybe_sent` | Stored: the same key replays it. The callee may have been called, so do not start a new attempt because of it. |
+| `500 internal_error` with `details.reason: invite_not_sent` | Not stored, and certainly nothing was sent: close the attempt, or retry it once with the same key. No callback will come. (The error code `not_sent` is something else: the INVITE got no response.) |
+| `500 internal_error` without a `details.reason` | Unknown: GosSIP failed where it could not tell, or is an older version. The phone may have rung and the key may be gone: do not repeat the request, and do not dial again by yourself. |
+| After a GosSIP restart (new boot id) | Keys are gone: the same key **dials again**, unless the request carries `X-Gossip-Expected-Boot-Id` (below). |
+| `X-Gossip-Expected-Boot-Id` is not the boot id of the process that answers | `409 idempotency_conflict`, `details.reason: boot_id_mismatch`. This request dialled nothing and did not use the key. |
 
-So: on a network error or timeout talking to GosSIP, retry with the **same** key; on a new dial
-attempt use a **new** key.
+**New attempt:** use a **new** key, and send in `X-Gossip-Expected-Boot-Id` the boot id of the latest
+answer you have from GosSIP: `boot_id` of `GET /v1/health`, or `X-Gossip-Boot-Id` of any response.
+Keep both with the attempt. If you know no boot id yet, leave the header out (a placeholder such as
+`none` is a `400`) and do not repeat that dial. GosSIP needs the header only on a repeat, so you may
+also just keep the boot id with the first request and send it with the repeats.
+
+**No answer** (a network error, a time-out, or a response without `X-Gossip-Boot-Id`, such as a `502`
+or `504` of a proxy in between): you do not know whether the phone rang. Repeat the request with the **same** key, the same body and the **same**
+`X-Gossip-Expected-Boot-Id`, never a newer one:
+
+1. Read `GET /v1/health`. If its `boot_id` is not the one you kept, or you kept none, stop: GosSIP
+   restarted, and the call, if there was one, ended with the old process.
+2. Send the request again. The header covers a restart between the two steps: the new process
+   answers `409 boot_id_mismatch` instead of dialling.
+
+| Answer | What it says about the first request |
+|---|---|
+| `201`, `502`, `504`, `429 rate_limited` with a `details.call_id`, `500` with `invite_maybe_sent` | The outcome. It is replayed, or the first request never arrived and this one dialled. |
+| `409` `in_progress` | It still waits for the trunk. Repeat after 1 s. |
+| `409` `boot_id_mismatch` | GosSIP restarted. The first request may have dialled: treat the attempt as unknown, and do not dial it again by yourself. If you sent the request only once, and nothing between you and GosSIP repeats requests (a proxy or an HTTP client that retries by itself), nothing was dialled: sync (section 5) and send it with the new boot id. |
+| Another refusal by GosSIP (limits, `trunk_down`, `draining`, `404`, …), or `500` with `invite_not_sent` | The key was free, so the first request dialled nothing. |
+| `500` without a `details.reason` | Nothing. Treat the attempt as unknown. |
+| `401`, `409` `body_mismatch`, `429` with `details.reason: auth_failures` | Nothing. Fix the request and repeat it. |
+
+**A GosSIP version from before the header** (before ADR 0046) ignores it, and nothing in its answers
+tells you. That is why step 1 stays. Against such a version a restart between steps 1 and 2 still
+dials twice, and any `500` may be a call that went out and whose key was dropped. Its `500` has no
+`details.reason`, so it is unknown, as above.
 
 ## 5. Push trunks and DIDs on every new boot id
 
-GosSIP keeps trunks and DIDs in memory only. Every response carries `X-Gossip-Boot-Id`, and
-`GET /v1/health` returns `boot_id`. When it changes, GosSIP has restarted with empty tables.
+GosSIP keeps trunks and DIDs in memory only. A process that starts has empty tables and a new
+**boot id**, which `GET /v1/health` returns and every response carries in `X-Gossip-Boot-Id`. You
+push your trunks and DIDs to it, and again after each restart. You do not need to poll for that:
+GosSIP tells you when it starts. In Node.js, `TrunkSync` of the [SDK](../sdk/node/README.md) does all of this
+section; you give it a function that reads your tables.
 
-Run a small sync loop:
+**When to push.** Remember two things: `last_pushed_boot_id`, the boot id of the process you last
+pushed everything to, and `dirty`, which says that this process may not have what your tables say.
+
+| Trigger | What to do |
+|---|---|
+| **You start** (deploy, crash, new replica) | `dirty = true`, then sync. Push everything, always, even if the boot id is one you know: your tables may have changed while you were down. |
+| **An `edge-started` callback arrives** | Answer 2xx at once, then sync. |
+| **A response has an `X-Gossip-Boot-Id` other than `last_pushed_boot_id`** | Sync. |
+| **A dial gets `404 not_found` with `details.resource: trunk`** for a trunk you have | Unless GosSIP refused that trunk in the last push: `dirty = true`, then sync. If the trunk's `PUT` succeeded, send the dial again, once. |
+| **You change a trunk or DID** | Change your table, then call `edit()`. |
+| **Every 5 minutes** | Sync. This only covers what all of the above missed. |
 
 ```
-every 5 s (and at start-up):
-    h = GET /v1/health   (with your token: you also get your trunk states)
-    if h.boot_id != last_synced_boot_id:
-        for each trunk of yours:  PUT /v1/trunks/{id}   (full body, including the password)
-        for each DID of yours:    PUT /v1/dids/{number}
-        last_synced_boot_id = h.boot_id
-also: when any response has a new X-Gossip-Boot-Id, run the sync at once.
+last_pushed_boot_id = none
+dirty = true                                  (at start-up: your tables may have changed)
+
+send(request):                                "done", "refused" or "later"
+    no response, 429, 5xx, or 422 invalid_trunk_host with details.problem unresolvable: "later"
+    401: report it: "later"                   (your token is wrong; the rest would fail too)
+    any other 4xx: report it: "refused"       (a DELETE answered 404 is "done")
+    2xx: "done"
+
+edit(item):                                   (one trunk or DID, after you changed your table)
+    PUT the item as your table has it now, or DELETE it if your table no longer has it
+    if "later": dirty = true, and sync with back-off
+
+sync():                                       (one at a time; see "One sync at a time" below)
+    h = GET /v1/health                        (with your token: you also get your trunk states)
+    if h failed: try again with back-off (1 s doubling to 1 min)
+    if h.consumer is there and is not you: report it and stop     (you hold another consumer's token)
+    if h.boot_id == last_pushed_boot_id and not dirty: done
+    last_pushed_boot_id = none                (so a push that does not finish is not taken for one)
+    dirty = false                             (an edit that fails from here on sets it again)
+    for each item of GET /v1/dids that your table does not have:    DELETE /v1/dids/{number}
+    for each trunk of yours:                                        PUT /v1/trunks/{id}
+    for each DID of yours:                                          PUT /v1/dids/{number}
+    for each item of GET /v1/trunks that your table does not have:  DELETE /v1/trunks/{id}
+    at any response whose X-Gossip-Boot-Id is not h.boot_id: stop, and sync again at once
+    if any of these was "later":  sync again with back-off
+    else:                         last_pushed_boot_id = h.boot_id     (also when some were refused)
 ```
+
+* **One sync at a time.** A trigger that arrives while a sync runs is remembered, and the sync runs
+  once more after it. While a sync waits to try again, `edge-started` ends the wait; the other
+  triggers change nothing, or every dial would start a push while GosSIP is in trouble. The
+  responses of the sync's own requests are not triggers.
+* **Check whose token you hold** before you change anything: with the token of another consumer a sync
+  would delete its trunks and DIDs and push yours in their place. An older GosSIP sends no `consumer`.
+* **`edge-started` is a hint.** Do not push because of its `boot_id`; push because
+  `GET /v1/health` shows a boot id you have not pushed to. Then an event that is late, repeated
+  or from a process that has died since does no harm. The event has no `call_id` and no
+  `sequence`: route it before the code that looks up a call (section 9).
+* You get one per GosSIP start, at your configured callback URL, once the control API accepts
+  requests. If your endpoint is down it is retried for up to 10 minutes. If you are down for
+  longer you miss it, and lose nothing: you push everything when you start.
+* **After a crash** the `hangup` callbacks of the calls it cut (`edge_restart`, section 9) come at
+  about the same time, before or after `edge-started`. Neither needs the other.
+* **If GosSIP restarts again while you push**, part of the push went to a process that is gone.
+  The responses of the new one carry its boot id: compare every response with `h.boot_id`, as
+  above. The new process also sends its own event, so a trigger during a sync must not be
+  dropped.
+* **Without `dirty` a failed edit is lost.** GosSIP did not restart, so the boot id says that all is
+  well, and no later sync would send the change.
+* **Read before you send.** An edit can overtake a sync, and the sync's older copy would undo it.
+  Read each trunk or DID from your table right before its request, and again after it: if it has
+  changed, send it again. A lock shared by `edit` and `sync` does the same if all your replicas
+  use it.
+* **With several replicas** the event reaches one of them. That one can push for all; keep
+  `last_pushed_boot_id` and `dirty` where all of them see them, or in each (then each pushes when
+  it notices, and only the replica whose edit failed knows about it, so it must retry it).
+  Pushing twice is harmless: the same body again changes nothing.
+* **Refusals are not retried, with one exception.** A request answered 400, 403, 404, 409 or 422
+  needs a change on your side. Report it and go on with the other trunks and DIDs, so one bad
+  trunk does not keep the rest out. The exception is `422 invalid_trunk_host` with
+  `details.problem: unresolvable`: the DNS lookup failed, which is usually temporary, for example
+  when GosSIP and its host have just started. Retry it with back-off. Report it too if it goes on:
+  a misspelt host looks the same.
+  Its DIDs get `404 not_found` (`details.resource: trunk`) until it is in; the retry of the whole
+  push brings them.
+* **Deletes.** After a GosSIP restart the tables are empty. But a trunk or DID that you removed while
+  you could not reach GosSIP is still there, and a `PUT` never removes it. So a sync also deletes
+  what your tables do not have: DIDs before the trunks they use (a trunk with DIDs answers
+  `409 conflict`, `details.did_count`), and before new DIDs, which may need the room. Read every
+  page of the lists (`next_cursor`). If reading your own tables fails, stop: an empty result is
+  not an empty table. Leave the deletes out if another system pushes with the same consumer.
+
+Rules for the push:
 
 * Trunks first, then DIDs (a DID must point at one of your existing trunks).
 * `PUT` is a full replace; send every field each time. The password is write-only.
-* While `h.status == "draining"`, do not start new calls; expect a new boot id soon.
+* While `h.status == "draining"`, do not start new calls; expect an `edge-started` soon.
 * Between a restart and your push, dials get `404 not_found` (trunk), and inbound INVITEs from
   your trunks are **silently dropped** (their source addresses are unknown until the trunk is
   pushed again, so GosSIP does not answer them at all; the carrier retransmits, then gives up or
-  fails over). Once the trunk is back but before its DIDs, such calls get 404 at SIP level. Keep
-  the loop fast.
+  fails over). Once the trunk is back but before its DIDs, such calls get 404 at SIP level. Push
+  as soon as you are told.
+* **A GosSIP version without `edge-started`** (before ADR 0044) never sends it. The other triggers
+  still work, but until it is upgraded keep the check at every 5 s instead of 5 minutes.
 
 Trunk example (`api/fixtures/trunk-put-request.json`):
 
@@ -192,7 +311,8 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
 }
 ```
 
-* `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise). It is
+* `host` must resolve only to public addresses (`422 invalid_trunk_host` otherwise;
+  `details.problem` says why, and only `unresolvable` is worth retrying unchanged). It is
   resolved once at PUT; PUT again to re-resolve.
 * `auth.mode`: `ip` (the trunk trusts the edge's address) or `digest`.
 * `auth.username` and `register.contact_user` may use only `A-Z a-z 0-9 _ . + -` (`400
@@ -270,7 +390,17 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    once and at once, if time remains, with the same `X-Gossip-Event-Id` and
    `X-Gossip-Delivery-Attempt: 2`, so de-duplicate offers by `event_id`.
 6. When the call ends you get exactly one `inbound-status` callback (the inbound twin of
-   `hangup`).
+   `hangup`), whether or not you answered the offer.
+7. A caller can give up at any moment, so expect these two cases:
+   * **The caller cancels while the offer is on its way.** GosSIP drops the offer request. The
+     `inbound-status` (`canceled`) can then reach you before the offer, or without it: handle an
+     `inbound-status` for a `call_id` you have never seen, and do not start work for an offer
+     whose `inbound-status` you already have.
+   * **The caller cancels at once**, within a few milliseconds of the INVITE and before GosSIP has
+     taken the call. The trunk gets 487. No call exists: you get **no offer and no callback**, and
+     there is nothing to clean up. The trunk's own records list such an attempt; if you compare
+     them with yours, this is the difference. INVITEs GosSIP refuses itself (a limit, draining, an
+     unknown number) reach you just as little.
 
 Do no slow work before answering the offer. Accept, answer `stream`, then prepare your pipeline
 while the WebSocket opens.
@@ -289,7 +419,7 @@ Every message is one JSON text frame. Audio is **G.711 A-law**, 8000 Hz, mono, b
 | `media` | GosSIP → you | Exactly 160 bytes (20 ms) per frame, with `sequence` (per socket) and `timestamp` (ms of media time since the call's first `start`). |
 | `media` | you → GosSIP | `{"event":"media","payload":"<base64>"}`, 1–16000 bytes; any length, any pace up to 2 s ahead. |
 | `mark` | you → GosSIP | `{"event":"mark","name":"utterance-17"}` after some audio. |
-| `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` (`cleared: true`). |
+| `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` or a socket drop (`cleared: true`). |
 | `clear` | you → GosSIP | `{"event":"clear"}`: drop all queued audio now (barge-in). |
 | `dtmf` | GosSIP → you | One per digit (RFC 4733): `digit`, `duration_ms`. |
 | `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. `remote_hangup`, `consumer_hangup`, `system_shutdown` (drain deadline only), or the call's own ending: `max_duration`, `media_timeout`, `ring_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `transport_error`, `media_not_acceptable`, `fallback_played`, `internal_error` (the same reason as the `hangup` or `inbound-status` callback). |
@@ -335,10 +465,12 @@ Rules:
 * **Handling a resumed `start`.** The new socket's `start` has the same `call_id` and call
   fields, a new `stream_id`, `resumed: true`, `previous_stream_id` (the socket that dropped) and
   `timestamp` = the media time reached (`sequence` restarts at 1; `timestamp` continues, with a
-  gap for the time without a socket). Right after it, every mark that was still pending when
-  the socket dropped is echoed with `cleared: true`; each mark is echoed exactly once per call,
-  so do not wait for echoes the old socket may have lost: treat the drop as a `clear`. What
-  you do:
+  gap for the time without a socket). Right after it come the echoes of the marks GosSIP
+  had received but not echoed when the socket dropped, in order: `cleared: true` when the drop
+  flushed audio queued before the mark, `cleared: false` when no audio was left before it (you
+  sent it on an empty queue, or its audio had just been played). So read `cleared` on these echoes
+  too; do not assume it. Each mark is echoed at most once per call, so do not wait for
+  echoes the old socket may have lost: treat the drop as a `clear`. What you do:
   * key per-call state by `call_id`, not by connection, and attach the new connection to the
     live call (the upgrade carries `X-Gossip-Call-Id`, but trust the signed `start` frame);
   * handle it idempotently: a resumed `start` for a call you still run continues it (re-send
@@ -426,9 +558,13 @@ Answer callbacks quickly with 2xx (GosSIP waits up to 5 s per attempt). 408, 429
 and connection errors are retried with back-off for up to 10 minutes, keeping per-call order;
 any other 4xx (401 included) drops the event and GosSIP counts it.
 
+**Answer 2xx to event names you do not know**, once the signature is valid, and ignore them. New
+events may be added within v1 (`edge-started` was), and a 4xx or 5xx for each would show up as
+failed callbacks on the operator's side.
+
 ## 9. Callbacks and outcomes
 
-All callbacks share an envelope: `event`, `event_id`, `sequence` (per call, from 1),
+All callbacks about a call share an envelope: `event`, `event_id`, `sequence` (per call, from 1),
 `call_id`, `consumer`, `direction`, `occurred_at`, `client_ref`. GosSIP numbers a call's events
 without gaps and delivers them in order, but you can still **see a gap**: an event that was
 dropped (your endpoint answered a non-retried 4xx, stayed down past the 10-minute retry window,
@@ -444,7 +580,8 @@ fields.
 | `hangup` | Exactly once per outbound call that got `201`. |
 | `recording` | Exactly once per `hangup` / `inbound-status` with `recording_pending: true`: `recording.status` is `uploaded` (the file is in your bucket) or `failed` (given up, with `failure_reason`; no `sha256`, `size_bytes`, `duration_ms` or `ended_at`). Can come long after `hangup` (days for a failed one). |
 | `inbound-offer` | Request-response, see section 6. |
-| `inbound-status` | Exactly once per offered inbound call. |
+| `inbound-status` | Exactly once per offered inbound call. An attempt the caller cancels before GosSIP has taken the call, and one GosSIP refuses, is never offered (section 6). |
+| `edge-started` | Once per start of the GosSIP process: push your trunks and DIDs (section 5). Not about a call: it has only `event`, `event_id`, `consumer`, `occurred_at` and `boot_id`, no `X-Gossip-Call-Id` header, and no order relative to any call's events. |
 
 `hangup` and `inbound-status` carry `status`, `reason`, `sip_status`, `q850`, `ended_by`,
 `answered`, timings, `ring_ms`, `talk_ms`, `duration_s`. Summary of
@@ -483,21 +620,21 @@ always has the same HTTP status.
 | `invalid_request` | 400 | Fix the request (`details.field`, `details.problem`). Do not retry. `problem` is a short code (for a schema violation the rule that failed: `pattern`, `format`, `required`, ...) and `message` is `<field>: <problem>`; the edge never echoes the value you sent, so match on `field` and `problem`, not on the text. |
 | `unauthorized` | 401 | Wrong or missing token. Check configuration. |
 | `destination_not_allowed` | 403 | `to` is outside the trunk's `allowed_prefixes` or the operator's edge-wide allowlist. Do not retry. |
-| `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: re-push trunks. |
+| `not_found` | 404 | Unknown id, another consumer's resource, or (DELETE) the call already ended. After a restart: push trunks and DIDs again (section 5). |
 | `conflict` | 409 | One `details` key says why: `did_count` (trunk still used by DIDs), `recording_status` (GET recording: not uploaded yet, with `retry_after_s`, or failed), `state: ending` / `ended` or `reason: no_recording_bucket` (POST recording). |
-| `idempotency_conflict` | 409 | See section 4. |
+| `idempotency_conflict` | 409 | `details.reason`: `body_mismatch`, `in_progress` or `boot_id_mismatch`. See section 4. |
 | `did_owned_by_other_consumer` | 409 | Another consumer holds the number. Do not retry; settle ownership with that consumer. |
-| `invalid_trunk_host` | 422 | Trunk host resolves to a non-public address. |
+| `invalid_trunk_host` | 422 | `details.problem: unresolvable`: the DNS lookup failed, usually for a short time; retry with back-off (section 5). Any other `problem`: the host is not valid or resolves to an address that is not public (`private_address`, `loopback_address`, …). Fix the host. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
-| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
-| `internal_error` | 500 | Bug. Retry once with the same key, then report. |
+| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Dial again after `retry_after_s` with a **new** key; the old one replays this answer. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
+| `internal_error` | 500 | Bug: report it. On a dial with `details.reason: invite_maybe_sent` the callee may have been called: do not dial again; the edge ends the call and `GET /v1/calls/{call_id}` shows how. With `invite_not_sent` nobody was called, and one retry with the same key is fine. Without a reason it is unknown, as every `500` of a GosSIP version before ADR 0046: do not dial again (section 4). |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
-| `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
-| `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. |
+| `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number until then; the dial after that needs a new key. |
+| `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. If you decide to call again later, use a new key. |
 | `trunk_down` | 503 | Three OPTIONS probes failed. Use another trunk or wait `retry_after_s`. |
 | `capacity_exceeded` | 503 | Trunk or global limit, or the edge is out of RTP ports or file descriptors (`details.limit`: `trunk_channels`, `trunk_cps`, `global_channels`, `rtp_ports`, `system_resources`). Retry after `retry_after_s`. |
-| `draining` | 503 | GosSIP is about to restart. Retry after `retry_after_s`; watch for a new boot id. |
+| `draining` | 503 | GosSIP is about to restart. Retry after `retry_after_s`; push when `edge-started` arrives (section 5). |
 | `not_sent` | 504 | The trunk did not answer. Safe to treat as "not dialled"; a later retry needs a new key. |
 
 ## 11. Fixtures to pin in your tests
@@ -508,8 +645,8 @@ and run them through your adapter:
 * **Signing:** `signing-vectors.json`: your verifier must accept every positive vector and
   reject every negative one with the stated reason.
 * **Callbacks:** `callback-ringing.json`, `callback-answer.json`, every `callback-hangup-*.json`,
-  `callback-recording.json`, `callback-recording-failed.json`, every `callback-inbound-status-*.json`, `callback-inbound-offer.json`.
-  Map each to your internal call state and check the result.
+  `callback-recording.json`, `callback-recording-failed.json`, every `callback-inbound-status-*.json`, `callback-inbound-offer.json`,
+  `callback-edge-started.json`. Map each of a call to your internal call state and check the result.
 * **Offer answers:** `inbound-offer-response-stream.json`, `inbound-offer-response-reject.json`:
   what your offer handler must produce (validate yours against
   `schemas/inbound-offer-response.json`).

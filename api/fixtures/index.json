@@ -51,6 +51,13 @@
       "direction": "edge_to_consumer"
     },
     {
+      "fixture": "callback-edge-started.json",
+      "kind": "callback",
+      "schema": "schemas/callback-edge-started.json",
+      "direction": "edge_to_consumer",
+      "note": "one per consumer per edge process start; boot_id is the one in health-response-*.json"
+    },
+    {
       "fixture": "callback-hangup-busy.json",
       "kind": "callback",
       "schema": "schemas/callback-hangup.json",
@@ -284,10 +291,28 @@
       "http_status": 503
     },
     {
+      "fixture": "error-idempotency_conflict-boot_id_mismatch.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 409
+    },
+    {
       "fixture": "error-idempotency_conflict.json",
       "kind": "error",
       "schema": "schemas/error.json",
       "http_status": 409
+    },
+    {
+      "fixture": "error-internal_error-invite_maybe_sent.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 500
+    },
+    {
+      "fixture": "error-internal_error-invite_not_sent.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 500
     },
     {
       "fixture": "error-internal_error.json",
@@ -383,7 +408,7 @@
       "kind": "response",
       "openapi": "#/components/schemas/Health",
       "http_status": 200,
-      "note": "agency token: only agency trunks"
+      "note": "agency token: names agency, and only its trunks"
     },
     {
       "fixture": "health-response-draining.json",

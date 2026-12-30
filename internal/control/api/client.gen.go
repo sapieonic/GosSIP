@@ -124,7 +124,7 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -146,7 +146,7 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -305,7 +305,8 @@ type ClientInterface interface {
 	// GetHealth Boot id, drain state and (when authenticated) trunk states
 	//
 	// Works without a token, for load balancers and probes: returns status, version, boot id
-	// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+	// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+	// lists its trunks, so a client can check whose token it holds before it changes anything.
 	// With the admin token it lists every trunk with its consumer. A token that is present but
 	// invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 	// HTTP, including while draining (`status: draining`).
@@ -451,7 +452,7 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -483,7 +484,7 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -762,7 +763,8 @@ func (c *Client) PutDid(ctx context.Context, number DidNumber, body PutDidJSONRe
 // GetHealth Boot id, drain state and (when authenticated) trunk states
 //
 // Works without a token, for load balancers and probes: returns status, version, boot id
-// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+// lists its trunks, so a client can check whose token it holds before it changes anything.
 // With the admin token it lists every trunk with its consumer. A token that is present but
 // invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 // HTTP, including while draining (`status: draining`).
@@ -1009,6 +1011,17 @@ func NewCreateCallRequestWithBody(server string, params *CreateCallParams, conte
 			}
 
 			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		if params.XGossipExpectedBootId != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Expected-Boot-Id", *params.XGossipExpectedBootId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Gossip-Expected-Boot-Id", headerParam1)
 		}
 
 	}
@@ -1714,7 +1727,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -1736,7 +1749,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -1909,7 +1922,8 @@ type ClientWithResponsesInterface interface {
 	// GetHealthWithResponse Boot id, drain state and (when authenticated) trunk states
 	//
 	// Works without a token, for load balancers and probes: returns status, version, boot id
-	// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+	// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+	// lists its trunks, so a client can check whose token it holds before it changes anything.
 	// With the admin token it lists every trunk with its consumer. A token that is present but
 	// invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 	// HTTP, including while draining (`status: draining`).
@@ -3649,7 +3663,7 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -3677,7 +3691,7 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -3922,7 +3936,8 @@ func (c *ClientWithResponses) PutDidWithResponse(ctx context.Context, number Did
 // GetHealthWithResponse Boot id, drain state and (when authenticated) trunk states
 //
 // Works without a token, for load balancers and probes: returns status, version, boot id
-// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+// lists its trunks, so a client can check whose token it holds before it changes anything.
 // With the admin token it lists every trunk with its consumer. A token that is present but
 // invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 // HTTP, including while draining (`status: draining`).
@@ -5699,6 +5714,11 @@ type WebhookInitiatorInterface interface {
 
 	AnswerCallback(ctx context.Context, targetURL string, params *AnswerCallbackParams, body AnswerCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EdgeStartedCallbackWithBody fires the edge-started webhook with any body
+	EdgeStartedCallbackWithBody(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	EdgeStartedCallback(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// HangupCallbackWithBody fires the hangup webhook with any body
 	HangupCallbackWithBody(ctx context.Context, targetURL string, params *HangupCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -5739,6 +5759,30 @@ func (p *WebhookInitiator) AnswerCallbackWithBody(ctx context.Context, targetURL
 
 func (p *WebhookInitiator) AnswerCallback(ctx context.Context, targetURL string, params *AnswerCallbackParams, body AnswerCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAnswerCallbackWebhookRequest(targetURL, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := p.applyWebhookEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return p.Client.Do(req)
+}
+
+func (p *WebhookInitiator) EdgeStartedCallbackWithBody(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEdgeStartedCallbackWebhookRequestWithBody(targetURL, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := p.applyWebhookEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return p.Client.Do(req)
+}
+
+func (p *WebhookInitiator) EdgeStartedCallback(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEdgeStartedCallbackWebhookRequest(targetURL, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5882,6 +5926,103 @@ func NewAnswerCallbackWebhookRequest(targetURL string, params *AnswerCallbackPar
 
 // NewAnswerCallbackWebhookRequestWithBody builds a POST request for the answer webhook with any body
 func NewAnswerCallbackWebhookRequestWithBody(targetURL string, params *AnswerCallbackParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+	_ = err
+
+	reqURL, err := url.Parse(targetURL)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, reqURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Consumer", params.XGossipConsumer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Consumer", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Timestamp", params.XGossipTimestamp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Timestamp", headerParam1)
+
+		var headerParam2 string
+
+		headerParam2, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Nonce", params.XGossipNonce, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Nonce", headerParam2)
+
+		var headerParam3 string
+
+		headerParam3, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Signature", params.XGossipSignature, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Signature", headerParam3)
+
+		var headerParam4 string
+
+		headerParam4, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Event", params.XGossipEvent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Event", headerParam4)
+
+		var headerParam5 string
+
+		headerParam5, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Event-Id", params.XGossipEventId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Event-Id", headerParam5)
+
+		var headerParam6 string
+
+		headerParam6, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Delivery-Attempt", params.XGossipDeliveryAttempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Delivery-Attempt", headerParam6)
+
+	}
+	return req, nil
+}
+
+// NewEdgeStartedCallbackWebhookRequest builds a application/json POST request for the edge-started webhook
+func NewEdgeStartedCallbackWebhookRequest(targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEdgeStartedCallbackWebhookRequestWithBody(targetURL, params, "application/json", bodyReader)
+}
+
+// NewEdgeStartedCallbackWebhookRequestWithBody builds a POST request for the edge-started webhook with any body
+func NewEdgeStartedCallbackWebhookRequestWithBody(targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 	_ = err
 

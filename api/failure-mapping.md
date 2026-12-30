@@ -187,7 +187,9 @@ response, a transport failure or nothing arrives first, the request fails with a
 | 503 without Retry-After, and every other 5xx | `refused` | 502 | the code | `null` |
 | 403, every other 4xx, 3xx, 6xx (including 486, 404, 603, 488) | `refused` | 502 | the code | `null` |
 
-Retry-After values are clamped to 1–3600 s.
+Retry-After values are clamped to 1–3600 s. All of these outcomes are stored under the
+`Idempotency-Key`, `rate_limited` too: a retry with the same key replays the answer, so another
+attempt needs a new key.
 
 `error.details` always carries `call_id`, `q850` (or `null`), `call_status` and `call_reason`
 (section 2 rule 3 applied to the same response; `failed`/`not_sent` for `not_sent`). So a 486
@@ -207,18 +209,31 @@ Checked in this order before any INVITE is built:
 |---|---|---|---|
 | Bad or missing token | `unauthorized` | 401 | — |
 | Body does not match the schema | `invalid_request` | 400 | — |
+| `X-Gossip-Expected-Boot-Id` is not the boot id of this process | `idempotency_conflict` (`details.reason = "boot_id_mismatch"`) | 409 | — |
+| Same `Idempotency-Key` with a different body, or still in progress (a stored outcome is replayed here) | `idempotency_conflict` (`details.reason` = `body_mismatch` / `in_progress`) | 409 | `in_progress`: 1 |
 | `stream_url` or a callback URL outside the consumer's allowed URL prefixes | `url_not_allowed` | 422 | — |
+| `record: true` for a consumer without a recording bucket | `invalid_request` (`details.field = "record"`) | 400 | — |
 | `trunk_id` unknown for this consumer | `not_found` (`details.resource = "trunk"`) | 404 | — |
 | `to` or `from` would read back as another number in the trunk's `number_format` (ADR 0037) | `invalid_request` (`details.field` = `to` / `from`, `details.problem` = `number_not_dialable_on_trunk`) | 400 | — |
 | `to` outside the trunk's `allowed_prefixes` | `destination_not_allowed` | 403 | — |
+| `from` outside the trunk's `allowed_caller_ids` | `invalid_request` (`details.field = "from"`, `details.problem = "caller_id_not_allowed"`) | 400 | — |
 | Edge is draining | `draining` | 503 | seconds until the drain deadline, at least 1 |
 | Trunk is `down` (three failed OPTIONS in a row) | `trunk_down` | 503 | the trunk's probe interval |
 | Consumer at its channel maximum, or its CPS budget empty after waiting up to 1 s | `quota_exceeded` (`details.limit` = `consumer_channels` / `consumer_cps`) | 429 | 1 |
 | Trunk `max_channels` or trunk `cps` reached, or the shared global pool is full | `capacity_exceeded` (`details.limit` = `trunk_channels` / `trunk_cps` / `global_channels`) | 503 | 1 |
 | No free RTP port pair, or the process is out of file descriptors or socket buffers (EMFILE, ENFILE, ENOBUFS) | `capacity_exceeded` (`details.limit` = `rtp_ports` / `system_resources`) | 503 | 1 |
-| Same `Idempotency-Key` with a different body, or still in progress | `idempotency_conflict` | 409 | `in_progress`: 1 |
 
 These are not stored under the `Idempotency-Key`.
+
+### 4.2 Errors of the edge itself
+
+A `500 internal_error` says in `details.reason` whether an INVITE was sent (ADR 0046):
+
+| `details.reason` | Meaning | Stored under the `Idempotency-Key` |
+|---|---|---|
+| `invite_not_sent` | Certainly no INVITE left. There is no call and no callback follows. | no |
+| `invite_maybe_sent` | An INVITE cannot be ruled out. `details.call_id` names the call if there is one; the edge ends it and its `hangup` follows. | yes |
+| none | Unknown: the edge could not tell, or is a version without `invite_not_sent`. | do not rely on it |
 
 ## 5. Complete error code to HTTP status table
 

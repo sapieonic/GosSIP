@@ -25,6 +25,9 @@ const RequestIDHeader = "X-Request-Id"
 // BootIDHeader is set on every response.
 const BootIDHeader = "X-Gossip-Boot-Id"
 
+// ExpectedBootIDHeader is the boot id a dial is meant for (optional; ADR 0046).
+const ExpectedBootIDHeader = "X-Gossip-Expected-Boot-Id"
+
 // maxBodyBytes bounds request bodies.
 const maxBodyBytes = 1 << 20
 

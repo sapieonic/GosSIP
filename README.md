@@ -16,9 +16,10 @@ product, so that every product can treat it as "one more carrier".
 
 ## How a consumer uses it
 
-1. On start-up, and whenever `GET /v1/health` shows a new `boot_id`, push your trunks
+1. When you start, and again when the edge restarts, push your trunks
    (`PUT /v1/trunks/{id}`) and then your DIDs (`PUT /v1/dids/{number}`). The edge keeps them in
-   memory only.
+   memory only. It announces each start with a signed `edge-started` callback; confirm the new
+   `boot_id` with `GET /v1/health`, then push. No polling is needed.
 2. Dial with `POST /v1/calls` (`to`, `from`, `trunk_id`, `stream_url`, …). The request returns
    `201` at the first SIP 1xx, or a typed error.
 3. Receive signed callbacks: `ringing`, `answer`, `hangup` (and `recording`, `inbound-status`).
@@ -129,6 +130,7 @@ test/load/                   SIPp load smoke (make load; not part of check)
 test/testportal/             test portal end-to-end and browser tests (make testportal-e2e)
 scripts/                     fuzz smoke and the mutation check of the security guards
 deploy/                      Dockerfile, docker-compose example, env example, trunk examples, EC2 Terraform
+sdk/node/                    Node.js SDK for consumers: control API, callbacks, trunk sync, media
 docs/                        architecture, operations, consumer guide, spike checklist, ADRs
 ```
 
@@ -143,6 +145,7 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 * [`docs/production-readiness.md`](docs/production-readiness.md): go-live readiness review,
   verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
+* [`sdk/node/`](sdk/node/README.md): Node.js SDK for consumers, `@magick-comms/gossip-sdk` (MIT, ADR 0045).
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
 * [`docs/test-portal.md`](docs/test-portal.md): runbook of the browser test portal for staging
   (deploy, guided checks, export, teardown, local stack); design in
@@ -272,5 +275,6 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 
 ## Licence
 
-There is no LICENSE file yet. The owner will decide the licence; until then, all rights are
+The Node.js SDK in `sdk/node` is under the [MIT licence](sdk/node/LICENSE). The rest of the
+repository has no LICENSE file yet. The owner will decide its licence; until then, all rights are
 reserved.

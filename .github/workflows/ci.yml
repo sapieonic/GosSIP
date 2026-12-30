@@ -276,6 +276,50 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Node.js SDK (sdk/node, ADR 0045) on Node.js 24. test:pack builds it and
+  # installs the tarball into an empty project. generate:check fails when api/ changed and the
+  # types were not regenerated. The release job does not need these two jobs: see there.
+  sdk-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk/node
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/node/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run generate:check
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:pack
+
+  # The SDK against the edge and the simulated trunk as processes: sync, SIGKILL and restart,
+  # calls, signed callbacks, media.
+  sdk-node-e2e:
+    runs-on: ubuntu-latest
+    needs: [sdk-node]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/node/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: sdk/node
+      - run: npm run test:e2e
+        working-directory: sdk/node
+
   # Disables each security guard in a temporary copy of the tree and requires the tests in
   # scripts/mutation-guards.txt to fail (ADR 0007). Slower than the other jobs.
   mutation:
@@ -302,6 +346,9 @@ jobs:
   # take the version from `git describe --tags`. If main has moved on by the time CI ends,
   # semantic-release skips this run and the run of the newer commit releases both together.
   # workflow_dispatch on main re-runs a release by hand.
+  # sdk-node and sdk-node-e2e are left out of `needs` on purpose: the release is the edge's, the SDK is
+  # in none of its artefacts, and a broken SDK or a registry outage must not hold up a fix of
+  # the edge. They still fail the commit (ADR 0045).
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest

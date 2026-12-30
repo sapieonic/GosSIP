@@ -54,8 +54,8 @@ func (c *call) journalDialog(r dialog.Record) {
 // the recovery of a crash.
 func (c *call) unjournal() {
 	if c.journaled {
-		c.journaled = false
 		c.m.d.Journal.Delete(c.e.id)
+		c.journaled = false // only now: after a panic in Delete, finish tries again
 	}
 }
 

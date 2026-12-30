@@ -1,6 +1,8 @@
 # 0003. Trunks and DIDs in memory, pushed by consumers, with a boot id
 
-- Status: Accepted
+- Status: Accepted; how a consumer learns of a new boot id amended by
+  [0044](0044-edge-started-callback.md), and what the loss of the idempotency keys means for a
+  repeated dial by [0046](0046-no-second-dial-for-one-request.md)
 - Date: 2026-12-08
 - Deciders: product owner (brief §2)
 
@@ -25,7 +27,8 @@ where secrets rest on disk, and a migration story.
 - Consumers need a small "sync on boot id change" loop (described in the consumer guide).
 - Between a restart and the re-push, dials to unknown trunks get `404 not_found` and inbound
   INVITEs for unknown DIDs get 404 (no callback). This window is short; drain (ADR 0013) avoids
-  it for planned restarts.
+  it for planned restarts. (Note, 2026-12-30: that 404 is for a known trunk without its DIDs.
+  Until the trunk itself is pushed, its INVITEs are dropped without an answer, ADR 0007.)
 - A second instance would need either per-instance pushes or a shared store (ADR 0013).
 
 ## References

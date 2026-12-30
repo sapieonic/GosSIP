@@ -54,6 +54,9 @@ type Dialog interface {
 
 // UAC sends INVITEs. LayerUAC adapts a *dialog.Layer.
 type UAC interface {
+	// Invite returns the dialog, or an error when nothing was sent. After a panic of its own
+	// it must still return the dialog if the INVITE may have left, so that the call can be
+	// ended; a panic that reaches the caller is taken for an INVITE that may have left.
 	Invite(ctx context.Context, t dialog.Target, p dialog.InviteParams) (Dialog, error)
 }
 

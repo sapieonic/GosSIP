@@ -18,6 +18,7 @@ deploy
 **/testdata
 test
 scripts
+sdk
 .env
 .env.*
 *.env

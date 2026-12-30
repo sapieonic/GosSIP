@@ -27,6 +27,13 @@ type Error struct {
 	RetryAfterS int
 	// Details is error.details. nil renders as {}.
 	Details map[string]any
+	// InviteMaybeSent marks a failure of POST /v1/calls after which an INVITE cannot be ruled
+	// out. The outcome is then kept under the Idempotency-Key whatever its code (ADR 0046).
+	// Details should hold the call_id if a call exists.
+	InviteMaybeSent bool
+	// InviteNotSent marks an internal_error of POST /v1/calls before which certainly no INVITE
+	// left. Without either mark the client is told nothing, which means unknown.
+	InviteNotSent bool
 	// Err is the underlying cause, for logs only. It is never sent to the client.
 	Err error
 }
@@ -54,6 +61,7 @@ func (e *Error) ErrorCode() core.ErrorCode { return e.Code }
 //	ErrorDetails() map[string]any // error.details
 //	ErrorSIPStatus() int          // error.sip_status (0 = null)
 //	RetryAfterSeconds() int       // error.retry_after_s and Retry-After (0 = null)
+//	InviteMaybeSent() bool        // POST /v1/calls only: an INVITE cannot be ruled out; false: certainly none left
 //
 // The error's Error() text becomes the message. Errors are matched with errors.As, so they
 // may be wrapped. *limits.QuotaError, *limits.CapacityError and *netguard.HostError are
@@ -67,6 +75,7 @@ type Coded interface {
 type detailer interface{ ErrorDetails() map[string]any }
 type sipStatuser interface{ ErrorSIPStatus() int }
 type retryAfterer interface{ RetryAfterSeconds() int }
+type maybeSender interface{ InviteMaybeSent() bool }
 
 // NotFound returns a not_found error with details.resource and details.id.
 func NotFound(resource, id string) *Error {
@@ -118,8 +127,9 @@ func Pre1xxError(callID string, in session.Pre1xx) *Error {
 	}
 }
 
-// postSendCodes are the error codes produced after an INVITE was sent; only these (and 201)
-// are stored under an Idempotency-Key.
+// postSendCodes are the error codes that always mean an INVITE was sent. They, a 201 and any
+// error with InviteMaybeSent are stored under an Idempotency-Key. internal_error is not one of
+// them: most are failures before the INVITE, and those must stay retryable with the same key.
 var postSendCodes = map[core.ErrorCode]bool{
 	core.ErrAuthRejected: true,
 	core.ErrRefused:      true,
@@ -160,6 +170,10 @@ func toError(err error) *Error {
 		}
 		if r, ok := c.(retryAfterer); ok {
 			out.RetryAfterS = r.RetryAfterSeconds()
+		}
+		if m, ok := c.(maybeSender); ok {
+			out.InviteMaybeSent = m.InviteMaybeSent()
+			out.InviteNotSent = !out.InviteMaybeSent
 		}
 		return out
 	}
