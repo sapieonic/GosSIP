@@ -27,7 +27,10 @@ import (
 type (
 	timerKind  int
 	timerFired struct{ kind timerKind }
-	hangupReq  struct{ reply chan CallView }
+	hangupReq  struct {
+		reply  chan CallView
+		failed bool // the edge could not hand the call over (EndFailed), not a DELETE
+	}
 	recordReq  struct{ reply chan recordResp }
 	recordResp struct {
 		view    RecordingView
@@ -558,6 +561,8 @@ func (c *call) onInput(msg any) {
 	case hangupReq:
 		if c.replied && !c.decided {
 			switch {
+			case msg.failed:
+				c.applyLocal(c.internalEnding())
 			case c.answered && c.in2 != nil && c.in2.fallback:
 				c.applyLocal(EndInboundFallbackConsumerDelete)
 			case c.answered:

@@ -189,7 +189,7 @@ func (s *Server) failedDial(ctx context.Context, c core.ConsumerID, e *Error) di
 	return dialResponse{response: s.errorResponse(ctx, e), storable: postSendCodes[e.Code] || e.InviteMaybeSent}
 }
 
-// endCall hangs a call up, whatever is wrong with it. A call that has already ended is not
+// endCall ends a call with internal_error, whatever is wrong with it. A call that has already ended is not
 // found, which is as good.
 func (s *Server) endCall(ctx context.Context, c core.ConsumerID, id string) {
 	defer func() {
@@ -197,7 +197,7 @@ func (s *Server) endCall(ctx context.Context, c core.ConsumerID, id string) {
 			core.NewPanicError("control", v).Log(s.log, "control: panic ending a call after a failed dial", "call_id", id)
 		}
 	}()
-	if _, err := s.opts.Calls.Hangup(ctx, c, id); err != nil && toError(err).Code != core.ErrNotFound {
+	if err := s.opts.Calls.EndFailed(ctx, c, id); err != nil && toError(err).Code != core.ErrNotFound {
 		s.log.ErrorContext(ctx, "control: ending a call after a failed dial", "call_id", id, "error", err)
 	}
 }

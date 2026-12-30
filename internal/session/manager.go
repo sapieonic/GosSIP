@@ -326,12 +326,23 @@ func (m *Manager) WaitIdle(ctx context.Context) error {
 // the call in state ending; a call already ending is returned again; an ended call is not
 // found ("already gone").
 func (m *Manager) Hangup(c core.ConsumerID, id string) (CallView, error) {
+	return m.end(c, id, false)
+}
+
+// EndFailed ends a call like Hangup, but with internal_error, ended by the system: the edge
+// placed the call and then failed to tell the consumer so (ADR 0046).
+func (m *Manager) EndFailed(c core.ConsumerID, id string) error {
+	_, err := m.end(c, id, true)
+	return err
+}
+
+func (m *Manager) end(c core.ConsumerID, id string, failed bool) (CallView, error) {
 	_, act, _ := m.lookup(c, id)
 	if act == nil {
 		return CallView{}, notFound("call", id)
 	}
 	reply := make(chan CallView, 1)
-	if !act.post(hangupReq{reply: reply}) {
+	if !act.post(hangupReq{reply: reply, failed: failed}) {
 		return CallView{}, notFound("call", id)
 	}
 	select {

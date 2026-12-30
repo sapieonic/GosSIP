@@ -322,6 +322,7 @@ type fakeCalls struct {
 	dials    int
 	calls    map[string]api.Call
 	recURL   map[string]string
+	failed   []string // ended by EndFailed
 	dialHook func(ctx context.Context, c core.ConsumerID, req api.CallCreateRequest) (api.Call, bool, error)
 }
 
@@ -401,6 +402,16 @@ func (f *fakeCalls) Hangup(_ context.Context, c core.ConsumerID, id string) (api
 	call.State = api.CommonCallState(core.StateEnding)
 	f.calls[id] = call
 	return call, nil
+}
+
+func (f *fakeCalls) EndFailed(ctx context.Context, c core.ConsumerID, id string) error {
+	_, err := f.Hangup(ctx, c, id)
+	if err == nil {
+		f.mu.Lock()
+		f.failed = append(f.failed, id)
+		f.mu.Unlock()
+	}
+	return err
 }
 
 func (f *fakeCalls) StartRecording(_ context.Context, c core.ConsumerID, id string) (api.CallRecording, bool, error) {

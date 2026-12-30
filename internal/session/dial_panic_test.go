@@ -221,3 +221,37 @@ func TestPanicBetweenDecisionAndByeStillEndsTheLeg(t *testing.T) {
 	p.oneHangup(id)
 	p.checkReleased()
 }
+
+// TestEndFailed: a call that the edge could not hand over ends with internal_error, not as if
+// the consumer had hung up.
+func TestEndFailed(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		t.Run(fmt.Sprintf("answered=%v", up), func(t *testing.T) {
+			p := newPanicRig(t)
+			id, d := p.connect(baseReq())
+			want := core.StatusFailed
+			if up {
+				p.answer(d)
+				want = core.StatusCompleted
+			}
+			if err := p.m.EndFailed(agency, id); err != nil {
+				t.Fatal(err)
+			}
+			if up {
+				wantBye(p.rig, d)
+				d.push(dialog.ByeCompleted{Code: 200})
+			} else {
+				wantCancel(p.rig, d)
+				d.push(dialog.Canceled{Code: 487})
+			}
+			p.waitEnded(id)
+			if h := p.oneHangup(id); h.Status != want || h.Reason != core.ReasonInternalError || h.EndedBy != core.EndedBySystem {
+				t.Errorf("hangup %s/%q/%s", h.Status, h.Reason, h.EndedBy)
+			}
+			var e *Error
+			if err := p.m.EndFailed(agency, id); !errors.As(err, &e) || e.Code != core.ErrNotFound {
+				t.Errorf("a second time: %v", err)
+			}
+		})
+	}
+}

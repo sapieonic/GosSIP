@@ -147,6 +147,9 @@ func TestAdaptersOnTheRealManager(t *testing.T) {
 	if _, err := calls.Hangup(ctx, c, call.Id); code(t, err) != core.ErrNotFound {
 		t.Errorf("Hangup of an ended call: %v", err)
 	}
+	if err := calls.EndFailed(ctx, c, call.Id); code(t, err) != core.ErrNotFound {
+		t.Errorf("EndFailed of an ended call: %v", err)
+	}
 
 	// A refusal before any 1xx is a typed control error with the call's classification.
 	tr.SetScript("+919800000002", simtrunk.Script{NoTrying: true, Final: simtrunk.Final{Code: 486, Q850: 17}})

@@ -43,6 +43,9 @@ type Calls interface {
 	// Hangup sends CANCEL or BYE and returns the call in state ending. A call that is
 	// already ending returns it again; one that has ended returns not_found.
 	Hangup(ctx context.Context, consumer core.ConsumerID, callID string) (api.Call, error)
+	// EndFailed ends a call whose dial the consumer is told has failed: like Hangup, but the
+	// call ends with internal_error, ended by the system.
+	EndFailed(ctx context.Context, consumer core.ConsumerID, callID string) error
 	// StartRecording turns recording on for a live call. started is true when recording was
 	// off (202) and false when it was already on (200). An ended call gives conflict.
 	StartRecording(ctx context.Context, consumer core.ConsumerID, callID string) (rec api.CallRecording, started bool, err error)

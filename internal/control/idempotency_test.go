@@ -253,8 +253,8 @@ func expectReplay(t *testing.T, h *harness, key string, first result) {
 }
 
 // TestDialAnswerThatCannotBeRendered: the call is live but its 201 cannot be written. The
-// answer names the call, the key keeps it, and the edge hangs the call up, since a consumer
-// that got a 500 will not.
+// answer names the call, the key keeps it, and the edge ends the call with internal_error,
+// since a consumer that got a 500 will not.
 func TestDialAnswerThatCannotBeRendered(t *testing.T) {
 	h := newHarness(t)
 	id := ""
@@ -277,6 +277,17 @@ func TestDialAnswerThatCannotBeRendered(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the call was not hung up: %+v, %v", call, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	eventuallyFailed := func() bool {
+		h.calls.mu.Lock()
+		defer h.calls.mu.Unlock()
+		return len(h.calls.failed) == 1 && h.calls.failed[0] == id
+	}
+	for !eventuallyFailed() {
+		if time.Now().After(deadline) {
+			t.Fatal("the call was hung up as if the consumer had asked for it")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
