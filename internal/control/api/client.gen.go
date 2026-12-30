@@ -305,7 +305,8 @@ type ClientInterface interface {
 	// GetHealth Boot id, drain state and (when authenticated) trunk states
 	//
 	// Works without a token, for load balancers and probes: returns status, version, boot id
-	// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+	// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+	// lists its trunks, so a client can check whose token it holds before it changes anything.
 	// With the admin token it lists every trunk with its consumer. A token that is present but
 	// invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 	// HTTP, including while draining (`status: draining`).
@@ -762,7 +763,8 @@ func (c *Client) PutDid(ctx context.Context, number DidNumber, body PutDidJSONRe
 // GetHealth Boot id, drain state and (when authenticated) trunk states
 //
 // Works without a token, for load balancers and probes: returns status, version, boot id
-// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+// lists its trunks, so a client can check whose token it holds before it changes anything.
 // With the admin token it lists every trunk with its consumer. A token that is present but
 // invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 // HTTP, including while draining (`status: draining`).
@@ -1920,7 +1922,8 @@ type ClientWithResponsesInterface interface {
 	// GetHealthWithResponse Boot id, drain state and (when authenticated) trunk states
 	//
 	// Works without a token, for load balancers and probes: returns status, version, boot id
-	// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+	// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+	// lists its trunks, so a client can check whose token it holds before it changes anything.
 	// With the admin token it lists every trunk with its consumer. A token that is present but
 	// invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 	// HTTP, including while draining (`status: draining`).
@@ -3933,7 +3936,8 @@ func (c *ClientWithResponses) PutDidWithResponse(ctx context.Context, number Did
 // GetHealthWithResponse Boot id, drain state and (when authenticated) trunk states
 //
 // Works without a token, for load balancers and probes: returns status, version, boot id
-// and drain state only. With a consumer token it also lists **that consumer's** trunks.
+// and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+// lists its trunks, so a client can check whose token it holds before it changes anything.
 // With the admin token it lists every trunk with its consumer. A token that is present but
 // invalid gets `401` (never a silent downgrade). Always 200 while the process serves
 // HTTP, including while draining (`status: draining`).

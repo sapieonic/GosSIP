@@ -869,9 +869,16 @@ type HandoffRequest struct {
 // Health defines model for Health.
 type Health struct {
 	// BootId Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs.
-	BootId   CommonBootId `json:"boot_id"`
-	Drain    *DrainStatus `json:"drain"`
-	Draining bool         `json:"draining"`
+	BootId CommonBootId `json:"boot_id"`
+
+	// Consumer The consumer whose token was used. Absent without a token and with the admin token, and
+	// from an edge from before this field.
+	//
+	//
+	// Examples: agency, voice-core
+	Consumer *CommonConsumerId `json:"consumer,omitempty"`
+	Drain    *DrainStatus      `json:"drain"`
+	Draining bool              `json:"draining"`
 
 	// StartedAt RFC 3339 date-time in UTC with exactly three fractional digits (milliseconds).
 	//

@@ -5,6 +5,7 @@
   "started_at": "2026-12-08T09:15:00.000Z",
   "draining": false,
   "drain": null,
+  "consumer": "agency",
   "trunks": [
     {
       "consumer": "agency",

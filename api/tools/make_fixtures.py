@@ -302,12 +302,12 @@ write("health-response-public.json", {"status": "ok", "version": "0.1.0", "boot_
       "draining": False, "drain": None}, openapi="#/components/schemas/Health", kind="response", http_status=200,
       note="no token")
 write("health-response-consumer.json", {"status": "ok", "version": "0.1.0", "boot_id": BOOT, "started_at": ts(T0, -3600000),
-      "draining": False, "drain": None, "trunks": [
+      "draining": False, "drain": None, "consumer": "agency", "trunks": [
           {"consumer": "agency", "id": TRUNK, "state": "up", "registration_state": "registered",
            "last_checked_at": ts(T0, -5000), "active_channels": 12},
           {"consumer": "agency", "id": "plivo-backup", "state": "down", "registration_state": "disabled",
            "last_checked_at": ts(T0, -12000), "active_channels": 0}]},
-      openapi="#/components/schemas/Health", kind="response", http_status=200, note="agency token: only agency trunks")
+      openapi="#/components/schemas/Health", kind="response", http_status=200, note="agency token: names agency, and only its trunks")
 drain = {"draining": True, "started_at": ts(T0, 0), "deadline_at": ts(T0, 600000), "active_calls": 37}
 # The callback the same process sent when it started: consumer-level, so no per-call envelope.
 write("callback-edge-started.json", {"event": "edge-started", "event_id": "evt_" + ulid(62), "consumer": "voice-core",
