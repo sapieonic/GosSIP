@@ -107,6 +107,30 @@ describe('a voice service', () => {
     expect(logger.lines.filter((l) => /refused/.test(l.message))).toEqual([]);
   });
 
+  it('asks the same edge process what became of a dial', async () => {
+    const request = { to: PLAN.busy, from: FROM, trunk_id: 'sim', stream_url: `${publicUrl.replace('http', 'ws')}/media` };
+    const first = await service.gossip.calls.create(request, { idempotencyKey: 'attempt-1b' });
+    const again = { idempotencyKey: 'attempt-1b', expectedBootId: first.bootId! };
+    // From another process, which has not seen this edge.
+    const other = new GossipClient({ baseUrl: edge.control, token: TOKEN });
+    expect(await other.calls.create(request, again)).toMatchObject({ replayed: true, call: { id: first.call.id } });
+    // Another body, and another token: refusals that say nothing about the call.
+    await expect(other.calls.create({ ...request, client_ref: 'x' }, again)).rejects.toMatchObject({
+      code: 'unanswered',
+      reason: 'idempotency_conflict',
+      bootIdBeforeDial: first.bootId,
+    });
+    const stranger = new GossipClient({ baseUrl: edge.control, token: 'not-the-token' });
+    await expect(stranger.calls.create(request, again)).rejects.toMatchObject({ code: 'unanswered', reason: 'unauthorized' });
+    // Never dialled, and refused after the key lookup: there is no call.
+    const unknownTrunk = { ...again, idempotencyKey: 'attempt-1c' };
+    await expect(other.calls.create({ ...request, trunk_id: 'other' }, unknownTrunk)).rejects.toMatchObject({
+      code: 'not_found',
+      outcome: 'refused',
+    });
+    await until(() => names(first.call.id).includes('hangup'));
+  });
+
   it('a busy number ends as busy', async () => {
     const { call } = await service.dial('attempt-2', PLAN.busy, FROM, 'sim');
     const hangup = await until(() => eventsOf(call.id).find((e) => e.event === 'hangup'));
@@ -144,6 +168,11 @@ describe('a voice service', () => {
     expect(await onEdge()).toEqual({ trunks: ['sim'], numbers: { [DID]: 'sim' } });
     // The check that runs every few minutes cannot have been it.
     expect(service.sync.status().nextRunAt!.getTime()).toBeGreaterThan(Date.now() + 60_000);
+
+    // Asked with the old boot id, the new process is never told to dial, although its trunk is there.
+    const request = { to: PLAN.tone, from: FROM, trunk_id: 'sim', stream_url: `${publicUrl.replace('http', 'ws')}/media`, client_ref: 'attempt-3' };
+    const repeat = service.gossip.calls.create(request, { idempotencyKey: 'attempt-3', expectedBootId: bootId! });
+    await expect(repeat).rejects.toMatchObject({ code: 'boot_changed', outcome: 'unknown' });
 
     const next = await service.dial('attempt-4', PLAN.busy, FROM, 'sim');
     expect(next.bootId).not.toBe(bootId);
