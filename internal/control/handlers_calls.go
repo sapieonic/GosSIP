@@ -173,24 +173,29 @@ func inviteMaybeSent(callID string, err error) *Error {
 	return e
 }
 
-// failedDial renders the error of a dial and decides whether the key keeps it. The consumer
+// failedDial renders the error of a dial, with what is known about its INVITE when the edge
+// itself failed, and decides whether the key keeps it. The consumer
 // takes a 500 for a failure and will not hang up, so a call that may be left behind it is
 // ended here; its hangup callback follows as for any call.
 func (s *Server) failedDial(ctx context.Context, c core.ConsumerID, e *Error) dialResponse {
-	if e.InviteMaybeSent && e.Code == core.ErrInternalError {
+	switch {
+	case e.Code != core.ErrInternalError:
+	case e.InviteMaybeSent:
 		d := map[string]any{"reason": "invite_maybe_sent"}
 		if id, ok := e.Details["call_id"].(string); ok && id != "" {
 			d["call_id"] = id
 			go s.endCall(context.WithoutCancel(ctx), c, id)
 		}
 		e.Details = d
+	case e.InviteNotSent:
+		e.Details = map[string]any{"reason": "invite_not_sent"}
 	}
 	// guard:M69 an outcome after which an INVITE cannot be ruled out keeps the key
 	return dialResponse{response: s.errorResponse(ctx, e), storable: postSendCodes[e.Code] || e.InviteMaybeSent}
 }
 
-// endCall ends a call with internal_error, whatever is wrong with it. A call that has already ended is not
-// found, which is as good.
+// endCall ends a call with internal_error, whatever is wrong with it. A call that has already
+// ended is not found, which is as good.
 func (s *Server) endCall(ctx context.Context, c core.ConsumerID, id string) {
 	defer func() {
 		if v := recover(); v != nil {

@@ -44,7 +44,8 @@ func (e *Error) ErrorDetails() map[string]any { return e.Details }
 func (e *Error) RetryAfterSeconds() int { return e.RetryAfterS }
 
 // InviteMaybeSent reports MaybeSent to the control API, which then keeps the outcome under the
-// request's Idempotency-Key (ADR 0046).
+// request's Idempotency-Key (ADR 0046). False is a promise that no INVITE was sent: the client is
+// told so and may dial again.
 func (e *Error) InviteMaybeSent() bool { return e.MaybeSent }
 
 // Pre1xxFailure is the error of Dial for an attempt that ended before any 1xx: a final

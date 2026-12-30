@@ -36,7 +36,9 @@ type Calls interface {
 	// "trunk"), destination_not_allowed, draining, trunk_down, quota_exceeded,
 	// capacity_exceeded (all before any INVITE), then auth_rejected, refused, rate_limited,
 	// not_sent (after the INVITE; see Pre1xxError for building them). An internal_error after
-	// which an INVITE cannot be ruled out has InviteMaybeSent set, and call_id in its details.
+	// which an INVITE cannot be ruled out has InviteMaybeSent set, and call_id in its details;
+	// one before which certainly none left has InviteNotSent set (or, for a Coded error,
+	// InviteMaybeSent() false).
 	Dial(ctx context.Context, consumer core.ConsumerID, req api.CallCreateRequest) (api.Call, error)
 	// Get returns a live call or one that ended less than 24 h ago.
 	Get(ctx context.Context, consumer core.ConsumerID, callID string) (api.Call, error)

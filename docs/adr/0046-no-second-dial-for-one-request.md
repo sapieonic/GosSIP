@@ -30,10 +30,14 @@ expects the stored outcome, not a second call to the same person. Two gaps were 
    the boot id they knew before the first request, and a client that knew none does not repeat.
 2. **The failure says whether an INVITE can be ruled out.** An `internal_error` of a dial has
    `details.reason: invite_maybe_sent` when it cannot, and `details.call_id` when there is a call.
+   It has `invite_not_sent` when certainly no INVITE left: the client can then close the attempt,
+   for which no callback will ever come. No reason means unknown, and covers what the control API
+   cannot tell (a panic before it enters `Dial`, or in its middleware) and older edges.
    The mark is set by the code that knows: the call from the moment it hands the INVITE over,
-   the control API from the moment it enters `Dial`. It is not derived from the error code.
+   the control API from the moment it enters `Dial`. It is not derived from the error code, and
+   `invite_not_sent` is not derived from the absence of the other mark: the call's code must say it.
 3. **A marked outcome is stored** under the key like a `201`, so a repeat replays it. An
-   `internal_error` without the mark is not stored: nothing was sent, and the same key may dial.
+   `internal_error` with `invite_not_sent` is not stored, and the same key may dial.
 4. **The edge ends the call it could not hand over.** The consumer takes a 500 for a failure and
    will not hang up. The call is cancelled or hung up, and its `hangup` callback
    (`internal_error`, ended by `system`) goes to the call's own URLs. This also holds when the call
@@ -53,6 +57,9 @@ expects the stored outcome, not a second call to the same person. Two gaps were 
 - **Persist the keys on disk.** The key would have to be on disk before every INVITE, on the path of
   every dial, and a key whose process died before the outcome was known still has no answer to
   replay. Refusing the repeat needs no state.
+- **Say only `invite_maybe_sent`, and let its absence mean "nothing was sent".** This is what this ADR
+  said first. A client cannot tell that from an older edge that says nothing, so it had to keep the
+  attempt open for good.
 - **A new error code for the mismatch.** Clients already handle `idempotency_conflict` with a
   `details.reason`; a new code would say nothing more.
 - **Put the boot id into the key by convention.** A key made for the old process is still an unknown
@@ -63,8 +70,8 @@ expects the stored outcome, not a second call to the same person. Two gaps were 
 - A consumer that repeats a dial only with the header cannot call twice for one request. It still does not learn whether the first request rang the phone before the restart; it must
   treat that attempt as unknown.
 - **An older edge ignores the header**, and nothing in its answer says so. Clients keep the check of
-  `GET /v1/health` before a repeat, and treat any 500 of such an edge as a call that may have gone
-  out.
+  `GET /v1/health` before a repeat. They treat any 500 without a reason, which is all that such an
+  edge sends, as a call that may have gone out.
 - A marked 500 without `call_id` is possible when `Dial` itself panicked. The key is then used up
   although perhaps nothing was sent: a call not made is better than one made twice.
 - A response without `X-Gossip-Boot-Id` is not the edge's. A proxy's 502 or 504 says nothing about the

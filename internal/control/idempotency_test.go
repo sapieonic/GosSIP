@@ -218,11 +218,48 @@ func TestIdempotencyPanicBeforeDialReleasesKey(t *testing.T) {
 	h.srv.urls = nil // the URL check, the last step before the dial, panics
 	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p")
 	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
-	if len(r.errDetails(t)) != 0 || h.calls.dialCount() != 0 {
+	if len(r.errDetails(t)) != 0 || h.calls.dialCount() != 0 { // no reason: unknown
 		t.Fatalf("details %v, %d dials", r.errDetails(t), h.calls.dialCount())
 	}
 	h.srv.urls = urls
 	expectStatus(t, h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p"), http.StatusCreated)
+}
+
+// TestInviteReason: a 500 of a dial says whether an INVITE was sent only when the edge knows,
+// and never that none was when one cannot be ruled out.
+func TestInviteReason(t *testing.T) {
+	both := &Error{Code: core.ErrInternalError, InviteMaybeSent: true, InviteNotSent: true}
+	tests := []struct {
+		name   string
+		err    error
+		status int
+		reason any
+	}{
+		{"the session failed before the INVITE", &session.Error{Code: core.ErrInternalError}, 500, "invite_not_sent"},
+		{"wrapped", fmt.Errorf("dial: %w", &session.Error{Code: core.ErrInternalError}), 500, "invite_not_sent"},
+		{"the session failed after it", &session.Error{Code: core.ErrInternalError, MaybeSent: true}, 500, "invite_maybe_sent"},
+		{"a doubt wins", both, 500, "invite_maybe_sent"},
+		{"an error that does not say", errBackend, 500, nil},
+		{"an unmarked error", &Error{Code: core.ErrInternalError}, 500, nil},
+		{"another code", &session.Error{Code: core.ErrDraining}, 503, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.calls.dialHook = func(context.Context, core.ConsumerID, api.CallCreateRequest) (api.Call, bool, error) {
+				return api.Call{}, true, tc.err
+			}
+			r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "k")
+			expectStatus(t, r, tc.status)
+			if got := r.errDetails(t)["reason"]; got != tc.reason {
+				t.Errorf("details.reason %v, want %v", got, tc.reason)
+			}
+			// What is stored was maybe sent, and the other way round.
+			if stored := h.srv.idem.len() == 1; stored != (tc.reason == "invite_maybe_sent") {
+				t.Errorf("stored %v with reason %v", stored, tc.reason)
+			}
+		})
+	}
 }
 
 // TestIdempotencyPanicInDialKeepsKey: once Dial was entered an INVITE cannot be ruled out, so
