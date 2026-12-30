@@ -1,5 +1,5 @@
 import type { Did, DidConfig, Trunk, TrunkConfig } from '../types.js';
-import { canonicalJson } from './desired.js';
+import { asSet, canonicalJson } from './desired.js';
 
 /** What this process knows about a trunk it pushed under the current boot id. */
 export interface PushedTrunk {
@@ -24,8 +24,8 @@ export type PutReason = 'missing' | 'first_push' | 'changed' | 'drift' | 'replac
  * change with DNS, so only "still the default" is kept.
  */
 export function trunkView(config: TrunkConfig, trunk: Trunk): string {
-  const defaultSources = canonicalJson(trunk.resolved_addresses.map((a) => `${a}/32`));
-  const sources = canonicalJson(trunk.inbound_source_cidrs);
+  const defaultSources = canonicalJson(asSet(trunk.resolved_addresses.map((a) => `${a}/32`)));
+  const sources = canonicalJson(asSet(trunk.inbound_source_cidrs));
   return canonicalJson({
     host: trunk.host,
     port: trunk.port,
@@ -35,8 +35,8 @@ export function trunkView(config: TrunkConfig, trunk: Trunk): string {
     number_format: trunk.number_format,
     country_code: trunk.country_code,
     caller_id_header: trunk.caller_id_header,
-    allowed_prefixes: trunk.allowed_prefixes,
-    allowed_caller_ids: trunk.allowed_caller_ids,
+    allowed_prefixes: asSet(trunk.allowed_prefixes),
+    allowed_caller_ids: asSet(trunk.allowed_caller_ids),
     inbound_source_cidrs: config.inbound_source_cidrs?.length ? sources : sources === defaultSources,
     max_channels: trunk.max_channels,
     cps: trunk.cps,

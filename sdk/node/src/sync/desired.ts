@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { E164, TRUNK_ID } from '../ids.js';
 import type { DidConfig, TrunkConfig } from '../types.js';
 
 /** What the application wants the edge to have. */
@@ -19,10 +20,21 @@ export interface DesiredItem<C> {
   digest: string;
 }
 
+/** An entry of the source that cannot be sent. What it is about stays on the edge as it is. */
 export interface InvalidItem {
   kind: 'trunk' | 'did';
+  /** As the source gave it, or `(entry 3)` when there is no text to show. */
   id: string;
-  problem: 'duplicate_in_source' | 'no_id_in_source' | 'not_serialisable';
+  problem:
+    /** No id, or one the edge could not have, such as a number without its `+`. */
+    | 'no_id_in_source'
+    | 'invalid_id_in_source'
+    | 'duplicate_in_source'
+    /** No `config`, or one that is not an object. */
+    | 'no_config_in_source'
+    /** A number whose `config.trunk_id` is missing or cannot be the id of a trunk. */
+    | 'invalid_trunk_id_in_source'
+    | 'not_serialisable';
 }
 
 export interface Desired {
@@ -30,7 +42,7 @@ export interface Desired {
   /** `undefined`: the source does not manage numbers. */
   dids: Map<string, DesiredItem<DidConfig>> | undefined;
   invalid: InvalidItem[];
-  /** An entry without an id could be any item on the edge, so nothing of its kind may be deleted. */
+  /** An entry without a usable id could be any item on the edge, so nothing of its kind may be deleted. */
   unidentified: { trunk: boolean; did: boolean };
   /** Digest of everything, to see whether the source changed while a run was at work. */
   digest: string;
@@ -57,6 +69,30 @@ export function canonicalJson(value: unknown): string {
   );
 }
 
+/**
+ * Lists the edge uses as sets: a destination, a caller id or a source address matches any entry
+ * (internal/trunks target.go and sources.go). It compares them in order, though, and replaces the
+ * trunk when a query without ORDER BY returns the rows differently. `codecs` is not among them:
+ * its order is a preference.
+ */
+const SETS = ['allowed_prefixes', 'allowed_caller_ids', 'inbound_source_cidrs'] as const;
+
+/** Sorted, without repeats; anything that is not a list of strings is left for the edge to refuse. */
+export function asSet<T>(list: T): T {
+  if (!Array.isArray(list) || !list.every((v) => typeof v === 'string')) return list;
+  return [...new Set(list)].sort() as T;
+}
+
+/** The trunk as it is sent: the same trunk always reads the same. An empty set means the same as none. */
+function canonicalTrunk(config: TrunkConfig): TrunkConfig {
+  const out = { ...config };
+  for (const name of SETS) {
+    out[name] = asSet(out[name]);
+    if (out[name] === undefined || out[name]?.length === 0) delete out[name];
+  }
+  return out;
+}
+
 /** Checks and indexes what the source returned. Throws when it is not usable as a whole. */
 export function readDesired(data: unknown, digester: Digester): Desired {
   const { trunks, dids } = (data ?? {}) as { trunks?: unknown; dids?: unknown };
@@ -66,30 +102,51 @@ export function readDesired(data: unknown, digester: Digester): Desired {
   const invalid: InvalidItem[] = [];
   const unidentified = { trunk: false, did: false };
 
-  const index = <C>(kind: 'trunk' | 'did', idField: string, entries: unknown[]): Map<string, DesiredItem<C>> => {
+  // A mistake in the mapping (a column that was renamed, a number without its `+`) must never look like
+  // a wish to delete. So an entry is either usable, or it protects whatever it can be about: its own
+  // item when the id is good, everything of its kind when it is not.
+  const index = <C>(
+    kind: 'trunk' | 'did',
+    idField: string,
+    idPattern: RegExp,
+    entries: unknown[],
+    problemOf: (config: C) => InvalidItem['problem'] | undefined,
+    canonical: (config: C) => C,
+  ): Map<string, DesiredItem<C>> => {
     const items = new Map<string, DesiredItem<C>>();
     const seen = new Set<string>();
     const repeated = new Set<string>();
-    const unusable = new Set<string>();
+    const unusable = new Map<string, InvalidItem['problem']>();
     for (const [i, entry] of entries.entries()) {
-      const record = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
+      const record = isRecord(entry) ? entry : {};
       const id = record[idField];
-      if (typeof id !== 'string' || id === '') {
+      if (typeof id !== 'string' || !idPattern.test(id)) {
+        const missing = id === undefined || id === null || id === '';
         unidentified[kind] = true;
-        invalid.push({ kind, id: `(entry ${i})`, problem: 'no_id_in_source' });
+        invalid.push({
+          kind,
+          id: typeof id === 'string' && id !== '' ? id : `(entry ${i})`,
+          problem: missing ? 'no_id_in_source' : 'invalid_id_in_source',
+        });
         continue;
       }
       if (seen.has(id)) repeated.add(id);
       seen.add(id);
+      const given = record['config'];
+      const problem = isRecord(given) ? problemOf(given as C) : 'no_config_in_source';
+      if (problem) {
+        unusable.set(id, problem);
+        continue;
+      }
       try {
-        const config = (record['config'] ?? {}) as C;
+        const config = canonical(given as C);
         items.set(id, { config, digest: digester.of(config) });
       } catch {
         // A BigInt from a database driver, a cycle: this one cannot be sent, the others can.
-        unusable.add(id);
+        unusable.set(id, 'not_serialisable');
       }
     }
-    for (const id of unusable) if (!repeated.has(id)) invalid.push({ kind, id, problem: 'not_serialisable' });
+    for (const [id, problem] of unusable) if (!repeated.has(id)) invalid.push({ kind, id, problem });
     // Which copy is right is not for the SDK to guess: the item stays as it is on the edge.
     for (const id of repeated) {
       items.delete(id);
@@ -98,8 +155,18 @@ export function readDesired(data: unknown, digester: Digester): Desired {
     return items;
   };
 
-  const trunkItems = index<TrunkConfig>('trunk', 'id', trunks);
-  const didItems = dids === undefined ? undefined : index<DidConfig>('did', 'number', dids);
+  const trunkItems = index<TrunkConfig>('trunk', 'id', TRUNK_ID, trunks, () => undefined, canonicalTrunk);
+  const didItems =
+    dids === undefined
+      ? undefined
+      : index<DidConfig>(
+          'did',
+          'number',
+          E164,
+          dids,
+          ({ trunk_id: id }) => (typeof id === 'string' && TRUNK_ID.test(id) ? undefined : 'invalid_trunk_id_in_source'),
+          (config) => config,
+        );
   const digests = (items: Map<string, DesiredItem<unknown>>) => [...items].map(([id, i]) => [id, i.digest]).sort();
   return {
     trunks: trunkItems,
@@ -108,4 +175,8 @@ export function readDesired(data: unknown, digester: Digester): Desired {
     unidentified,
     digest: digester.of([digests(trunkItems), didItems && digests(didItems), invalid]),
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -2,7 +2,7 @@ import { type GossipClient, isNotFound } from '../client.js';
 import { GossipApiError, GossipConnectionError, GossipError } from '../errors.js';
 import type { Did, DidConfig, Trunk, TrunkConfig } from '../types.js';
 import { didDiffers, pushedTrunk, type PutReason, trunkPutReason } from './compare.js';
-import type { Desired, DesiredItem } from './desired.js';
+import type { Desired, DesiredItem, InvalidItem } from './desired.js';
 import { asRunFailure, type Epoch, isUnknown, itemKey, jitter, type Run, type Work } from './run.js';
 import type { SyncItemStatus, SyncResult } from './types.js';
 
@@ -24,6 +24,8 @@ export interface PassContext {
   result: (result: SyncResult, acted: boolean) => void;
   /** For which kinds the source returned nothing although the edge has some. */
   emptySource: (kinds: { trunk: boolean; did: boolean }) => void;
+  /** Entries of the source that cannot be used; called on every pass, also with none. */
+  invalidSource: (items: readonly InvalidItem[]) => void;
 }
 
 /** Brings the edge from what it has to what the source wants, item by item. */
@@ -80,6 +82,7 @@ export class Pass {
         [...this.#edgeDids.values()].some((d) => stays(d.trunk_id)),
     };
     this.#c.emptySource(empty);
+    this.#c.invalidSource(invalid);
     const mayDelete = this.#c.deleteUnknown && !empty.trunk && !unidentified.trunk;
     const mayDeleteDids = mayDelete && !unidentified.did;
 

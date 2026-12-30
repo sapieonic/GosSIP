@@ -234,8 +234,8 @@ describe('bad data', () => {
     expect(replica.outcomes).toEqual([
       `did:${number(1)} synced`,
       `did:${number(2)} blocked trunk_not_on_edge`,
-      'did:12 rejected invalid_input',
-      'trunk:bad id! rejected invalid_input',
+      'did:12 rejected invalid_id_in_source',
+      'trunk:bad id! rejected invalid_id_in_source',
       'trunk:good synced',
       'trunk:no-channels rejected invalid_request',
       'trunk:private rejected invalid_trunk_host',
@@ -470,7 +470,7 @@ describe('the source', () => {
       [number(1), 'rejected', 'not_serialisable'],
       ['b', 'rejected', 'not_serialisable'],
     ]);
-    expect(replica.errors).toEqual([]);
+    expect(replica.errors.map((e) => e.phase)).toEqual(['invalid_source']);
   });
 
   it('with the same id twice leaves that item alone', async () => {

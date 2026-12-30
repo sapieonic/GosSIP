@@ -60,7 +60,16 @@ export interface TrunkSyncOptions {
   onError?: (error: unknown, context: { phase: SyncErrorPhase }) => void;
 }
 
-export type SyncErrorPhase = 'edge' | 'auth' | 'source' | 'empty_source' | 'lock' | 'internal';
+export type SyncErrorPhase =
+  | 'edge'
+  | 'auth'
+  /** The source threw, hung, or did not return lists. */
+  | 'source'
+  | 'empty_source'
+  /** The source returned entries that cannot be used. What they may be about is not deleted. */
+  | 'invalid_source'
+  | 'lock'
+  | 'internal';
 
 export type SyncItemStatus =
   /** The edge has it as the source wants it. */

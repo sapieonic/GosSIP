@@ -4,8 +4,8 @@ import { GossipError, GossipInputError } from '../errors.js';
 import { BOOT_ID } from '../ids.js';
 import { guarded, type Logger } from '../logger.js';
 import { numberProblem, type NumberRange } from '../options.js';
-import { maskNumber } from '../redact.js';
-import { type Desired, Digester, readDesired } from './desired.js';
+import { maskNumber, redactText } from '../redact.js';
+import { type Desired, Digester, type InvalidItem, readDesired } from './desired.js';
 import { Pass, type PassContext } from './pass.js';
 import { asRunFailure, BootChanged, emptyWork, Epoch, itemKey, jitter, merge, Run, RunFailure, type Work } from './run.js';
 import type {
@@ -100,6 +100,8 @@ export class TrunkSync {
   #lastCompleteAt: number | undefined;
   #draining = false;
   #empty = { trunk: false, did: false };
+  /** The unusable entries that `onError` was told of, so that it hears of them once. */
+  #invalid = '';
 
   constructor(options: TrunkSyncOptions) {
     const given = (name: NumericOption, otherwise: number, range?: NumberRange): number => {
@@ -571,6 +573,7 @@ export class TrunkSync {
       over: () => run.bootChanged || run.stopped || run.failure !== undefined,
       result: (result, acted) => this.#result(epoch, result, acted),
       emptySource: (kinds) => this.#setEmptySource(kinds),
+      invalidSource: (items) => this.#setInvalidSource(items),
     };
   }
 
@@ -585,6 +588,18 @@ export class TrunkSync {
     this.#empty = empty;
   }
 
+  #setInvalidSource(items: readonly InvalidItem[]): void {
+    const names = items.map(({ kind, id, problem }) => `${kind} ${shown(kind, id)}: ${problem}`);
+    const all = names.join(', ');
+    if (all === this.#invalid) return;
+    this.#invalid = all;
+    if (items.length === 0) return;
+    const some = names.slice(0, 5).join(', ') + (names.length > 5 ? ', ...' : '');
+    const text = `the source returned ${items.length} entries that cannot be used, and nothing they may stand for is deleted (${some})`;
+    this.#log.error({ entries: items.length }, `gossip: ${text}`);
+    this.#error(new Error(text), 'invalid_source');
+  }
+
   #result(epoch: Epoch, result: SyncResult, acted: boolean): void {
     const key = itemKey(result.kind, result.id);
     const before = epoch.items.get(key);
@@ -594,7 +609,7 @@ export class TrunkSync {
     if (same && !acted) return;
     const fields = {
       kind: result.kind,
-      id: result.kind === 'did' ? maskNumber(result.id) : result.id,
+      id: shown(result.kind, result.id),
       status: result.status,
       code: result.code,
       field: result.field,
@@ -619,6 +634,11 @@ export class TrunkSync {
       failed(error);
     }
   }
+}
+
+/** An id as it may appear in logs. `(entry 3)` is no number and stays readable. */
+function shown(kind: 'trunk' | 'did', id: string): string {
+  return kind === 'did' && !id.startsWith('(') ? maskNumber(id) : redactText(id);
 }
 
 /** For logs. The message of a foreign error can hold anything, a connection string for example. */
