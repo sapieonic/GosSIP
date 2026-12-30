@@ -2,8 +2,8 @@
 
 GosSIP streams a call's audio over a WebSocket that **it** opens to your `stream_url` once the call
 is answered. The SDK's media module takes that socket from your server and gives you typed events
-and safe ways to send. The contract is [`api/asyncapi.yaml`](../../../api/asyncapi.yaml); section 7
-of the [consumer guide](../../../docs/consumer-guide.md) explains it.
+and safe ways to send. The contract is [`api/asyncapi.yaml`](https://github.com/sapieonic/GosSIP/blob/main/api/asyncapi.yaml); section 7
+of the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md) explains it.
 
 - `MediaCallRegistry` follows calls across reconnects. Use this one.
 - `MediaSession` is a single socket, if you want to handle reconnects yourself.
@@ -87,7 +87,8 @@ app.get(
 ```
 
 An error in `preValidation` is answered with 500, which the edge treats like any refusal. Register the route outside the
-scope of your own authentication hooks: the edge sends a signature, not your tokens.
+scope of your own authentication hooks: the edge sends a signature, not your tokens. The routes for callbacks and
+inbound offers are in [`examples/fastify.ts`](../examples/fastify.ts).
 
 ### What to know about the upgrade
 

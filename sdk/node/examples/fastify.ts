@@ -1,4 +1,3 @@
-import websocket from '@fastify/websocket';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   answerInboundOffer,
@@ -7,13 +6,14 @@ import {
   handleOnce,
   type InboundOfferAnswer,
   type InboundOfferCallback,
-  MEDIA_SUBPROTOCOL,
   type MediaCallRegistry,
   type NonceStore,
   parseCallback,
   type TrunkSync,
   verifyRequest,
 } from '@magick-comms/gossip-sdk';
+
+// The callbacks and offers of the edge. The media socket is a route of its own: see docs/media.md.
 
 export interface GossipRoutesOptions {
   consumer: string;
@@ -33,12 +33,11 @@ export async function addGossipRoutes(app: FastifyInstance, options: GossipRoute
 
   /** Answers 401, or 503 when the nonce store is down, and then no handler runs. */
   async function verify(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
-    const isUpgrade = request.method === 'GET';
     const verified = await verifyRequest({
-      method: isUpgrade ? 'GET' : 'POST',
-      url: (isUpgrade ? publicUrl.replace(/^http/, 'ws') : publicUrl) + request.url,
+      method: 'POST',
+      url: publicUrl + request.url,
       headers: request.headers,
-      rawBody: request.body as Buffer | undefined,
+      rawBody: request.body as Buffer,
       consumer,
       secrets,
       nonceStore: nonces,
@@ -47,8 +46,6 @@ export async function addGossipRoutes(app: FastifyInstance, options: GossipRoute
     request.log.warn({ reason: verified.reason }, 'request refused');
     return reply.code(verified.httpStatus).send();
   }
-
-  // --- Callbacks and offers ---
 
   // A plugin of its own: the raw body is only for these routes, the others keep Fastify's JSON parser.
   await app.register(async (routes) => {
@@ -80,24 +77,5 @@ export async function addGossipRoutes(app: FastifyInstance, options: GossipRoute
       const { status, body } = await answerInboundOffer(offer, options.onOffer, receivedAtMs === undefined ? {} : { receivedAtMs });
       return reply.code(status).send(body);
     });
-  });
-
-  // --- Media ---
-
-  // Your service may have registered it already, for paths of its own: then add only `handleProtocols` there.
-  await app.register(websocket, {
-    options: {
-      maxPayload: 256 * 1024,
-      handleProtocols: (offered) => (offered.has(MEDIA_SUBPROTOCOL) ? MEDIA_SUBPROTOCOL : false),
-    },
-  });
-  await app.register(async (routes) => {
-    routes.addHook('preValidation', verify);
-    routes.addHook('preValidation', async (_request, reply) => {
-      if (media.isClosed) return reply.code(503).send(); // the edge tries again and finds another replica
-      return undefined;
-    });
-    routes.setErrorHandler((_error, _request, reply) => reply.code(503).send());
-    routes.get('/media', { websocket: true }, (socket) => void media.accept(socket));
   });
 }

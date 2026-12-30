@@ -1,21 +1,20 @@
 import { EventEmitter, once } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import * as nodeHttp from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import websocket from '@fastify/websocket';
+import Fastify from 'fastify';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as ws from 'ws';
 import { MEDIA_SUBPROTOCOL, MediaCallRegistry, type MediaCall } from '../../src/media/index.js';
-import { FakeMedia } from '../../src/testing/media.js';
+import { FakeMedia } from '../../src/testing/index.js';
 import { EdgePlayout, docsBlocks, resumedFrame, runSample, startFrame, stopFrame } from './support.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const { name } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string };
-// Development dependencies only for the Fastify variant.
-const hasFastify = ['fastify', '@fastify/websocket'].every((id) => existsSync(join(root, 'node_modules', id)));
-const hasFakeMedia = readFileSync(join(root, 'src/testing/index.ts'), 'utf8').includes("'./media.js'");
 
 type Verify = (input: Record<string, unknown>) => Promise<unknown>;
 const names = { consumer: 'agency', secrets: ['a secret'], nonceStore: {} };
@@ -70,7 +69,7 @@ describe('the code in docs/media.md', () => {
   it('fits the real types', () => {
     const declarations = `
       import type * as sdk from '${name}';
-      ${hasFastify ? "declare const app: import('fastify').FastifyInstance;" : ''}
+      declare const app: import('fastify').FastifyInstance;
       declare const server: import('node:http').Server, logger: sdk.Logger;
       declare const consumer: string, secrets: string[], nonceStore: sdk.NonceStore;
       declare const event: sdk.HangupCallback, alaw: Buffer;
@@ -78,12 +77,9 @@ describe('the code in docs/media.md', () => {
       declare const recogniser: { write(audio: Buffer): void }, menu: { press(digit: string): void };
       declare const prompts: { finished(name: string, cleared: boolean): void };
       declare const bot: { pause(): void; repeatLastPrompt(): void; dispose(): void };`;
-    const blocks = docsBlocks.filter(
-      (block) => (hasFastify || !block.includes('@fastify')) && (hasFakeMedia || !block.includes('FakeMedia')),
-    );
-    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    expect(docsBlocks.length).toBeGreaterThanOrEqual(5);
     const files = new Map(
-      blocks.map((block, i) => {
+      docsBlocks.map((block, i) => {
         const ambient = ['media: sdk.MediaCallRegistry', 'call: sdk.MediaCall']
           .filter((declaration) => !block.includes(`const ${declaration.split(':')[0]} =`))
           .map((declaration) => `declare const ${declaration};`);
@@ -179,19 +175,17 @@ describe('the code in docs/media.md', () => {
     expect(seen).toEqual(['audio', 'dtmf', 'interrupted', 'resumed', 'ended']);
   });
 
-  it.runIf(hasFastify)('does the same as routes of Fastify, next to another carrier', async () => {
-    // Not by a literal, which would have to be there for the type check.
-    const load = async (id: string) => ((await import(id)) as { default: unknown }).default;
-    const app = ((await load('fastify')) as () => FastifyLike)();
+  it('does the same as routes of Fastify, next to another carrier', async () => {
+    const app = Fastify();
     closers.push(() => app.close());
     const media = new MediaCallRegistry();
     const verify = vi.fn<Verify>(async () => ({ ok: true }));
     await runSample(
       "import websocket from '@fastify/websocket'",
-      { '@fastify/websocket': await load('@fastify/websocket'), [name]: { verifyRequest: verify } },
+      { '@fastify/websocket': websocket, [name]: { verifyRequest: verify } },
       { ...names, app, media },
     );
-    app.get('/other-carrier', { websocket: true }, echo);
+    app.get('/other-carrier', { websocket: true }, (socket) => void echo(socket));
     await app.listen({ port: 0, host: '127.0.0.1' });
 
     const other = await open(app.server, '/other-carrier');
@@ -292,10 +286,3 @@ describe('the loop for synthesised speech', () => {
     next.stop();
   });
 });
-
-interface FastifyLike {
-  server: nodeHttp.Server;
-  get(path: string, options: { websocket: true }, handler: (socket: ws.WebSocket) => unknown): unknown;
-  listen(options: { port: number; host: string }): Promise<unknown>;
-  close(): Promise<unknown>;
-}

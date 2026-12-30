@@ -1,12 +1,17 @@
+import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { addGossipRoutes, type GossipRoutesOptions } from '../examples/fastify.js';
-import { MEDIA_SUBPROTOCOL, MediaCallRegistry, MemoryEventStore, MemoryNonceStore, streamAnswer, TrunkSync } from '../src/index.js';
+import { MEDIA_SUBPROTOCOL, MediaCallRegistry, MemoryEventStore, MemoryNonceStore, streamAnswer, TrunkSync, verifyRequest } from '../src/index.js';
 import { FakeEdge, newId, signRequest } from '../src/testing/index.js';
+import { runSample } from './media/support.js';
 import { clientFor, fixture, freePort } from './support.js';
 
-// The Fastify example, over real sockets.
+// The Fastify example over real sockets, on one server with the media route of docs/media.md.
+
+/** What docs/media.md takes for the address of the service. */
+const MEDIA_URL = 'wss://bot.example.com';
 
 const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -21,11 +26,12 @@ async function setUp(overrides: Partial<GossipRoutesOptions> = {}) {
   const media = new MediaCallRegistry({});
   const onEvent = vi.fn(async () => {});
   const app = Fastify();
+  const nonces = overrides.nonces ?? new MemoryNonceStore();
   await addGossipRoutes(app, {
     consumer: edge.consumer,
     secrets: edge.secrets,
     publicUrl,
-    nonces: new MemoryNonceStore(),
+    nonces,
     events: new MemoryEventStore(),
     sync,
     media,
@@ -33,6 +39,11 @@ async function setUp(overrides: Partial<GossipRoutesOptions> = {}) {
     onOffer: async () => streamAnswer({ stream_url: 'wss://voice.example.com/media' }),
     ...overrides,
   });
+  await runSample(
+    "import websocket from '@fastify/websocket'",
+    { '@fastify/websocket': websocket, '@magick-comms/gossip-sdk': { verifyRequest } },
+    { app, media, consumer: edge.consumer, secrets: edge.secrets, nonceStore: nonces },
+  );
   app.post('/other', async (request) => ({ parsed: request.body }));
   await app.listen({ port, host: '127.0.0.1' });
   closers.push(async () => {
@@ -41,7 +52,7 @@ async function setUp(overrides: Partial<GossipRoutesOptions> = {}) {
     await sync.stop();
   });
   const signed = (path: string, method: 'POST' | 'GET', body?: unknown) =>
-    signRequest({ method, url: (method === 'GET' ? publicUrl.replace('http', 'ws') : publicUrl) + path, body, consumer: edge.consumer, secrets: edge.secrets });
+    signRequest({ method, url: (method === 'GET' ? MEDIA_URL : publicUrl) + path, body, consumer: edge.consumer, secrets: edge.secrets });
   const connect = (path: string, headers: Record<string, string>) => {
     const socket = new WebSocket(publicUrl.replace('http', 'ws') + path, MEDIA_SUBPROTOCOL, { headers });
     return new Promise<WebSocket | number>((resolve) => {
@@ -91,7 +102,7 @@ describe('the Fastify example', () => {
     expect(await connect('/media', {})).toBe(401);
   });
 
-  it('hands a signed media socket to the registry, once, and none after close', async () => {
+  it('works next to the media route: hands a signed socket to the registry, once, and none after close', async () => {
     const { media, signed, connect } = await setUp();
     const { headers } = signed('/media?t=a%20b', 'GET');
     const socket = (await connect('/media?t=a%20b', headers)) as WebSocket;

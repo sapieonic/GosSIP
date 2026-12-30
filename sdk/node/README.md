@@ -14,7 +14,7 @@ your tenants, your database and your web framework stay yours. It is not publish
 | `verifyRequest`, `parseCallback`, `handleOnce` | Signed callbacks, each handled once |
 | `answerInboundOffer`, `streamAnswer`, `rejectAnswer` | Inbound calls, inside the edge's time limit |
 | `MediaCallRegistry` | Live audio across reconnects: [docs/media.md](docs/media.md) |
-| `@magick-comms/gossip-sdk/testing` | `FakeEdge` and `signRequest` for your own tests |
+| `@magick-comms/gossip-sdk/testing` | `FakeEdge`, `FakeMedia` and `signRequest` for your own tests |
 
 The protocol itself is explained in the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md).
 
@@ -363,9 +363,10 @@ function refuse(socket: Duplex, status: number): void {
 }
 ```
 
-**With Fastify**, take [`examples/fastify.ts`](examples/fastify.ts) (needs `@fastify/websocket`), which is tested the same way. The signature covers
-the raw body, so the callbacks are in a plugin of their own with a parser that leaves the body alone, and both they and the media route call
-`verifyRequest` in `preValidation`. On shutdown call `media.close()` before `app.close()`, and `sync.stop()` last.
+**With Fastify**, take [`examples/fastify.ts`](examples/fastify.ts) for the callbacks and offers, and the route in
+[docs/media.md](docs/media.md#with-fastify) for the media socket. Both are tested, on one server. The signature covers the raw
+body, so the callbacks are in a plugin of their own with a parser that leaves the body alone, and `verifyRequest` runs in
+`preValidation`. On shutdown call `media.close()` before `app.close()`, and `sync.stop()` last.
 
 What to keep when you adapt them:
 
@@ -387,6 +388,8 @@ What to keep when you adapt them:
 - **On a server that has other WebSocket paths, leave those alone.** The example owns its server and answers 404 to every foreign
   upgrade. Node.js calls all `upgrade` listeners for each request, so on a shared server yours must return without touching the
   socket when the path is not its own; otherwise it breaks the sockets of the others.
+- **Pace your audio.** `sendAudio` returns `queue_full` and sends nothing when the edge's 2 s of unplayed audio are full. Speech synthesis is
+  faster than real time, so use the loop in [docs/media.md](docs/media.md#send), and `playClip` for prepared audio.
 - **Start the sync when the server listens.** It does not matter whether the edge is up yet.
 
 ## What happens when…
@@ -557,6 +560,9 @@ export async function survivesARestart(loadTrunks: TrunkSource): Promise<string[
 `FakeEdge` keeps trunks, numbers and calls in memory like the edge, delivers signed callbacks to your server, and can
 restart, go down, lose answers and fail on demand. The end-to-end tests send the same requests to it and to the real edge and compare the answers.
 It has no SIP and no audio.
+
+`FakeMedia` is the edge's end of one call's audio: it hands a socket to your `MediaCallRegistry`, speaks, presses keys, plays what
+you send in real time, and can drop the connection. See [docs/media.md](docs/media.md#testing-your-media-code).
 
 It refuses the requests the real edge refuses, with the same status, `field` and `problem`: the limits of the bodies come from the
 contract, and random requests go to both in the SDK's own tests. To check your stream, callback and offer URLs, too, give it the
