@@ -260,8 +260,9 @@ export class GossipResponseError extends GossipError {
  * `calls.create` with `expectedBootId` could not find out what became of the earlier dial, and has
  * not placed a call that it knows of. The outcome of the earlier dial stays `unknown`.
  *
- * - `boot_changed`: another edge process runs now. The call, if there was one, has ended with the old
- *   process, and the key is forgotten. Nothing was sent. A new attempt needs a new key.
+ * - `boot_changed`: another edge process runs now, and it has dialled nothing. The first dial may still
+ *   have rung the phone before the old process ended; nobody can tell any more. Whether to call
+ *   again is your decision, and needs a new key.
  * - `unanswered`: no answer about the call; `reason` has the code of the last error. You may ask
  *   again if `bootIdBeforeDial` is set.
  */

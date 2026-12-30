@@ -458,8 +458,9 @@ then reads the edge's boot id afresh:
 
 - It is the same: the dial is repeated, and the edge answers with the call it placed for that key within the last 24 hours. If
   the first request never arrived, this places the call now. The result is the call, or a refusal that is about the call.
-- It is another one: nothing is sent, and you get a `GossipRepeatError` with code `boot_changed`. The call, if there was one, ended
-  with the old process.
+- It is another one: nothing is dialled, and you get a `GossipRepeatError` with code `boot_changed`. The call, if there was one, ended
+  with the old process. Whether the phone rang before that stays unknown, so the `outcome` does, too: calling again is your
+  decision, and needs a new key.
 - There is no usable answer: `GossipRepeatError` with code `unanswered`. The call is as unknown as before.
 
 `bootIdBeforeDial` is missing when asking again could place a second call or cannot tell anything, as the table shows, and
