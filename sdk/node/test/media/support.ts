@@ -84,10 +84,15 @@ export const audioFrame = (sequence: number, timestamp = 0, fill = 0xd5): Record
   timestamp,
   payload: Buffer.alloc(160, fill).toString('base64'),
 });
-export const markEcho = (sequence: number, name: string, cleared = false): Record<string, unknown> => ({
+export const markEcho = (
+  sequence: number,
+  name: string,
+  cleared = false,
+  timestamp = 100,
+): Record<string, unknown> => ({
   event: 'mark',
   sequence,
-  timestamp: 100,
+  timestamp,
   name,
   cleared,
 });

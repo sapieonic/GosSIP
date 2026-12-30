@@ -378,6 +378,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    * @internal For the registry, while it handles a resumed `start`. The marks lost with the call's
    * previous socket: the edge echoes those it had received right after `start`, before any other
    * frame. They have been reported already, so this session drops their echoes.
+   *
+   * Such an echo has the timestamp of `start` itself (`leaveGap` in internal/media/bridge.go sends
+   * both without letting the media clock move). The clock moves by 20 ms with every tick, also on
+   * hold and when the trunk is silent, so the echo of a mark sent on this socket has a later one.
    */
   ignoreEchoes(names: readonly string[]): void {
     this.#stale = [...names];
@@ -521,7 +525,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   }
 
   #onMark(frame: MarkFrame): void {
-    const stale = this.#stale.indexOf(frame.name);
+    const stale = frame.timestamp === this.#start?.timestamp ? this.#stale.indexOf(frame.name) : -1;
     if (stale >= 0) {
       this.#stale.splice(stale, 1);
       return;
