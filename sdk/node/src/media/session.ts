@@ -450,6 +450,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const parsed = parseEdgeFrame(messageText(data));
     if (parsed.kind === 'unknown') {
       this.#stats.messagesUnknown++;
+      this.#advance(parsed.sequence);
       return;
     }
     if (parsed.kind === 'invalid') {
@@ -458,6 +459,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
         this.close(CLOSE_POLICY, 'invalid start frame');
         return;
       }
+      this.#advance(parsed.sequence);
       return this.#reject('invalid_frame', parsed.event ? `${parsed.event}: ${parsed.detail}` : parsed.detail);
     }
     this.#onFrame(parsed.frame);
@@ -471,11 +473,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     }
     if (this.#state === 'waiting') return this.#reject('frame_before_start', frame.event);
 
-    // Only audio is ever dropped, but the gap can show up on any frame that follows it.
-    const lost = Math.max(0, frame.sequence - this.#lastSequence - 1);
-    this.#lastSequence = Math.max(this.#lastSequence, frame.sequence);
-    this.#lostSinceAudio += lost;
-    this.#stats.audioFramesLost += lost;
+    this.#advance(frame.sequence);
     // The echoes held over from the previous socket come before everything else.
     if (frame.event !== 'mark') this.#stale = [];
 
@@ -499,6 +497,19 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
         this.#setDeadline(this.#closeTimeout, () => this.#drop());
         return this.emit('stop', frame);
     }
+  }
+
+  /**
+   * Counts lost audio from the sequence number. Every frame on the socket has one, so this is for
+   * every frame, also those we cannot read. Only audio is ever dropped by the edge, but the gap can
+   * show up on any frame that follows it.
+   */
+  #advance(sequence: number | undefined): void {
+    if (sequence === undefined || this.#state !== 'live') return;
+    const lost = Math.max(0, sequence - this.#lastSequence - 1);
+    this.#lastSequence = Math.max(this.#lastSequence, sequence);
+    this.#lostSinceAudio += lost;
+    this.#stats.audioFramesLost += lost;
   }
 
   #onStart(frame: StartFrame): void {

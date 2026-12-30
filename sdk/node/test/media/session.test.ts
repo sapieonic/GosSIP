@@ -76,6 +76,20 @@ describe('receiving', () => {
     t.socket.drop();
   });
 
+  it('does not take a frame it cannot read for lost audio', () => {
+    const t = open();
+    t.socket.receive(audioFrame(2));
+    t.socket.receive({ event: 'hold', sequence: 3, timestamp: 20 });
+    t.socket.receive({ ...fixture('ws-dtmf'), sequence: 4, digit: 'new' });
+    t.socket.receive({ event: 'without a sequence' });
+    t.socket.receive(audioFrame(5));
+    t.socket.receive({ event: 'hold', sequence: 8 }); // 6 and 7 lost
+    t.socket.receive(audioFrame(9));
+    expect(t.audio.map((a) => a.lostFrames)).toEqual([0, 0, 2]);
+    expect(t.session.stats).toMatchObject({ audioFramesLost: 2, messagesUnknown: 3 });
+    t.socket.drop();
+  });
+
   it('accepts a message as text, one buffer, an array of fragments, or an ArrayBuffer', () => {
     const t = open();
     const text = (n: number): string => JSON.stringify(audioFrame(n));

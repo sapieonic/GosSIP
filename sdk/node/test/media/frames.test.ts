@@ -94,8 +94,8 @@ describe('frames from the edge', () => {
   it('ignores unknown fields, and says when an event is unknown', () => {
     const parsed = parseEdgeFrame(JSON.stringify({ ...fixture('ws-dtmf'), later: { a: 1 } }));
     expect(parsed).toMatchObject({ kind: 'frame', frame: { event: 'dtmf', digit: '5' } });
-    expect(parseEdgeFrame('{"event":"hold","sequence":4}')).toEqual({ kind: 'unknown' });
-    expect(parseEdgeFrame('{"event":"constructor"}')).toEqual({ kind: 'unknown' });
+    expect(parseEdgeFrame('{"event":"hold","sequence":4}')).toEqual({ kind: 'unknown', sequence: 4 });
+    expect(parseEdgeFrame('{"event":"constructor","sequence":"4"}')).toEqual({ kind: 'unknown', sequence: undefined });
   });
 
   it('accepts stop reasons added later', () => {
@@ -137,7 +137,7 @@ describe('frames from the edge', () => {
     ['resumed without the previous stream', startFrame({ resumed: true }), 'previous_stream_id'],
     ['previous stream without resumed', startFrame({ previous_stream_id: startFrame().stream_id }), 'previous_stream_id'],
   ])('refuses a frame with a bad %s, naming the field', (_name, frame, detail) => {
-    expect(parseEdgeFrame(JSON.stringify(frame))).toEqual({ kind: 'invalid', detail, event: frame.event });
+    expect(parseEdgeFrame(JSON.stringify(frame))).toMatchObject({ kind: 'invalid', detail, event: frame.event });
   });
 
   it.each(['', '{', 'null', '[]', '"start"', '1', '{}', '{"event":null}', '\u0000', '['.repeat(100_000)])(

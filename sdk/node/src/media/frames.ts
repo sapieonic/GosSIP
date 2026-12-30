@@ -116,13 +116,22 @@ export type EdgeFrame = StartFrame | MediaFrame | DtmfFrame | MarkFrame | StopFr
 
 export type ParsedFrame =
   | { readonly kind: 'frame'; readonly frame: EdgeFrame }
-  /** A well-formed frame with an event this version does not know. Ignore it. */
-  | { readonly kind: 'unknown' }
+  /**
+   * A well-formed frame with an event this version does not know. Ignore it, but not its sequence
+   * number (undefined if it has none).
+   */
+  | { readonly kind: 'unknown'; readonly sequence: number | undefined }
   /**
    * Not a frame of the contract. `detail` names the field at fault and never holds its value.
-   * `event` is set when the frame said which known event it was.
+   * `event` is set when the frame said which known event it was, and then `sequence` as well if it
+   * has a valid one.
    */
-  | { readonly kind: 'invalid'; readonly detail: string; readonly event?: EdgeFrame['event'] };
+  | {
+      readonly kind: 'invalid';
+      readonly detail: string;
+      readonly event?: EdgeFrame['event'];
+      readonly sequence?: number | undefined;
+    };
 
 const CALL_ID = /^call_[0-9A-HJKMNP-TV-Z]{26}$/;
 const STREAM_ID = /^str_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -154,11 +163,17 @@ export function parseEdgeFrame(text: string): ParsedFrame {
       const detail = faultIn(f, f.event);
       return detail === undefined
         ? { kind: 'frame', frame: toFrame(f) }
-        : { kind: 'invalid', detail, event: f.event };
+        : { kind: 'invalid', detail, event: f.event, sequence: sequenceOf(f) };
     }
     default:
-      return typeof f.event === 'string' ? { kind: 'unknown' } : { kind: 'invalid', detail: 'event' };
+      return typeof f.event === 'string'
+        ? { kind: 'unknown', sequence: sequenceOf(f) }
+        : { kind: 'invalid', detail: 'event' };
   }
+}
+
+function sequenceOf(f: Fields): number | undefined {
+  return isInt(f.sequence, 1) ? (f.sequence as number) : undefined;
 }
 
 /** The name of the first field that breaks the contract, or undefined. */
