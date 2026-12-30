@@ -183,6 +183,8 @@ the `!` in the PR title: the `!` of an individual commit does not survive the sq
   (`make print-version`); a plain `go build` falls back to the version Go records from the
   checkout. The binary reports it on every log line, in `gossip_build_info{version}`, as the
   OTel resource's `service.version` and in `GET /v1/health`.
+* **The Node.js SDK** has its own version. A merge that raises it in `sdk/node/package.json` publishes it on npm
+  ([`sdk/node/README.md`](sdk/node/README.md#releasing), ADR 0047).
 
 ## Configuration
 
