@@ -447,6 +447,16 @@ describe('the end of a call', () => {
     socket.drop(1000);
   });
 
+  it('is remembered for longer than the edge repeats a callback', async () => {
+    const t = setup();
+    const socket = t.connect(startFrame());
+    socket.receive(stopFrame(2));
+    socket.drop(1000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 + 30_000);
+    expect(t.registry.hangup(CALL_A)).toBe(false);
+    expect(t.ended).toHaveLength(1);
+  });
+
   it('is remembered for a limited time and in limited number', async () => {
     const t = setup({ maxRemembered: 3, rememberEndedMs: 60_000 });
     for (const id of ['a', 'b', 'c', 'd']) expect(t.registry.hangup(id)).toBe(true);
@@ -454,6 +464,20 @@ describe('the end of a call', () => {
     expect(t.registry.hangup('a')).toBe(true); // forgotten: there was no room
     await vi.advanceTimersByTimeAsync(60_000);
     expect(t.registry.hangup('d')).toBe(true); // forgotten: too long ago
+  });
+
+  it.each([{ rememberEndedMs: 0 }, { rememberEndedMs: Number.NaN }, { maxRemembered: 0 }, { maxRemembered: -1 }])(
+    'cannot be set to be forgotten at once: %o',
+    (options) => {
+      expect(() => new MediaCallRegistry(options)).toThrow(RangeError);
+    },
+  );
+
+  it('is told once with the shortest memory, also to a listener that reports it again', () => {
+    const t = setup({ maxRemembered: 1 });
+    t.registry.on('ended', ({ callId }) => t.registry.hangup(callId));
+    t.registry.hangup(CALL_A);
+    expect(t.ended).toHaveLength(1);
   });
 
   it('on shutdown closes every socket so that the edge finds another replica', async () => {

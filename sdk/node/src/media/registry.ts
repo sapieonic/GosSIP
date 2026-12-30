@@ -106,9 +106,12 @@ export interface MediaCallRegistryOptions extends MediaSessionOptions {
    * default. If it is set too low, calls end here that the edge brings back a moment later.
    */
   readonly reconnectWindowMs?: number;
-  /** How long an ended call is remembered, so that late sockets and callbacks do not revive it. Default 300000. */
+  /**
+   * How long an ended call is remembered, so that late sockets and repeated callbacks do not end it
+   * again. Default 900000 (15 min). The edge repeats a callback for up to 10 min, so do not go below that.
+   */
   readonly rememberEndedMs?: number;
-  /** The most ended calls to remember. Default 10000. */
+  /** The most ended calls to remember, at least 1. Default 30000: 33 ended calls a second for 15 min. */
   readonly maxRemembered?: number;
 }
 
@@ -304,8 +307,8 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
     this.#options = options;
     this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
-    this.#rememberMs = options.rememberEndedMs ?? 300_000;
-    this.#maxRemembered = options.maxRemembered ?? 10_000;
+    this.#rememberMs = positive('rememberEndedMs', options.rememberEndedMs ?? 900_000);
+    this.#maxRemembered = positive('maxRemembered', options.maxRemembered ?? 30_000);
     this.#owner = {
       reconnectWindowMs: options.reconnectWindowMs ?? 10_000,
       expired: (call) => this.#end(call.callId, 'grace_expired', null),
@@ -422,4 +425,10 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
       this.emit('error', { code: 'listener_error', detail: `listener for ${event} failed`, cause: err });
     }
   }
+}
+
+/** At start-up, so that a wrong setting is not found out by calls that end twice. */
+function positive(name: string, value: number): number {
+  if (!(value >= 1)) throw new RangeError(`MediaCallRegistry: ${name} must be at least 1`);
+  return value;
 }
