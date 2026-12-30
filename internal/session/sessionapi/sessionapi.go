@@ -71,6 +71,11 @@ func (a Calls) Hangup(_ context.Context, c core.ConsumerID, id string) (api.Call
 	return CallToAPI(v), nil
 }
 
+// EndFailed implements control.Calls.
+func (a Calls) EndFailed(_ context.Context, c core.ConsumerID, id string) error {
+	return a.M.EndFailed(c, id)
+}
+
 // StartRecording implements control.Calls.
 func (a Calls) StartRecording(_ context.Context, c core.ConsumerID, id string) (api.CallRecording, bool, error) {
 	r, started, err := a.M.StartRecording(c, id)

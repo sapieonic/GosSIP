@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -26,7 +27,10 @@ import (
 type (
 	timerKind  int
 	timerFired struct{ kind timerKind }
-	hangupReq  struct{ reply chan CallView }
+	hangupReq  struct {
+		reply  chan CallView
+		failed bool // the edge could not hand the call over (EndFailed), not a DELETE
+	}
 	recordReq  struct{ reply chan recordResp }
 	recordResp struct {
 		view    RecordingView
@@ -82,6 +86,9 @@ type call struct {
 	panics    int                 // panics recovered in the actor (panics.go)
 
 	ringTimeout, maxDuration time.Duration
+
+	final     callbacks.Event // the final callback, kept for a repeat with the same event_id
+	finalSent bool            // the final callback is out, or the call must have none
 
 	// SIP state.
 	sipCallID string
@@ -217,7 +224,7 @@ func (c *call) setSIPCallID(id string) {
 	}
 }
 
-// releaseResources frees what Dial took before the actor started (registration refused):
+// releaseResources frees what a call took before its actor started (unstarted.release):
 // result is why, on the call span that ends here.
 func (c *call) releaseResources(result string) {
 	if c.spanRec {
@@ -554,6 +561,8 @@ func (c *call) onInput(msg any) {
 	case hangupReq:
 		if c.replied && !c.decided {
 			switch {
+			case msg.failed:
+				c.applyLocal(c.internalEnding())
 			case c.answered && c.in2 != nil && c.in2.fallback:
 				c.applyLocal(EndInboundFallbackConsumerDelete)
 			case c.answered:

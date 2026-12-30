@@ -138,7 +138,8 @@ M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "c
 M64     | internal/control/errors.go | // guard:M64 | s/h\.Set\("Connection", "close"\)/h.Set("X-Unused", "close")/ | ./internal/app | ^TestUnauthenticatedResponseClosesConnection$
 
 # Second code review of the 2026-12 audit (ADR 0042 amendments).
-M55     | internal/session/call_inbound.go | // guard:M55 | s/if handedOver \{ \/\/ guard:M55/if handedOver || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
+M55     | internal/session/manager.go | // guard:M55 | s/if u\.handedOver \{ \/\/ guard:M55/if u.handedOver || true { \/\/ guard:M55/ | ./internal/session | ^TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts$
+M55     | internal/session/manager.go | // guard:M55 | s/if u\.handedOver \{ \/\/ guard:M55/if u.handedOver || true { \/\/ guard:M55/ | ./internal/session | ^TestPanicBeforeTheActorReleasesTheChannel$
 M56     | internal/contract/location.go | // guard:M56 | s/if !isIndex\(name\) && /if false \&\& !isIndex(name) \&\& / | ./internal/contract | ^TestErrorLocationHidesClientChosenKeys$
 M57     | internal/control/authlimit.go | // guard:M57 | s/cmp\.Compare\(y\.tokens, x\.tokens\)/cmp.Compare(x.tokens, y.tokens)/ | ./internal/control | ^TestAuthLimiterEvictionKeepsThrottledSources$
 
@@ -156,3 +157,5 @@ M68     | internal/control/handlers_calls.go | // guard:M68 | s/if \*want != s\.
 M69     | internal/control/handlers_calls.go | // guard:M69 | s/postSendCodes\[e\.Code\] \|\| e\.InviteMaybeSent/postSendCodes[e.Code]/ | ./internal/control | ^(TestIdempotencyPanicInDialKeepsKey|TestDialAnswerThatCannotBeRendered)$
 M70     | internal/session/panics.go | // guard:M70 | s/if c\.inviteTried \{/if false {/ | ./internal/session | ^(TestDialFailureAfterInviteEndsTheCall|TestInvitePanicIsNotNotSent)$
 M71     | internal/sip/dialog/layer.go | // guard:M71 | s/if v := recover\(\); v != nil \{/if v := any(nil); v != nil {/ | ./internal/sip/dialog | ^TestInvitePanicReturnsTheDialog$
+M72     | internal/session/call_end.go | // guard:M72 | s/if c\.finalSent \{/if false {/ | ./internal/session | ^(TestFinalCallbackAfterPanic|TestPanicBeforeInvite)$
+M73     | internal/session/panics.go | // guard:M73 | s/if c\.in2 != nil && !c\.answered && !c\.in2\.accepted \{/if false {/ | ./internal/session | ^TestInboundPanicTwiceStillAnswers$

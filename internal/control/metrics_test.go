@@ -44,6 +44,29 @@ func TestControlMetrics(t *testing.T) {
 	}
 }
 
+// TestIdempotencyMetric: every way a repeated dial is not dialled again is counted, by outcome.
+func TestIdempotencyMetric(t *testing.T) {
+	m, err := telemetry.New(telemetry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(o *Options) { o.Metrics = m })
+	dial := func(hdr ...string) result {
+		return h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), hdr...)
+	}
+	expectStatus(t, dial(idemKeyHeader, "k"), http.StatusCreated)
+	expectStatus(t, dial(idemKeyHeader, "k"), http.StatusCreated)
+	expectStatus(t, dial(idemKeyHeader, "k", ExpectedBootIDHeader, "boot_01KBZ3HWBYZZZZZZZZZZZZZZZZ"), http.StatusConflict)
+
+	out := scrape(t, m)
+	for _, outcome := range []string{"replayed", "boot_id_mismatch"} {
+		want := `sip_control_idempotency_hits_total{consumer="agency",outcome="` + outcome + `"} 1`
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics output lacks %s\n%s", want, grep(out, "idempotency"))
+		}
+	}
+}
+
 // TestControlMetricsMethodIsBounded: arbitrary request methods do not create metric series.
 func TestControlMetricsMethodIsBounded(t *testing.T) {
 	m, err := telemetry.New(telemetry.Options{})

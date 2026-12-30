@@ -83,12 +83,14 @@ func (c *call) endInternalError() {
 		c.endPre1xx(*c.pre1xx)
 	case !c.replied && !c.inviteTried:
 		c.endPre1xx(Pre1xx{Transport: TransportError}) // the INVITE was not sent
-	case c.dlg == nil:
-		// UAC.Invite panicked, so there is no dialog to end the call with, and not_sent
-		// would tell the consumer that dialling again is safe. (dialog.Layer contains its own
-		// panics once the INVITE may have left, and ends that call itself.)
+	case c.events == nil:
+		// No dialog will tell of its end, so there is nothing to wait for. Usually
+		// UAC.Invite panicked and there is no dialog at all; not_sent would tell the consumer
+		// that dialling again is safe. (dialog.Layer contains its own panics once the INVITE
+		// may have left, and ends that call itself.)
 		c.failDial(nil)
 		c.decideRemote(c.internalEnding(), ws.StopSystemShutdown)
+		c.guarded(c.endDialog)
 		c.finish()
 	case c.decided:
 		// The panic may have come between deciding the end and the BYE or CANCEL. Without
@@ -123,28 +125,56 @@ func (c *call) dialFailed(pe *core.PanicError) *Error {
 
 // failDial answers Dial with dialFailed, if it still waits. The consumer then hears of the
 // call's end from the hangup callback, which needs its routing, and an outcome of its own
-// even when a failure before the first 1xx (which has no callback) had been decided.
+// even when a failure before the first 1xx (which has no callback) had been decided. Before
+// the INVITE the answer names no call, so there is no callback about one either.
 func (c *call) failDial(pe *core.PanicError) {
 	if c.replied {
 		return
 	}
 	c.replyDial(dialResult{err: c.dialFailed(pe)})
 	c.decided, c.pre1xx = false, nil
+	if !c.inviteTried {
+		c.finalSent = true
+		return
+	}
 	c.guarded(c.beginCallbacks)
 }
 
-// endDialog sends the BYE or CANCEL of internal_error, if there is a dialog that still needs
-// one: the dialog ignores a second one, and one after its end.
+// endDialog sends the final response, BYE or CANCEL of internal_error, if there is a dialog
+// that still needs one: the dialog refuses or ignores a second one, and one after its end.
 func (c *call) endDialog() {
 	if c.dlg == nil {
 		return
 	}
 	reason := sip.Q850Reason(41, "internal_error")
+	if c.in2 != nil && !c.answered && !c.in2.accepted { // guard:M73 an unanswered INVITE gets a final response
+		// An INVITE without a final response cannot be ended with a BYE: the caller would
+		// hear ringing until its own timer ends the call.
+		if c.rejectPanicked() {
+			return
+		}
+		// Refused: the caller has cancelled, or the panic came right after our 200.
+	}
 	if c.answered || c.in2 != nil {
 		_ = c.dlg.Bye(reason)
 		return
 	}
 	c.dlg.Cancel(reason)
+}
+
+// rejectPanicked answers an inbound INVITE with the response its ending had chosen, or 500,
+// and reports whether it was sent.
+func (c *call) rejectPanicked() bool {
+	code := c.sipFinal
+	if code == 0 {
+		code = 500
+	}
+	if err := c.in2.dlg.Reject(code, sip.Reason{}); err != nil {
+		return false
+	}
+	c.sipFinal = code
+	c.countFinal(code, nil)
+	return true
 }
 
 // abort releases a call that could not end cleanly after a panic: every step runs

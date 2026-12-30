@@ -14,6 +14,7 @@ import (
 	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/config"
 	"github.com/sapieonic/gossip/internal/core"
+	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/telemetry"
 	"github.com/sapieonic/gossip/internal/telemetry/adapters"
 	"github.com/sapieonic/gossip/internal/trunks"
@@ -325,12 +326,23 @@ func (m *Manager) WaitIdle(ctx context.Context) error {
 // the call in state ending; a call already ending is returned again; an ended call is not
 // found ("already gone").
 func (m *Manager) Hangup(c core.ConsumerID, id string) (CallView, error) {
+	return m.end(c, id, false)
+}
+
+// EndFailed ends a call like Hangup, but with internal_error, ended by the system: the edge
+// placed the call and then failed to tell the consumer so (ADR 0046).
+func (m *Manager) EndFailed(c core.ConsumerID, id string) error {
+	_, err := m.end(c, id, true)
+	return err
+}
+
+func (m *Manager) end(c core.ConsumerID, id string, failed bool) (CallView, error) {
 	_, act, _ := m.lookup(c, id)
 	if act == nil {
 		return CallView{}, notFound("call", id)
 	}
 	reply := make(chan CallView, 1)
-	if !act.post(hangupReq{reply: reply}) {
+	if !act.post(hangupReq{reply: reply, failed: failed}) {
 		return CallView{}, notFound("call", id)
 	}
 	select {
@@ -436,6 +448,20 @@ func (m *Manager) retire(e *entry) {
 		m.log.Debug("ended-call cap reached; dropped the consumer's oldest ended calls",
 			"consumer", string(e.consumer), "dropped", n)
 	}
+	m.liveDownLocked()
+}
+
+// forget removes a registered call that never started. Unlike retire it keeps no record:
+// nobody was told of the call, and its view would show a live call for as long as it was kept.
+func (m *Manager) forget(e *entry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.calls, e.id)
+	m.liveDownLocked()
+}
+
+// liveDownLocked counts one live call less. m.mu must be held.
+func (m *Manager) liveDownLocked() {
 	m.live--
 	if m.live == 0 {
 		close(m.idle)
@@ -513,6 +539,39 @@ func (m *Manager) trunkDownRetry(key core.TrunkKey) int {
 	return secondsCeil(m.cfg.TrunkDownRetryAfter)
 }
 
+// unstarted holds what a call took before its actor runs and owns it. Dial and AcceptInbound
+// defer release, so that a refusal, or a panic in between (contained by the control server or
+// the inbound router, which answer 500), gives everything back: otherwise a request that trips
+// a bug there at line rate would use up the channel pool, and the inbound unconfirmed-call cap,
+// until a restart (review D5, ADR 0042).
+type unstarted struct {
+	m          *Manager
+	lease      limits.Lease
+	stream     MediaStream // nil until allocated
+	call       *call       // nil until made; it then holds the lease and the stream
+	registered bool
+	handedOver bool   // the actor owns the lease, the ports and the registry entry
+	result     string // the call span's result when released here
+}
+
+func (u *unstarted) release() {
+	if u.handedOver { // guard:M55 a panic before the actor owns them releases the lease and ports
+		return
+	}
+	switch {
+	case u.call != nil:
+		u.call.releaseResources(u.result)
+	default:
+		if u.stream != nil {
+			_ = u.stream.Close()
+		}
+		u.lease.Release()
+	}
+	if u.registered {
+		u.m.forget(u.call.e)
+	}
+}
+
 // ProblemNumberNotDialable is details.problem of a dial whose to or from the trunk's
 // number_format would turn into another number (400 invalid_request, ADR 0037).
 const ProblemNumberNotDialable = "number_not_dialable_on_trunk"
@@ -572,9 +631,10 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 		}
 		return CallView{}, internalError("acquiring channel", err)
 	}
+	u := unstarted{m: m, lease: lease, result: "internal_error"}
+	defer u.release()
 	stream, err := m.d.Streams.Allocate()
 	if err != nil {
-		lease.Release()
 		if l, ok := resourceLimit(err); ok {
 			m.d.Metrics.LimitRefusal(string(c), string(l))
 			m.log.Warn("outbound call refused: out of resources", "consumer", string(c), "limit", string(l), "error", err)
@@ -582,12 +642,16 @@ func (m *Manager) Dial(ctx context.Context, c core.ConsumerID, req DialRequest) 
 		}
 		return CallView{}, internalError("allocating RTP ports", err)
 	}
+	u.stream = stream
 	cl := m.newCall(ctx, core.DirectionOutbound, cons, req, tgt, lease, stream)
+	u.call = cl
 	if err := m.register(cl.e); err != nil {
-		cl.releaseResources("draining")
+		u.result = "draining"
 		return CallView{}, err
 	}
+	u.registered = true
 	m.d.Metrics.CallsActive(string(c), string(core.DirectionOutbound), 1)
+	u.handedOver = true
 	go cl.run()
 	r := <-cl.dialReply
 	return r.view, r.err

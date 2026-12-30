@@ -59,8 +59,8 @@ info:
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). `details.problem` says why; `unresolvable` (the DNS lookup failed or timed out) is usually temporary and the only one worth retrying unchanged. |
     | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes, or its path is not canonical: not percent-encoded exactly as it would be sent, or with a `.`/`..` segment, a `;` path parameter, a backslash, `%2F`, `%2E`, `%5C`, `%00` or a full-width `.`, `/` or `\`, or a segment that ends in a dot or encoded white space. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
-    | `internal_error` | 500 | Bug or unexpected failure in the edge. On `POST /v1/calls` with `details.reason = invite_maybe_sent`: the INVITE may have been sent (see "POST /v1/calls outcomes"). |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. A retry needs a new `Idempotency-Key`: the old one replays this answer. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
+    | `internal_error` | 500 | Bug or unexpected failure in the edge. On `POST /v1/calls` `details.reason` says whether an INVITE was sent: `invite_not_sent`, `invite_maybe_sent`, or no reason, which means unknown (see "POST /v1/calls outcomes"). |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
     | `refused` | 502 | The trunk answered 3xx, 403, any other 4xx, 5xx (without Retry-After) or 6xx before any 1xx. |
@@ -94,12 +94,20 @@ info:
       as `failed`/`not_sent` and no callbacks are sent.
     * **refused locally** (validation, limits, trunk down, draining) → error, no INVITE sent,
       no call id.
-    * **the edge fails** (a bug) → `500 internal_error`. With `details.reason = invite_maybe_sent`
-      the INVITE may already have been sent, so the callee's phone may ring. `details.call_id` is
-      then the call, if there is one: the edge ends it itself and sends its `hangup`,
-      `GET /v1/calls/{id}` shows how it ended, and `DELETE` is allowed. Do not dial that callee
-      anew because of this answer. Without that reason nothing was sent. Repeating the request
-      with the same `Idempotency-Key` is safe after both.
+    * **the edge fails** (a bug) → `500 internal_error`. `details.reason` says what is known:
+      * `invite_not_sent`: certainly no INVITE left, so the attempt is over. There is no call and no
+        callback will come. The same `Idempotency-Key` may dial. (Not to be confused with the
+        error code `not_sent`: there the INVITE got no response.)
+      * `invite_maybe_sent`: the INVITE may have been sent, so the callee's phone may ring.
+        `details.call_id` is the call, if there is one: the edge ends it itself and sends its
+        `hangup`, `GET /v1/calls/{id}` shows how it ended, and `DELETE` is allowed. Do not dial
+        that callee anew because of this answer. The same `Idempotency-Key` replays it.
+      * no reason: unknown. The edge failed where it could not tell, or it is a version that does
+        not send `invite_not_sent`. Treat it like `invite_maybe_sent`, and do not repeat it: the key
+        may not have been kept.
+
+    A response without `X-Gossip-Boot-Id`, such as a 502 or 504 of a proxy, is not from the edge and
+    says nothing about the call: treat it as no answer.
 
     502 is used for trunk refusals because the edge acted as a gateway and the upstream refused;
     429 for `rate_limited` so ordinary HTTP back-off logic applies; 504 for `not_sent` because the
@@ -125,11 +133,16 @@ info:
     * Only outcomes produced **after an INVITE was sent** are stored (`201`, `auth_rejected`,
       `refused`, `rate_limited`, `not_sent`, and a `500 internal_error` after which an INVITE
       cannot be ruled out). Errors where nothing was sent (`invalid_request`, limits,
-      `trunk_down`, `draining`, any other `internal_error`, …) are not stored, so the same key
+      `trunk_down`, `draining`, `internal_error` with `invite_not_sent`, …) are not stored, so the same key
       can be retried.
+    * A stored error is replayed for as long as the key is kept, even one with `retry_after_s`
+      (`rate_limited`). The same key asks for the outcome of that attempt; to dial again, after
+      waiting or after correcting the trunk, use a new key.
     * Keys are lost on restart (the boot id changes), so a repeat after a restart would dial again.
-      To rule that out, send the boot id the first request went to in
-      `X-Gossip-Expected-Boot-Id`. When the process that answers has another one, the answer is
+      To rule that out, send in `X-Gossip-Expected-Boot-Id` the boot id you knew (from any answer
+      of the edge) before the first request. You may send it with every dial or only with a
+      repeat, but never a newer one than that; if you knew none, send no header and do not repeat
+      the dial. When the process that answers has another one, the answer is
       `409 idempotency_conflict`, `details.reason = boot_id_mismatch`: nothing is dialled or
       stored, and the key stays unused. The header is optional, works with or without an
       `Idempotency-Key`, and is checked right after the token and the request's form: before the
@@ -191,7 +204,7 @@ paths:
       description: |
         Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
         outcomes" in the API description. Checks run in this order, and the first failure is
-        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
         `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
         in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -991,8 +1004,8 @@ components:
       required: false
       description: |
         Dial only if this is the boot id of the process that answers; otherwise 409
-        idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-        with every repeat of a dial. See "Idempotency".
+        idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+        "Idempotency" for when to send it.
       schema: {$ref: '#/components/schemas/common__BootId'}
     CallId:
       name: call_id
@@ -1198,6 +1211,8 @@ components:
               externalValue: fixtures/error-internal_error.json
             invite_maybe_sent:
               externalValue: fixtures/error-internal_error-invite_maybe_sent.json
+            invite_not_sent:
+              externalValue: fixtures/error-internal_error-invite_not_sent.json
     NotImplemented:
       description: not_implemented
       content:
@@ -2461,7 +2476,7 @@ components:
                 - "null"
               minimum: 1
             "details":
-              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason invite_maybe_sent, and call_id if there is a call (internal_error on POST /v1/calls when an INVITE cannot be ruled out); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
+              description: "Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (internal_error on POST /v1/calls: invite_not_sent when certainly no INVITE was sent; invite_maybe_sent when one cannot be ruled out, then with call_id if there is a call; no reason means unknown); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty."
               type: "object"
           allOf:
             - description: "A conflict carries only its documented details keys."

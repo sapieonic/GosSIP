@@ -21,6 +21,7 @@ func (panicky) Get(context.Context, core.ConsumerID, string) (api.Call, error) {
 func (panicky) Hangup(context.Context, core.ConsumerID, string) (api.Call, error) {
 	panic("boom")
 }
+func (panicky) EndFailed(context.Context, core.ConsumerID, string) error { panic("boom") }
 func (panicky) StartRecording(context.Context, core.ConsumerID, string) (api.CallRecording, bool, error) {
 	panic("boom")
 }

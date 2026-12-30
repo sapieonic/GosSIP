@@ -15,7 +15,7 @@ export interface paths {
          * Dial an outbound call
          * @description Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
          *     outcomes" in the API description. Checks run in this order, and the first failure is
-         *     returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+         *     returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
          *     without a recording bucket is `400 invalid_request`, `details.field = record`,
          *     `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
          *     in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -923,7 +923,7 @@ export interface components {
                 sip_status: components["schemas"]["NullableSipStatus"];
                 /** @description Seconds to wait before retrying, when retrying makes sense: rate_limited, quota_exceeded, capacity_exceeded, draining, trunk_down, idempotency_conflict with reason in_progress, and conflict on a recording that is still uploading. Also sent as the Retry-After header. null otherwise. */
                 retry_after_s: number | null;
-                /** @description Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason invite_maybe_sent, and call_id if there is a call (internal_error on POST /v1/calls when an INVITE cannot be ruled out); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty. */
+                /** @description Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (internal_error on POST /v1/calls: invite_not_sent when certainly no INVITE was sent; invite_maybe_sent when one cannot be ruled out, then with call_id if there is a call; no reason means unknown); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty. */
                 details: Record<string, never>;
             } & unknown;
         };
@@ -1368,8 +1368,8 @@ export interface components {
         IdempotencyKey: string;
         /**
          * @description Dial only if this is the boot id of the process that answers; otherwise 409
-         *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-         *     with every repeat of a dial. See "Idempotency".
+         *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+         *     "Idempotency" for when to send it.
          */
         ExpectedBootId: components["schemas"]["BootId"];
         CallId: components["schemas"]["CallId"];
@@ -1419,8 +1419,8 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /**
                  * @description Dial only if this is the boot id of the process that answers; otherwise 409
-                 *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-                 *     with every repeat of a dial. See "Idempotency".
+                 *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+                 *     "Idempotency" for when to send it.
                  */
                 "X-Gossip-Expected-Boot-Id"?: components["parameters"]["ExpectedBootId"];
             };

@@ -104,7 +104,9 @@ response, or about 4 s:
 | `502 refused` / `502 auth_rejected` / `429 rate_limited` | The trunk said no before any 1xx. `details.call_status` / `call_reason` still say "busy" or "invalid number". | **none** |
 | `504 not_sent` | No answer from the trunk in time, or DNS/connect failure. The attempt is abandoned. | **none** |
 | `500 internal_error` with `details.reason: invite_maybe_sent` | GosSIP failed when the INVITE may have been out: the phone may have rung. GosSIP ends that call itself. | `hangup` if `details.call_id` names a call; you never got a `201` for it |
-| other 4xx/5xx | Refused by GosSIP; this request sent nothing. | none |
+| `500 internal_error` with `details.reason: invite_not_sent` | GosSIP failed before the INVITE: nobody was called, the attempt is over. | **none** |
+| `500 internal_error` without a `details.reason` | Unknown (section 4). | do not wait for one |
+| other 4xx, `503` | Refused by GosSIP; this request sent nothing. | none |
 
 Handle the same outcome on both paths. A trunk that sends `180` and then a final failure
 within a millisecond or so can be seen in either order, so the same number may give a `502
@@ -151,16 +153,21 @@ present but empty (or only white space) is refused with `400 invalid_request`
 | Same key, different body | `409 idempotency_conflict`, `details.reason: body_mismatch`. |
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
 | Refusal by GosSIP (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
+| The trunk's refusal or no response: `auth_rejected`, `refused`, `rate_limited`, `not_sent` | Stored: the same key replays it for 24 h, also after `retry_after_s`. Another attempt needs a new key. |
 | `500 internal_error` with `details.reason: invite_maybe_sent` | Stored: the same key replays it. The callee may have been called, so do not start a new attempt because of it. |
-| Any other `500 internal_error` | Nothing was sent and nothing is stored: the same key may be retried. |
+| `500 internal_error` with `details.reason: invite_not_sent` | Not stored, and certainly nothing was sent: close the attempt, or retry it once with the same key. No callback will come. (The error code `not_sent` is something else: the INVITE got no response.) |
+| `500 internal_error` without a `details.reason` | Unknown: GosSIP failed where it could not tell, or is an older version. The phone may have rung and the key may be gone: do not repeat the request, and do not dial again by yourself. |
 | After a GosSIP restart (new boot id) | Keys are gone: the same key **dials again**, unless the request carries `X-Gossip-Expected-Boot-Id` (below). |
 | `X-Gossip-Expected-Boot-Id` is not the boot id of the process that answers | `409 idempotency_conflict`, `details.reason: boot_id_mismatch`. This request dialled nothing and did not use the key. |
 
-**New attempt:** use a **new** key, and send the boot id you know in `X-Gossip-Expected-Boot-Id`
-(`last_pushed_boot_id` of section 5). Keep both with the attempt.
+**New attempt:** use a **new** key, and send in `X-Gossip-Expected-Boot-Id` the boot id of the latest
+answer you have from GosSIP: `boot_id` of `GET /v1/health`, or `X-Gossip-Boot-Id` of any response.
+Keep both with the attempt. If you know no boot id yet, leave the header out (a placeholder such as
+`none` is a `400`) and do not repeat that dial. GosSIP needs the header only on a repeat, so you may
+also just keep the boot id with the first request and send it with the repeats.
 
-**No answer** (a network error or a time-out talking to GosSIP): you do not know whether the phone
-rang. Repeat the request with the **same** key, the same body and the **same**
+**No answer** (a network error, a time-out, or a response without `X-Gossip-Boot-Id`, such as a `502`
+or `504` of a proxy in between): you do not know whether the phone rang. Repeat the request with the **same** key, the same body and the **same**
 `X-Gossip-Expected-Boot-Id`, never a newer one:
 
 1. Read `GET /v1/health`. If its `boot_id` is not the one you kept, or you kept none, stop: GosSIP
@@ -172,14 +179,15 @@ rang. Repeat the request with the **same** key, the same body and the **same**
 |---|---|
 | `201`, `502`, `504`, `429 rate_limited` with a `details.call_id`, `500` with `invite_maybe_sent` | The outcome. It is replayed, or the first request never arrived and this one dialled. |
 | `409` `in_progress` | It still waits for the trunk. Repeat after 1 s. |
-| `409` `boot_id_mismatch` | GosSIP restarted. The first request may have dialled: treat the attempt as unknown, and do not dial it again by yourself. If this was the first time you sent the request, nothing was dialled: sync (section 5) and send it with the new boot id. |
-| Another refusal by GosSIP (limits, `trunk_down`, `draining`, `404`, …), or any other `500` | The key was free, so the first request dialled nothing. |
+| `409` `boot_id_mismatch` | GosSIP restarted. The first request may have dialled: treat the attempt as unknown, and do not dial it again by yourself. If you sent the request only once, and nothing between you and GosSIP repeats requests (a proxy or an HTTP client that retries by itself), nothing was dialled: sync (section 5) and send it with the new boot id. |
+| Another refusal by GosSIP (limits, `trunk_down`, `draining`, `404`, …), or `500` with `invite_not_sent` | The key was free, so the first request dialled nothing. |
+| `500` without a `details.reason` | Nothing. Treat the attempt as unknown. |
 | `401`, `409` `body_mismatch`, `429` with `details.reason: auth_failures` | Nothing. Fix the request and repeat it. |
 
 **A GosSIP version from before the header** (before ADR 0046) ignores it, and nothing in its answers
 tells you. That is why step 1 stays. Against such a version a restart between steps 1 and 2 still
-dials twice, and any `500` may be a call that went out and whose key was dropped: do not retry a
-`500` until GosSIP is upgraded.
+dials twice, and any `500` may be a call that went out and whose key was dropped. Its `500` has no
+`details.reason`, so it is unknown, as above.
 
 ## 5. Push trunks and DIDs on every new boot id
 
@@ -609,11 +617,11 @@ always has the same HTTP status.
 | `invalid_trunk_host` | 422 | `details.problem: unresolvable`: the DNS lookup failed, usually for a short time; retry with back-off (section 5). Any other `problem`: the host is not valid or resolves to an address that is not public (`private_address`, `loopback_address`, …). Fix the host. |
 | `url_not_allowed` | 422 | A URL is outside your allowed prefixes, or its path is not canonical (section 1). Fix the URL or ask the operator. |
 | `quota_exceeded` | 429 | Your channels or CPS are used up (`details.limit`). Retry after `retry_after_s`. |
-| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Retry after `retry_after_s`. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
-| `internal_error` | 500 | Bug: report it. On a dial with `details.reason: invite_maybe_sent` the callee may have been called: do not dial again; the edge ends the call and `GET /v1/calls/{call_id}` shows how. Without that reason nothing was sent, and one retry with the same key is fine. From a GosSIP version before ADR 0046 treat every `500` on a dial as `invite_maybe_sent` (section 4). |
+| `rate_limited` | 429 | The trunk said 429 or 503 with Retry-After. Dial again after `retry_after_s` with a **new** key; the old one replays this answer. With `details.reason: auth_failures` (any path): your address sent too many wrong tokens (more than 20 in a row, then one every 3 s), and this request's token was wrong too. A valid token is always accepted, so this never happens to a correct client. Fix the client that fails, then retry after `retry_after_s`. |
+| `internal_error` | 500 | Bug: report it. On a dial with `details.reason: invite_maybe_sent` the callee may have been called: do not dial again; the edge ends the call and `GET /v1/calls/{call_id}` shows how. With `invite_not_sent` nobody was called, and one retry with the same key is fine. Without a reason it is unknown, as every `500` of a GosSIP version before ADR 0046: do not dial again (section 4). |
 | `not_implemented` | 501 | Handoff is reserved, not built yet. |
-| `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number. |
-| `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. |
+| `auth_rejected` | 502 | Trunk credentials are wrong. Fix the trunk, do not retry the number until then; the dial after that needs a new key. |
+| `refused` | 502 | The trunk refused before any 1xx; read `details.call_status` (`busy`, `failed`/`invalid_number`, …) as you would a `hangup`. If you decide to call again later, use a new key. |
 | `trunk_down` | 503 | Three OPTIONS probes failed. Use another trunk or wait `retry_after_s`. |
 | `capacity_exceeded` | 503 | Trunk or global limit, or the edge is out of RTP ports or file descriptors (`details.limit`: `trunk_channels`, `trunk_cps`, `global_channels`, `rtp_ports`, `system_resources`). Retry after `retry_after_s`. |
 | `draining` | 503 | GosSIP is about to restart. Retry after `retry_after_s`; push when `edge-started` arrives (section 5). |
