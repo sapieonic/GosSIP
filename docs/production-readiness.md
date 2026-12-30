@@ -132,5 +132,6 @@ test in CI, dashboards.
 * **Consumer adapters in Agency and voice-core** (checklist item 5). The edge does nothing
   useful without a consumer that pushes trunks and DIDs on every boot id (`edge-started` tells it
   when), verifies signatures,
-  serves the media WebSocket and times out calls whose `hangup` never comes (a crash sends
-  none).
+  serves the media WebSocket and times out calls whose `hangup` never comes. After a crash the
+  next start sends the `hangup` of answered calls (`edge_restart`, ADR 0030), but calls that were
+  still ringing get none, and no call does when the host is lost with its disk.

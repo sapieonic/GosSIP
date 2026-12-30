@@ -19,8 +19,9 @@
 // event_id and sequence. The default NopStore keeps nothing.
 //
 // EdgeStarted is the one event that belongs to no call (ADR 0044). Announce delivers it
-// apart from the calls' queues, outside their pending bounds and never through the outbox,
-// and Close abandons it at once: it is only true while this process lives.
+// apart from the calls' queues and never through the outbox. The pending bounds never refuse
+// it, though it counts as one pending event while it waits. Close, which comes after the
+// drain, abandons it at once: it is only true while this process lives.
 //
 // The OfferClient posts the inbound offer within the caller's deadline and strictly
 // validates the consumer's answer against api/schemas/inbound-offer-response.json.

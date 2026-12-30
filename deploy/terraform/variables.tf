@@ -240,7 +240,7 @@ variable "consumers" {
 
 variable "global_channels" {
   type        = number
-  description = "Most simultaneous calls on the edge. The RTP range holds 5000."
+  description = "Most simultaneous calls on the edge. Fit it to instance_type: above about 80, a t3.medium runs on paid CPU credits (README.md, \"Instance size\"). The RTP range holds 5000."
   default     = 100
 
   validation {

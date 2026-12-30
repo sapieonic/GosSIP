@@ -11,6 +11,7 @@ import (
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
 
@@ -451,6 +452,56 @@ func TestMediaModes(t *testing.T) {
 			t.Errorf("stats %+v", st)
 		}
 	})
+}
+
+// TestRTCPOnTheRTPPortIsIgnored: the trunk binds any free port for a call's RTP, so it can be the
+// port after another call's, where the edge sends that call's RTCP. A report must not be echoed
+// as audio, which would move the timestamps of the echo by its size, nor be counted as RTP.
+func TestRTCPOnTheRTPPortIsIgnored(t *testing.T) {
+	ctx := testCtx(t)
+	s := Answer(0)
+	s.Media = Media{Mode: MediaEcho}
+	tr := newTrunk(t, Options{DefaultScript: &s})
+	p := newPeer(t)
+	_, _, c := answered(t, ctx, tr, p, "UDP")
+	rs, _ := c.RTP()
+	dst := mustAddrPort(t, rs.LocalAddr)
+	send := func(raw []byte, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.rtp.WriteToUDPAddrPort(raw, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audio := func(seq uint16) {
+		pkt := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 8, SequenceNumber: seq, Timestamp: 160 * uint32(seq), SSRC: 7}, Payload: make([]byte, 160)}
+		send(pkt.Marshal())
+	}
+	audio(1)
+	send(rtcp.Marshal([]rtcp.Packet{
+		&rtcp.SenderReport{SSRC: 9, Reports: []rtcp.ReceptionReport{{SSRC: 7}}},
+		&rtcp.SourceDescription{Chunks: []rtcp.SourceDescriptionChunk{{Source: 9, Items: []rtcp.SourceDescriptionItem{{Type: rtcp.SDESCNAME, Text: "gossip"}}}}},
+	}))
+	send((&rtcp.Goodbye{Sources: []uint32{9}}).Marshal())
+	audio(2)
+	p.wait(ctx, "echo", func() bool {
+		n := 0
+		for _, pk := range p.packets() {
+			if pk.PayloadType == 8 {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	pk := p.packets()
+	if len(pk) != 2 || pk[1].Timestamp != pk[0].Timestamp+160 || pk[1].SequenceNumber != pk[0].SequenceNumber+1 {
+		t.Errorf("echoed packets %+v", pk)
+	}
+	if st, _ := c.RTP(); st.PacketsRecv != 2 || len(st.SSRCs) != 1 || len(st.RecvPTs) != 1 {
+		t.Errorf("stats %+v", st)
+	}
 }
 
 func TestDTMFSend(t *testing.T) {

@@ -22,7 +22,7 @@ consumers = {
   }
 }
 
-global_channels              = 100
+global_channels              = 80 # what the default t3.medium suits (README.md, "Instance size")
 allowed_destination_prefixes = ["+91"]
 
 # Firewall: the only public addresses that reach SIP and RTP. Ask each carrier for its signalling
