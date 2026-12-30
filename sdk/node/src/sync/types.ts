@@ -21,7 +21,7 @@ export interface TrunkSyncOptions {
   source: TrunkSource;
   /** Safety check. Default 5 minutes, at least 1 s; each wait is 75 to 100 % of it, so replicas spread out. */
   checkIntervalMs?: number;
-  /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`. */
+  /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`; each is 50 to 100 % of that at random. */
   retryBaseMs?: number;
   /** Default 30 s. */
   retryMaxMs?: number;

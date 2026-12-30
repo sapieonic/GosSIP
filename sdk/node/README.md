@@ -23,7 +23,7 @@ The protocol itself is explained in the [consumer guide](https://github.com/sapi
 The package is not on npm yet. Pack it from a checkout and keep the tarball in your repository:
 
 ```sh
-cd sdk/node && npm ci && npm pack      # builds, and writes magick-comms-gossip-sdk-0.1.0.tgz
+cd sdk/node && npm ci && npm run build && npm pack      # writes magick-comms-gossip-sdk-0.1.0.tgz
 cp magick-comms-gossip-sdk-0.1.0.tgz <your service>/vendor/
 cd <your service> && npm install ./vendor/magick-comms-gossip-sdk-0.1.0.tgz
 ```
@@ -366,7 +366,8 @@ function refuse(socket: Duplex, status: number): void {
 **With Fastify**, take [`examples/fastify.ts`](examples/fastify.ts) for the callbacks and offers, and the route in
 [docs/media.md](docs/media.md#with-fastify) for the media socket. Both are tested, on one server. The signature covers the raw
 body, so the callbacks are in a plugin of their own with a parser that leaves the body alone, and `verifyRequest` runs in
-`preValidation`. On shutdown call `media.close()` before `app.close()`, and `sync.stop()` last.
+`preValidation`. Register all of these routes outside the scope of your own authentication hooks: the edge sends a signature, not your
+tokens, and it does not repeat a callback that gets a 401. On shutdown call `media.close()` before `app.close()`, and `sync.stop()` last.
 
 What to keep when you adapt them:
 
@@ -400,8 +401,8 @@ What to keep when you adapt them:
 | `edge-started` is lost, late, repeated or replayed | It is only a hint. A lost one is made up for by the next call or the safety check; the others change nothing. |
 | the edge restarts again during a sync | The run stops writing and starts over with the new process. |
 | your service restarts | `start()` compares and pushes every trunk once. The edge ignores what is the same, so live calls and registrations go on. |
-| your service starts before the edge | The sync tries again after 1 s, 2 s, 4 s … at most 30 s. |
-| several replicas start together | All push the same data, which is harmless. Give them a `lock` to save the duplicate work. |
+| your service starts before the edge | The sync tries again after 1 s, 2 s, 4 s … 30 s at most. Each wait is 50 to 100 % of that at random, so that replicas spread out. |
+| several replicas start together | All push the same data, which is harmless: the edge ignores a PUT that changes nothing. |
 | the private path is down | The same back-off. When it is back and the edge did not restart, nothing is pushed again needlessly. |
 | you edit a trunk while a sync runs | One more run follows, however many edits there were. |
 | you change a password | It is pushed. The edge never shows passwords, so `TrunkSync` keeps a keyed digest of what it pushed, in memory. |
@@ -410,11 +411,10 @@ What to keep when you adapt them:
 | another consumer owns a number | That number is `rejected` with `did_owned_by_other_consumer`; the rest goes on. |
 | your source throws or hangs | Nothing on the edge changes. It is asked again with back-off. |
 | your source returns no trunks, or no numbers, although the edge has some | None of that kind are deleted, `onError` gets phase `empty_source`. See [Limits](#limits) for how to remove the last one. |
-| your source returns an entry that cannot be used: a number without its `+`, no `config`, `trunk_id: undefined`, a `BigInt` | Its item stays on the edge as it is. If the entry has no usable id, it could be any item, so nothing of its kind is deleted. `onError` gets phase `invalid_source`, the state is `degraded`, and everything else is pushed. |
-| the `lock` hangs or is never free | After 10 s without an answer, or a minute of being refused, the sync goes on without it and `onError` gets phase `lock`. |
+| your source returns an entry that cannot be used: a number without its `+`, no `config`, `trunk_id: undefined`, a `BigInt` | Its item stays on the edge as it is. An entry without a usable id could be any item: a number like that keeps all numbers of the trunks you still have, a trunk like that keeps all trunks and numbers. A trunk that is no longer in a readable list goes all the same, with its numbers. `onError` gets phase `invalid_source`, the state is `degraded`, and everything else is pushed. |
 | the token is wrong | An error in the log, `onError` with phase `auth`, and a try every 60 s. |
 | the token is that of another deployment | `GET /v1/health` names another consumer than your `consumer`. Nothing else is asked, written or deleted, and `onError` gets phase `consumer`. |
-| somebody else changes or deletes what the sync pushed | It is pushed again, with a warning. The second time within an hour the state is `degraded` and `onError` gets phase `conflict`: two databases probably share one consumer. |
+| somebody else changes or deletes what the sync pushed | It is pushed again at the next check, with a line in the log. When the same item is found changed at three checks in a row, the state is `degraded` and `onError` gets phase `conflict`: two databases probably share one consumer. That takes about a quarter of an hour, sometimes half. An edit that another replica has pushed and taken back looks the same once, so a single find is no alarm. |
 | the edge answers 429 or 5xx | The sync waits at least as long as the edge asks. |
 | a dial gets no answer | `error.outcome` is `unknown`: the phone may be ringing. See below. |
 | a dial finds its trunk missing (404) | The dial fails, and a sync starts, at most one per 10 s. |
@@ -448,7 +448,7 @@ dial, for up to 15 s (`recoverMs`). If it cannot find out, or the edge says no, 
 
 | `outcome` | Meaning | What to do |
 |---|---|---|
-| `refused` | The edge itself answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. A later attempt needs a new `idempotencyKey`: the old one can get the same answer again for 24 hours. |
+| `refused` | The edge itself answered and there is no call. | No callback will come: close the attempt. See `code`; `retryable` and `retryAfterMs` say whether later may help. A later attempt needs a new `idempotencyKey` when `newKeyRequired` is set (`auth_rejected`, `refused`, `rate_limited`, `not_sent`): the old one gets the same answer again for 24 hours. For the others, such as `500 internal_error` with `invite_not_sent`, either will do. |
 | `not_sent` | The request did not reach the edge. | Dial again. |
 | `unknown` | Nobody knows. The phone may be ringing. | Keep the call open. You may ask again as below; do not dial with a new key until you know. |
 
@@ -474,14 +474,27 @@ These answers have the outcome `unknown`, too:
 |---|---|---|
 | `409 idempotency_conflict`, `in_progress` | Another request with this key is still dialling. | Yes, with `bootIdBeforeDial`. |
 | `409 idempotency_conflict`, `body_mismatch` | The key was used for another request, and that call may be up. | No. You have used one key for two attempts. |
-| `500 internal_error`, `invite_maybe_sent` | The edge failed after it may have dialled. `error.callId` is the call, if there is one; the edge ends it and sends its `hangup`. | Safe, but you get the same answer. |
-| any other `500 internal_error` | An older edge does not say whether it had dialled. | No: it has dropped the key. |
+| `500 internal_error`, `invite_maybe_sent` | The edge failed after it may have dialled. `error.callId` is the call, if it got that far; then the edge ends it and sends its `hangup`. Without a `callId` there may be no callback at all. | Safe, but you get the same answer. |
+| `500 internal_error` with no reason | The edge cannot tell whether it had dialled, or is an older one, which never says. | No: it may have dropped the key. |
 | any error without the edge's `X-Gossip-Boot-Id` header, for example a gateway's 504 | Something between you and the edge answered. A proxy in front of the edge must pass this header on. | Yes, with `bootIdBeforeDial`; `create` does it by itself. |
+
+**To close an attempt that stays `unknown`.** Its `hangup` closes it, found by `client_ref`. But there may never be one: perhaps no call was
+placed, or the edge failed or restarted before the call was answered. So let a job look at the attempts that are left:
+
+- With an `error.callId`, `gossip.calls.get(callId)` tells how the call ended (`state: 'ended'`, `status`, `reason`), for 24 hours. Before
+  that, a 404 means that the edge has restarted since, and the call is over.
+- Without one, close it as "outcome unknown" when `ring_timeout_s` + `max_duration_s` + 35 minutes have passed since the dial: about 1 h 40 min
+  with the defaults (45 s and 1 h), and 4 h 40 min with the longest values (3 min and 4 h). The edge ends every call at these two limits,
+  needs up to a minute for that, and then tries each of the at most three callbacks (`ringing`, `answer`, `hangup`) for 10 minutes. After
+  that no call of this dial is up, and a callback can still come only from an edge that was down in the meantime: it reports the calls a crash
+  cut off once it is back. So keep `client_ref` findable, and let a late `hangup` correct the attempt.
+- Do not ask again that late: if the first request never arrived, that places the call now.
 
 **A restart in between.** Every repeat also carries the boot id in `X-Gossip-Expected-Boot-Id`, so an edge that restarts after
 the check refuses it (`boot_changed`) instead of dialling a second time. An edge older than that header ignores it. With such
 an edge a restart in the few milliseconds between the check and the repeat can ring the phone twice; if that must
-not happen, set `recover: false` and never repeat, or upgrade the edge.
+not happen, set `recover: false` and never repeat, or upgrade the edge. The first request goes without the header: no process has dialled for
+its key yet, so an edge that has just restarted may, and naming the old one would only get the dial refused.
 
 **Save the attempt before you dial.** Callbacks travel on their own: `ringing`, and even `hangup`, can arrive before `create`
 returns, so your service may not know the `call_id` yet. Write the attempt with its idempotency key first, pass the same id as
@@ -505,7 +518,7 @@ other item is logged at `debug`.
 
 - **One database per consumer id.** `TrunkSync` deletes what its source does not have. Two services that share a
   consumer id, or staging with the consumer id and token of production, delete each other's trunks; `onError` tells you (phase `conflict`)
-  but cannot decide who is right. Ask the operator for a second consumer, or set `deleteUnknown: false`.
+  but cannot decide who is right, and a service that calls `requestSync` every few minutes may repair everything before a check sees it. Ask the operator for a second consumer, or set `deleteUnknown: false`.
 - **How long a full push takes.** One request per trunk and number, 16 at a time (`concurrency`): 10,000 numbers take
   about 25 s when an answer takes 40 ms. The edge accepts 256 connections from one address by default
   (`GOSSIP_HTTP_MAX_CONNS_PER_IP`) and closes the others, so keep replicas × `concurrency` plus your dials well below that when
@@ -525,9 +538,9 @@ other item is logged at `debug`.
 - **Nothing warns you when `edge-started` never arrives**, for example because your callback route does not pass it to `sync.handleCallback`.
   The sync cannot tell: with several replicas only one of them gets it. Try it once in staging: restart the edge, and one
   replica must call `onBootChange` within seconds. If it takes minutes, only the safety check has found out.
-- **`lock` is not a guarantee.** A lock that expires while its holder is paused lets two replicas write; the edge
-  cannot refuse the late one. The next check repairs it. One case it cannot see: an old password written to
-  a trunk whose host has changing DNS answers. Any later push of that trunk, or `requestSync({ force: true })`, repairs that.
+- **Replicas do not take turns.** Each reads the source again after it wrote, so the last edit wins. One case the next check
+  cannot see: a replica that was paused in the middle of a push writes an old password to a trunk whose host has changing DNS
+  answers. Any later push of that trunk, or `requestSync({ force: true })`, repairs that.
 - **Trunk hosts with rotating DNS.** The edge resolves the host on every push and treats another set or order of addresses
   as a change: the trunk is replaced and registers again. The sync therefore pushes only what changed, but
   a restart of your service pushes every trunk once.

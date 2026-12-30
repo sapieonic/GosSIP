@@ -14,6 +14,8 @@ import {
 } from '@magick-comms/gossip-sdk';
 
 // The callbacks and offers of the edge. The media socket is a route of its own: see docs/media.md.
+// Register both outside the scope of your own authentication hooks: the edge sends a signature, not
+// your tokens, and it does not repeat a callback that gets a 401.
 
 export interface GossipRoutesOptions {
   consumer: string;
