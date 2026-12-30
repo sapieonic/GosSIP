@@ -14,7 +14,9 @@
 //     and a Rejection), its body must validate against schemas/callback-*.json (else 400 and
 //     a Violation), and per call the first delivery of each event_id must carry the next
 //     sequence (gaps and reordering are Violations). Retries of an event_id are recorded
-//     once. FailCallbacks injects 5xx answers or delays to exercise retries.
+//     once. FailCallbacks injects 5xx answers or delays to exercise retries. The edge's own
+//     edge-started events belong to no call and are recorded apart (EdgeStarts,
+//     WaitEdgeStart), so Events("") still means every call's events.
 //   - OfferURLFor(label): the inbound offer endpoint, verified and validated the same way,
 //     answered by an OfferPolicy: c.Stream(...), Reject(486), Slow(5*time.Second, p),
 //     InvalidJSON(), RawReply(status, body). The default streams to StreamURL(call_id).

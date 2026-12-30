@@ -14,7 +14,11 @@ import (
 )
 
 func stamp(p Payload, seq int64) Payload {
-	h := p.Header()
+	if e, ok := p.(*EdgeStarted); ok { // no per-call envelope, no sequence
+		e.EventID, e.OccurredAt = NewEventID(), At(testEpoch.Add(1234567*time.Microsecond))
+		return e
+	}
+	h := p.(CallPayload).Header()
 	h.EventID = NewEventID()
 	h.Sequence = seq
 	h.OccurredAt = At(testEpoch.Add(1234567 * time.Microsecond))
@@ -85,6 +89,7 @@ func TestEncodeValidatesAgainstSchemas(t *testing.T) {
 			DID:      "+918047112233", Leg: Leg{To: "+918047112233", From: "+919900112233", TrunkID: "airtel-pri-1", SIPCallID: "a@b"},
 			OfferDeadlineAt: At(testEpoch.Add(4 * time.Second)),
 		}},
+		{"edge-started", &EdgeStarted{Consumer: testConsumer, BootID: testBoot}},
 	}
 	seen := map[EventName]bool{}
 	for _, tt := range tests {
@@ -111,7 +116,7 @@ func TestEncodeValidatesAgainstSchemas(t *testing.T) {
 			}
 		})
 	}
-	for _, ev := range []EventName{EventRinging, EventAnswer, EventHangup, EventRecording, EventInboundStatus, EventInboundOffer} {
+	for _, ev := range []EventName{EventRinging, EventAnswer, EventHangup, EventRecording, EventInboundStatus, EventInboundOffer, EventEdgeStarted} {
 		if !seen[ev] {
 			t.Errorf("no encoder test for %s", ev)
 		}

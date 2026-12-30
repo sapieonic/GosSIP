@@ -1,0 +1,7 @@
+{
+  "event": "edge-started",
+  "event_id": "evt_01KBZ3VAN3JHHHHHHHHHHHHHHH",
+  "consumer": "voice-core",
+  "occurred_at": "2026-12-08T09:15:01.240Z",
+  "boot_id": "boot_01KBZ3HWBYHHHHHHHHHHHHHHHH"
+}

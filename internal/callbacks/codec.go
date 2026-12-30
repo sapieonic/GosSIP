@@ -42,6 +42,8 @@ func Decode(body []byte) (Payload, error) {
 		p = &InboundStatus{}
 	case EventInboundOffer:
 		p = &InboundOffer{}
+	case EventEdgeStarted:
+		p = &EdgeStarted{}
 	default:
 		return nil, fmt.Errorf("callbacks: unknown event %q", head.Event)
 	}

@@ -51,6 +51,13 @@
       "direction": "edge_to_consumer"
     },
     {
+      "fixture": "callback-edge-started.json",
+      "kind": "callback",
+      "schema": "schemas/callback-edge-started.json",
+      "direction": "edge_to_consumer",
+      "note": "one per consumer per edge process start; boot_id is the one in health-response-*.json"
+    },
+    {
       "fixture": "callback-hangup-busy.json",
       "kind": "callback",
       "schema": "schemas/callback-hangup.json",

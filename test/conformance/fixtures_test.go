@@ -302,6 +302,9 @@ var mutations = []mutation{
 	{name: "hangup_timestamp_without_ms", fixture: "callback-hangup-busy.json", mutate: func(d map[string]any) { d["occurred_at"] = "2026-12-08T10:15:06Z" }},
 	{name: "hangup_sip_status_string", fixture: "callback-hangup-busy.json", mutate: func(d map[string]any) { d["sip_status"] = "486" }},
 	{name: "callback_bad_call_id", fixture: "callback-answer.json", mutate: func(d map[string]any) { d["call_id"] = "call_123" }},
+	{name: "edge_started_without_boot_id", fixture: "callback-edge-started.json", mutate: func(d map[string]any) { delete(d, "boot_id") }},
+	{name: "edge_started_bad_boot_id", fixture: "callback-edge-started.json", mutate: func(d map[string]any) { d["boot_id"] = "boot_1" }},
+	{name: "edge_started_other_event_name", fixture: "callback-edge-started.json", mutate: func(d map[string]any) { d["event"] = "hangup" }},
 	{name: "unknown_error_code", fixture: "error-not_found.json", mutate: func(d map[string]any) {
 		d["error"].(map[string]any)["code"] = "gone"
 	}},

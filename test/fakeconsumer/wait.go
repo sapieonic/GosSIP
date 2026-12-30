@@ -36,6 +36,33 @@ func (c *Consumer) WaitEventFunc(ctx context.Context, what string, pred func(Eve
 	return out, err
 }
 
+// WaitEdgeStart waits for the accepted edge-started event of the edge process bootID ("" for
+// any) and returns it.
+func (c *Consumer) WaitEdgeStart(ctx context.Context, bootID string) (Event, error) {
+	var out Event
+	err := c.waitFor(ctx, "edge-started of "+bootID, func() bool {
+		for _, e := range c.edgeStarts {
+			if bootID == "" || e.BootID() == bootID {
+				out = e
+				return true
+			}
+		}
+		return false
+	})
+	return out, err
+}
+
+// WaitEdgeStartDeliveries waits until at least n attempts to deliver an edge-started event
+// were made (accepted or failed) and returns them.
+func (c *Consumer) WaitEdgeStartDeliveries(ctx context.Context, n int) ([]Delivery, error) {
+	var out []Delivery
+	err := c.waitFor(ctx, "edge-started deliveries", func() bool {
+		out = append(out[:0], c.edgeDeliveries...)
+		return len(out) >= n
+	})
+	return out, err
+}
+
 // WaitEvents waits until callID has at least n accepted events and returns them.
 func (c *Consumer) WaitEvents(ctx context.Context, callID string, n int) ([]Event, error) {
 	var out []Event

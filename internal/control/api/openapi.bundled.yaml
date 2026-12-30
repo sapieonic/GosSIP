@@ -123,7 +123,8 @@ info:
 
     ## Boot id
     Every response carries `X-Gossip-Boot-Id`. When it changes, the edge has restarted and lost
-    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs.
+    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs. The edge
+    also announces each start with the `edge-started` callback (see `webhooks`).
 
     ## Tracing
     Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
@@ -135,9 +136,11 @@ info:
     WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
 
     ## Callbacks
-    See `webhooks`. All callbacks are signed (`api/signing.md`), carry the envelope in
-    `schemas/callback-envelope.json`, and are retried with back-off on 408, 429, 5xx,
-    timeouts and connection errors, keeping per-call order.
+    See `webhooks`. All callbacks are signed (`api/signing.md`) and are retried with back-off on
+    408, 429, 5xx, timeouts and connection errors, keeping per-call order. Callbacks about a call
+    carry the envelope in `schemas/callback-envelope.json`; `edge-started` is about the edge
+    itself and has no call fields. **Answer 2xx to event names you do not know**: the edge may
+    add events within v1.
   contact:
     name: GosSIP maintainers
 servers:
@@ -884,6 +887,44 @@ webhooks:
             examples:
               completed:
                 externalValue: fixtures/callback-inbound-status-completed.json
+  edge-started:
+    post:
+      parameters:
+        - $ref: '#/components/parameters/SigConsumer'
+        - $ref: '#/components/parameters/SigTimestamp'
+        - $ref: '#/components/parameters/SigNonce'
+        - $ref: '#/components/parameters/SigSignature'
+        - $ref: '#/components/parameters/EventName'
+        - $ref: '#/components/parameters/EventIdHeader'
+        - $ref: '#/components/parameters/DeliveryAttempt'
+      operationId: edgeStartedCallback
+      summary: The edge (re)started and lost its trunks and DIDs
+      description: |
+        Sent once per edge process start to every consumer, at its configured callback URL (never a
+        per-call URL), as soon as the control API serves. It belongs to no call: no `call_id`,
+        `sequence`, `direction` or `client_ref`, and no order relative to call events (the
+        `hangup`s with `reason: edge_restart` of a crashed run may arrive before or after it).
+
+        It is a hint to look, not state to store. On receipt call `GET /v1/health` and, when the
+        boot id **found there** is not the one you last pushed to, push trunks, then DIDs. A
+        duplicate, replayed or late message is then harmless. It can also be missed (you were
+        unreachable for longer than the retry window; an older edge never sends it), so keep the
+        other triggers of `docs/consumer-guide.md` section 5.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/callback-edge-started'}
+            examples:
+              started:
+                externalValue: fixtures/callback-edge-started.json
+      responses:
+        '2XX':
+          description: Accepted. Any 2xx counts; the body is ignored. Answer before you push, not after.
+        '4XX':
+          description: Not retried (except 408 and 429, which are retried). The event is dropped and counted.
+        '5XX':
+          description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, or until the edge stops, then dropped and counted. It is never kept for the next process, which announces its own boot id.
 components:
   securitySchemes:
     consumerBearer:
@@ -2305,6 +2346,27 @@ components:
               minimum: 0
         "recording_pending":
           type: "boolean"
+    callback-edge-started:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      title: "Callback: edge-started"
+      description: "The edge process has started and its control API is serving. Sent once per process start to every consumer that has a configured callback URL, and only to that URL (never a per-call one or an offer URL). A consumer-level event: it belongs to no call, so it does not carry the per-call envelope (no sequence, call_id, direction or client_ref) and has no order relative to call events. It is a hint, never state: confirm with GET /v1/health and act on the boot_id found there (push trunks, then DIDs, when it is new). Duplicates and late deliveries are then harmless, and it may never arrive, so do not depend on it alone. Direction: edge to consumer. Open like every edge-to-consumer payload: ignore fields you do not know. ADR 0044."
+      type: "object"
+      required:
+        - "event"
+        - "event_id"
+        - "consumer"
+        - "occurred_at"
+        - "boot_id"
+      properties:
+        "event":
+          description: "Event name. Also sent as the X-Gossip-Event header."
+          type: "string"
+          enum:
+            - "edge-started"
+        "event_id": {"$ref": "#/components/schemas/common__EventId"}
+        "consumer": {"$ref": "#/components/schemas/common__ConsumerId"}
+        "occurred_at": {"description": "When the edge began serving its control API.", "$ref": "#/components/schemas/common__Timestamp"}
+        "boot_id": {"description": "Boot id of the process that sent the event, as in GET /v1/health and the X-Gossip-Boot-Id response header at that moment.", "$ref": "#/components/schemas/common__BootId"}
     common__BootId:
       description: "Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs."
       type: "string"
@@ -2553,7 +2615,7 @@ components:
     callback-envelope:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       title: "Callback envelope"
-      description: "Fields every callback event carries. Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1."
+      description: "Fields every callback event of a call carries (every event except the consumer-level edge-started, which has a schema of its own). Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1."
       type: "object"
       required:
         - "event"

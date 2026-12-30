@@ -39,15 +39,17 @@ func TestReplayCallbackFixtures(t *testing.T) {
 			} else if code != http.StatusNoContent {
 				t.Fatalf("callback answered %d", code)
 			}
-			callID := fields["call_id"].(string)
-			evs := c.Events(callID)
+			evs := c.EdgeStarts() // the one event that belongs to no call
+			if fields["event"] != EventEdgeStarted {
+				evs = c.Events(fields["call_id"].(string))
+			}
 			if len(evs) != 1 || evs[0].Event != fields["event"] || string(evs[0].Body) != string(body) || evs[0].Offer != offer {
 				t.Fatalf("recorded %+v", evs)
 			}
 			// Fixtures are single events from longer stories: only the sequence check may object.
-			seq, _ := evs[0].Int("sequence")
+			seq, sequenced := evs[0].Int("sequence")
 			vs := c.TakeViolations()
-			if (seq == 1) != (len(vs) == 0) {
+			if (seq == 1 || !sequenced) != (len(vs) == 0) {
 				t.Fatalf("sequence %d, violations %v", seq, vs)
 			}
 			for _, v := range vs {

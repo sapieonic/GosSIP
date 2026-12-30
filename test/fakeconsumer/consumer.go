@@ -60,20 +60,23 @@ type Consumer struct {
 	closed     bool
 	events     []Event
 	deliveries []Delivery
-	rejections []Rejection
-	violations []Violation
-	seqs       map[string]int    // call id → highest sequence seen (first delivery of each event)
-	seen       map[string][]byte // event id → body of its first delivery
-	attempts   map[string]int    // event id → verified, valid delivery attempts
-	inflight   map[string]string // call id → event id being delivered
-	failures   []*failurePlan    // callback failure injection, in order
-	down       bool              // callback endpoint outage (SetCallbackOutage)
-	downStatus int
-	offerPol   map[string]OfferPolicy
-	streamBeh  map[string]StreamBehaviour
-	streams    []*Stream
-	byLabel    map[string][]*Stream // label → streams in connection order
-	defaultPol OfferPolicy
+	// edge-started events and their attempts, apart from the calls' ones
+	edgeStarts     []Event
+	edgeDeliveries []Delivery
+	rejections     []Rejection
+	violations     []Violation
+	seqs           map[string]int    // call id → highest sequence seen (first delivery of each event)
+	seen           map[string][]byte // event id → body of its first delivery
+	attempts       map[string]int    // event id → verified, valid delivery attempts
+	inflight       map[string]string // call id → event id being delivered
+	failures       []*failurePlan    // callback failure injection, in order
+	down           bool              // callback endpoint outage (SetCallbackOutage)
+	downStatus     int
+	offerPol       map[string]OfferPolicy
+	streamBeh      map[string]StreamBehaviour
+	streams        []*Stream
+	byLabel        map[string][]*Stream // label → streams in connection order
+	defaultPol     OfferPolicy
 }
 
 // New starts a fake consumer and registers its shutdown (and, unless opts.NoAutoFail, the

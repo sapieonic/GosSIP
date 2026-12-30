@@ -22,6 +22,7 @@ machine-readable list the Go conformance suite reads. Each entry has:
 | Pattern | What | Validates against |
 |---|---|---|
 | `callback-<event>.json` | One callback event: `ringing`, `answer`, `recording`, `inbound-offer`; `callback-recording-failed.json` is the `recording` callback with `status: failed` (upload given up or audio lost). | `schemas/callback-<event>.json` |
+| `callback-edge-started.json` | The consumer-level `edge-started` event: no call, no sequence. Its `boot_id` is the one in `health-response-*.json`. | `schemas/callback-edge-started.json` |
 | `callback-hangup-<status>[-<reason>].json` | `hangup` for each row of the brief's §4 table and the extra reasons: `completed`, `completed-local`, `busy`, `no-answer`, `no-answer-ring-timeout`, `canceled`, `canceled-declined`, `failed-invalid-number`, `failed-carrier-congestion`, `failed-media-not-acceptable`, `completed-media-timeout`, `completed-max-duration`, `completed-stream-lost`, `completed-stream-unavailable`, `completed-system-shutdown`. | `schemas/callback-hangup.json` |
 | `callback-inbound-status-<outcome>.json` | `inbound-status`: `completed`, `rejected`, `offer-timeout`, `fallback-played`, `caller-canceled`. | `schemas/callback-inbound-status.json` |
 | `inbound-offer-response-<action>.json` | The consumer's answer to an inbound offer: `stream`, `reject`. | `schemas/inbound-offer-response.json` |
