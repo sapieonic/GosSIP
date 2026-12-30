@@ -127,8 +127,11 @@ func TestEdgeStartedControlAPIServes(t *testing.T) {
 // the boot id with GET /v1/health, then push a trunk.
 func pushFromCallback(control string, body []byte) error {
 	var ev callbacks.EdgeStarted
-	if err := json.Unmarshal(body, &ev); err != nil || ev.Event != callbacks.EventEdgeStarted {
-		return fmt.Errorf("callback %s: %v", body, err)
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return fmt.Errorf("callback %s: %w", body, err)
+	}
+	if ev.Event != callbacks.EventEdgeStarted {
+		return fmt.Errorf("callback %s, want edge-started", body)
 	}
 	call := func(method, path, body string) (int, []byte, error) {
 		req, err := http.NewRequest(method, control+path, strings.NewReader(body))
