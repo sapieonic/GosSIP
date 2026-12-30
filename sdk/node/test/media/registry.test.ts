@@ -338,6 +338,18 @@ describe('the end of a call', () => {
     await settle();
   });
 
+  it('is not disturbed by a logger that throws', async () => {
+    const fail = (): never => {
+      throw new Error('disk full');
+    };
+    const t = setup({ logger: { debug: fail, info: fail, warn: fail, error: fail } });
+    const socket = t.connect(startFrame());
+    t.connect(resumedFrame(2)).receive(stopFrame(2));
+    expect(socket.closedWith?.code).toBe(1000);
+    expect(t.ended).toMatchObject([{ cause: 'stop' }]);
+    await settle();
+  });
+
   it('is told to the registry although a listener of the call throws', async () => {
     const t = setup();
     const socket = t.connect(startFrame());

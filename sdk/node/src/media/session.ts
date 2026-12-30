@@ -1,4 +1,4 @@
-import { noopLogger, type Logger } from '../logger.js';
+import type { Logger } from '../logger.js';
 import { ClipPlayback, type ClipOptions, type ClipPort, type MarkOutcome } from './clip.js';
 import { SafeEmitter } from './emitter.js';
 import {
@@ -18,6 +18,7 @@ import {
   type StartFrame,
   type StopFrame,
 } from './frames.js';
+import { safeLogger } from './log.js';
 import {
   SOCKET_CLOSED,
   SOCKET_OPEN,
@@ -219,7 +220,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   constructor(socket: MediaSocket, options: MediaSessionOptions = {}) {
     super();
     this.#socket = socket;
-    this.#log = options.logger ?? noopLogger;
+    this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
     this.#maxBuffered = options.maxBufferedBytes ?? 64 * 1024;
     this.#maxMessage = options.maxMessageBytes ?? 256 * 1024;

@@ -356,6 +356,18 @@ describe('listeners', () => {
     t.socket.drop();
   });
 
+  it('contains a logger that throws', () => {
+    const fail = (): never => {
+      throw new Error('disk full');
+    };
+    const t = open({ logger: { debug: fail, info: fail, warn: fail, error: fail } });
+    expect(() => t.socket.receive('junk')).not.toThrow();
+    expect(t.codes()).toEqual(['invalid_frame']);
+    t.socket.receive(audioFrame(2));
+    expect(t.audio).toHaveLength(1);
+    t.socket.drop();
+  });
+
   it('removes a listener added with once', () => {
     const t = open({}, null);
     const listener = vi.fn();

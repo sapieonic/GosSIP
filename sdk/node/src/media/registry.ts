@@ -1,7 +1,8 @@
-import { noopLogger, type Logger } from '../logger.js';
+import type { Logger } from '../logger.js';
 import { ClipPlayback, type ClipOptions } from './clip.js';
 import { SafeEmitter } from './emitter.js';
 import type { DtmfFrame, StartFrame } from './frames.js';
+import { safeLogger } from './log.js';
 import {
   MediaSession,
   type AudioEvent,
@@ -301,7 +302,7 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   constructor(options: MediaCallRegistryOptions = {}) {
     super();
     this.#options = options;
-    this.#log = options.logger ?? noopLogger;
+    this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
     this.#rememberMs = options.rememberEndedMs ?? 300_000;
     this.#maxRemembered = options.maxRemembered ?? 10_000;
