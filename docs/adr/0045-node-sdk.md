@@ -1,6 +1,6 @@
 # 0045. A Node.js SDK in this repository
 
-- Status: Accepted
+- Status: Accepted; the manual release of item 7 amended by [0047](0047-sdk-published-by-ci.md)
 - Date: 2026-12-30
 - Deciders: product owner, lead
 

@@ -16,6 +16,42 @@ else: your tenants, your database and your web framework stay yours. MIT licence
 | `MediaCallRegistry` | Live audio across reconnects: [docs/media.md](docs/media.md) |
 | `@magick-comms/gossip-sdk/testing` | `FakeEdge`, `FakeMedia` and `signRequest` for your own tests |
 
+### Releasing
+
+Raise the version in a pull request, and merge it:
+
+```sh
+npm version minor --no-git-tag-version      # package.json and package-lock.json
+```
+
+Raise `SDK_VERSION` in `src/` with it; a test compares the two. CI on `main` publishes a version that npm does not have, after the
+tests of the SDK and its end-to-end run have passed. Any other merge publishes nothing. If the job fails, run it again. A version on npm
+cannot be replaced: release the next one.
+
+There is no npm token. npm trusts the job `sdk-publish` in `.github/workflows/ci.yml` of this repository, in the environment `npm`. If you
+rename one of them, change npm too (`npm trust list`, `npm trust revoke`, then step 3). **One-time setup**, by an owner of the npm
+scope with two-factor sign-in:
+
+1. In GitHub, Settings › Environments, create `npm`, and under "Deployment branches and tags" admit only `main`. Set no required
+   reviewers: a run that waits for one holds up the later runs on `main`, and with them the releases of the edge.
+2. npm can trust a workflow only for a package that exists. Staging any version creates it, with an empty `0.0.0-stage`:
+
+   ```sh
+   cd sdk/node && npm ci
+   npx npm@latest login
+   npx npm@latest stage publish
+   npx npm@latest stage list @magick-comms/gossip-sdk
+   npx npm@latest stage reject <stage-id>      # or CI cannot publish this version
+   ```
+
+3. Let npm trust the job:
+
+   ```sh
+   npx npm@latest trust github @magick-comms/gossip-sdk --repo sapieonic/GosSIP --file ci.yml --env npm --allow-publish
+   ```
+
+4. Within two days, or the trust expires, run the `ci` workflow on `main` by hand (Actions › ci › Run workflow).
+
 The protocol itself is explained in the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md).
 
 ## Install
@@ -24,7 +60,7 @@ The protocol itself is explained in the [consumer guide](https://github.com/sapi
 npm install @magick-comms/gossip-sdk
 ```
 
-For a version that is not on npm, the first one included until it is published, pack a checkout and keep the tarball in
+For a version that is not on npm yet, pack a checkout and keep the tarball in
 your repository:
 
 ```sh
