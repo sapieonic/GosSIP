@@ -39,8 +39,9 @@ export interface TrunkSyncOptions {
   /** Delete trunks and numbers of this consumer that the source does not have. Default `true`. */
   deleteUnknown?: boolean;
   /**
-   * An empty list of trunks while the edge has some is more often a broken query than a wish.
-   * By default nothing is deleted then, and `onError` is told. `true` takes it literally.
+   * An empty list while the edge has some is more often a broken query than a wish. By default
+   * nothing of that kind is deleted then, and `onError` is told. `true` takes it literally. This
+   * goes for trunks and for numbers, each on its own; numbers still go together with their trunk.
    */
   allowEmpty?: boolean;
   /** Boot id the application stored before it restarted, so that `onBootChange` covers that gap too. */
@@ -112,7 +113,7 @@ export interface SyncStatus {
   lastOutcome: SyncReport['outcome'] | undefined;
   consecutiveFailures: number;
   nextRunAt: Date | undefined;
-  /** The source was empty while the edge had trunks, so nothing was deleted. */
+  /** The source returned no trunks, or no numbers, while the edge had some; those were not deleted. */
   emptySource: boolean;
   counts: Record<SyncItemStatus, number>;
   /** The items that are not `synced`. */

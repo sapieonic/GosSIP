@@ -1,6 +1,6 @@
 import { inspect } from 'node:util';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GossipApiError, TrunkSourceData } from '../../src/index.js';
+import type { DidConfig, GossipApiError, TrunkSourceData } from '../../src/index.js';
 import { number, trunk } from '../support.js';
 import { CHECK, gate, MINUTE, pass, reported, settle, setUp } from './support.js';
 
@@ -372,6 +372,7 @@ describe('the source', () => {
     expect(replica.errors.map((e) => e.phase)).toEqual(['empty_source']);
     expect(sync.status()).toMatchObject({ state: 'degraded', emptySource: true });
     db.trunks.set('a', trunk({ host: 'a.example.com' }));
+    db.dids.set(number(1), { trunk_id: 'a' });
     await reported(sync.requestSync());
     expect(sync.status()).toMatchObject({ state: 'synced', emptySource: false });
     expect(edge.trunkIds).toEqual(['a']);
@@ -391,6 +392,75 @@ describe('the source', () => {
     sync.start();
     await settle();
     expect(sync.status().state).toBe('synced');
+    expect(replica.errors).toEqual([]);
+  });
+
+  it('without any numbers, while the edge has some, deletes none and says so once', async () => {
+    const { edge, db, replica, sync } = setUp();
+    db.trunks.set('a', trunk()).set('b', trunk());
+    db.dids.set(number(1), { trunk_id: 'a' }).set(number(2), { trunk_id: 'b' });
+    sync.start();
+    await settle();
+    db.dids.clear();
+    await pass(3 * CHECK);
+    expect(Object.keys(edge.numbers)).toHaveLength(2);
+    expect(replica.errors).toMatchObject([{ phase: 'empty_source' }]);
+    expect(sync.status()).toMatchObject({ state: 'degraded', emptySource: true });
+
+    // Edits of trunks still arrive, and a trunk that goes takes its numbers along.
+    db.trunks.delete('b');
+    db.trunks.set('a', trunk({ cps: 1 }));
+    await reported(sync.requestSync());
+    expect(edge.trunkIds).toEqual(['a']);
+    expect(edge.trunk('a')?.cps).toBe(1);
+    expect(edge.numbers).toEqual({ [number(1)]: 'a' });
+
+    // On purpose: delete the last number by hand.
+    await replica.client.dids.delete(number(1));
+    await reported(sync.requestSync());
+    expect(sync.status()).toMatchObject({ state: 'synced', emptySource: false });
+  });
+
+  it('without any numbers deletes them all with allowEmpty', async () => {
+    const { edge, db, sync } = setUp({ allowEmpty: true });
+    db.trunks.set('a', trunk());
+    db.dids.set(number(1), { trunk_id: 'a' });
+    sync.start();
+    await settle();
+    db.dids.clear();
+    await reported(sync.requestSync());
+    expect(edge.numbers).toEqual({});
+    expect(edge.trunkIds).toEqual(['a']);
+  });
+
+  it('with an item that cannot be written as JSON reports that one and leaves it as it is', async () => {
+    const { edge, db, replica, sync } = setUp({
+      source: async () => {
+        const data = db.read();
+        if (broken) {
+          for (const t of data.trunks) if (t.id === 'b') t.config.cps = 5n as unknown as number;
+          const loop: Record<string, unknown> = { trunk_id: 'a' };
+          loop['self'] = loop;
+          data.dids[0]!.config = loop as unknown as DidConfig;
+        }
+        return data;
+      },
+    });
+    let broken = false;
+    db.trunks.set('a', trunk()).set('b', trunk());
+    db.dids.set(number(1), { trunk_id: 'a' });
+    sync.start();
+    await settle();
+    broken = true;
+    db.trunks.set('a', trunk({ cps: 1 })).set('c', trunk());
+    expect(await reported(sync.requestSync())).toMatchObject({ outcome: 'complete', problems: 2 });
+    expect(edge.trunkIds).toEqual(['a', 'b', 'c']);
+    expect(edge.trunk('a')?.cps).toBe(1);
+    expect(edge.numbers).toEqual({ [number(1)]: 'a' });
+    expect(sync.status().problems.map((p) => [p.id, p.status, p.code]).sort()).toEqual([
+      [number(1), 'rejected', 'not_serialisable'],
+      ['b', 'rejected', 'not_serialisable'],
+    ]);
     expect(replica.errors).toEqual([]);
   });
 

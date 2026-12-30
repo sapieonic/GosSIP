@@ -22,7 +22,8 @@ export interface PassContext {
   /** No further request may start. */
   over: () => boolean;
   result: (result: SyncResult, acted: boolean) => void;
-  emptySource: (empty: boolean) => void;
+  /** For which kinds the source returned nothing although the edge has some. */
+  emptySource: (kinds: { trunk: boolean; did: boolean }) => void;
 }
 
 /** Brings the edge from what it has to what the source wants, item by item. */
@@ -64,11 +65,22 @@ export class Pass {
     const heldTrunks = held('trunk');
     const heldDids = held('did');
 
-    const nothingWanted = trunks.size === 0 && !invalid.some((i) => i.kind === 'trunk');
-    const empty =
-      nothingWanted && !this.#c.allowEmpty && this.#c.deleteUnknown && this.#edgeTrunks.size + this.#edgeDids.size > 0;
+    // Nothing at all is more often a broken query than a wish. Numbers on a trunk that is to go are
+    // not proof of one: they could not stay in any case.
+    const guarded = this.#c.deleteUnknown && !this.#c.allowEmpty;
+    const stays = (trunkId: string) => trunks.has(trunkId) || heldTrunks.has(trunkId);
+    const { dids } = this.#desired;
+    const empty = {
+      trunk: guarded && trunks.size + heldTrunks.size === 0 && !unidentified.trunk && this.#edgeTrunks.size + this.#edgeDids.size > 0,
+      did:
+        guarded &&
+        dids !== undefined &&
+        dids.size + heldDids.size === 0 &&
+        !unidentified.did &&
+        [...this.#edgeDids.values()].some((d) => stays(d.trunk_id)),
+    };
     this.#c.emptySource(empty);
-    const mayDelete = this.#c.deleteUnknown && !empty && !unidentified.trunk;
+    const mayDelete = this.#c.deleteUnknown && !empty.trunk && !unidentified.trunk;
     const mayDeleteDids = mayDelete && !unidentified.did;
 
     this.#forgetGone(heldTrunks, heldDids);
@@ -81,14 +93,15 @@ export class Pass {
     const wantedDids = new Map<string, DesiredItem<DidConfig>>();
     for (const [number, item] of this.#desired.dids ?? []) {
       const trunkId = item.config.trunk_id;
-      const known = trunks.has(trunkId) || heldTrunks.has(trunkId);
-      if (known || (!mayDeleteDids && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
+      if (stays(trunkId) || (!mayDeleteDids && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
       else this.#report('did', number, 'rejected', false, { code: 'trunk_not_in_source' });
     }
 
     // Numbers go before the trunks they use, trunks come before the numbers that need them.
     if (mayDeleteDids && this.#desired.dids) {
-      const gone = [...this.#edgeDids.keys()].filter((n) => !wantedDids.has(n) && !heldDids.has(n));
+      const gone = [...this.#edgeDids.values()]
+        .filter((d) => !wantedDids.has(d.number) && !heldDids.has(d.number) && !(empty.did && stays(d.trunk_id)))
+        .map((d) => d.number);
       await this.#each(gone, (number) => this.#deleteDid(number));
     }
     const refused = await this.#putTrunks([...trunks]);

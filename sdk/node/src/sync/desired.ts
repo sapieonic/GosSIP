@@ -7,7 +7,8 @@ export interface TrunkSourceData {
   trunks: { id: string; config: TrunkConfig }[];
   /**
    * Every number that should be on the edge. Leave `dids` out altogether when the application does
-   * not manage numbers with this sync: numbers on the edge are then not touched.
+   * not manage numbers with this sync: numbers on the edge are then not touched. An empty list
+   * deletes nothing without `allowEmpty`.
    */
   dids?: { number: string; config: DidConfig }[] | undefined;
 }
@@ -21,7 +22,7 @@ export interface DesiredItem<C> {
 export interface InvalidItem {
   kind: 'trunk' | 'did';
   id: string;
-  problem: 'duplicate_in_source' | 'no_id_in_source';
+  problem: 'duplicate_in_source' | 'no_id_in_source' | 'not_serialisable';
 }
 
 export interface Desired {
@@ -67,7 +68,9 @@ export function readDesired(data: unknown, digester: Digester): Desired {
 
   const index = <C>(kind: 'trunk' | 'did', idField: string, entries: unknown[]): Map<string, DesiredItem<C>> => {
     const items = new Map<string, DesiredItem<C>>();
+    const seen = new Set<string>();
     const repeated = new Set<string>();
+    const unusable = new Set<string>();
     for (const [i, entry] of entries.entries()) {
       const record = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
       const id = record[idField];
@@ -76,10 +79,17 @@ export function readDesired(data: unknown, digester: Digester): Desired {
         invalid.push({ kind, id: `(entry ${i})`, problem: 'no_id_in_source' });
         continue;
       }
-      if (items.has(id)) repeated.add(id);
-      const config = (record['config'] ?? {}) as C;
-      items.set(id, { config, digest: digester.of(config) });
+      if (seen.has(id)) repeated.add(id);
+      seen.add(id);
+      try {
+        const config = (record['config'] ?? {}) as C;
+        items.set(id, { config, digest: digester.of(config) });
+      } catch {
+        // A BigInt from a database driver, a cycle: this one cannot be sent, the others can.
+        unusable.add(id);
+      }
     }
+    for (const id of unusable) if (!repeated.has(id)) invalid.push({ kind, id, problem: 'not_serialisable' });
     // Which copy is right is not for the SDK to guess: the item stays as it is on the edge.
     for (const id of repeated) {
       items.delete(id);

@@ -203,7 +203,8 @@ describe('whatever happens, the edge ends up equal to the database', () => {
       () => (editTrunk(), announce()),
       () => editTrunk(),
       () => (db.dids.set(number(Math.floor(next() * 5)), { trunk_id: pick(ids) }), announce()),
-      () => (db.dids.delete(pick([...db.dids.keys(), 'none'])), announce()),
+      // Never the last one: a source without numbers is not believed (items.test.ts).
+      () => (db.dids.size > 1 && db.dids.delete(pick([...db.dids.keys()])), announce()),
       () => (db.trunks.size > 1 && db.trunks.delete(pick([...db.trunks.keys()])), announce()),
       () => {
         edge.restart();

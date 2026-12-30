@@ -84,7 +84,7 @@ export class TrunkSync {
   #lastOutcome: SyncReport['outcome'] | undefined;
   #lastCompleteAt: number | undefined;
   #draining = false;
-  #emptySource = false;
+  #empty = { trunk: false, did: false };
 
   constructor(options: TrunkSyncOptions) {
     this.#o = {
@@ -192,11 +192,12 @@ export class TrunkSync {
     for (const item of items) counts[item.status]++;
     const problems = items.filter((i) => i.status !== 'synced');
     const synced = this.#epoch?.complete ?? false;
+    const emptySource = this.#empty.trunk || this.#empty.did;
     let state: SyncStatus['state'];
     if (!this.#started) state = 'stopped';
     else if (this.#failures > 0) state = 'failing';
     else if (!synced) state = 'starting';
-    else state = problems.length > 0 || this.#emptySource ? 'degraded' : 'synced';
+    else state = problems.length > 0 || emptySource ? 'degraded' : 'synced';
     const next = this.#timer ? this.#dueAt() : undefined;
     return {
       state,
@@ -208,7 +209,7 @@ export class TrunkSync {
       lastOutcome: this.#lastOutcome,
       consecutiveFailures: this.#failures,
       nextRunAt: next === undefined ? undefined : new Date(next),
-      emptySource: this.#emptySource,
+      emptySource,
       counts,
       problems,
     };
@@ -435,7 +436,7 @@ export class TrunkSync {
     const old = this.#epoch?.bootId ?? this.#lastBootId;
     this.#epoch = new Epoch(bootId);
     this.#lastBootId = bootId;
-    this.#emptySource = false;
+    this.#empty = { trunk: false, did: false };
     if (old !== undefined && old !== bootId) {
       this.#log.warn({ old_boot_id: old, boot_id: bootId }, 'gossip: new edge process; pushing trunks and numbers again');
       this.#hook(() => this.#o.onBootChange?.(old, bootId));
@@ -526,17 +527,19 @@ export class TrunkSync {
       retryBaseMs: this.#o.retryBaseMs,
       over: () => run.bootChanged || run.stopped || run.failure !== undefined,
       result: (result, acted) => this.#result(epoch, result, acted),
-      emptySource: (empty) => this.#setEmptySource(empty),
+      emptySource: (kinds) => this.#setEmptySource(kinds),
     };
   }
 
-  #setEmptySource(empty: boolean): void {
-    if (empty && !this.#emptySource) {
-      const text = 'the source returned no trunks while the edge has some; nothing is deleted without allowEmpty';
-      this.#log.error({}, `gossip: ${text}`);
+  #setEmptySource(empty: { trunk: boolean; did: boolean }): void {
+    for (const kind of ['trunk', 'did'] as const) {
+      if (!empty[kind] || this.#empty[kind]) continue;
+      const what = kind === 'trunk' ? 'trunks' : 'numbers';
+      const text = `the source returned no ${what} while the edge has some; no ${what} are deleted without allowEmpty`;
+      this.#log.error({ kind }, `gossip: ${text}`);
       this.#error(new Error(text), 'empty_source');
     }
-    this.#emptySource = empty;
+    this.#empty = empty;
   }
 
   #result(epoch: Epoch, result: SyncResult, acted: boolean): void {
