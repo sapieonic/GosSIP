@@ -8,6 +8,7 @@ import {
   MediaCallRegistry,
   type AudioEvent,
   type CallMarkEvent,
+  type ClipResult,
   type DtmfFrame,
   type MediaCall,
   type MediaCallEnded,
@@ -39,6 +40,12 @@ const callbacks: Callback[] = [];
 const registry = new MediaCallRegistry({ reconnectWindowMs: WINDOW_MS });
 const ended: MediaCallEnded[] = [];
 registry.on('ended', (e) => ended.push(e));
+/** The replica that new sockets go to. */
+let replica = registry;
+/** Whether a closed replica still accepts upgrades: what docs/media.md says not to do. */
+let acceptWhenClosed = false;
+/** Upgrades seen, refused ones included. */
+let upgrades = 0;
 
 const request = async (method: string, path: string, body?: unknown): Promise<Record<string, unknown>> => {
   const response = await fetch(edge.control + path, {
@@ -77,7 +84,8 @@ describe('against the real edge', () => {
       handleProtocols: (offered) => (offered.has(MEDIA_SUBPROTOCOL) ? MEDIA_SUBPROTOCOL : false),
     });
     http.on('upgrade', (req, socket, head) => {
-      if (refuseUpgrades) {
+      upgrades++;
+      if (refuseUpgrades || (replica.isClosed && !acceptWhenClosed)) {
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
         return;
       }
@@ -85,7 +93,7 @@ describe('against the real edge', () => {
         const wire: Wire = { socket: ws, frames: [] };
         ws.on('message', (data) => wire.frames.push(JSON.parse(String(data)) as Record<string, unknown>));
         wires.push(wire);
-        registry.accept(ws);
+        replica.accept(ws);
       });
     });
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
@@ -213,6 +221,21 @@ describe('against the real edge', () => {
     await until(() => ended.some((e) => e.callId === id));
   });
 
+  it('plays a clip started on resumed, whatever became of the one before', { timeout: 30_000 }, async () => {
+    const { id, call } = await dial(ECHO);
+    let again: Promise<ClipResult> | undefined;
+    call.on('resumed', () => (again = call.playClip(Buffer.alloc(2_000 * 8, 0x55)).done));
+    const first = call.playClip(Buffer.alloc(4_000 * 8, 0x66));
+    await until(() => call.queuedMs > 500);
+    wires.at(-1)!.socket.terminate();
+    expect(await (await until(() => again))).toEqual({ outcome: 'played', playedMs: 2000 });
+    expect((await first.done).outcome).toBe('ended');
+    // The edge did hold marks of the first clip over.
+    expect(wires.at(-1)!.frames[1]).toMatchObject({ event: 'mark', cleared: true });
+    await request('DELETE', `/v1/calls/${id}`);
+    await until(() => ended.some((e) => e.callId === id));
+  });
+
   it('ends once when no socket comes back', { timeout: 30_000 }, async () => {
     const { id } = await dial(TONE);
     refuseUpgrades = true;
@@ -235,6 +258,93 @@ describe('against the real edge', () => {
     const { id } = await dial(FAR_END_BYE);
     await until(() => ended.some((e) => e.callId === id));
     expect(ended.filter((e) => e.callId === id)).toMatchObject([{ cause: 'stop', reason: 'remote_hangup' }]);
+  });
+
+  /** A replica of the application with a log of its events. */
+  const newReplica = (): { media: MediaCallRegistry; seen: string[] } => {
+    const media = new MediaCallRegistry({ reconnectWindowMs: WINDOW_MS });
+    const seen: string[] = [];
+    media.on('call', (call) => seen.push(call.start.resumed ? 'call resumed' : 'call'));
+    media.on('ended', ({ cause }) => seen.push(`ended ${cause}`));
+    media.on('orphan', () => seen.push('orphan'));
+    return { media, seen };
+  };
+  const dialTo = async (media: MediaCallRegistry): Promise<string> => {
+    replica = media;
+    const body = { to: TONE, from: '+918045671234', trunk_id: 'sim', stream_url: streamUrl };
+    const { id } = (await request('POST', '/v1/calls', body)) as { id: string };
+    await until(() => media.get(id));
+    return id;
+  };
+  const hangupOf = (id: string): Callback | undefined =>
+    callbacks.find((c) => c.event === 'hangup' && c.call_id === id);
+
+  it('keeps a call that goes to another replica and comes back', { timeout: 40_000 }, async () => {
+    const a = newReplica();
+    const b = newReplica();
+    try {
+      const id = await dialTo(a.media);
+      replica = b.media;
+      wires.at(-1)!.socket.close(1001);
+      await until(() => b.media.get(id));
+      await until(() => a.seen.includes('ended lost'));
+      expect(hangupOf(id)).toBeUndefined(); // the call is up, on B
+
+      replica = a.media;
+      wires.at(-1)!.socket.close(1001);
+      const call = (await until(() => a.media.get(id))) as MediaCall;
+      expect((await call.playClip(Buffer.alloc(8000, 0x55)).done).outcome).toBe('played');
+      expect(a.seen).toEqual(['call', 'ended lost', 'call resumed']);
+      expect(b.seen).toEqual(['call resumed']);
+      expect(hangupOf(id)).toBeUndefined();
+
+      await request('DELETE', `/v1/calls/${id}`);
+      await until(() => a.seen.length === 4);
+      expect(a.seen.at(-1)).toBe('ended stop');
+      expect(await until(() => hangupOf(id))).toMatchObject({ reason: null });
+    } finally {
+      replica = registry;
+      a.media.close();
+      b.media.close();
+    }
+  });
+
+  it('keeps a call while a closed replica refuses, until another one takes it', { timeout: 40_000 }, async () => {
+    const a = newReplica();
+    const b = newReplica();
+    try {
+      const id = await dialTo(a.media);
+      const before = upgrades;
+      a.media.close();
+      await until(() => upgrades >= before + 3); // refused at 0, 0.25 and 0.75 s
+      expect(hangupOf(id)).toBeUndefined();
+      replica = b.media;
+      await until(() => b.media.get(id)?.isConnected);
+      expect(a.seen).toEqual(['call', 'ended shutdown']);
+      expect(b.seen).toEqual(['call resumed']);
+      await request('DELETE', `/v1/calls/${id}`);
+      await until(() => hangupOf(id));
+    } finally {
+      replica = registry;
+      b.media.close();
+    }
+  });
+
+  it('loses a call at once if a closed replica accepts sockets, as documented', { timeout: 40_000 }, async () => {
+    const a = newReplica();
+    acceptWhenClosed = true;
+    try {
+      const id = await dialTo(a.media);
+      const before = upgrades;
+      const closed = performance.now();
+      a.media.close();
+      expect(await until(() => hangupOf(id))).toMatchObject({ reason: 'stream_lost' });
+      expect(performance.now() - closed).toBeLessThan(WINDOW_MS / 2);
+      expect(upgrades - before).toBe(5);
+    } finally {
+      acceptWhenClosed = false;
+      replica = registry;
+    }
   });
 
   it('saw only frames that match the schemas, and the edge saw no invalid one', async () => {
