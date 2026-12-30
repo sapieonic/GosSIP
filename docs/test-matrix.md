@@ -143,6 +143,7 @@ instead of 4 s, OPTIONS probe every 100 ms); the defaults are checked in
 | No answer in time → 480, or fallback clip | `TestInbound/offer_timeout_480`, `TestInbound/offer_timeout_fallback_clip`, `TestInboundOutcomes/in_offer_invalid`, `TestInboundOutcomes/in_fallback_caller_bye` | e2e |
 | DID API with single ownership | `TestInbound/did_ownership`, `internal/dids/table_test.go` | e2e, unit |
 | REGISTER mode: refresh before expiry, backoff, metrics | `test/e2e/inbound_test.go:TestRegisterMode` (refresh), `internal/register/sip_test.go:TestSIPAuthFailureBacksOffSlowly`, `TestSIPServiceUnavailableRetryAfter`, `internal/register/manager_test.go:TestBackoffAndRetryAfter` | e2e, int |
+| CANCEL before the INVITE is routed: 487, no call, no offer, no callback, one log line | `internal/sip/dialog:TestInboundCancelledBeforeRouting` | unit |
 | `inbound-status` callback at the end | every `TestInbound*` subtest | e2e |
 
 ## §4 failure mapping

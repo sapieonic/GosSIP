@@ -691,6 +691,7 @@ Call lines worth a dashboard (all at `info`):
 | `call ended` | once per call that got a 1xx (outbound) or was routed (inbound) | `direction`, `status`, `reason` (empty when none), `ended_by`, `answered`, `ending` (the internal end path), `sip_status` and `q850` (as received from the trunk, or as we sent inbound; 0 for none), `ring_ms`, `talk_ms`; `pdd_ms` (outbound: INVITE to first 18x), `answer_delay_ms`, `first_audio_ms`, `rtp_packets_in`, `rtp_packets_out`, `rtp_loss_ratio`, `rtp_max_jitter_ms`, `media_ws_losses`, `media_ws_reconnects`; `trace_id` and `span_id` of the call span when tracing is on |
 | `call failed before any provisional response` | once per outbound call that ended before any 1xx (the dial got `auth_rejected`, `refused`, `rate_limited` or `not_sent`) | `code` (the API error code), `sip_status` (0 when nothing was received), `q850`, `status`, `reason`, `transport` (`response`, `transport_error`, `no_response`, ...) |
 | `inbound call routed` | once per inbound INVITE matched to a DID | `did` (this line has no `call_id` yet: match it on `sip_call_id`) |
+| `inbound INVITE cancelled before it was routed` | the caller's CANCEL was there before the edge had taken the INVITE: the trunk got 487, and there is no call, no offer, no callback and no count in `sip_invites_total` | `source` (none of the call fields but `sip_call_id`) |
 | `ending call` | when the edge or the consumer ends a call | `ending` |
 
 The same outcomes are counted in `sip_calls_ended_total{consumer,direction,status,reason}`.

@@ -243,6 +243,9 @@ func (l *Layer) newInvite(req *siplib.Request, tx siplib.ServerTransaction) {
 	// Listen for CANCEL before anything can be sent, then 100 Trying at once
 	// (it also stops sipgo's own 100 after 200 ms).
 	if !tx.OnCancel(func(c *siplib.Request) { go d.post(callerCancel{q850: q850(c)}) }) {
+		// The CANCEL came on the heels of the INVITE and sipgo has answered it (487). There
+		// is no call: nothing is routed, no consumer hears of it, and this line is its only trace.
+		l.log.Info("inbound INVITE cancelled before it was routed", "sip_call_id", info.CallID, "source", info.Source.String())
 		l.unregister(d)
 		d.send.close()
 		d.events.abandon()
