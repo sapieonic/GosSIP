@@ -554,6 +554,8 @@ describe('the end of a call', () => {
     const live = t.connect(startFrame());
     const waiting = t.connect();
     t.connect(startFrame({ call_id: CALL_B, stream_id: streamId(50) })).drop();
+    expect(t.registry.isClosed).toBe(false);
+    t.registry.on('ended', () => expect(t.registry.isClosed).toBe(true));
     t.registry.close();
     t.registry.close();
     const late = t.connect();

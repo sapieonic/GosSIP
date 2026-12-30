@@ -357,6 +357,16 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   }
 
   /**
+   * Whether {@link close} was called. Check it right before you complete an upgrade, and answer 503 if
+   * it is true. The edge tries a refused upgrade again for its whole reconnect window, and so finds a
+   * replica that is running. A socket that is accepted and then closed uses up one of the call's
+   * 5 reconnects instead, and all 5 can be gone within milliseconds.
+   */
+  get isClosed(): boolean {
+    return this.#closed;
+  }
+
+  /**
    * Whether the edge has said that this call is over: `stop`, or a callback given to {@link hangup}.
    * False for a call that is only `lost`, or not known here. For refusing an upgrade early, when your
    * `stream_url` holds the call id.
@@ -374,6 +384,8 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
    * Takes a socket whose upgrade you have verified. Call it in the same tick in which the socket
    * opens. The call it belongs to is read from the `start` frame: the `X-Gossip-Call-Id` header of
    * the upgrade is not signed.
+   *
+   * Check {@link isClosed} before the upgrade: after {@link close} the socket is only closed again.
    */
   accept(socket: MediaSocket): MediaSession {
     const session = new MediaSession(socket, this.#options);
@@ -405,7 +417,8 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
 
   /**
    * For process shutdown: closes every socket with 1001 and ends every call here as `shutdown`.
-   * The calls are not hung up. The edge connects them again, to a replica that is still running.
+   * The calls are not hung up. The edge connects them again, to a replica that is still running,
+   * if this one refuses the upgrade (see {@link isClosed}).
    */
   close(): void {
     if (this.#closed) return;
