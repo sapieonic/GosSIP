@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TrunkSync } from '../../src/index.js';
 import { FakeEdge, newId } from '../../src/testing/index.js';
-import { number, trunk } from '../support.js';
+import { clientFor, number, trunk } from '../support.js';
 import { CHECK, Database, gate, MINUTE, pass, Replica, reported, settle, setUp } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
@@ -410,6 +411,27 @@ describe('stop', () => {
     sync.start();
     await settle();
     expect(edge.trunkIds).toEqual(['main', 'second']);
+  });
+
+  it('ends also when the token function hangs', async () => {
+    let hangs = false;
+    const db = new Database();
+    const edge = new FakeEdge();
+    db.trunks.set('main', trunk());
+    const client = clientFor(edge, { token: () => (hangs ? new Promise<string>(() => {}) : edge.token) });
+    const sync = new TrunkSync({ client, source: async () => db.read() });
+    // At its first request, and with a change under way.
+    for (const phase of ['GET', 'PUT']) {
+      edge.onRequest = (r) => void (phase === 'PUT' && r.path.startsWith('/v1/dids') && (hangs = true));
+      hangs = phase === 'GET';
+      sync.start();
+      await pass(1_000);
+      let stopped = false;
+      void sync.stop().then(() => (stopped = true));
+      await pass(10_000);
+      expect(stopped).toBe(true);
+      expect(edge.log('PUT')).toEqual([]);
+    }
   });
 
   it('does not wait for a source, a lock or a back-off', async () => {

@@ -48,6 +48,12 @@ export class GossipError extends Error {
   readonly callbacksWillFollow: boolean | 'unknown';
   /** Boot id of the edge process that answered, when one did. */
   readonly bootId: string | undefined;
+  /**
+   * For a dial with outcome `unknown`: the edge process that has the Idempotency-Key, if it got the
+   * request. Give it to `calls.create` as `expectedBootId`, with the same key, to ask again later
+   * what became of the dial. `undefined` when asking again could place a second call.
+   */
+  readonly bootIdBeforeDial: string | undefined;
   readonly requestId: string | undefined;
   readonly traceId: string | undefined;
 
@@ -61,6 +67,7 @@ export class GossipError extends Error {
     this.retryAfterMs = fields.retryAfterMs;
     this.callbacksWillFollow = fields.callbacksWillFollow ?? false;
     this.bootId = fields.bootId;
+    this.bootIdBeforeDial = undefined;
     this.requestId = fields.requestId;
     this.traceId = fields.traceId;
     Object.defineProperty(this, brand, { value: true });
@@ -69,6 +76,11 @@ export class GossipError extends Error {
   toJSON(): Record<string, unknown> {
     return { ...(this as unknown as Record<string, unknown>), message: this.message };
   }
+}
+
+/** @internal */
+export function setBootIdBeforeDial(error: GossipError, bootId: string | undefined): void {
+  (error as { bootIdBeforeDial: string | undefined }).bootIdBeforeDial = bootId;
 }
 
 /**
@@ -117,7 +129,8 @@ export class GossipApiError extends GossipError {
       code,
       operation: fields.operation,
       outcome: unknown ? 'unknown' : 'refused',
-      retryable: isRetryable(status, code, details),
+      // The edge forgets the key of a dial that ended in a 500, so a repeat is a new call.
+      retryable: !(dial && unknown) && isRetryable(status, code, details),
       retryAfterMs: fields.retryAfterMs,
       callbacksWillFollow: dial && (unknown || inProgress) ? 'unknown' : false,
       bootId: fields.bootId,
@@ -227,6 +240,32 @@ export class GossipResponseError extends GossipError {
       ...context,
     });
     this.status = status;
+  }
+}
+
+/**
+ * `calls.create` with `expectedBootId` could not find out what became of the earlier dial, and has
+ * not placed a call that it knows of. The outcome of the earlier dial stays `unknown`.
+ *
+ * - `boot_changed`: another edge process runs now. The call, if there was one, has ended with the old
+ *   process, and the key is forgotten. Nothing was sent. A new attempt needs a new key.
+ * - `unanswered`: no answer about the call; `reason` has the code of the last error. You may ask
+ *   again if `bootIdBeforeDial` is set.
+ */
+export class GossipRepeatError extends GossipError {
+  declare readonly code: 'boot_changed' | 'unanswered';
+  readonly reason: string | undefined;
+
+  constructor(code: 'boot_changed' | 'unanswered', reason?: string, bootId?: string) {
+    super(`createCall: ${code}${reason ? ` (${reason})` : ''}; nobody knows what became of the first dial`, {
+      code,
+      operation: 'createCall',
+      outcome: 'unknown',
+      retryable: false,
+      callbacksWillFollow: 'unknown',
+      bootId,
+    });
+    this.reason = reason;
   }
 }
 

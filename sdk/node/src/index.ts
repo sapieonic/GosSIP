@@ -19,6 +19,7 @@ export {
   GossipConnectionError,
   GossipError,
   GossipInputError,
+  GossipRepeatError,
   GossipResponseError,
   isGossipError,
   type RequestOutcome,

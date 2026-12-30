@@ -1,4 +1,7 @@
-/** Waits, or returns early (without an error) when the signal aborts. Never keeps the process up. */
+/**
+ * Waits, or returns early (without an error) when the signal aborts. The timer keeps the process up:
+ * the caller awaits it, and a process that ends there never learns what it was waiting for.
+ */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve();
@@ -8,7 +11,6 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
     };
     const timer = setTimeout(done, ms);
-    timer.unref?.();
     signal?.addEventListener('abort', done, { once: true });
   });
 }

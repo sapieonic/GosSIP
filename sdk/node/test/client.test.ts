@@ -9,6 +9,7 @@ import {
   GossipConnectionError,
   type GossipClientOptions,
   GossipInputError,
+  type GossipRepeatError,
   GossipResponseError,
   isGossipError,
 } from '../src/index.js';
@@ -402,6 +403,166 @@ describe('dialling', () => {
       callbacksWillFollow: false,
       newKeyRequired: true,
     });
+  });
+
+  it('does not ask again after a 500: the edge has dropped the key, although the INVITE may be out', async () => {
+    const { edge, client } = await ready();
+    edge.fail({ method: 'POST', kind: 'answer', status: 500, code: 'internal_error' });
+    const error = await settle(failure(client.calls.create(dial)));
+    expect(edge.log('POST')).toHaveLength(1);
+    expect(error).toMatchObject({
+      code: 'internal_error',
+      outcome: 'unknown',
+      callbacksWillFollow: 'unknown',
+      retryable: false,
+      bootIdBeforeDial: undefined,
+    });
+  });
+
+  it.each([
+    [401, 'unauthorized', {}],
+    [429, 'rate_limited', { reason: 'auth_failures' }],
+    [409, 'idempotency_conflict', { reason: 'body_mismatch' }],
+    [404, 'not_found', { resource: 'route' }],
+    [400, 'invalid_request', { field: 'body', problem: 'too_large_or_unreadable' }],
+    [418, 'a_code_from_the_future' as 'refused', {}],
+  ] as const)('a repeat answered with %i %s says nothing about the call', async (status, code, details) => {
+    const { edge, client } = await ready();
+    edge.fail({ method: 'POST', kind: 'lose_response' });
+    edge.fail({ method: 'POST', kind: 'answer', status, code, details, times: 99 });
+    const idempotencyKey = 'attempt-1';
+    const error = await settle(failure(client.calls.create(dial, { idempotencyKey })));
+    expect(error).toMatchObject({ code: 'connection_lost', outcome: 'unknown', callbacksWillFollow: 'unknown', bootIdBeforeDial: edge.bootId });
+    expect(edge.log('POST')).toHaveLength(2);
+    // The call is up, and the same question finds it once the trouble is over.
+    edge.clearFaults();
+    const found = await client.calls.create(dial, { idempotencyKey, expectedBootId: error.bootIdBeforeDial! });
+    expect(edge.callIds).toEqual([found.call.id]);
+  });
+
+  it('a repeat answered with a redirect, or a 500, does not count either', async () => {
+    const { edge } = await ready();
+    for (const [answer, bootIdBeforeDial] of [
+      [new Response(null, { status: 302, headers: { location: 'http://login.example.com' } }), edge.bootId],
+      [new Response('{"error":{"code":"internal_error","message":"m"}}', { status: 500, headers: { 'x-gossip-boot-id': edge.bootId } }), undefined],
+    ] as const) {
+      let posts = 0;
+      const client = clientFor(edge, {
+        fetch: async (url, init) => {
+          if (init?.method !== 'POST') return edge.fetch(url, init);
+          if (++posts === 1) throw new TypeError('fetch failed');
+          return answer;
+        },
+      });
+      await client.health();
+      expect(await settle(failure(client.calls.create(dial)))).toMatchObject({ code: 'connection_lost', outcome: 'unknown', bootIdBeforeDial });
+      expect(posts).toBe(2);
+    }
+  });
+
+  it.each([
+    [400, 'invalid_request', { field: 'from', problem: 'caller_id_not_allowed' }],
+    [404, 'not_found', { resource: 'trunk' }],
+    [429, 'quota_exceeded', { limit: 'consumer_cps' }],
+    [429, 'rate_limited', { call_status: 'rejected' }],
+    [503, 'draining', {}],
+  ] as const)('a repeat refused with %i %s after the key lookup proves that there is no call', async (status, code, details) => {
+    const { edge, client } = await ready();
+    edge.fail({ method: 'POST', kind: 'hang' });
+    edge.fail({ method: 'POST', kind: 'answer', status, code, details });
+    expect(await settle(failure(client.calls.create(dial)))).toMatchObject({ code, outcome: 'refused', callbacksWillFollow: false });
+  });
+
+  describe('repeated by the application', () => {
+    /** A dial whose answer is lost, with the call up on the edge. */
+    async function lost() {
+      const context = await ready();
+      context.edge.fail({ method: 'POST', kind: 'lose_response' });
+      const error = await failure(context.client.calls.create(dial, { idempotencyKey: 'attempt-1', recover: false }));
+      expect(error.bootIdBeforeDial).toBe(context.edge.bootId);
+      return { ...context, options: { idempotencyKey: 'attempt-1', expectedBootId: error.bootIdBeforeDial! } };
+    }
+
+    it('finds the call, also from another process', async () => {
+      const { edge, options } = await lost();
+      const result = await clientFor(edge).calls.create(dial, options);
+      expect(result).toMatchObject({ replayed: true, call: { id: edge.callIds[0] } });
+      expect(edge.callIds).toHaveLength(1);
+    });
+
+    it('sends nothing to an edge that restarted, though the client has not noticed', async () => {
+      const { edge, client, options } = await lost();
+      edge.restart();
+      edge.setTrunk('main', trunk());
+      expect(client.bootId).toBe(options.expectedBootId);
+      const error = await failure<GossipRepeatError>(client.calls.create(dial, options));
+      expect(error).toMatchObject({
+        name: 'GossipRepeatError',
+        code: 'boot_changed',
+        outcome: 'unknown',
+        callbacksWillFollow: 'unknown',
+        retryable: false,
+        bootId: edge.bootId,
+        bootIdBeforeDial: undefined,
+      });
+      expect(edge.log('POST')).toHaveLength(1);
+      expect(edge.callIds).toEqual([]);
+    });
+
+    it('says so when the edge does not answer, and can be asked once more', async () => {
+      const { edge, client, options } = await lost();
+      edge.down();
+      const error = await settle(failure<GossipRepeatError>(client.calls.create(dial, options)));
+      expect(error).toMatchObject({ code: 'unanswered', reason: 'connect_failed', outcome: 'unknown', bootIdBeforeDial: options.expectedBootId });
+      edge.up();
+      edge.fail({ method: 'POST', kind: 'answer', status: 401, code: 'unauthorized' });
+      expect(await failure(client.calls.create(dial, options))).toMatchObject({ code: 'unanswered', reason: 'unauthorized' });
+      edge.fail({ method: 'POST', kind: 'answer', status: 500, code: 'internal_error' });
+      expect(await failure(client.calls.create(dial, options))).toMatchObject({ code: 'unanswered', bootIdBeforeDial: undefined });
+      edge.fail({ kind: 'hang' });
+      expect(await settle(failure(client.calls.create(dial, { ...options, recover: false })))).toMatchObject({ reason: 'timeout' });
+      expect((await client.calls.create(dial, options)).replayed).toBe(true);
+    });
+
+    it('needs the key and a boot id', async () => {
+      const { edge, client } = await ready();
+      expect(await failure(client.calls.create(dial, { expectedBootId: edge.bootId }))).toMatchObject({ field: 'idempotencyKey' });
+      expect(await failure(client.calls.create(dial, { idempotencyKey: 'k', expectedBootId: '' }))).toMatchObject({ field: 'expectedBootId' });
+      expect(edge.log('POST')).toEqual([]);
+    });
+  });
+
+  it('keeps the process up while it finds out about a lost dial', async () => {
+    const { client, edge } = await ready();
+    edge.fail({ method: 'POST', kind: 'lose_response' });
+    edge.onRequest = (r) => void (r.method === 'POST' && edge.down());
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const work = failure(client.calls.create(dial));
+    await vi.advanceTimersByTimeAsync(100);
+    const waiting = timers.mock.results.at(-1)?.value as NodeJS.Timeout;
+    expect(timers.mock.calls.at(-1)?.[1]).toBe(500);
+    expect(waiting.hasRef()).toBe(true);
+    timers.mockRestore();
+    await settle(work);
+  });
+
+  it('refuses a body that cannot be written as JSON, before anything is sent', async () => {
+    const { edge, client } = await ready();
+    const request = { ...dial, max_duration_s: 60n as unknown as number };
+    expect(await failure(client.calls.create(request))).toMatchObject({ code: 'invalid_input', field: 'body', outcome: 'not_sent' });
+    expect(edge.log('POST')).toEqual([]);
+  });
+
+  it('a token function that hangs is covered by the time-out and the signal', async () => {
+    const { edge } = await ready();
+    const client = clientFor(edge, { token: () => new Promise<string>(() => {}) });
+    edge.requests.length = 0;
+    expect(await settle(failure(client.calls.create(dial)))).toMatchObject({ code: 'timeout', outcome: 'not_sent', callbacksWillFollow: false });
+    const controller = new AbortController();
+    const aborted = failure(client.health({ signal: controller.signal }));
+    controller.abort();
+    expect(await aborted).toMatchObject({ code: 'aborted', outcome: 'not_sent' });
+    expect(edge.requests).toEqual([]);
   });
 
   it('does not repeat when told not to, or when aborted', async () => {

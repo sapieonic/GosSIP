@@ -4,7 +4,9 @@ import {
   GossipConnectionError,
   GossipError,
   GossipInputError,
+  GossipRepeatError,
   GossipResponseError,
+  setBootIdBeforeDial,
 } from './errors.js';
 import { BOOT_ID, CALL_ID, E164, IDEMPOTENCY_KEY, TRUNK_ID } from './ids.js';
 import { guarded, type Logger } from './logger.js';
@@ -97,10 +99,20 @@ export interface CreateCallOptions extends RequestOptions {
   idempotencyKey?: string;
   /**
    * When the answer to the dial is lost, ask again with the same key, but only while the edge is
-   * provably still the same process (default `true`).
+   * still the same process (default `true`).
    */
   recover?: boolean;
-  /** Longest time spent on that. Default 15 000 ms. */
+  /**
+   * Asks what became of an earlier dial instead of placing a new one: give the `idempotencyKey` and
+   * the same request again, with `error.bootIdBeforeDial` of the failed attempt here. The edge is asked
+   * for its boot id first, and if that is another one, nothing is sent and
+   * {@link GossipRepeatError} is thrown.
+   *
+   * Never take `client.bootId` for this: it is only what the last answer said, and an edge that
+   * restarted since then dials again. The edge keeps a key for 24 hours.
+   */
+  expectedBootId?: string;
+  /** Longest time spent on asking again. Default 15 000 ms. */
   recoverMs?: number;
 }
 
@@ -283,15 +295,19 @@ export class GossipClient {
     const forward = () => controller.abort();
     external?.addEventListener('abort', forward, { once: true });
 
-    const stopped = (): GossipConnectionError | undefined => {
-      if (timedOut) return new GossipConnectionError('timeout', operation, 'unknown');
-      if (external?.aborted) return new GossipConnectionError('aborted', operation, 'unknown');
+    const stopped = (outcome: 'not_sent' | 'unknown' = 'unknown'): GossipConnectionError | undefined => {
+      if (timedOut) return new GossipConnectionError('timeout', operation, outcome);
+      if (external?.aborted) return new GossipConnectionError('aborted', operation, outcome);
       return undefined;
     };
 
     try {
-      const headers = await this.#headers(spec);
-      const body = spec.body === undefined ? undefined : JSON.stringify(spec.body);
+      const body = spec.body === undefined ? undefined : toJson(operation, spec.body);
+      // Raced with the time-out: a token function can hang like any other request.
+      const headers = await untilAborted(this.#headers(spec), controller.signal).catch((error: unknown) => {
+        throw stopped('not_sent') ?? error;
+      });
+      if (controller.signal.aborted) throw stopped('not_sent');
       const startedAt = this.#boot.tick();
       const doFetch = this.#options.fetch ?? fetch;
       let response: Response;
@@ -421,9 +437,11 @@ export class CallsApi {
    * exactly one `hangup`. A rejection means there is no call and no callback will come, except when
    * the error's `outcome` is `unknown`.
    *
-   * A lost answer (time-out, connection cut) is asked for again with the same Idempotency-Key, as
-   * long as `GET /v1/health` shows the same boot id as before the dial. A restarted edge has
-   * forgotten the key and would dial a second time, so then the error is thrown instead.
+   * A lost answer (time-out, connection cut, a proxy's error page) is asked for again with the same
+   * Idempotency-Key, as long as `GET /v1/health` shows the same boot id as before the dial. A
+   * restarted edge has forgotten the key and would dial a second time, so then the error is thrown
+   * instead. What stays possible is a restart in the moment between that check and the repeat:
+   * the contract has no way to tie a dial to a boot id.
    */
   async create(request: CallCreateRequest, options: CreateCallOptions = {}): Promise<CreateCallResult> {
     const key = options.idempotencyKey ?? randomUUID();
@@ -431,21 +449,41 @@ export class CallsApi {
       throw new GossipInputError('createCall', 'idempotencyKey', 'must be 1 to 255 printable ASCII characters without spaces');
     }
     checkOption('createCall', 'recoverMs', options.recoverMs);
+    if (options.expectedBootId !== undefined) {
+      return this.#repeat(request, key, { ...options, expectedBootId: options.expectedBootId });
+    }
     const bootBefore = this.#deps.bootId();
     try {
       return await this.#dial(request, key, options);
     } catch (error) {
-      if (
-        !(error instanceof GossipError) ||
-        error.outcome !== 'unknown' ||
-        options.recover === false ||
-        options.signal?.aborted ||
-        bootBefore === undefined
-      ) {
-        throw error;
-      }
-      return this.#recover(request, key, options, bootBefore, error);
+      // Only a missing or unreadable answer is worth asking for. After a 500 the edge has dropped
+      // the key, although the INVITE may be out: asking again would be a second call.
+      const lost = error instanceof GossipConnectionError || error instanceof GossipResponseError;
+      if (!lost || error.outcome !== 'unknown' || bootBefore === undefined) throw error;
+      setBootIdBeforeDial(error, bootBefore);
+      if (options.recover === false || options.signal?.aborted) throw error;
+      const answer = await this.#askAgain(request, key, options, bootBefore);
+      if ('call' in answer) return answer;
+      if (!answer.keyIsKept) setBootIdBeforeDial(error, undefined);
+      throw error;
     }
+  }
+
+  async #repeat(
+    request: CallCreateRequest,
+    key: string,
+    options: CreateCallOptions & { expectedBootId: string },
+  ): Promise<CreateCallResult> {
+    const { expectedBootId } = options;
+    if (options.idempotencyKey === undefined) {
+      throw new GossipInputError('createCall', 'idempotencyKey', 'must be the one of the earlier dial when expectedBootId is given');
+    }
+    if (!BOOT_ID.test(expectedBootId)) throw new GossipInputError('createCall', 'expectedBootId', 'is not a boot id');
+    const answer = await this.#askAgain(request, key, options, expectedBootId);
+    if ('call' in answer) return answer;
+    const error = new GossipRepeatError(answer.reason === 'boot_changed' ? 'boot_changed' : 'unanswered', answer.reason, answer.bootId);
+    if (answer.keyIsKept) setBootIdBeforeDial(error, expectedBootId);
+    throw error;
   }
 
   async #dial(request: CallCreateRequest, key: string, options: RequestOptions): Promise<CreateCallResult> {
@@ -475,40 +513,55 @@ export class CallsApi {
     }
   }
 
-  async #recover(
+  /**
+   * Sends the dial again to learn what became of it, for as long as the edge is the process `bootId`.
+   * Resolves without a call when that cannot be learned, and rejects only with an answer about the
+   * call: a refusal that this process gave after it had looked the key up, and found no call.
+   */
+  async #askAgain(
     request: CallCreateRequest,
     key: string,
     options: CreateCallOptions,
-    bootBefore: string,
-    lost: GossipError,
-  ): Promise<CreateCallResult> {
+    bootId: string,
+  ): Promise<CreateCallResult | Unanswered> {
     const { signal } = options;
     const deadline = Date.now() + (options.recoverMs ?? DEFAULT_RECOVER_MS);
+    let reason = 'timeout';
     let wait = 0;
     while (Date.now() + wait < deadline) {
       if (wait > 0) await sleep(wait, signal);
-      if (signal?.aborted) break;
-      const left = deadline - Date.now();
+      if (signal?.aborted) return { keyIsKept: true, reason: 'aborted' };
       try {
+        const left = Math.max(1, deadline - Date.now());
         const health = await this.#deps.health({ signal, timeoutMs: Math.min(left, 5_000) });
-        if (health.boot_id !== bootBefore) {
+        if (health.boot_id !== bootId) {
           this.#deps.logger.warn(
-            { old_boot_id: bootBefore, boot_id: health.boot_id },
+            { old_boot_id: bootId, boot_id: health.boot_id },
             'gossip: the edge restarted while a dial was open; not dialling again',
           );
-          break;
+          return { keyIsKept: false, reason: 'boot_changed', bootId: health.boot_id };
         }
         return await this.#dial(request, key, {
           signal,
-          timeoutMs: Math.min(deadline - Date.now(), options.timeoutMs ?? this.#deps.dialTimeoutMs),
+          timeoutMs: Math.min(Math.max(1, deadline - Date.now()), options.timeoutMs ?? this.#deps.dialTimeoutMs),
         });
       } catch (error) {
         if (!(error instanceof GossipError)) throw error;
-        if (error.operation === 'createCall' && !isStillOpen(error)) throw error;
+        reason = error.code;
+        if (error.operation !== 'createCall') {
+          if (!error.retryable) return { keyIsKept: true, reason };
+        } else if (error instanceof GossipApiError) {
+          if (isAboutTheCall(error) && error.bootId === bootId) throw error;
+          const inProgress = error.code === 'idempotency_conflict' && error.details['reason'] === 'in_progress';
+          if (!inProgress) return { keyIsKept: error.code !== 'internal_error', reason };
+        } else if (error instanceof GossipInputError || error.code === 'unexpected_redirect') {
+          return { keyIsKept: true, reason };
+        }
         wait = error.retryAfterMs ?? 500;
       }
+      if (options.recover === false) break;
     }
-    throw lost;
+    return { keyIsKept: true, reason };
   }
 
   /** Live calls, and ended calls for 24 hours. For reconciling, not for polling. */
@@ -563,12 +616,41 @@ export class CallsApi {
   }
 }
 
-/** The dial may still have an outcome worth waiting for. */
-function isStillOpen(error: GossipError): boolean {
-  if (error instanceof GossipApiError) {
-    return error.code === 'idempotency_conflict' && error.details['reason'] === 'in_progress';
+/** Why asking again gave no answer, and whether it may be done once more. */
+interface Unanswered {
+  keyIsKept: boolean;
+  reason: string;
+  bootId?: string;
+}
+
+/**
+ * True for a refusal that the edge gives only after its key lookup found neither a call nor a
+ * running attempt, or that it had stored under the key. Everything the edge checks earlier (the
+ * token, the body, the key's own body) says nothing about the call, and neither does a code this
+ * version does not know.
+ */
+function isAboutTheCall(error: GossipApiError): boolean {
+  const { details } = error;
+  switch (error.code) {
+    case 'auth_rejected':
+    case 'refused':
+    case 'not_sent':
+    case 'trunk_down':
+    case 'quota_exceeded':
+    case 'capacity_exceeded':
+    case 'draining':
+    case 'destination_not_allowed':
+    case 'url_not_allowed':
+      return true;
+    case 'rate_limited':
+      return details['reason'] !== 'auth_failures';
+    case 'not_found':
+      return details['resource'] === 'trunk';
+    case 'invalid_request':
+      return ['number_not_dialable_on_trunk', 'caller_id_not_allowed', 'no_recording_bucket'].includes(String(details['problem']));
+    default:
+      return false;
   }
-  return error.outcome === 'unknown' || error.outcome === 'not_sent';
 }
 
 export class TrunksApi {
@@ -797,6 +879,15 @@ function apiError(
     details: typeof details === 'object' && details !== null ? details : {},
     ...context,
   });
+}
+
+/** A body with a BigInt or a cycle is a mistake in the arguments, and nothing was sent. */
+function toJson(operation: Operation, body: unknown): string {
+  try {
+    return JSON.stringify(body);
+  } catch {
+    throw new GossipInputError(operation, 'body', 'cannot be written as JSON');
+  }
 }
 
 function header(response: Response | undefined, name: string): string | undefined {
