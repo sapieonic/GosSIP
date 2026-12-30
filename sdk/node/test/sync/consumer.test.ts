@@ -167,6 +167,27 @@ describe('somebody else changes what this process pushed', () => {
     expect(sync.status().state).toBe('synced');
   });
 
+  it.each([
+    [500, 'internal_error'],
+    [429, 'rate_limited'],
+  ] as const)('one change that takes several tries to repair (%i) is one change', async (status, code) => {
+    const { edge, db, replica, sync } = setUp();
+    db.trunks.set('main', trunk());
+    db.trunks.set('b', trunk({ host: 'b.example.com' }));
+    db.dids.set(number(1), { trunk_id: 'main' });
+    sync.start();
+    await settle();
+    edge.setTrunk('main', trunk({ cps: 1 }));
+    edge.setDid(number(1), { trunk_id: 'b' });
+    edge.fail({ method: 'PUT', kind: 'answer', status, code, times: 6 });
+    void sync.requestSync();
+    await pass(CHECK);
+    expect(edge.trunk('main')?.cps).toBe(5);
+    expect(edge.numbers).toEqual({ [number(1)]: 'main' });
+    expect(replica.errors.filter((e) => e.phase === 'conflict')).toEqual([]);
+    expect(sync.status()).toMatchObject({ state: 'synced', contested: false });
+  });
+
   it('two changes with hours between them are no fight', async () => {
     const { edge, replica } = await synced();
     edge.removeTrunk('b');

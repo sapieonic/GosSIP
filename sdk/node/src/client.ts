@@ -567,14 +567,16 @@ export class CallsApi {
           if (!error.retryable) return { keyIsKept: true, reason };
         } else if (error instanceof GossipApiError && error.bootId !== undefined) {
           const { reason: why } = error.details;
-          if (error.code === 'idempotency_conflict' && why === 'boot_id_mismatch') {
+          // An older edge does not know the header. Its refusal after a restart is about this repeat only.
+          const elsewhere = error.bootId !== bootId && isAboutTheCall(error);
+          if (elsewhere || (error.code === 'idempotency_conflict' && why === 'boot_id_mismatch')) {
             this.#deps.logger.warn(
               { old_boot_id: bootId, boot_id: error.bootId },
               'gossip: the edge restarted while a dial was open and refused the repeat',
             );
             return { keyIsKept: false, reason: 'boot_changed', bootId: error.bootId };
           }
-          if (isAboutTheCall(error) && error.bootId === bootId) {
+          if (isAboutTheCall(error)) {
             if (hasKey(error)) setBootIdBeforeDial(error, bootId);
             throw error;
           }

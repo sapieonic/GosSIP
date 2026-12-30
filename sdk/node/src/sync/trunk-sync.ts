@@ -214,8 +214,6 @@ export class TrunkSync {
   noteBootId(bootId: string): void {
     if (!this.#started || !BOOT_ID.test(bootId)) return;
     const epoch = this.#run ? this.#run.epoch : this.#epoch;
-    // A run that has not asked for the boot id yet will see it by itself.
-    if (this.#run && !epoch) return;
     if (epoch?.bootId === bootId && (this.#run || epoch.complete)) return;
     // Not for the current run, which has its boot id already: the next one has to look.
     this.#kick(emptyWork(), false);
@@ -427,8 +425,6 @@ export class TrunkSync {
         if (!run.bootChanged) throw asRunFailure(error);
         if (restarts >= MAX_BOOT_RESTARTS) throw new RunFailure('edge_error', 'edge', new BootChanged('the edge keeps restarting'));
         this.#log.info({}, 'gossip: the edge restarted during a sync; starting over');
-        // What was pushed went to a process that is gone, so a hint is no longer enough.
-        work.full = true;
         run = new Run();
         this.#run = run;
       }

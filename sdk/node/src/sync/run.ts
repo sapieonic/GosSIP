@@ -28,8 +28,11 @@ export class Epoch {
   readonly items = new Map<string, SyncResult>();
   /** Digests of the numbers this process pushed, to notice when somebody else changes them. */
   readonly dids = new Map<string, string>();
-  /** How often in a row, and when last, somebody else changed or deleted what this process pushed. */
-  readonly disturbed = new Map<string, { times: number; at: number }>();
+  /**
+   * How often in a row, and when last, somebody else changed or deleted what this process pushed.
+   * `open` until it is as we want it again: a repair that takes several tries is no second change.
+   */
+  readonly disturbed = new Map<string, { times: number; at: number; open: boolean }>();
   complete = false;
 
   constructor(readonly bootId: string) {}

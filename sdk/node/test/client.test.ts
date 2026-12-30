@@ -228,6 +228,19 @@ describe('errors', () => {
     expect(await failure(client.health())).toMatchObject({ code: 'timeout', retryable: true, callbacksWillFollow: false });
   });
 
+  it('counts as never sent only when that is true of every address of the host', async () => {
+    const refused = Object.assign(new Error('a'), { code: 'ECONNREFUSED', syscall: 'connect' });
+    const reset = Object.assign(new Error('b'), { code: 'ECONNRESET', syscall: 'read' });
+    const outcome = async (...errors: Error[]) => {
+      const cause = new AggregateError(errors);
+      const client = clientWith(async () => Promise.reject(new TypeError('fetch failed', { cause })));
+      return (await failure(client.calls.create(dial))).outcome;
+    };
+    expect(await outcome(refused, refused)).toBe('not_sent');
+    expect(await outcome(refused, reset)).toBe('unknown');
+    expect(await outcome(reset, refused)).toBe('unknown');
+  });
+
   it('honours an AbortSignal before and during a request', async () => {
     const { edge, client } = setUp();
     expect(await failure(client.health({ signal: AbortSignal.abort() }))).toMatchObject({ code: 'aborted', outcome: 'not_sent' });
@@ -328,6 +341,28 @@ describe('boot id', () => {
     await client.health();
     expect(client.bootId).toBe(second);
     expect(changes).toEqual([[first, second]]);
+  });
+
+  it('is not fooled by the later of two requests either, when the old process answers it', async () => {
+    const [older, newer] = [newId('boot'), newId('boot')];
+    const answers: ((bootId: string) => void)[] = [];
+    const slow = clientWith(
+      () => new Promise((resolve) => answers.push((id) => resolve(new Response(null, { status: 204, headers: { 'x-gossip-boot-id': id } })))),
+    );
+    const first = slow.dids.delete(number(1));
+    const second = slow.dids.delete(number(2));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0]!(older);
+    await first;
+    const third = slow.dids.delete(number(3));
+    const fourth = slow.dids.delete(number(4));
+    await vi.waitFor(() => expect(answers).toHaveLength(4));
+    answers[2]!(newer);
+    await third;
+    answers[3]!(older);
+    answers[1]!(older);
+    await Promise.all([second, fourth]);
+    expect(slow.bootId).toBe(newer);
   });
 
   it('is not fooled by a slow answer of the old process', async () => {
@@ -490,6 +525,36 @@ describe('dialling', () => {
     expect(error).toMatchObject({ code: asked ? 'boot_changed' : 'connection_lost', outcome: 'unknown', bootIdBeforeDial: undefined });
     if (asked) expect(error.bootId).toBe(edge.bootId);
     expect(client.bootId).toBe(edge.bootId);
+  });
+
+  it.each([
+    [404, 'not_found', { resource: 'trunk' }],
+    [503, 'draining', {}],
+  ] as const)('an older edge that restarts there and answers %i %s has not refused the first request', async (status, code, details) => {
+    const { edge } = await ready();
+    const before = edge.bootId;
+    edge.fail({ method: 'POST', kind: 'lose_response' });
+    const client = clientFor(edge, {
+      fetch: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        if (!headers.has('x-gossip-expected-boot-id')) return edge.fetch(url, init);
+        headers.delete('x-gossip-expected-boot-id'); // which this edge does not know
+        edge.restart();
+        edge.fail({ method: 'POST', kind: 'answer', status, code, details });
+        return edge.fetch(url, { ...init, headers });
+      },
+    });
+    await client.health();
+    expect(await settle(failure(client.calls.create(dial, { idempotencyKey: 'attempt-1' })))).toMatchObject({
+      code: 'connection_lost',
+      outcome: 'unknown',
+      bootIdBeforeDial: undefined,
+    });
+    // The same for the application's own question.
+    await client.health();
+    const asked = client.calls.create(dial, { idempotencyKey: 'attempt-1', expectedBootId: edge.bootId });
+    expect(await settle(failure(asked))).toMatchObject({ code: 'boot_changed', outcome: 'unknown', bootId: edge.bootId });
+    expect(edge.bootId).not.toBe(before);
   });
 
   it('a 500 after which the phone may ring names the call, and asking again is safe', async () => {

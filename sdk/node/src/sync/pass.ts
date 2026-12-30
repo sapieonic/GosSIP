@@ -161,8 +161,9 @@ export class Pass {
     const key = itemKey(kind, id);
     const at = monotonicMs();
     const before = epoch.disturbed.get(key);
+    if (before?.open) return;
     const times = before && at - before.at < DISTURBED_WINDOW_MS ? before.times + 1 : 1;
-    epoch.disturbed.set(key, { times, at });
+    epoch.disturbed.set(key, { times, at, open: true });
     run.disturbed.push({ kind, id, times });
   }
 
@@ -251,10 +252,7 @@ export class Pass {
         this.#edgeDids.set(number, value);
         epoch.dids.set(number, item.digest);
       });
-      if (error !== undefined) {
-        if (isUnknown(error)) epoch.dids.delete(number);
-        return this.#failed('did', number, item.digest, error);
-      }
+      if (error !== undefined) return this.#failed('did', number, item.digest, error);
       run.pushed++;
       this.#done('did', number, true);
     });
@@ -349,6 +347,8 @@ export class Pass {
   }
 
   #done(kind: 'trunk' | 'did', id: string, acted: boolean): void {
+    const disturbed = this.#c.epoch.disturbed.get(itemKey(kind, id));
+    if (disturbed) disturbed.open = false;
     this.#c.epoch.failures.delete(itemKey(kind, id));
     this.#report(kind, id, 'synced', acted, {});
   }
