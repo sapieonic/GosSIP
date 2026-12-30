@@ -201,8 +201,10 @@ groups:
         labels: {severity: warn}
         annotations:
           summary: 'Callbacks to {{ $labels.consumer }} keep failing and are retried; they are dropped after 10 minutes.'
+      # edge-started is left out: a consumer that does not know the event may refuse it at
+      # every deploy, and a lost one loses no call data (ADR 0044).
       - alert: GossipCallbacksDropped
-        expr: sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total[15m])) > 0
+        expr: sum by (instance, consumer, reason) (increase(sip_callbacks_dropped_total{event!="edge-started"}[15m])) > 0
         for: 0m
         labels: {severity: warn}
         annotations:
