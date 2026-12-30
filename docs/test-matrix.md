@@ -244,6 +244,7 @@ the tests below to fail; the mutants and their test commands are in
 | One final callback for a call whose end panicked: not lost, a repeat has the same `event_id`, none for a call the consumer was not told of (M72, `internal/session/call_end.go`, ADR 0046) | `internal/session:TestFinalCallbackAfterPanic`, `TestPanicBeforeInvite` | unit |
 | An inbound INVITE gets a final response even if rejecting it panics (M73, `internal/session/panics.go`) | `internal/session:TestInboundPanicTwiceStillAnswers` | unit |
 | One panic anywhere in a call's actor: Dial answers, the call ends, no channel, port or journal entry is left, one final callback | `internal/session:TestOnePanicAnywhereOutbound`, `TestOnePanicAnywhereInbound` | unit |
+| A journal whose Delete panics every time costs neither the final callback nor the call's channel | `internal/session:TestJournalDeleteAlwaysPanics` | unit |
 | A panic before the call's actor owns them releases the channel and ports (M55, `internal/session/manager.go`, ADR 0042) | `internal/session:TestInboundPanicBeforeOwnershipReleasesLeaseAndPorts`, `TestPanicBeforeTheActorReleasesTheChannel` | unit |
 | DID ownership (M4, `internal/dids/table.go`) | `internal/dids:TestSingleOwnership`, `TestConcurrentOwnership`; `test/e2e:TestInbound/did_ownership` | e2e, unit |
 | SSRF refusal (M5, `internal/netguard/resolve.go`) | `internal/netguard:TestResolvePublic`; `internal/trunks:TestPutRefusesNonPublicHosts`; `test/e2e/ops_test.go:TestSSRFRefusal` | e2e, unit |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -582,6 +583,49 @@ func TestFinalCallbackAfterPanic(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestJournalDeleteAlwaysPanics: a journal that cannot remove entries does not cost the consumer
+// the final callback, nor the edge the call's resources.
+func TestJournalDeleteAlwaysPanics(t *testing.T) {
+	always := slices.Repeat([]string{"journal.Delete"}, 50)
+	final := func(t *testing.T, r *faultRig, id string) callbacks.Event {
+		t.Helper()
+		r.checkReleased()
+		if n := len(r.f.panicked()); n < 2 {
+			t.Fatalf("%d panics: Delete did not panic in both finish and abort", n)
+		}
+		evs := r.finals(id)
+		if len(evs) != 1 {
+			t.Fatalf("%d final callbacks, want 1", len(evs))
+		}
+		return evs[0]
+	}
+	t.Run("outbound", func(t *testing.T) {
+		r := newFaultRig(t)
+		d, out := r.dial()
+		d.push(answered(sdp.PCMA, false))
+		o := waitDial(t, out)
+		r.reach(core.StateAnswered)
+		r.f.set(always...)
+		d.push(dialog.RemoteBye{})
+		if h := final(t, r, o.view.ID).(*callbacks.Hangup); h.Status != core.StatusCompleted || h.EndedBy != core.EndedByRemote {
+			t.Errorf("hangup %s/%q/%s", h.Status, h.Reason, h.EndedBy)
+		}
+	})
+	t.Run("inbound", func(t *testing.T) {
+		r := newFaultRig(t)
+		d, _ := r.incoming("")
+		(<-r.offers.calls).reply <- offerResult{ans: streamAnswer(), stats: okStats()}
+		eventually(t, "our 200", func() bool { return r.journal.left() == 1 })
+		d.push(answered(sdp.PCMA, false))
+		r.reach(core.StateAnswered)
+		r.f.set(always...)
+		d.push(dialog.RemoteBye{})
+		if h := final(t, r, "").(*callbacks.InboundStatus); h.Status != core.StatusCompleted || h.EndedBy != core.EndedByRemote {
+			t.Errorf("inbound-status %s/%q/%s", h.Status, h.Reason, h.EndedBy)
+		}
+	})
 }
 
 // TestPanicBeforeInvite: a panic before the INVITE is not_sent. If ending the call for that

@@ -184,6 +184,10 @@ func (c *call) abort(pe *core.PanicError) {
 	c.failDial(pe)
 	c.guarded(func() { c.decideRemote(c.internalEnding(), ws.StopSystemShutdown) })
 	c.guarded(c.unjournal) // the BYE below ends the dialog: a restart must not end it again
+	// If Delete panicked once more the entry stays, and the next start ends the call again.
+	// finish must not try it a third time: it would never get to the final callback, which
+	// the consumer needs now, not at the next start.
+	c.journaled = false
 	c.guarded(c.endDialog)
 	c.guarded(c.mediaCancel)
 	if c.guarded(c.finish) && c.finished {
