@@ -1,6 +1,7 @@
 package simtrunk
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -234,8 +235,27 @@ func (c *Call) onCanceled() {
 	answered := c.finalSent
 	c.mu.Unlock()
 	if answered {
-		return // CANCEL crossed our 2xx: no 487, the call goes on
+		return // our final response crosses the CANCEL: its sender sees which one went out
 	}
+	c.recordCanceled()
+}
+
+// sendFinal sends a final response to the INVITE and reports whether it went out. sipgo
+// answers a CANCEL with 487 by itself and refuses a final response that comes later: the
+// call is then recorded as cancelled.
+func (c *Call) sendFinal(tx sip.ServerTransaction, res *sip.Response) bool {
+	err := tx.Respond(res)
+	if errors.Is(err, sip.ErrTransactionCanceled) {
+		c.recordCanceled()
+		return false
+	}
+	if err != nil {
+		c.addError(fmt.Errorf("send %d: %w", res.StatusCode, err))
+	}
+	return true
+}
+
+func (c *Call) recordCanceled() {
 	c.update(func(st *CallState) { st.Canceled = true; st.FinalCode = 487 })
 	c.signal(c.canceled)
 	c.markEnded("peer", "")
@@ -417,8 +437,8 @@ func (c *Call) sendAnswer(req *sip.Request, tx sip.ServerTransaction) bool {
 	}
 	se, trunkRefreshes := c.sessionTimerHeaders(req, res)
 	addHeaders(res, f.Headers)
-	if err := tx.Respond(res); err != nil {
-		c.addError(fmt.Errorf("send 2xx: %w", err))
+	if !c.sendFinal(tx, res) {
+		return false
 	}
 	now := time.Now()
 	c.update(func(st *CallState) {
@@ -537,8 +557,8 @@ func (c *Call) finalResponse(req *sip.Request, tx sip.ServerTransaction, f Final
 		res.AppendHeader(sip.NewHeader("Retry-After", fmt.Sprint(f.RetryAfter)))
 	}
 	addHeaders(res, f.Headers)
-	if err := tx.Respond(res); err != nil {
-		c.addError(fmt.Errorf("send %d: %w", f.Code, err))
+	if !c.sendFinal(tx, res) {
+		return
 	}
 	c.update(func(st *CallState) { st.FinalCode = f.Code })
 	c.markEnded("trunk", "")
