@@ -1,18 +1,6 @@
-/**
- * The media module against the real edge and the simulated trunk, both built from this repository
- * and run on loopback. It needs the Go toolchain and takes about a minute with a cold build cache, so it runs only
- * when asked for:
- *
- *     GOSSIP_MEDIA_EDGE_TEST=1 npx vitest run test/media/edge.test.ts
- */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+/** The media module against the real edge and the simulated trunk. */
 import { createServer, type Server } from 'node:http';
-import { createServer as createTcpServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -24,16 +12,11 @@ import {
   type MediaCall,
   type MediaCallEnded,
 } from '../../src/media/index.js';
-import { schemaProblem } from './schema.js';
+import { schemaProblem } from '../media/schema.js';
+import { FROM, PLAN, RealEdge, SimTrunk, TOKEN, until } from './harness.js';
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const TOKEN = 'gtk_media_test_token_0123456789abcdefghijklmnop';
 const WINDOW_MS = 3_000;
-// The simulated trunk's numbering plan (test/simtrunk/plan).
-const ECHO = '+919990000001';
-const FAR_END_BYE = '+919990000007';
-const TONE = '+919990000008';
-const DTMF = '+919990000010';
+const { echo: ECHO, farEndBye: FAR_END_BYE, tone: TONE, dtmf: DTMF } = PLAN;
 
 interface Wire {
   socket: WebSocket;
@@ -46,31 +29,19 @@ interface Callback {
   reason?: string | null;
 }
 
-let work = '';
-let edge: ChildProcess;
-let trunk: ChildProcess;
+let edge: RealEdge;
+let trunk: SimTrunk;
 let http: Server;
-let control = '';
-let ops = '';
 let streamUrl = '';
 let refuseUpgrades = false;
-const edgeLog: string[] = [];
 const wires: Wire[] = [];
 const callbacks: Callback[] = [];
 const registry = new MediaCallRegistry({ reconnectWindowMs: WINDOW_MS });
 const ended: MediaCallEnded[] = [];
 registry.on('ended', (e) => ended.push(e));
 
-const freePort = async (): Promise<number> => {
-  const server = createTcpServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-};
-
 const request = async (method: string, path: string, body?: unknown): Promise<Record<string, unknown>> => {
-  const response = await fetch(control + path, {
+  const response = await fetch(edge.control + path, {
     method,
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -80,37 +51,16 @@ const request = async (method: string, path: string, body?: unknown): Promise<Re
   return text ? (JSON.parse(text) as Record<string, unknown>) : {};
 };
 
-/** The sum of a counter's series whose labels contain `labels`. */
-const metric = async (name: string, labels = ''): Promise<number> => {
-  const text = await (await fetch(`${ops}/metrics`)).text();
-  return text
-    .split('\n')
-    .filter((line) => line.startsWith(`${name}{`) && line.includes(labels))
-    .reduce((sum, line) => sum + Number(line.slice(line.lastIndexOf(' ') + 1)), 0);
-};
-
-const until = <T>(what: () => T, timeout = 15_000): Promise<T> =>
-  vi.waitFor(
-    () => {
-      const value = what();
-      if (!value) throw new Error(`not yet: ${what.toString()}`);
-      return value;
-    },
-    { timeout, interval: 20 },
-  );
+const metric = (name: string, labels = ''): Promise<number> => edge.metric(name, labels);
 
 async function dial(to: string): Promise<{ id: string; call: MediaCall }> {
-  const body = { to, from: '+918045671234', trunk_id: 'sim', stream_url: streamUrl, stream_params: { test: 'media' } };
+  const body = { to, from: FROM, trunk_id: 'sim', stream_url: streamUrl, stream_params: { test: 'media' } };
   const { id } = (await request('POST', '/v1/calls', body)) as { id: string };
   return { id, call: await until(() => registry.get(id)) as MediaCall };
 }
 
-describe.runIf(process.env.GOSSIP_MEDIA_EDGE_TEST)('against the real edge', () => {
+describe('against the real edge', () => {
   beforeAll(async () => {
-    work = mkdtempSync(join(tmpdir(), 'gossip-sdk-media-'));
-    for (const dir of ['spool', 'clips']) mkdirSync(join(work, dir));
-    execFileSync('go', ['build', '-o', work, './cmd/gossip', './test/simtrunk/cmd/gossip-simtrunk'], { cwd: repo });
-
     http = createServer((req, res) => {
       let body = '';
       req.on('data', (part) => (body += part));
@@ -142,85 +92,18 @@ describe.runIf(process.env.GOSSIP_MEDIA_EDGE_TEST)('against the real edge', () =
     const consumer = `127.0.0.1:${(http.address() as AddressInfo).port}`;
     streamUrl = `ws://${consumer}/media`;
 
-    const [controlPort, opsPort, sipPort] = [await freePort(), await freePort(), await freePort()];
-    control = `http://127.0.0.1:${controlPort}`;
-    ops = `http://127.0.0.1:${opsPort}`;
-    trunk = spawn(
-      join(work, 'gossip-simtrunk'),
-      ['-ip', '127.0.0.2', '-port', '0', '-hook', '127.0.0.1:0', '-target', `127.0.0.1:${sipPort}`],
-      { stdio: ['ignore', 'pipe', 'ignore'] },
-    );
-    const line = await new Promise<string>((resolve) => {
-      createInterface({ input: trunk.stdout! }).once('line', resolve);
-    });
-    const listening = JSON.parse(line) as { udp: string };
-
-    edge = spawn(join(work, 'gossip'), [], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        PATH: process.env.PATH,
-        HOME: work,
-        GOSSIP_EXTERNAL_IP: '127.0.0.1',
-        GOSSIP_BIND_IP: '127.0.0.1',
-        GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP: 'true',
-        GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS: 'true',
-        GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS: 'true',
-        GOSSIP_ALLOW_INSECURE_URLS: 'true',
-        GOSSIP_SIP_UDP_PORT: String(sipPort),
-        GOSSIP_SIP_TCP_PORT: String(sipPort),
-        // Below the ephemeral range, and apart from the ranges the Go suites use.
-        GOSSIP_RTP_PORTS: '15000-15099',
-        GOSSIP_CONTROL_ADDR: `127.0.0.1:${controlPort}`,
-        GOSSIP_OPS_ADDR: `127.0.0.1:${opsPort}`,
-        GOSSIP_ADMIN_TOKEN: 'gat_media_test_admin_token_0123456789abcdefghij',
-        GOSSIP_GLOBAL_CHANNELS: '10',
-        GOSSIP_STREAM_RECONNECT_WINDOW: `${WINDOW_MS / 1000}s`,
-        GOSSIP_DRAIN_DEADLINE: '1s',
-        GOSSIP_SPOOL_DIR: join(work, 'spool'),
-        GOSSIP_CLIPS_DIR: join(work, 'clips'),
-        GOSSIP_CONSUMERS: 'agency',
-        GOSSIP_CONSUMER_AGENCY_TOKENS: TOKEN,
-        GOSSIP_CONSUMER_AGENCY_CALLBACK_SECRETS: 'gsk_media_test_secret_0123456789abcdefghijklmnop',
-        GOSSIP_CONSUMER_AGENCY_CALLBACK_URL: `http://${consumer}/events`,
-        GOSSIP_CONSUMER_AGENCY_INBOUND_OFFER_URL: `http://${consumer}/offers`,
-        GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES: `http://${consumer}/,ws://${consumer}/`,
-        GOSSIP_CONSUMER_AGENCY_RESERVED_CHANNELS: '1',
-        GOSSIP_CONSUMER_AGENCY_MAX_CHANNELS: '5',
-        GOSSIP_CONSUMER_AGENCY_CPS: '20',
-      },
-    });
-    for (const stream of [edge.stdout!, edge.stderr!]) {
-      createInterface({ input: stream }).on('line', (text) => edgeLog.push(text));
-    }
-    await until(() => {
-      if (edge.exitCode !== null) throw new Error(`the edge exited:\n${edgeLog.join('\n')}`);
-      return edgeLog.some((text) => text.includes('"msg":"ready"'));
-    }, 30_000);
-    await request('PUT', '/v1/trunks/sim', {
-      host: '127.0.0.2',
-      port: Number(listening.udp.split(':')[1]),
-      transport: 'udp',
-      auth: { mode: 'ip' },
-      number_format: 'e164_plus',
-      caller_id_header: 'from',
-      max_channels: 5,
-      cps: 20,
-      options: { enabled: false },
-    });
-  }, 300_000);
+    edge = await RealEdge.prepare(consumer, '15000-15099', { GOSSIP_STREAM_RECONNECT_WINDOW: `${WINDOW_MS / 1000}s` });
+    trunk = await SimTrunk.start(edge.sip);
+    await edge.start();
+    await request('PUT', '/v1/trunks/sim', trunk.config());
+  });
 
   afterAll(async () => {
     registry.close();
-    for (const child of [edge, trunk]) {
-      if (child && child.exitCode === null) {
-        const exited = new Promise((resolve) => child.once('exit', resolve));
-        child.kill('SIGKILL');
-        await exited;
-      }
-    }
+    await edge?.dispose();
+    await trunk?.stop();
     http?.closeAllConnections();
     http?.close();
-    if (work) rmSync(work, { recursive: true, force: true });
   });
 
   it('carries audio both ways, plays a clip without loss and ends on DELETE', { timeout: 30_000 }, async () => {
@@ -367,6 +250,6 @@ describe.runIf(process.env.GOSSIP_MEDIA_EDGE_TEST)('against the real edge', () =
     for (const f of frames) expect(schemaProblem(schemas[f.event as string] ?? 'none', f)).toBeUndefined();
     expect(await metric('sip_media_ws_invalid_frames_total')).toBe(0);
     // Nothing in the edge's own log either.
-    expect(edgeLog.filter((l) => l.includes('"level":"ERROR"'))).toEqual([]);
+    expect(edge.log.filter((l) => l.includes('"level":"ERROR"'))).toEqual([]);
   });
 });
