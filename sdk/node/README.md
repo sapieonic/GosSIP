@@ -1,3 +1,398 @@
 # GosSIP Node.js SDK
 
-Client library for the GosSIP edge. Work in progress; not published.
+Client library for the [GosSIP](../../README.md) edge: the control API, signed callbacks, live audio, and a
+sync that keeps your trunks and numbers on the edge, whichever side restarts.
+
+Node.js 20 or newer, ES modules and CommonJS, no runtime dependencies. It knows the protocol and nothing else:
+your tenants, your database and your web framework stay yours. It is not published yet
+([ADR 0045](../../docs/adr/0045-node-sdk.md)).
+
+| | |
+|---|---|
+| `GossipClient` | Typed control API: calls, trunks, numbers, health |
+| `TrunkSync` | Keeps the edge equal to your database |
+| `verifyRequest`, `parseCallback`, `handleOnce` | Signed callbacks, each handled once |
+| `answerInboundOffer`, `streamAnswer`, `rejectAnswer` | Inbound calls, inside the edge's time limit |
+| `MediaCallRegistry` | Live audio across reconnects: [docs/media.md](docs/media.md) |
+| `@magick-comms/gossip-sdk/testing` | `FakeEdge` and `signRequest` for your own tests |
+
+The protocol itself is explained in the [consumer guide](../../docs/consumer-guide.md).
+
+## Quick start
+
+```ts
+import { GossipClient, TrunkSync } from '@magick-comms/gossip-sdk';
+
+const gossip = new GossipClient({
+  baseUrl: 'http://gossip.internal.example:8080',
+  token: process.env['GOSSIP_TOKEN'] ?? '',
+});
+
+// Keeps the edge's trunks and numbers equal to what this function returns.
+const sync = new TrunkSync({
+  client: gossip,
+  source: async () => ({
+    trunks: [
+      {
+        id: 'main',
+        config: {
+          host: 'sip.example.com',
+          transport: 'udp',
+          auth: { mode: 'digest', username: 'user', password: process.env['TRUNK_PASSWORD'] ?? '' },
+          number_format: 'e164_plus',
+          caller_id_header: 'from',
+          max_channels: 10,
+          cps: 2,
+        },
+      },
+    ],
+    dids: [{ number: '+918055500001', config: { trunk_id: 'main' } }],
+  }),
+});
+sync.start();
+await sync.requestSync();
+
+const attempt = 'attempt-0001'; // your own id for this attempt to call
+const { call } = await gossip.calls.create(
+  {
+    to: '+918055500002',
+    from: '+918055500001',
+    trunk_id: 'main',
+    stream_url: 'wss://voice.example.com/media',
+    client_ref: attempt,
+  },
+  { idempotencyKey: attempt },
+);
+console.log(call.id, call.state);
+```
+
+The edge forgets everything when it restarts. `TrunkSync` finds out and pushes again:
+
+- **at once** when the edge's `edge-started` callback arrives. For that, pass your callbacks to
+  `sync.handleCallback(event)`, as in the service below.
+- when any answer to the same `GossipClient` shows a new boot id, or a dial finds that a trunk is missing;
+- at the latest with a safety check, every 5 minutes by default. The check only reads if nothing changed.
+
+You call `sync.requestSync()` after an edit. There is no polling loop to write.
+
+## A complete voice service
+
+It syncs, verifies and answers callbacks and offers, accepts media sockets and dials. This is
+[`examples/voice-service.ts`](examples/voice-service.ts); the tests run it against `FakeEdge` and against the real edge.
+Needs `ws`.
+
+```ts
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocketServer } from 'ws';
+import {
+  answerInboundOffer,
+  type CreateCallResult,
+  type EventStore,
+  GossipClient,
+  type GossipCallback,
+  handleOnce,
+  type InboundOfferAnswer,
+  type InboundOfferCallback,
+  type Logger,
+  MEDIA_SUBPROTOCOL,
+  MediaCallRegistry,
+  type NonceStore,
+  parseCallback,
+  TrunkSync,
+  type TrunkSource,
+  verifyRequest,
+} from '@magick-comms/gossip-sdk';
+
+export interface VoiceServiceOptions {
+  /** Private address of the edge's control API. */
+  edgeUrl: string;
+  token: string;
+  consumer: string;
+  /** One callback secret, or two while rotating. */
+  secrets: string[];
+  /** Where the edge reaches this service, exactly as configured there, without a slash at the end. */
+  publicUrl: string;
+  /** Shared by all replicas: `new RedisNonceStore(redis)` and `new RedisEventStore(redis)`. */
+  nonces: NonceStore;
+  events: EventStore;
+  /** Reads trunks and numbers from your database. */
+  loadTrunks: TrunkSource;
+  /** Your business logic. A callback that rejects here is delivered again. */
+  onEvent: (event: GossipCallback) => Promise<void>;
+  onOffer: (offer: InboundOfferCallback, signal: AbortSignal) => Promise<InboundOfferAnswer>;
+  /** The edge restarted. Its live calls are over: close the ones you stored with the old boot id. */
+  onEdgeRestart: (oldBootId: string) => void;
+  logger: Logger;
+}
+
+export function createVoiceService(options: VoiceServiceOptions) {
+  const { consumer, secrets, publicUrl, nonces, logger } = options;
+  const streamUrl = `${publicUrl.replace(/^http/, 'ws')}/media`;
+
+  const gossip = new GossipClient({ baseUrl: options.edgeUrl, token: options.token, logger });
+  const sync = new TrunkSync({
+    client: gossip,
+    source: options.loadTrunks,
+    logger,
+    onBootChange: (oldBootId) => options.onEdgeRestart(oldBootId),
+  });
+  const media = new MediaCallRegistry({
+    logger,
+    reconnectWindowMs: 10_000, // the operator's GOSSIP_STREAM_RECONNECT_WINDOW
+  });
+
+  // --- Callbacks and offers ---
+
+  async function receive(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'POST' || (req.url !== '/events' && req.url !== '/offers')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const rawBody = await readBody(req);
+    // 401 for a forged request, 503 when the nonce store is down: then the edge tries again.
+    const verified = await verifyRequest({
+      method: 'POST',
+      url: publicUrl + req.url,
+      headers: req.headers,
+      rawBody,
+      consumer,
+      secrets,
+      nonceStore: nonces,
+    });
+    if (!verified.ok) {
+      logger.warn({ reason: verified.reason }, 'callback refused');
+      res.writeHead(verified.httpStatus).end();
+      return;
+    }
+    const event = parseCallback(rawBody);
+    if (event.event === 'inbound-offer') {
+      const { status, body } = await answerInboundOffer(event, options.onOffer);
+      res.writeHead(status, { 'content-type': 'application/json' }).end(body && JSON.stringify(body));
+      return;
+    }
+    // `edge-started` only starts a sync. An event this version does not know still gets its 2xx.
+    if (sync.handleCallback(event) || event.event === 'unknown') {
+      res.writeHead(204).end();
+      return;
+    }
+    if (event.event === 'hangup' || event.event === 'inbound-status') media.hangup(event.call_id, event.reason);
+    const outcome = await handleOnce(event.event_id, () => options.onEvent(event), { store: options.events });
+    res.writeHead(outcome === 'busy' ? 503 : 204).end();
+  }
+
+  const server = createServer((req, res) => {
+    receive(req, res).catch((error: unknown) => {
+      // Your handler failed, or a store did. Anything but 2xx or 4xx is delivered again.
+      logger.error({ error: error instanceof Error ? error.name : 'unknown' }, 'callback failed');
+      if (!res.headersSent) res.writeHead(503);
+      res.end();
+    });
+  });
+
+  // --- Media ---
+
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 256 * 1024,
+    handleProtocols: (offered) => (offered.has(MEDIA_SUBPROTOCOL) ? MEDIA_SUBPROTOCOL : false),
+  });
+
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    // The URL is the one you dialled with, and an upgrade has no body.
+    const verified = await verifyRequest({
+      method: 'GET',
+      url: streamUrl + (req.url ?? '').slice('/media'.length),
+      headers: req.headers,
+      consumer,
+      secrets,
+      nonceStore: nonces,
+    });
+    if (!verified.ok) {
+      logger.warn({ reason: verified.reason }, 'media socket refused');
+      refuse(socket, verified.httpStatus);
+      return;
+    }
+    if (media.isClosed) {
+      refuse(socket, 503); // the edge tries again and finds another replica
+      return;
+    }
+    if (socket.destroyed) return;
+    sockets.handleUpgrade(req, socket, head, (ws) => media.accept(ws));
+  }
+
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on('error', () => socket.destroy()); // a reset during the check must not end the process
+    if (!/^\/media(\?|$)/.test(req.url ?? '')) {
+      refuse(socket, 404);
+      return;
+    }
+    upgrade(req, socket, head).catch(() => refuse(socket, 503));
+  });
+
+  return {
+    gossip,
+    sync,
+    media,
+    server,
+
+    /** Call it when the HTTP server listens, so that no `edge-started` is missed. */
+    start: () => sync.start(),
+
+    /** After every committed change of a trunk or a number. */
+    trunksChanged: () => sync.requestSync(),
+
+    /** `attemptId` names this attempt to call; a new attempt needs a new one. */
+    dial: (attemptId: string, to: string, from: string, trunkId: string): Promise<CreateCallResult> =>
+      gossip.calls.create(
+        { to, from, trunk_id: trunkId, stream_url: streamUrl, client_ref: attemptId },
+        { idempotencyKey: attemptId },
+      ),
+
+    /** For a deploy. Live calls go on: the edge connects their audio again, to a replica that still runs. */
+    async stop(): Promise<void> {
+      await sync.stop();
+      const closed = new Promise((resolve) => server.close(resolve));
+      media.close();
+      server.closeIdleConnections();
+      await closed;
+    },
+  };
+}
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > 256 * 1024) throw new Error('body too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function refuse(socket: Duplex, status: number): void {
+  if (!socket.destroyed) socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+```
+
+What to keep when you adapt it:
+
+- **Verify the raw bytes**, before any JSON parser has touched the body. `url` is the address as configured at the
+  edge, whatever a proxy has made of it.
+- **Catch everything** in an async handler, and answer 503. `verifyRequest` itself answers a failing nonce store with
+  `httpStatus: 503`; your own code and the event store can throw. An unhandled rejection ends the process, and a 4xx
+  makes the edge give up on the callback.
+- **Use shared stores** when you have more than one replica. `RedisNonceStore` and `RedisEventStore` take an `ioredis`
+  client. The memory stores are for one process and for tests.
+- **Answer 2xx to events you do not know** (`event.event === 'unknown'`). New ones may be added.
+- **Start the sync when the server listens.** It does not matter whether the edge is up yet.
+
+## What happens when…
+
+| | |
+|---|---|
+| the edge restarts or crashes | It announces itself with `edge-started`; the sync asks `GET /v1/health`, sees the new boot id and pushes everything. `onBootChange` tells you that all calls of the old boot id are over. |
+| `edge-started` is lost, late, repeated or replayed | It is only a hint. A lost one is made up for by the next call or the safety check; the others change nothing. |
+| the edge restarts again during a sync | The run stops writing and starts over with the new process. |
+| your service restarts | `start()` compares and pushes every trunk once. The edge ignores what is the same, so live calls and registrations go on. |
+| your service starts before the edge | The sync tries again after 1 s, 2 s, 4 s … at most 30 s. |
+| several replicas start together | All push the same data, which is harmless. Give them a `lock` to save the duplicate work. |
+| the private path is down | The same back-off. When it is back and the edge did not restart, nothing is pushed again needlessly. |
+| you edit a trunk while a sync runs | One more run follows, however many edits there were. |
+| you change a password | It is pushed. The edge never shows passwords, so `TrunkSync` keeps a keyed digest of what it pushed, in memory. |
+| you disable or delete a trunk | Leave it out of the source. Its numbers are deleted first, then the trunk. Live calls on it go on. |
+| one trunk is invalid, or its host does not resolve | The others are pushed. See `onResult` and `status().problems`. A refused item is tried again when it changes, the edge restarts, or at a safety check. |
+| another consumer owns a number | That number is `rejected` with `did_owned_by_other_consumer`; the rest goes on. |
+| your source throws or hangs | Nothing on the edge changes. It is asked again with back-off. |
+| your source returns no trunks although the edge has some | Nothing is deleted, `onError` gets phase `empty_source`. Set `allowEmpty` if you mean it. |
+| the token is wrong | An error in the log, `onError` with phase `auth`, and a try every 60 s. |
+| the edge answers 429 or 5xx | The sync waits at least as long as the edge asks. |
+| a dial gets no answer | `error.outcome` is `unknown`: the phone may be ringing. See below. |
+| a dial finds its trunk missing (404) | The dial fails, and a sync starts, at most one per 10 s. |
+| a call is up when the edge crashes | You get its `hangup` with reason `edge_restart` once the edge is back, before or after `edge-started`. |
+| a callback is delivered twice | `handleOnce` runs your handler once. If the handler failed, the next delivery runs it again. |
+| Redis is down | Callbacks, offers and media upgrades get 503. Callbacks come again for 10 minutes; offers and the first media socket of a call do not, so those calls fail. |
+
+## Dialling
+
+`calls.create` never dials again by itself. It throws a `GossipError` with an `outcome`:
+
+| `outcome` | Meaning | What to do |
+|---|---|---|
+| `refused` | The edge answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. |
+| `not_sent` | The request did not reach the edge. | Dial again. |
+| `unknown` | Nobody knows. | Repeat it with the **same** `idempotencyKey`, only while `gossip.bootId` is what it was. After a restart the edge has forgotten the key, and a second dial can ring the phone twice. |
+
+`error.callbacksWillFollow` says whether to keep the call open and wait for its `hangup`. In doubt it is `'unknown'`,
+which is truthy.
+
+## Trunk sync
+
+`source` must read the database each time. A cached answer can undo a newer edit. `sync.status()` is made for a
+readiness page or a metric: `state` is `synced`, `degraded` (some items have problems), `failing`, `starting` or `stopped`.
+Do not fail your liveness probe on it: a restart of your service does not help the edge.
+
+The hooks `onResult`, `onHealth`, `onBootChange` and `onError` may throw; the sync goes on. Results carry
+full numbers, so use `maskNumber` before you log them. The SDK's own logs and errors never contain tokens, passwords,
+stream URLs or full numbers.
+
+## Limits
+
+- **One database per consumer id.** `TrunkSync` deletes what its source does not have. Two services that share a
+  consumer id would delete each other's trunks; ask the operator for a second consumer, or set `deleteUnknown: false`.
+- **The empty-source guard looks at trunks only.** Trunks without any numbers are taken literally, and all numbers are
+  deleted. A source that returns *some* of the trunks is taken literally, too. Throw when you are not sure.
+- **`lock` is not a guarantee.** A lock that expires while its holder is paused lets two replicas write; the edge
+  cannot refuse the late one. The next check repairs it. One case it cannot see: an old password written to
+  a trunk whose host has changing DNS answers. Any later push of that trunk, or `requestSync({ force: true })`, repairs that.
+- **Trunk hosts with rotating DNS.** The edge resolves the host on every push and treats another set or order of addresses
+  as a change: the trunk is replaced and registers again. The sync therefore pushes only what changed, but
+  a restart of your service pushes every trunk once.
+- **`reconnectWindowMs` must match the operator's `GOSSIP_STREAM_RECONNECT_WINDOW`** (both 10 s by default). Too
+  low, and calls end in your process that the edge brings back a moment later.
+- **`MediaCallRegistry` lives in one process.** When a call's socket moves to another replica, that one sees a new call
+  with `start.resumed: true`; this one reports it as `lost`. What the conversation needs to go on must be in a shared store.
+- **50 trunks and 10,000 numbers per consumer** by default; the edge refuses more with `limit_reached`.
+
+## Testing your service
+
+```ts
+import { GossipClient, TrunkSync, type TrunkSource } from '@magick-comms/gossip-sdk';
+import { FakeEdge } from '@magick-comms/gossip-sdk/testing';
+
+/** The edge restarts and its message is lost; the next call finds out. */
+export async function survivesARestart(loadTrunks: TrunkSource): Promise<string[]> {
+  const edge = new FakeEdge();
+  const gossip = new GossipClient({ baseUrl: 'http://edge.example.com', token: edge.token, fetch: edge.fetch });
+  const sync = new TrunkSync({ client: gossip, source: loadTrunks });
+  sync.start();
+  await sync.requestSync();
+
+  edge.restart(); // forgets everything, as the real one
+  await gossip.health(); // any request shows the new boot id
+  await sync.requestSync();
+  await sync.stop();
+  return edge.trunkIds;
+}
+```
+
+`FakeEdge` keeps trunks, numbers and calls in memory like the edge, delivers signed callbacks to your server, and can
+restart, go down, lose answers and fail on demand. The end-to-end tests send the same requests to it and to the real edge and compare the answers.
+It has no SIP and no audio.
+
+## Working on the SDK
+
+```sh
+npm ci
+npm run lint            # types
+npm test
+npm run generate        # after a change in api/: the types in src/generated
+npm run generate:check
+npm run build
+npm run test:pack       # installs the packed tarball and loads it with import, require and TypeScript
+npm run test:e2e        # against the real edge and the simulated trunk; needs Go
+```
+
+`make sdk-check` in the repository root runs all of it. The code blocks above are copies of the files in `examples/`; a test
+compares them.

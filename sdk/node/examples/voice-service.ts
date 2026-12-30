@@ -57,7 +57,6 @@ export function createVoiceService(options: VoiceServiceOptions) {
     logger,
     reconnectWindowMs: 10_000, // the operator's GOSSIP_STREAM_RECONNECT_WINDOW
   });
-  media.on('orphan', ({ callId }) => gossip.calls.hangup(callId));
 
   // --- Callbacks and offers ---
 
@@ -93,14 +92,8 @@ export function createVoiceService(options: VoiceServiceOptions) {
       res.writeHead(204).end();
       return;
     }
-    const outcome = await handleOnce(
-      event.event_id,
-      async () => {
-        await options.onEvent(event);
-        if (event.event === 'hangup' || event.event === 'inbound-status') media.hangup(event.call_id, event.reason);
-      },
-      { store: options.events },
-    );
+    if (event.event === 'hangup' || event.event === 'inbound-status') media.hangup(event.call_id, event.reason);
+    const outcome = await handleOnce(event.event_id, () => options.onEvent(event), { store: options.events });
     res.writeHead(outcome === 'busy' ? 503 : 204).end();
   }
 
@@ -134,6 +127,10 @@ export function createVoiceService(options: VoiceServiceOptions) {
     if (!verified.ok) {
       logger.warn({ reason: verified.reason }, 'media socket refused');
       refuse(socket, verified.httpStatus);
+      return;
+    }
+    if (media.isClosed) {
+      refuse(socket, 503); // the edge tries again and finds another replica
       return;
     }
     if (socket.destroyed) return;
