@@ -19,7 +19,9 @@ import (
 // HistoryLen is how many boot ids the loop remembers (§4.10).
 const HistoryLen = 20
 
-// DefaultInterval is the loop's period when Options.Interval is 0.
+// DefaultInterval is the loop's period when Options.Interval is 0. The edge-started callback
+// triggers the loop, so the re-push does not depend on it; it stays short because the same
+// check feeds the Status page. A product needs no such poll (docs/consumer-guide.md §5).
 const DefaultInterval = 5 * time.Second
 
 // MaxBackoff bounds the wait between re-pushes that keep failing on one boot id: after the

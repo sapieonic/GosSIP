@@ -353,6 +353,42 @@ func TestCallbackRetryDeduplicated(t *testing.T) {
 	}
 }
 
+// TestEdgeStartedTriggersTheSync: a verified edge-started callback is recorded without a
+// call and reported once per event id; a retry, an unsigned copy and a call's callback are
+// not reported, and a Handler that nobody listens to still answers 204.
+func TestEdgeStartedTriggersTheSync(t *testing.T) {
+	f := newFixture(t)
+	rec := &recStore{FakeStore: f.store}
+	calls := 0
+	f.h.cfg.Store, f.h.cfg.OnEdgeStarted = rec, func() { calls++ }
+	body := readFixture(t, "callback-edge-started.json")
+	post := func(r *http.Request, want int) {
+		t.Helper()
+		if w := serve(f.h.Callbacks, r); w.Code != want {
+			t.Fatalf("status %d, want %d", w.Code, want)
+		}
+	}
+	post(httptest.NewRequest(http.MethodPost, "/gossip/callbacks", bytes.NewReader(body)), http.StatusUnauthorized)
+	post(f.signed(http.MethodPost, "/gossip/callbacks", readFixture(t, "callback-ringing.json")), http.StatusNoContent)
+	if calls != 0 {
+		t.Fatalf("%d triggers before a verified edge-started", calls)
+	}
+	post(f.signed(http.MethodPost, "/gossip/callbacks", body), http.StatusNoContent)
+	post(f.signed(http.MethodPost, "/gossip/callbacks", body), http.StatusNoContent) // a retry
+	if calls != 1 {
+		t.Fatalf("%d triggers, want 1", calls)
+	}
+	ev := rec.appended()[1]
+	if ev.Name != "edge-started" || ev.CallID != "" || !ev.Trusted || len(ev.Violations) != 0 ||
+		!strings.HasPrefix(ev.Summary, "edge started (boot_") {
+		t.Fatalf("event %+v", ev)
+	}
+	g := newFixture(t)
+	if w := serve(g.h.Callbacks, g.signed(http.MethodPost, "/gossip/callbacks", body)); w.Code != http.StatusNoContent {
+		t.Fatalf("without a listener: %d", w.Code)
+	}
+}
+
 func itoa(n uint64) string { return strconv.FormatUint(n, 10) }
 
 func TestCallbackBodyLimit(t *testing.T) {
