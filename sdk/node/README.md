@@ -25,7 +25,7 @@ npm version minor --no-git-tag-version      # package.json and package-lock.json
 ```
 
 Raise `SDK_VERSION` in `src/` with it; a test compares the two. CI on `main` publishes a version that npm does not have, after the
-tests of the SDK and its end-to-end run have passed. Any other merge publishes nothing. If the job fails, run it again. A version on npm
+tests of the SDK and its end-to-end run have passed. Any other merge publishes nothing. If the job fails, choose "Re-run all jobs". A version on npm
 cannot be replaced: release the next one.
 
 There is no npm token. npm trusts the job `sdk-publish` in `.github/workflows/ci.yml` of this repository, in the environment `npm`. If you
@@ -50,7 +50,10 @@ scope with two-factor sign-in:
    npx npm@latest trust github @magick-comms/gossip-sdk --repo sapieonic/GosSIP --file ci.yml --env npm --allow-publish
    ```
 
-4. Within two days, or the trust expires, run the `ci` workflow on `main` by hand (Actions › ci › Run workflow).
+4. Within two days, run the `ci` workflow on `main` by hand (Actions › ci › Run workflow). After that the unused trust expires: remove
+   it with `npm trust revoke`, and repeat step 3.
+5. When the version is on npm, open the package's settings there and choose "Require two-factor authentication and disallow tokens".
+   The trusted job keeps working.
 
 The protocol itself is explained in the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md).
 
