@@ -211,8 +211,7 @@ export class TrunkSync {
     const problems = items.filter((i) => i.status !== 'synced');
     const synced = this.#epoch?.complete ?? false;
     const emptySource = this.#empty.trunk || this.#empty.did;
-    // Everybody checks at least once per interval, so a fight that goes on shows again before this ends.
-    const contested = this.#contestedAt !== undefined && monotonicMs() - this.#contestedAt < 2 * this.#o.checkIntervalMs;
+    const contested = this.#isContested();
     let state: SyncStatus['state'];
     if (!this.#started) state = 'stopped';
     else if (this.#failures > 0) state = 'failing';
@@ -562,9 +561,17 @@ export class TrunkSync {
     const names = disturbed.slice(0, 5).map(({ kind, id }) => `${kind} ${shown(kind, id)}`).join(', ');
     const text = `${disturbed.length} trunks or numbers were changed or deleted at the edge since this process pushed them (${names})`;
     this.#log[repeated ? 'warn' : 'info']({ items: disturbed.length, repeated }, `gossip: ${text}`);
+    if (repeated || (this.#isContested() && disturbed.some((d) => d.times > 0))) this.#contestedAt = monotonicMs();
     if (!repeated) return;
-    this.#contestedAt = monotonicMs();
     this.#error(new Error(`${text}, at ${CONFLICT_CHECKS} checks in a row or more: do two databases share the consumer?`), 'conflict');
+  }
+
+  /**
+   * Until two intervals after the last find. Everybody checks at least once per interval, so while a
+   * fight goes on this does not end.
+   */
+  #isContested(): boolean {
+    return this.#contestedAt !== undefined && monotonicMs() - this.#contestedAt < 2 * this.#o.checkIntervalMs;
   }
 
   #setInvalidSource(items: readonly InvalidItem[]): void {

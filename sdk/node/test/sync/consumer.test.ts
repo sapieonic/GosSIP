@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GossipInputError, TrunkSync } from '../../src/index.js';
 import { FakeEdge } from '../../src/testing/index.js';
 import { clientFor, number, trunk } from '../support.js';
-import { CHECK, Database, MINUTE, pass, Replica, reported, settle, setUp } from './support.js';
+import { CHECK, Database, MINUTE, pass, random, Replica, reported, settle, setUp } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.restoreAllMocks());
 
 const writes = (edge: FakeEdge) => edge.log().filter((line) => !line.startsWith('GET'));
 
@@ -174,18 +175,24 @@ describe('somebody else changes what this process pushed', () => {
   const notes = (replica: Replica, level = 'info') =>
     replica.logger.lines.filter((l) => l.level === level && /changed or deleted at the edge/.test(l.message));
 
-  it('two databases behind one consumer: both hear of it instead of fighting in silence', async () => {
+  it.each([1, 2, 3, 4, 5])('two databases behind one consumer: both hear of it instead of fighting in silence (seed %i)', async (seed) => {
+    vi.spyOn(Math, 'random').mockImplementation(random(seed));
     const { edge, replica: production } = await synced();
     const other = new Database();
     other.trunks.set('staging', trunk());
     other.dids.set(number(8), { trunk_id: 'staging' });
     const staging = new Replica(edge, other);
     staging.sync.start();
-    await pass(8 * CHECK);
+    // Only a find at three checks in a row is an alarm, and who checks more often finds less.
+    await pass(12 * CHECK);
     for (const replica of [production, staging]) {
       expect(replica.errors.map((e) => e.phase)).toContain('conflict');
-      expect(replica.sync.status()).toMatchObject({ state: 'degraded', contested: true });
       expect(notes(replica, 'warn').length).toBeGreaterThan(0);
+    }
+    // And from then on the state says so, without a break.
+    for (let i = 0; i < 100; i++) {
+      await pass(MINUTE);
+      for (const replica of [production, staging]) expect(replica.sync.status()).toMatchObject({ state: 'degraded', contested: true });
     }
     await staging.sync.stop();
     await pass(4 * CHECK);
