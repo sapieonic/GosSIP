@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { checkNumber } from './options.js';
+
+export type EventClaim = 'claimed' | 'busy' | 'done';
 
 /**
  * State of an event while several replicas may receive it. Every step must be atomic.
@@ -6,13 +9,17 @@ import { checkNumber } from './options.js';
 export interface EventStore {
   /**
    * Claims `eventId` for `leaseSeconds`. `claimed`: this caller must handle it. `busy`: somebody is
-   * handling it now. `done`: it was handled.
+   * handling it now. `done`: it was handled. `token` is new for each claim and says whose it is.
    */
-  claim(eventId: string, leaseSeconds: number): Promise<'claimed' | 'busy' | 'done'> | 'claimed' | 'busy' | 'done';
+  claim(eventId: string, leaseSeconds: number, token: string): Promise<EventClaim> | EventClaim;
   /** Marks it handled and remembers that for `ttlSeconds`. */
   complete(eventId: string, ttlSeconds: number): Promise<void> | void;
-  /** Gives the claim back after a failure, so that the next delivery is handled. */
-  release(eventId: string): Promise<void> | void;
+  /**
+   * Gives the claim back after a failure, so that the next delivery is handled. Only the claim made
+   * with `token`: a handler that fails after its lease ran out must not undo what another one, which
+   * took over, is doing or has done.
+   */
+  release(eventId: string, token: string): Promise<void> | void;
 }
 
 export interface OnceOptions {
@@ -41,14 +48,15 @@ export async function handleOnce(
   const { store } = options;
   const leaseSeconds = checkNumber('handleOnce', 'leaseSeconds', options.leaseSeconds ?? 60, { integer: true });
   const ttlSeconds = checkNumber('handleOnce', 'ttlSeconds', options.ttlSeconds ?? 86_400, { integer: true });
-  const claim = await store.claim(eventId, leaseSeconds);
+  const token = randomUUID();
+  const claim = await store.claim(eventId, leaseSeconds, token);
   if (claim === 'done') return 'duplicate';
   if (claim === 'busy') return 'busy';
   try {
     await handler();
   } catch (error) {
     try {
-      await store.release(eventId);
+      await store.release(eventId, token);
     } catch {
       // The lease runs out by itself; the handler's error is the one that matters.
     }
@@ -65,7 +73,8 @@ export async function handleOnce(
 
 /** Keeps events in this process; enough for one replica, and for tests. */
 export class MemoryEventStore implements EventStore {
-  readonly #events = new Map<string, { done: boolean; expires: number }>();
+  /** `token` is that of the claim; an event that was handled has none. */
+  readonly #events = new Map<string, { token: string | undefined; expires: number }>();
   readonly #maxEntries: number;
   readonly #now: () => number;
 
@@ -75,24 +84,24 @@ export class MemoryEventStore implements EventStore {
     this.#now = options.now ?? Date.now;
   }
 
-  claim(eventId: string, leaseSeconds: number): 'claimed' | 'busy' | 'done' {
+  claim(eventId: string, leaseSeconds: number, token: string): EventClaim {
     const known = this.#events.get(eventId);
-    if (known && known.expires > this.#now()) return known.done ? 'done' : 'busy';
-    this.#put(eventId, false, leaseSeconds);
+    if (known && known.expires > this.#now()) return known.token === undefined ? 'done' : 'busy';
+    this.#put(eventId, token, leaseSeconds);
     return 'claimed';
   }
 
   complete(eventId: string, ttlSeconds: number): void {
-    this.#put(eventId, true, ttlSeconds);
+    this.#put(eventId, undefined, ttlSeconds);
   }
 
-  release(eventId: string): void {
-    this.#events.delete(eventId);
+  release(eventId: string, token: string): void {
+    if (this.#events.get(eventId)?.token === token) this.#events.delete(eventId);
   }
 
-  #put(eventId: string, done: boolean, seconds: number): void {
+  #put(eventId: string, token: string | undefined, seconds: number): void {
     this.#events.delete(eventId);
-    this.#events.set(eventId, { done, expires: this.#now() + seconds * 1000 });
+    this.#events.set(eventId, { token, expires: this.#now() + seconds * 1000 });
     for (const [id, entry] of this.#events) {
       if (this.#events.size <= this.#maxEntries && entry.expires > this.#now()) break;
       this.#events.delete(id);
@@ -105,8 +114,12 @@ export interface RedisEvents {
   set(key: string, value: string, ex: 'EX', seconds: number, nx: 'NX'): Promise<unknown>;
   set(key: string, value: string, ex: 'EX', seconds: number): Promise<unknown>;
   get(key: string): Promise<string | null>;
-  del(key: string): Promise<unknown>;
+  eval(script: string, numberOfKeys: number, key: string, argument: string): Promise<unknown>;
 }
+
+const DONE = 'done';
+/** Compare and delete in one step: between a GET and a DEL another replica could take over. */
+const RELEASE = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 
 /** Shares events between replicas through Redis. */
 export class RedisEventStore implements EventStore {
@@ -118,18 +131,18 @@ export class RedisEventStore implements EventStore {
     this.#prefix = options.prefix ?? 'gossip:event:';
   }
 
-  async claim(eventId: string, leaseSeconds: number): Promise<'claimed' | 'busy' | 'done'> {
+  async claim(eventId: string, leaseSeconds: number, token: string): Promise<EventClaim> {
     const key = this.#prefix + eventId;
-    if ((await this.#redis.set(key, 'busy', 'EX', leaseSeconds, 'NX')) === 'OK') return 'claimed';
+    if ((await this.#redis.set(key, `busy:${token}`, 'EX', leaseSeconds, 'NX')) === 'OK') return 'claimed';
     // Gone in between means the other delivery failed or its lease ran out: let the edge retry.
-    return (await this.#redis.get(key)) === 'done' ? 'done' : 'busy';
+    return (await this.#redis.get(key)) === DONE ? 'done' : 'busy';
   }
 
   async complete(eventId: string, ttlSeconds: number): Promise<void> {
-    await this.#redis.set(this.#prefix + eventId, 'done', 'EX', ttlSeconds);
+    await this.#redis.set(this.#prefix + eventId, DONE, 'EX', ttlSeconds);
   }
 
-  async release(eventId: string): Promise<void> {
-    await this.#redis.del(this.#prefix + eventId);
+  async release(eventId: string, token: string): Promise<void> {
+    await this.#redis.eval(RELEASE, 1, this.#prefix + eventId, `busy:${token}`);
   }
 }

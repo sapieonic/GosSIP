@@ -34,6 +34,7 @@ export {
 export { MemoryNonceStore, type NonceStore, RedisNonceStore, type RedisSetNx } from './nonce-store.js';
 export { CallbackFormatError, parseCallback, type ParsedCallback, type UnknownCallback } from './callbacks.js';
 export {
+  type EventClaim,
   type EventStore,
   handleOnce,
   MemoryEventStore,

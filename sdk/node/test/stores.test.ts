@@ -15,8 +15,10 @@ class FakeRedis {
     const entry = this.data.get(key);
     return entry && entry.expires > this.now ? entry.value : null;
   }
-  async del(key: string): Promise<number> {
-    return this.data.delete(key) ? 1 : 0;
+  /** The one script in use: delete the key if it still has this value. */
+  async eval(script: string, keys: number, key: string, value: string): Promise<number> {
+    expect([script.match(/'(GET|DEL)', KEYS\[1\]/g)?.length, keys]).toEqual([2, 1]);
+    return (await this.get(key)) === value && this.data.delete(key) ? 1 : 0;
   }
 }
 
@@ -83,12 +85,32 @@ describe.each(['memory', 'redis'] as const)('handleOnce with the %s store', (kin
     const { clock, options } = setUp();
     let finish = () => {};
     const first = handleOnce('evt_1', () => new Promise<void>((r) => (finish = r)), options);
-    await vi.waitFor(async () => expect(await options.store.claim('evt_1', 10)).toBe('busy'));
+    await vi.waitFor(async () => expect(await options.store.claim('evt_1', 10, 'other')).toBe('busy'));
     expect(await handleOnce('evt_1', () => {}, options)).toBe('busy');
     clock.now = 10_000;
     expect(await handleOnce('evt_1', () => {}, options)).toBe('handled');
     finish();
     expect(await first).toBe('handled');
+  });
+
+  it.each(['is still at work', 'is done'])('a handler that fails after its lease ran out leaves the claim of its successor, which %s', async (state) => {
+    const { clock, options } = setUp();
+    let fail = (_: Error) => {};
+    const late = handleOnce('evt_1', () => new Promise<void>((_, reject) => (fail = reject)), options);
+    await vi.waitFor(async () => expect(await options.store.claim('evt_1', 10, 'other')).toBe('busy'));
+    clock.now = 10_000;
+    let finish = () => {};
+    const successor = handleOnce('evt_1', () => new Promise<void>((resolve) => (finish = resolve)), options);
+    if (state === 'is done') {
+      await vi.waitFor(async () => (finish(), await Promise.race([successor, Promise.reject(new Error('not yet'))])));
+    }
+    fail(new Error('late'));
+    await expect(late).rejects.toThrow('late');
+    const handler = vi.fn();
+    expect(await handleOnce('evt_1', handler, options)).toBe(state === 'is done' ? 'duplicate' : 'busy');
+    expect(handler).not.toHaveBeenCalled();
+    finish();
+    expect(await successor).toBe('handled');
   });
 
   it('gives the event back when the handler fails', async () => {
@@ -111,6 +133,6 @@ it('answers handled when only the bookkeeping afterwards failed', async () => {
 it('MemoryEventStore forgets the oldest events beyond its size', () => {
   const store = new MemoryEventStore({ maxEntries: 2 });
   for (const id of ['a', 'b', 'c']) store.complete(id, 100);
-  expect(store.claim('a', 1)).toBe('claimed');
-  expect(store.claim('c', 1)).toBe('done');
+  expect(store.claim('a', 1, 't')).toBe('claimed');
+  expect(store.claim('c', 1, 't')).toBe('done');
 });
