@@ -630,6 +630,6 @@ empty destination prefix list, a secret file that cannot be read (owner or mode)
 public listen address.
 
 **Trunks or DIDs are missing after a restart.** After an edge restart the portal re-pushes
-them a few seconds after it sees the new boot id (the Status page shows the last re-push and
-its result). After a portal restart the portal holds no trunks: push again the trunks the
+them when the edge's `edge-started` callback arrives, or a few seconds later when its own check
+sees the new boot id (the Status page shows the last re-push and its result). After a portal restart the portal holds no trunks: push again the trunks the
 test needs (with their passwords), then their DIDs.

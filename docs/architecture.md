@@ -332,6 +332,9 @@ Rules:
   flight per call, retries with back-off from 0.5 s doubling to 30 s plus jitter, for up to
   10 minutes, on 408, 429, 5xx, time-outs and connection errors. Other 4xx answers are dropped
   and counted. Every attempt is signed afresh.
+* The one event that belongs to no call, `edge-started`, has a queue of its own per consumer: it is
+  outside the pending bounds, never goes to the outbox, and is abandoned at once at shutdown
+  (ADR 0044).
 
 ## 6. Media path
 
@@ -475,7 +478,9 @@ for the bounded steps of the shutdown.
 Everything lives in memory in one process, except recordings waiting in the spool and the
 crash-recovery journal of answered calls (ADR 0030), which a start after a crash uses to end
 the calls the dead process left up. The boot id
-(`boot_` + ULID, new for every start) tells consumers that the in-memory tables were lost.
+(`boot_` + ULID, new for every start) tells consumers that the in-memory tables were lost. The last step of a start, after crash
+recovery and once the control API serves, sends every consumer an `edge-started` callback with it
+(ADR 0044); they confirm with `GET /v1/health` and push again.
 
 | State | Where it lives today | Lost on restart? | With two instances |
 |---|---|---|---|

@@ -1,6 +1,7 @@
 # 0003. Trunks and DIDs in memory, pushed by consumers, with a boot id
 
-- Status: Accepted
+- Status: Accepted; how a consumer learns of a new boot id amended by
+  [0044](0044-edge-started-callback.md)
 - Date: 2026-12-08
 - Deciders: product owner (brief §2)
 

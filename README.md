@@ -16,9 +16,10 @@ product, so that every product can treat it as "one more carrier".
 
 ## How a consumer uses it
 
-1. On start-up, and whenever `GET /v1/health` shows a new `boot_id`, push your trunks
+1. When you start, and again when the edge restarts, push your trunks
    (`PUT /v1/trunks/{id}`) and then your DIDs (`PUT /v1/dids/{number}`). The edge keeps them in
-   memory only.
+   memory only. It announces each start with a signed `edge-started` callback; confirm the new
+   `boot_id` with `GET /v1/health`, then push. No polling is needed.
 2. Dial with `POST /v1/calls` (`to`, `from`, `trunk_id`, `stream_url`, …). The request returns
    `201` at the first SIP 1xx, or a typed error.
 3. Receive signed callbacks: `ringing`, `answer`, `hangup` (and `recording`, `inbound-status`).
