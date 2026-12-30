@@ -15,6 +15,8 @@ package, and does not depend on it.
 ## Set up
 
 ```ts
+import { STATUS_CODES } from 'node:http';
+import { MEDIA_SUBPROTOCOL, MediaCallRegistry, verifyRequest } from '@magick-comms/gossip-sdk';
 import { WebSocketServer } from 'ws';
 
 const media = new MediaCallRegistry({
@@ -30,24 +32,44 @@ const sockets = new WebSocketServer({
 
 server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => socket.destroy()); // without this, a reset during the check ends the process
-  // 1. VERIFY THE SIGNATURE HERE, before the upgrade is completed: method GET, the full stream_url
-  //    as you gave it to GosSIP (with wss:// and the query), an empty body, and the nonce check.
-  if (!(await isSignedByGossip(req))) {
-    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-    return;
+  const refuse = (status: number) =>
+    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+  try {
+    // 1. Verify the signature before anything else. `url` is the stream_url exactly as you gave it to
+    //    GosSIP, so with wss:// and the query, whatever a proxy in between has made of it.
+    const url = `wss://bot.example.com${req.url}`;
+    const check = await verifyRequest({ method: 'GET', url, headers: req.headers, consumer, secrets, nonceStore });
+    if (!check.ok) return refuse(check.httpStatus);
+    // 2. Shutting down: refuse, so that the edge tries again and finds another replica.
+    if (media.isClosed) return refuse(503);
+    // 3. Complete the upgrade and hand the socket over, all in the same tick.
+    sockets.handleUpgrade(req, socket, head, (ws) => media.accept(ws));
+  } catch {
+    refuse(503); // An error that leaves an async listener ends the process.
   }
-  // 2. Complete the upgrade and hand the socket over in the same tick.
-  sockets.handleUpgrade(req, socket, head, (ws) => media.accept(ws));
 });
 ```
 
-`isSignedByGossip` stands for the SDK's signature verification; see `api/signing.md` sections 5 and 6.
-Points that matter for this module:
+For `verifyRequest` see `api/signing.md` sections 5 and 6. Points that matter for this module:
 
 - Without the check anyone who can reach the URL can speak and listen as a call. The registry trusts
   the `call_id` in `start` **because** the connection was verified.
 - `X-Gossip-Call-Id` is not signed. Use it for logging at most.
 - GosSIP waits 3 s for the upgrade. A slow check at answer costs the call.
+
+**Refuse, do not accept and close.** The edge treats the two very differently once a call is up:
+
+| You | The edge |
+|---|---|
+| refuse the upgrade (any answer but 101) | tries again at 0.25 s, 0.75 s, 1.75 s and then every 2 s, for its whole reconnect window |
+| accept it and close the socket | counts it as one of the call's 5 reconnects and connects again at once. All 5 can be gone within 20 ms, and the call with them |
+
+Only the **first** socket of a call is different: if that upgrade is refused, the call ends at once
+(`stream_unavailable`). So take a replica out of the load balancer before you make it refuse.
+
+If your `stream_url` holds something that tells you the call id, you can also refuse a call that is over:
+`if (media.hasEnded(callId)) return refuse(410);`. It is true only after `stop` or the callback, never for a
+call that was only lost here.
 
 ## Handle calls
 
@@ -59,10 +81,10 @@ media.on('call', (call) => {
   call.on('mark', ({ name, cleared }) => prompts.finished(name, cleared));
   call.on('interrupted', () => bot.pause());
   call.on('resumed', () => bot.repeatLastPrompt());
-  call.on('ended', ({ cause, reason }) => bot.dispose());
+  call.on('ended', () => bot.dispose()); // frees what this process holds; for billing see below
 });
 
-media.on('orphan', ({ callId }) => gossip.hangup(callId)); // DELETE /v1/calls/{id}; 404 is fine
+media.on('orphan', ({ callId, endedBy }) => logger.warn({ call_id: callId, ended_by: endedBy }, 'late media socket'));
 
 // In your callback handler, for `hangup` and `inbound-status`:
 media.hangup(event.call_id, event.reason);
@@ -76,7 +98,7 @@ listeners. It is reported as an `error` event with code `listener_error`. No eve
 
 | Method | What it does |
 |---|---|
-| `sendAudio(audio)` | Sends A-law audio, cut into frames of at most 16000 bytes. All or nothing. |
+| `sendAudio(audio)` | Sends A-law audio, 1 to 16000 bytes (2 s) at a time. More is `too_large`. |
 | `sendMark(name)` | A checkpoint. One `mark` event follows for every mark that was `sent`. |
 | `clear()` | Drops everything not played yet (barge-in). |
 | `playClip(clip)` | Plays a prepared clip at the right pace. |
@@ -86,9 +108,13 @@ They never throw. The first three return `sent`, or why nothing was sent: `not_s
 
 **Two limits on audio.** The edge plays in real time and keeps at most **2 s** of unplayed audio per
 call; beyond that it drops the *oldest*. `sendAudio` does not pace, so if you produce speech
-faster than real time, hold it back while `call.queuedMs` is near 2000. If you go over, an `error`
-event with code `playout_overflow` says so. Separately, when more than `maxBufferedBytes` (64 KiB, about 6 s)
-waits in your own socket because the network is slow, `sendAudio` returns `backpressure`.
+faster than real time, **send more only while `call.queuedMs` is below 1500**. Do not go closer to 2000:
+`queuedMs` is reckoned from what you sent and when, and it cannot see the network. Audio that arrives 150 ms late
+leaves 150 ms more in the edge's queue than it says, and what does not fit is lost without an error here. If you
+send more than 2 s ahead by our own reckoning, an `error` event with code `playout_overflow` says so.
+
+Separately, when more than `maxBufferedBytes` (64 KiB, about 6 s) waits in your own socket because the network is
+slow, `sendAudio` returns `backpressure`.
 
 **Mark names** should be used once per call. Names starting with `gossip-sdk:clip:` are refused.
 
@@ -107,8 +133,13 @@ clears), `ended` (the socket dropped or the call ended) or `busy` (one clip at a
 has confirmed, so after an interruption you can go on with `alaw.subarray(playedMs * 8)`; up to about half a second is
 heard twice.
 
-Clips are sent 1 s ahead of play-out by default (`leadMs`). At most 1.8 s is ever unconfirmed, so even a network
-stall followed by a burst cannot overflow the edge.
+Clips are sent 1 s ahead of play-out by default (`leadMs`). At most 1.8 s of audio is ever unconfirmed, what you sent
+before the clip included, so even a network stall followed by a burst cannot overflow the edge. This holds as long as
+you do not send more than a little audio of your own **while** the clip is playing. Right after live audio
+without marks, a clip may wait a moment until the edge has confirmed that audio.
+
+`cancel()` reports `cancelled` at once. If the socket is too full for the clear, it is sent as soon as there is
+room; until then the caller still hears the clip and everything else you send is refused with `backpressure`.
 
 ## When a socket drops
 
@@ -139,23 +170,41 @@ This is the fallback. Normally the `hangup` callback comes first, which is why `
 
 ## When a call ends
 
-`ended` fires **once per `call_id`**, on the call and on the registry, from whichever comes first:
+`ended` means that the call has ended **in this process**. It fires on the call and on the registry, from whichever
+comes first:
 
-| `cause` | Meaning |
-|---|---|
-| `stop` | The edge said so on the socket. `reason` is its reason. |
-| `hangup` | You reported the callback. This works before any socket has been seen; then the event comes on the registry only, with `call: null`. |
-| `grace_expired` | No new socket in time. |
-| `shutdown` | You called `media.close()`. |
+| `cause` | Meaning | Is the call over? |
+|---|---|---|
+| `stop` | The edge said so on the socket. `reason` is its reason. | Yes |
+| `hangup` | You reported the callback. This works before any socket has been seen; then the event comes on the registry only, with `call: null`. | Yes |
+| `lost` | No new socket came to this process in time. | **Not known.** It may be on another replica. |
+| `shutdown` | You called `media.close()`. | Normally not |
 
-A finished call is remembered for 5 minutes. A socket that arrives for it is closed and reported as `orphan`: the
-edge may still have the call up, so delete it.
+**Never bill, release a number or slot, or `DELETE` the call because of `lost` or `shutdown`.** Free what this process
+holds, and wait for the `hangup` (or `inbound-status`) callback, or ask `GET /v1/calls/{id}`.
+
+With several replicas, a call can go from A to B and later back to A. By then A has ended it as `lost`. It
+then arrives at A as a new `call` event, with `start.resumed: true`, and has an `ended` of its own. So `ended` fires
+once per `call_id` and process, unless a lost call comes back. After `stop` or `hangup` a call does not come
+back: a socket for it is closed and reported as `orphan`. That is normally a socket that was only late. If it goes on, ask
+`GET /v1/calls/{id}` before you hang up.
+
+An ended call is remembered for 15 minutes (`rememberEndedMs`), longer than the edge repeats a callback. One callback can
+come much later: if the edge crashed, it sends `hangup` with `edge_restart` when it is started again, perhaps
+much later. `media.hangup()` then gives a second `ended`, with `call: null`. **So make what you do at the end of a call
+idempotent by `call_id`**, as for every callback.
 
 A call whose first `start` here has `resumed: true` comes from another replica, or from before a restart. It arrives
-as a normal `call` event. Take it over, or delete it.
+as a normal `call` event. Take it over, or end it with `DELETE /v1/calls/{id}`.
 
-**Deploys.** On shutdown call `media.close()`. It closes the sockets with 1001, and the edge connects the calls
-again, to a replica that is still running. Stop accepting upgrades first. A call reconnects at most 5 times.
+**Deploys.** In this order:
+
+1. Take the replica out of the load balancer, so that no new call has its first socket here.
+2. Call `media.close()`. It closes the sockets with 1001, and the edge connects the calls again at once.
+3. Go on answering 503 to upgrades (`media.isClosed`, as in the sample) until the process exits. The edge
+   tries those again until its window ends, 10 s by default; by then another replica must be reachable.
+
+Each deploy uses up at least one of a call's 5 reconnects.
 
 ## Logging
 
