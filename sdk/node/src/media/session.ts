@@ -404,8 +404,9 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#marks.push(mark);
     if (this.#partialBytes > 0) {
       // The edge fills an unfinished 20 ms frame with silence before a mark.
-      this.#queue((FRAME_BYTES - this.#partialBytes) / BYTES_PER_MS);
+      const padding = FRAME_BYTES - this.#partialBytes;
       this.#partialBytes = 0;
+      this.#queue(padding / BYTES_PER_MS);
     }
     return 'sent';
   }
@@ -425,10 +426,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const ends = Math.max(now, this.#playoutEnds) + ms;
     const overflow = ends > now + EDGE_PLAYOUT_MS;
     this.#playoutEnds = overflow ? now + EDGE_PLAYOUT_MS : ends;
-    if (overflow && !this.#overflowing) {
-      this.#report('playout_overflow', 'more than 2 s of audio queued at the edge');
-    }
+    // Everything is up to date before the report: a listener may send, and come back here.
+    const isNew = overflow && !this.#overflowing;
     this.#overflowing = overflow;
+    if (isNew) this.#report('playout_overflow', 'more than 2 s of audio queued at the edge');
   }
 
   // -------------------------------------------------------------------------------------------

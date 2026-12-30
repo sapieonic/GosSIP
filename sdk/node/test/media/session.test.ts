@@ -241,6 +241,16 @@ describe('sending', () => {
     t.socket.drop();
   });
 
+  it('reports an overflow once, also when the listener sends more audio', () => {
+    const t = open();
+    t.session.on('error', () => t.session.sendAudio(Buffer.alloc(160)));
+    t.session.sendAudio(Buffer.alloc(16_000));
+    t.session.sendAudio(Buffer.alloc(160));
+    expect(t.codes()).toEqual(['playout_overflow']);
+    expect(t.socket.of('media')).toHaveLength(3);
+    t.socket.drop();
+  });
+
   it('counts the silence the edge adds before a mark', () => {
     const t = open();
     t.session.sendAudio(Buffer.alloc(80)); // 10 ms, then padded to 20
