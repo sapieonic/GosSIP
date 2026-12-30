@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DidConfig, SyncLock, TrunkConfig } from '../../src/index.js';
 import { FakeEdge } from '../../src/testing/index.js';
 import { number, trunk } from '../support.js';
-import { CHECK, Database, gate, MINUTE, pass, Replica, reported, settle, setUp } from './support.js';
+import { CHECK, Database, gate, MINUTE, pass, random, Replica, reported, settle, setUp } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
 
@@ -181,17 +181,6 @@ describe('the lock', () => {
     expect(acquire).toHaveBeenCalledTimes(1);
   });
 });
-
-/** Small seeded generator (mulberry32), so that a failing case can be run again. */
-function random(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s + 0x6d2b79f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 describe('whatever happens, the edge ends up equal to the database', () => {
   it.each(Array.from({ length: 40 }, (_, i) => i + 1))('seed %i', async (seed) => {

@@ -34,6 +34,8 @@ export class Pass {
   readonly #edgeTrunks: Map<string, Trunk>;
   readonly #edgeDids: Map<string, Did>;
   #writes = 0;
+  /** Keys of the failures that this pass met again or made: only those are worth another try. */
+  readonly #stillFailing = new Set<string>();
 
   constructor(context: PassContext, work: Pick<Work, 'retryRejected' | 'force'>, desired: Desired, trunks: Trunk[], dids: Did[]) {
     this.#c = context;
@@ -45,6 +47,18 @@ export class Pass {
 
   /** Resolves to the number of changes that were made, or may have been. */
   async run(): Promise<number> {
+    await this.#converge();
+    // Every item was looked at, so a failure that did not come up belongs to a change nobody wants to
+    // make now: its item is fine, or waits for another one. It must go, whatever the reason: its
+    // time would come, nothing would be tried, and the next run would start at once, for ever.
+    if (!this.#c.over()) {
+      const { failures } = this.#c.epoch;
+      for (const key of failures.keys()) if (!this.#stillFailing.has(key)) failures.delete(key);
+    }
+    return this.#writes;
+  }
+
+  async #converge(): Promise<void> {
     const { trunks, invalid, unidentified } = this.#desired;
     const held = (kind: 'trunk' | 'did') => new Set(invalid.filter((i) => i.kind === kind).map((i) => i.id));
     const heldTrunks = held('trunk');
@@ -91,7 +105,6 @@ export class Pass {
         await this.#putDids([...wantedDids].filter(([, item]) => again.has(item.config.trunk_id)));
       }
     }
-    return this.#writes;
   }
 
   /** Items that are neither wanted nor on the edge leave the books. */
@@ -107,7 +120,6 @@ export class Pass {
         : (dids?.has(id) ?? false) || heldDids.has(id) || (dids !== undefined && this.#edgeDids.has(id));
     };
     for (const key of [...epoch.items.keys()]) if (!relevant(key)) epoch.items.delete(key);
-    for (const key of [...epoch.failures.keys()]) if (!relevant(key)) epoch.failures.delete(key);
     for (const id of [...epoch.trunks.keys()]) if (!this.#edgeTrunks.has(id)) epoch.trunks.delete(id);
   }
 
@@ -241,6 +253,7 @@ export class Pass {
   #isHeld(kind: 'trunk' | 'did', id: string, digest: string): boolean {
     const failure = this.#c.epoch.failures.get(itemKey(kind, id));
     if (!failure || failure.digest !== digest || this.#work.retryRejected || this.#work.force) return false;
+    this.#stillFailing.add(itemKey(kind, id));
     return failure.permanent || Date.now() < failure.nextAt;
   }
 
@@ -255,6 +268,7 @@ export class Pass {
     const asked = error instanceof GossipError ? (error.retryAfterMs ?? 0) : 0;
     const wait = jitter(Math.min(ITEM_RETRY_MAX_MS, this.#c.retryBaseMs * 2 ** Math.min(attempts, 20)));
     const nextAt = Date.now() + Math.max(wait, asked);
+    this.#stillFailing.add(key);
     failures.set(key, { digest, permanent, attempts, nextAt, overLimit: isOverLimit(error) });
     this.#report(kind, id, permanent ? 'rejected' : 'failed', true, {
       ...problemOf(error),

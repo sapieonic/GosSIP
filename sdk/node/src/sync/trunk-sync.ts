@@ -22,6 +22,12 @@ const MAX_PASSES = 5;
 const LOCK_RETRY_MS = 2_000;
 const LOCK_TIMEOUT_MS = 10_000;
 const UNKNOWN_TRUNK_GAP_MS = 10_000;
+/**
+ * Least time between the end of a run that the timer started and the next one it starts. No back-off
+ * is this short, so it changes nothing by itself. It is there so that a mistake in the
+ * book-keeping of failures costs one run a second and not as many as the edge can answer.
+ */
+const TIMER_GAP_MS = 1_000;
 
 /**
  * Keeps the trunks and numbers of one consumer on the edge equal to the application's database,
@@ -66,6 +72,9 @@ export class TrunkSync {
   #owed: Work | undefined;
 
   #timer: NodeJS.Timeout | undefined;
+  #startedByTimer = false;
+  /** The timer starts no run before this. */
+  #timerNotBefore = 0;
   #checkAt = 0;
   #retryAt: number | undefined;
   #unknownTrunkAt: number | undefined;
@@ -244,6 +253,8 @@ export class TrunkSync {
     this.#timer = undefined;
     this.#loop = this.#work().finally(() => {
       this.#loop = undefined;
+      if (this.#startedByTimer) this.#timerNotBefore = Date.now() + TIMER_GAP_MS;
+      this.#startedByTimer = false;
       // A request can slip in between the last look at #next and this line.
       if (this.#next && this.#started) this.#kick(emptyWork());
       else this.#schedule();
@@ -318,7 +329,7 @@ export class TrunkSync {
       // While whole runs fail, their back-off decides.
       if (!failure.permanent && this.#retryAt === undefined) due = Math.min(due, failure.nextAt);
     }
-    return due;
+    return Math.max(due, this.#timerNotBefore);
   }
 
   #schedule(): void {
@@ -336,6 +347,7 @@ export class TrunkSync {
         }
         const owed = this.#owed;
         const onlyHint = !check && owed !== undefined && !owed.full;
+        this.#startedByTimer = true;
         this.#kick({ full: !onlyHint, retryRejected: check, force: false, waiters: [] });
       },
       // One timer cannot be set further ahead than this; it then simply looks again.
