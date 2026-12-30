@@ -44,6 +44,8 @@ describe('the token belongs to another consumer', () => {
     expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer' });
     // The operator must know what to remove.
     expect(String(replica.errors[0]?.error)).toMatch(/trunk mine/);
+    // That one trunk is not ours, so nobody is told that it is in sync.
+    expect(replica.results).toEqual([]);
   });
 
   it('on an empty edge a refused trunk names nobody, so the next one is sent alone as well', async () => {

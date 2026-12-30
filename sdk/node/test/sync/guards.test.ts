@@ -106,6 +106,16 @@ describe('a run', () => {
   });
 });
 
+it('a number may use a trunk that somebody else looks after, when nothing unknown is deleted', async () => {
+  const { edge, db, sync } = setUp({ deleteUnknown: false });
+  edge.setTrunk('theirs', trunk());
+  db.trunks.set('main', trunk({ host: 'b.example.com' }));
+  db.dids.set(number(1), { trunk_id: 'theirs' });
+  sync.start();
+  expect(await reported(sync.requestSync())).toMatchObject({ outcome: 'complete', problems: 0 });
+  expect(edge.numbers).toEqual({ [number(1)]: 'theirs' });
+});
+
 describe('a restart of the edge during a run', () => {
   it('ends the requests to the old process at once, and says nothing bad about their items', async () => {
     const { edge, db, replica, sync } = await synced();
