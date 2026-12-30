@@ -2,7 +2,7 @@ import type { GossipClient } from '../client.js';
 import { errorName, isNotFound } from '../client.js';
 import { GossipApiError, GossipConnectionError, GossipError } from '../errors.js';
 import { BOOT_ID } from '../ids.js';
-import { type Logger, noopLogger } from '../logger.js';
+import { guarded, type Logger } from '../logger.js';
 import { maskNumber } from '../redact.js';
 import type { ParsedCallback } from '../callbacks.js';
 import type { Did, DidConfig, Health, Trunk, TrunkConfig } from '../types.js';
@@ -272,7 +272,7 @@ export class TrunkSync {
       allowEmpty: options.allowEmpty ?? false,
     };
     this.#client = options.client;
-    this.#log = options.logger ?? noopLogger;
+    this.#log = guarded(options.logger);
     this.#lastBootId = options.lastBootId;
   }
 
@@ -322,6 +322,7 @@ export class TrunkSync {
    * read after this call, so the change is never missed; calls during a run lead to one more run.
    *
    * Resolves when a run that saw the change has ended, whatever became of it, and never rejects.
+   * After `stop()` it resolves with `stopped`.
    * After a failed run the sync goes on trying by itself.
    */
   requestSync(options: RequestSyncOptions = {}): Promise<SyncReport> {
@@ -423,15 +424,12 @@ export class TrunkSync {
     if (this.#loop) return;
     clearTimeout(this.#timer);
     this.#timer = undefined;
-    this.#loop = this.#work()
-      // Only a logger that throws gets here. The sync outlives it.
-      .catch(() => {})
-      .finally(() => {
-        this.#loop = undefined;
-        // A request can slip in between the last look at #next and this line.
-        if (this.#next && this.#started) this.#kick(emptyWork());
-        else this.#schedule();
-      });
+    this.#loop = this.#work().finally(() => {
+      this.#loop = undefined;
+      // A request can slip in between the last look at #next and this line.
+      if (this.#next && this.#started) this.#kick(emptyWork());
+      else this.#schedule();
+    });
   }
 
   async #work(): Promise<void> {
@@ -1083,15 +1081,17 @@ function describe(error: unknown): Record<string, unknown> {
 }
 
 function within<T>(work: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(new Error('aborted'));
+  let timer: NodeJS.Timeout | undefined;
+  let abort = () => {};
+  const over = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(new Error('aborted'));
     if (signal.aborted) abort();
-    const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
-    timer.unref?.();
     signal.addEventListener('abort', abort, { once: true });
-    work.then(resolve, reject).finally(() => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-    });
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([work, over]).finally(() => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
   });
 }

@@ -7,7 +7,7 @@ import {
   GossipResponseError,
 } from './errors.js';
 import { BOOT_ID, CALL_ID, E164, IDEMPOTENCY_KEY, TRUNK_ID } from './ids.js';
-import { noopLogger, type Logger } from './logger.js';
+import { guarded, type Logger } from './logger.js';
 import {
   callShape,
   type Check,
@@ -178,7 +178,7 @@ export class GossipClient {
       throw new GossipInputError('GossipClient', 'token', 'is empty or has characters a header cannot carry');
     }
     this.#options = options;
-    this.#logger = options.logger ?? noopLogger;
+    this.#logger = guarded(options.logger);
     const send: Send = (spec, opts) => this.#send(spec, opts);
     this.calls = new CallsApi(send, {
       dialTimeoutMs: options.dialTimeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -211,16 +211,18 @@ export class GossipClient {
     return () => this.#observers.delete(observer);
   }
 
-  #notify(call: (observer: ClientObserver) => void): void {
+  #notify(call: (observer: ClientObserver) => unknown): void {
     for (const observer of this.#observers) this.#guard(() => call(observer));
   }
 
   /** Runs application code that must not break a request. */
-  #guard(hook: () => void): void {
+  #guard(hook: () => unknown): void {
+    const failed = (error: unknown) => this.#logger.error({ error: errorName(error) }, 'gossip: a hook failed');
     try {
-      hook();
+      const result = hook();
+      if (result instanceof Promise) result.catch(failed);
     } catch (error) {
-      this.#logger.error({ error: errorName(error) }, 'gossip: a hook threw');
+      failed(error);
     }
   }
 
