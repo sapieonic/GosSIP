@@ -287,7 +287,8 @@ export interface paths {
         /**
          * Boot id, drain state and (when authenticated) trunk states
          * @description Works without a token, for load balancers and probes: returns status, version, boot id
-         *     and drain state only. With a consumer token it also lists **that consumer's** trunks.
+         *     and drain state only. With a consumer token it also names **that consumer** (`consumer`) and
+         *     lists its trunks, so a client can check whose token it holds before it changes anything.
          *     With the admin token it lists every trunk with its consumer. A token that is present but
          *     invalid gets `401` (never a silent downgrade). Always 200 while the process serves
          *     HTTP, including while draining (`status: draining`).
@@ -784,6 +785,11 @@ export interface components {
             started_at: components["schemas"]["Timestamp"];
             draining: boolean;
             drain: components["schemas"]["DrainStatus"] | null;
+            /**
+             * @description The consumer whose token was used. Absent without a token and with the admin token, and
+             *     from an edge from before this field.
+             */
+            consumer?: components["schemas"]["ConsumerId"];
             /** @description Absent without a token. The caller's own trunks with a consumer token; all trunks with the admin token. */
             trunks?: components["schemas"]["TrunkHealth"][];
         };
