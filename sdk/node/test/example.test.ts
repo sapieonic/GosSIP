@@ -90,6 +90,21 @@ describe('the voice service of the README', () => {
     expect(await edge.deliver({ event: 'brand-new', event_id: newId('evt') })).toBe(204);
   });
 
+  it('handles a final callback once that the edge sends twice, the second one while the first is at work', async () => {
+    // After a failure of its own the edge repeats a hangup, with the same event_id, rather than lose it.
+    let finish = () => {};
+    const onEvent = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { edge } = await setUp({ onEvent });
+    const event = hangup();
+    const first = edge.deliver(event);
+    await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(1));
+    expect(await edge.deliver(event)).toBe(503); // comes again
+    finish();
+    expect(await first).toBe(204);
+    expect(await edge.deliver(event, { attempt: 2 })).toBe(204);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+  });
+
   it('answers 503 when the handler fails, and handles the next delivery', async () => {
     const onEvent = vi.fn().mockRejectedValueOnce(new Error('database'));
     const { edge } = await setUp({ onEvent });
