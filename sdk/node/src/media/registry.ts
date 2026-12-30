@@ -28,8 +28,13 @@ export type CallEndCause =
   | 'stop'
   /** You reported the call's `hangup` or `inbound-status` callback. */
   | 'hangup'
-  /** The socket dropped and the edge did not come back in time. */
-  | 'grace_expired'
+  /**
+   * The socket dropped and the edge did not come back **to this process** in time. That is not proof
+   * that the call has ended: it may be on another replica, and it can come back here as a new
+   * `call`. Never bill, release or hang up a call for this alone. Wait for its `hangup` callback, or
+   * ask `GET /v1/calls/{id}`.
+   */
+  | 'lost'
   /** {@link MediaCallRegistry.close} was called. The call itself may live on, on another replica. */
   | 'shutdown';
 
@@ -45,7 +50,7 @@ export interface MediaCallEnded {
 /** The socket dropped. The edge keeps the call up and is connecting again. */
 export interface MediaInterrupted {
   readonly closeCode: number;
-  /** How long this call waits for a new socket before it ends as `grace_expired`. */
+  /** How long this call waits for a new socket before it ends here as `lost`. */
   readonly graceMs: number;
 }
 
@@ -78,8 +83,8 @@ export interface MediaCallEvents {
 export interface OrphanStream {
   readonly callId: string;
   readonly start: StartFrame;
-  /** Why this call had already ended here. */
-  readonly endedBy: CallEndCause;
+  /** The proof that it has ended. */
+  readonly endedBy: 'stop' | 'hangup';
 }
 
 export interface MediaCallRegistryEvents {
@@ -90,11 +95,15 @@ export interface MediaCallRegistryEvents {
    * replica: take it over, or end it with `DELETE /v1/calls/{id}`.
    */
   call: MediaCall;
-  /** A call has ended. Exactly once for each call id. */
+  /**
+   * A call has ended here: once per call id in this process, unless a `lost` call comes back. Look at
+   * the `cause` before you act on it. After `lost` and `shutdown` the call may well be up.
+   */
   ended: MediaCallEnded;
   /**
-   * The edge opened a socket for a call that has already ended here. The socket is closed. The
-   * call may still be up at the edge, so end it with `DELETE /v1/calls/{id}` (404 is fine).
+   * The edge opened a socket for a call that it had said was over: `stop` or the callback came
+   * first. The socket is closed. Normally it was only late and there is nothing to do. If it keeps
+   * happening, ask `GET /v1/calls/{id}` before you hang anything up.
    */
   orphan: OrphanStream;
   error: MediaErrorEvent;
@@ -106,10 +115,20 @@ export interface MediaCallRegistryOptions extends MediaSessionOptions {
    * default. If it is set too low, calls end here that the edge brings back a moment later.
    */
   readonly reconnectWindowMs?: number;
-  /** How long an ended call is remembered, so that late sockets and callbacks do not revive it. Default 300000. */
+  /**
+   * How long an ended call is remembered, so that late sockets and repeated callbacks do not end it
+   * again. Default 900000 (15 min). The edge repeats a callback for up to 10 min, so do not go below that.
+   */
   readonly rememberEndedMs?: number;
-  /** The most ended calls to remember. Default 10000. */
+  /** The most ended calls to remember, at least 1. Default 30000: 33 ended calls a second for 15 min. */
   readonly maxRemembered?: number;
+}
+
+interface Remembered {
+  readonly cause: CallEndCause;
+  readonly at: number;
+  /** For a `lost` call, which may come back. */
+  readonly history?: SocketHistory | undefined;
 }
 
 /** @internal What a call needs from the registry it belongs to. */
@@ -117,6 +136,37 @@ interface CallOwner {
   readonly reconnectWindowMs: number;
   expired(call: MediaCall): void;
   stopped(call: MediaCall, reason: string): void;
+}
+
+/** What a call that may come back has to remember of its sockets. */
+class SocketHistory {
+  /** The latest `start` frame. */
+  latest: StartFrame;
+  /** Reported as lost, but the edge may still echo them on the next socket. */
+  lostMarks: readonly string[] = [];
+  readonly #streams = new Set<string>();
+
+  constructor(start: StartFrame) {
+    this.latest = start;
+  }
+
+  add(start: StartFrame): void {
+    this.latest = start;
+    this.#streams.add(start.stream_id);
+  }
+
+  /**
+   * Whether `start` belongs to an older socket than the latest. Upgrades that were verified at
+   * different speeds can arrive in the wrong order.
+   */
+  isOutdated(start: StartFrame): boolean {
+    const { latest } = this;
+    if (this.#streams.has(start.stream_id)) return true;
+    if (start.previous_stream_id === latest.stream_id) return false;
+    if (latest.previous_stream_id === start.stream_id) return true;
+    if (!start.resumed && latest.resumed) return true;
+    return start.timestamp < latest.timestamp;
+  }
 }
 
 /**
@@ -130,21 +180,22 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   readonly callId: string;
   readonly #owner: CallOwner;
   readonly #log: Logger;
+  /** @internal */
+  readonly history: SocketHistory;
   #start: StartFrame;
   #session: MediaSession | undefined;
   #unsubscribe: Array<() => void> = [];
-  readonly #streams = new Set<string>();
-  #lostMarks: string[] = [];
   #grace: NodeJS.Timeout | undefined;
   #ended: MediaCallEnded | undefined;
 
   /** @internal Calls are made by {@link MediaCallRegistry}. */
-  constructor(owner: CallOwner, session: MediaSession, start: StartFrame, log: Logger) {
+  constructor(owner: CallOwner, session: MediaSession, start: StartFrame, log: Logger, history?: SocketHistory) {
     super();
     this.callId = start.call_id;
     this.#owner = owner;
     this.#log = log;
     this.#start = start;
+    this.history = history ?? new SocketHistory(start);
     this.#attach(session, start);
   }
 
@@ -187,19 +238,6 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
     return this.#session?.playClip(clip, options) ?? ClipPlayback.over('ended');
   }
 
-  /**
-   * @internal Whether `start` belongs to an older socket than the one we have. Upgrades that were
-   * verified at different speeds can arrive in the wrong order.
-   */
-  isOutdated(start: StartFrame): boolean {
-    const latest = this.#start;
-    if (this.#streams.has(start.stream_id)) return true;
-    if (start.previous_stream_id === latest.stream_id) return false;
-    if (latest.previous_stream_id === start.stream_id) return true;
-    if (!start.resumed && latest.resumed) return true;
-    return start.timestamp < latest.timestamp;
-  }
-
   /** @internal Moves the call to a new socket. */
   takeOver(session: MediaSession, start: StartFrame): void {
     // Always `interrupted` before `resumed`, also when the new socket is here before we notice
@@ -211,9 +249,6 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
       return;
     }
     clearTimeout(this.#grace);
-    this.#start = start;
-    session.ignoreEchoes(this.#lostMarks);
-    this.#lostMarks = [];
     this.#attach(session, start);
     this.#log.info({ call_id: this.callId, stream_id: start.stream_id }, 'media resumed');
     this.emit('resumed', { start, previousStreamId: start.previous_stream_id ?? '' });
@@ -230,7 +265,10 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
 
   #attach(session: MediaSession, start: StartFrame): void {
     this.#session = session;
-    this.#streams.add(start.stream_id);
+    this.#start = start;
+    this.history.add(start);
+    session.ignoreEchoes(this.history.lostMarks);
+    this.history.lostMarks = [];
     this.#unsubscribe = [
       session.on('audio', (e) => this.emit('audio', e)),
       session.on('dtmf', (e) => this.emit('dtmf', e)),
@@ -254,7 +292,7 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   #interrupt(closeCode: number): void {
     if (!this.#session || this.#ended) return;
     const marks = this.#release(CLOSE_NORMAL);
-    this.#lostMarks = [...marks];
+    this.history.lostMarks = marks;
     // With a close handshake the edge knows as well as we do, and its window is running already.
     const unnoticed = closeCode === CLOSE_ABNORMAL ? EDGE_DETECTION_MS : 0;
     const graceMs = this.#owner.reconnectWindowMs + unnoticed + GRACE_MARGIN_MS;
@@ -282,8 +320,8 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
  *
  * Give it every media socket ({@link accept}), and the `call_id` of every `hangup` and
  * `inbound-status` callback ({@link hangup}). It gives you one {@link MediaCall} per call that lives
- * through reconnects, and one `ended` event per call id, from whichever sign of the end comes
- * first: the edge's `stop`, the callback, or no new socket within the edge's reconnect window.
+ * through reconnects, and its `ended` event, from whichever comes first: the edge's `stop`, the
+ * callback, or no new socket here within the edge's reconnect window (`lost`).
  */
 export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   readonly #options: MediaCallRegistryOptions;
@@ -296,7 +334,7 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   /** Sockets whose `start` has not arrived yet. */
   readonly #pending = new Set<MediaSession>();
   /** Calls that have ended, oldest first. Swept when it is added to, so it needs no timer. */
-  readonly #remembered = new Map<string, { cause: CallEndCause; at: number }>();
+  readonly #remembered = new Map<string, Remembered>();
   #closed = false;
 
   constructor(options: MediaCallRegistryOptions = {}) {
@@ -304,11 +342,11 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
     this.#options = options;
     this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
-    this.#rememberMs = options.rememberEndedMs ?? 300_000;
-    this.#maxRemembered = options.maxRemembered ?? 10_000;
+    this.#rememberMs = positive('rememberEndedMs', options.rememberEndedMs ?? 900_000);
+    this.#maxRemembered = positive('maxRemembered', options.maxRemembered ?? 30_000);
     this.#owner = {
       reconnectWindowMs: options.reconnectWindowMs ?? 10_000,
-      expired: (call) => this.#end(call.callId, 'grace_expired', null),
+      expired: (call) => this.#end(call.callId, 'lost', null),
       stopped: (call, reason) => this.#end(call.callId, 'stop', reason),
     };
   }
@@ -316,6 +354,26 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   /** The number of calls that have not ended, with or without a socket now. */
   get size(): number {
     return this.#calls.size;
+  }
+
+  /**
+   * Whether {@link close} was called. Check it right before you complete an upgrade, and answer 503 if
+   * it is true. The edge tries a refused upgrade again for its whole reconnect window, and so finds a
+   * replica that is running. A socket that is accepted and then closed uses up one of the call's
+   * 5 reconnects instead, and all 5 can be gone within milliseconds.
+   */
+  get isClosed(): boolean {
+    return this.#closed;
+  }
+
+  /**
+   * Whether the edge has said that this call is over: `stop`, or a callback given to {@link hangup}.
+   * False for a call that is only `lost`, or not known here. For refusing an upgrade early, when your
+   * `stream_url` holds the call id.
+   */
+  hasEnded(callId: string): boolean {
+    const cause = this.#recall(callId)?.cause;
+    return cause === 'stop' || cause === 'hangup';
   }
 
   get(callId: string): MediaCall | undefined {
@@ -326,6 +384,8 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
    * Takes a socket whose upgrade you have verified. Call it in the same tick in which the socket
    * opens. The call it belongs to is read from the `start` frame: the `X-Gossip-Call-Id` header of
    * the upgrade is not signed.
+   *
+   * Check {@link isClosed} before the upgrade: after {@link close} the socket is only closed again.
    */
   accept(socket: MediaSocket): MediaSession {
     const session = new MediaSession(socket, this.#options);
@@ -347,15 +407,18 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   /**
    * Reports that a call is over, from its `hangup` or `inbound-status` callback. It may come
    * before, during or after the call's socket, and more than once. Returns whether this is what
-   * ended the call here.
+   * ended the call here; false for a call that had ended here already, `lost` ones included.
    */
   hangup(callId: string, reason: string | null = null): boolean {
+    // No second `ended`, but from now on it is certain, and the call cannot come back.
+    if (this.#recall(callId)?.cause === 'lost') this.#remember(callId, 'hangup');
     return this.#end(callId, 'hangup', reason);
   }
 
   /**
    * For process shutdown: closes every socket with 1001 and ends every call here as `shutdown`.
-   * The calls are not hung up. The edge connects them again, to a replica that is still running.
+   * The calls are not hung up. The edge connects them again, to a replica that is still running,
+   * if this one refuses the upgrade (see {@link isClosed}).
    */
   close(): void {
     if (this.#closed) return;
@@ -366,33 +429,39 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
 
   #onStart(session: MediaSession, start: StartFrame): void {
     const callId = start.call_id;
-    const endedBy = this.#endedBy(callId);
-    if (endedBy) {
-      this.#log.warn({ call_id: callId, ended_by: endedBy }, 'media socket for a call that has ended');
+    const past = this.#recall(callId);
+    if (past?.cause === 'stop' || past?.cause === 'hangup') {
+      this.#log.warn({ call_id: callId, ended_by: past.cause }, 'media socket for a call that has ended');
       session.close(CLOSE_NORMAL, 'call has ended');
-      this.emit('orphan', { callId, start, endedBy });
+      this.emit('orphan', { callId, start, endedBy: past.cause });
       return;
     }
     const known = this.#calls.get(callId);
     if (known) {
-      if (known.isOutdated(start)) {
-        this.#log.info({ call_id: callId, stream_id: start.stream_id }, 'outdated media socket closed');
-        session.close(CLOSE_NORMAL, 'replaced');
-      } else {
-        known.takeOver(session, start);
-      }
+      if (known.history.isOutdated(start)) this.#refuseOutdated(session, start);
+      else known.takeOver(session, start);
       return;
     }
-    const call = new MediaCall(this.#owner, session, start, this.#log);
+    // Lost here, and now it is back: from another replica, or because the edge took longer than we
+    // waited. A start that is not resumed can only be the call's first one, arriving very late.
+    const history = past?.history;
+    if (history && (!start.resumed || history.isOutdated(start))) return this.#refuseOutdated(session, start);
+    this.#remembered.delete(callId);
+    const call = new MediaCall(this.#owner, session, start, this.#log, history);
     this.#calls.set(callId, call);
     this.emit('call', call);
   }
 
+  #refuseOutdated(session: MediaSession, { call_id, stream_id }: StartFrame): void {
+    this.#log.info({ call_id, stream_id }, 'outdated media socket closed');
+    session.close(CLOSE_NORMAL, 'replaced');
+  }
+
   #end(callId: string, cause: CallEndCause, reason: string | null): boolean {
-    if (this.#endedBy(callId)) return false;
-    // Remembered first, so that nothing a listener does can end the call twice.
-    this.#remember(callId, cause);
+    if (this.#recall(callId)) return false;
     const call = this.#calls.get(callId) ?? null;
+    // Remembered first, so that nothing a listener does can end the call twice.
+    this.#remember(callId, cause, cause === 'lost' ? call?.history : undefined);
     this.#calls.delete(callId);
     const ended: MediaCallEnded = { callId, cause, reason, call };
     this.#log.info({ call_id: callId, cause, reason }, 'media call ended');
@@ -401,15 +470,15 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
     return true;
   }
 
-  #endedBy(callId: string): CallEndCause | undefined {
+  #recall(callId: string): Remembered | undefined {
     const entry = this.#remembered.get(callId);
-    return entry && this.#clock.now() - entry.at < this.#rememberMs ? entry.cause : undefined;
+    return entry && this.#clock.now() - entry.at < this.#rememberMs ? entry : undefined;
   }
 
-  #remember(callId: string, cause: CallEndCause): void {
+  #remember(callId: string, cause: CallEndCause, history?: SocketHistory): void {
     const now = this.#clock.now();
     this.#remembered.delete(callId);
-    this.#remembered.set(callId, { cause, at: now });
+    this.#remembered.set(callId, { cause, at: now, history });
     for (const [id, { at }] of this.#remembered) {
       if (this.#remembered.size <= this.#maxRemembered && now - at < this.#rememberMs) break;
       this.#remembered.delete(id);
@@ -422,4 +491,10 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
       this.emit('error', { code: 'listener_error', detail: `listener for ${event} failed`, cause: err });
     }
   }
+}
+
+/** At start-up, so that a wrong setting is not found out by calls that end twice. */
+function positive(name: string, value: number): number {
+  if (!(value >= 1)) throw new RangeError(`MediaCallRegistry: ${name} must be at least 1`);
+  return value;
 }
