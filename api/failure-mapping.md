@@ -207,6 +207,7 @@ Checked in this order before any INVITE is built:
 |---|---|---|---|
 | Bad or missing token | `unauthorized` | 401 | — |
 | Body does not match the schema | `invalid_request` | 400 | — |
+| `X-Gossip-Expected-Boot-Id` is not the boot id of this process | `idempotency_conflict` (`details.reason = "boot_id_mismatch"`) | 409 | — |
 | `stream_url` or a callback URL outside the consumer's allowed URL prefixes | `url_not_allowed` | 422 | — |
 | `trunk_id` unknown for this consumer | `not_found` (`details.resource = "trunk"`) | 404 | — |
 | `to` or `from` would read back as another number in the trunk's `number_format` (ADR 0037) | `invalid_request` (`details.field` = `to` / `from`, `details.problem` = `number_not_dialable_on_trunk`) | 400 | — |

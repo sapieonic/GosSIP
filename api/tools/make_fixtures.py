@@ -341,6 +341,8 @@ err("rate_limited", 429, "trunk answered 503 with Retry-After before any 1xx", s
 # Variants of a code whose details have a shape of their own: error-<code>-<variant>.json.
 err("invalid_request", 400, "to cannot be written in this trunk's number_format without changing the number",
     details={"field": "to", "problem": "number_not_dialable_on_trunk"}, suffix="-number_not_dialable_on_trunk")
+err("idempotency_conflict", 409, "X-Gossip-Expected-Boot-Id is not the boot id of this process",
+    details={"reason": "boot_id_mismatch"}, suffix="-boot_id_mismatch")
 err("destination_not_allowed", 403, "this number is outside the ranges the operator assigned to this consumer",
     details={"number": "+912240001234", "allowed_prefixes": ["+918047"], "reason": "did_outside_consumer_prefixes"},
     suffix="-did_outside_consumer_prefixes")

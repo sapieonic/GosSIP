@@ -1716,7 +1716,7 @@ type Error struct {
 		// Code Typed control API error code. Each code maps to exactly one HTTP status; see api/failure-mapping.md section 4 and the ErrorCode table in openapi.yaml.
 		Code CommonErrorCode `json:"code"`
 
-		// Details Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
+		// Details Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty.
 		Details map[string]any `json:"details"`
 
 		// Message Human-readable English text for logs. Not stable.
@@ -1793,6 +1793,9 @@ type EventIdHeader = CommonEventId
 
 // EventName defines model for EventName.
 type EventName = string
+
+// ExpectedBootId Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs.
+type ExpectedBootId = CommonBootId
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -1871,6 +1874,11 @@ type UrlNotAllowed = Error
 type CreateCallParams struct {
 	// IdempotencyKey See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XGossipExpectedBootId Dial only if this is the boot id of the process that answers; otherwise 409
+	// idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
+	// with every repeat of a dial. See "Idempotency".
+	XGossipExpectedBootId *ExpectedBootId `json:"X-Gossip-Expected-Boot-Id,omitempty"`
 }
 
 // ListDidsParams defines parameters for ListDids.
@@ -2256,6 +2264,25 @@ func (siw *ServerInterfaceWrapper) CreateCall(w http.ResponseWriter, r *http.Req
 		}
 
 		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Optional header parameter "X-Gossip-Expected-Boot-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Gossip-Expected-Boot-Id")]; found {
+		var XGossipExpectedBootId ExpectedBootId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Expected-Boot-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Expected-Boot-Id", valueList[0], &XGossipExpectedBootId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Expected-Boot-Id", Err: err})
+			return
+		}
+
+		params.XGossipExpectedBootId = &XGossipExpectedBootId
 
 	}
 

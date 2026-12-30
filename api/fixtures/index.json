@@ -291,6 +291,12 @@
       "http_status": 503
     },
     {
+      "fixture": "error-idempotency_conflict-boot_id_mismatch.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 409
+    },
+    {
       "fixture": "error-idempotency_conflict.json",
       "kind": "error",
       "schema": "schemas/error.json",
