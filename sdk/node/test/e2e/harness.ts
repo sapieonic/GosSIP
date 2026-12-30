@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { inject, vi } from 'vitest';
 import type { TrunkConfig } from '../../src/index.js';
+import { freePort } from '../support.js';
 
 export const TOKEN = 'gtk_sdk_test_token_0123456789abcdefghijklmnop';
 export const SECRET = 'gsk_sdk_test_secret_0123456789abcdefghijklmnop';
@@ -20,14 +20,6 @@ export const PLAN = {
   tone: '+919990000008',
   dtmf: '+919990000010',
 };
-
-export async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 export function until<T>(what: () => T, timeout = 15_000): Promise<NonNullable<T>> {
   return vi.waitFor(

@@ -16,7 +16,11 @@
     "isolatedModules": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@magick-comms/gossip-sdk": ["./src/index.ts"],
+      "@magick-comms/gossip-sdk/testing": ["./src/testing/index.ts"]
+    }
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "examples"]
 }

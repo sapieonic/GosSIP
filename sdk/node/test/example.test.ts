@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
+import { createVoiceService, type VoiceServiceOptions } from '../examples/voice-service.js';
+import { MEDIA_SUBPROTOCOL, MemoryEventStore, MemoryNonceStore, type NonceStore, streamAnswer } from '../src/index.js';
+import { FakeEdge, newId, type SignedRequest, signRequest } from '../src/testing/index.js';
+import { fixture, freePort, number, readApi, recordingLogger, trunk } from './support.js';
+
+// The service of the README, over real sockets. An unhandled rejection anywhere fails the run.
+
+const closers: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+});
+
+async function setUp(overrides: Partial<VoiceServiceOptions> = {}) {
+  const port = await freePort();
+  const publicUrl = `http://127.0.0.1:${port}`;
+  const edge = new FakeEdge({ callbackUrl: `${publicUrl}/events` });
+  const onEvent = vi.fn(async () => {});
+  const service = createVoiceService({
+    edgeUrl: await edge.listen(),
+    token: edge.token,
+    consumer: edge.consumer,
+    secrets: edge.secrets,
+    publicUrl,
+    nonces: new MemoryNonceStore(),
+    events: new MemoryEventStore(),
+    loadTrunks: async () => ({
+      trunks: [{ id: 'main', config: trunk() }],
+      dids: [{ number: number(1), config: { trunk_id: 'main' } }],
+    }),
+    onEvent,
+    onOffer: async () => streamAnswer({ stream_url: 'wss://voice.example.com/media' }),
+    onEdgeRestart: () => {},
+    logger: recordingLogger(),
+    ...overrides,
+  });
+  await new Promise<void>((resolve) => service.server.listen(port, '127.0.0.1', resolve));
+  service.start();
+  closers.push(() => service.stop(), () => edge.close());
+  const sign = (path: string, body?: unknown, method: 'POST' | 'GET' = 'POST') =>
+    signRequest({ method, url: `${publicUrl}${path}`, body, consumer: edge.consumer, secrets: edge.secrets });
+  const post = async (path: string, request: SignedRequest) => {
+    const { headers, body } = request;
+    const response = await fetch(publicUrl + path, { method: 'POST', headers, body });
+    return { status: response.status, text: await response.text() };
+  };
+  /** Opens the media socket; resolves to it or to the HTTP status of the refusal. */
+  const connect = (path: string, signed = true) => {
+    const url = `${publicUrl.replace('http', 'ws')}${path}`;
+    const { headers } = signRequest({ method: 'GET', url, consumer: edge.consumer, secrets: signed ? edge.secrets : ['x'] });
+    const socket = new WebSocket(url, MEDIA_SUBPROTOCOL, { headers });
+    return new Promise<WebSocket | number>((resolve) => {
+      socket.once('open', () => resolve(socket));
+      socket.once('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      socket.on('error', () => {});
+    });
+  };
+  return { edge, service, sign, post, connect, onEvent };
+}
+const hangup = () => ({ ...fixture('callback-hangup-busy'), event_id: newId('evt') });
+
+describe('the voice service of the README', () => {
+  it('syncs at start and after edge-started, dials and gets the callbacks', async () => {
+    const restarted = vi.fn();
+    const { edge, service, onEvent } = await setUp({ onEdgeRestart: restarted });
+    await vi.waitFor(() => expect(edge.numbers).toEqual({ [number(1)]: 'main' }));
+    const { call } = await service.dial('attempt-1', number(5), number(1), 'main');
+    await edge.answer(call.id);
+    await edge.end(call.id);
+    expect(onEvent.mock.calls.flat().map((e: unknown) => (e as { event: string }).event)).toEqual(['ringing', 'answer', 'hangup']);
+
+    const old = edge.bootId;
+    edge.restart();
+    expect(await edge.sendEdgeStarted()).toBe(204);
+    await vi.waitFor(() => expect(edge.numbers).toEqual({ [number(1)]: 'main' }));
+    expect(restarted).toHaveBeenCalledWith(old);
+    // It is a hint for the sync, not an event of a call.
+    expect(onEvent).toHaveBeenCalledTimes(3);
+  });
+
+  it('handles a repeated delivery once and answers 204 to events it does not know', async () => {
+    const { edge, onEvent } = await setUp();
+    const event = hangup();
+    expect(await edge.deliver(event)).toBe(204);
+    expect(await edge.deliver(event, { attempt: 2 })).toBe(204);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(await edge.deliver({ event: 'brand-new', event_id: newId('evt') })).toBe(204);
+  });
+
+  it('answers 503 when the handler fails, and handles the next delivery', async () => {
+    const onEvent = vi.fn().mockRejectedValueOnce(new Error('database'));
+    const { edge } = await setUp({ onEvent });
+    const event = hangup();
+    expect(await edge.deliver(event)).toBe(503);
+    expect(await edge.deliver(event, { attempt: 2 })).toBe(204);
+    expect(onEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers an offer, and 503 when there is no answer', async () => {
+    const onOffer = vi.fn<VoiceServiceOptions['onOffer']>(async () => streamAnswer({ stream_url: 'wss://voice.example.com/media' }));
+    const { sign, post } = await setUp({ onOffer });
+    const offer = JSON.parse(readApi('fixtures/callback-inbound-offer.json')) as object;
+    const answered = await post('/offers', sign('/offers', offer));
+    expect(answered.status).toBe(200);
+    expect(JSON.parse(answered.text)).toEqual({ action: 'stream', stream_url: 'wss://voice.example.com/media' });
+    onOffer.mockRejectedValueOnce(new Error('database'));
+    expect(await post('/offers', sign('/offers', offer))).toEqual({ status: 503, text: '' });
+  });
+
+  it('refuses what is not signed for exactly this address', async () => {
+    const { sign, post, connect, onEvent } = await setUp();
+    const signed = sign('/events', hangup());
+    expect((await post('/offers', signed)).status).toBe(401);
+    expect((await post('/events', { ...signed, body: signed.body.replace('486', '200') })).status).toBe(401);
+    expect((await post('/other', signed)).status).toBe(404);
+    expect(await connect('/media', false)).toBe(401);
+    expect(await connect('/elsewhere')).toBe(404);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('accepts a signed media socket and hands it to the registry', async () => {
+    const { service, connect } = await setUp();
+    const socket = await connect('/media?t=1');
+    expect(socket).toBeInstanceOf(WebSocket);
+    const start = fixture('ws-start');
+    (socket as WebSocket).send(JSON.stringify(start));
+    await vi.waitFor(() => expect(service.media.get(start['call_id'] as string)).toBeDefined());
+  });
+
+  it.each<[string, NonceStore['add']]>([
+    ['rejects', () => Promise.reject(new Error('redis down'))],
+    ['throws', () => { throw new Error('redis down'); }],
+  ])('answers 503 on every path while the nonce store %s', async (_name, add) => {
+    const { edge, sign, post, connect, onEvent } = await setUp({ nonces: { add } });
+    expect(await edge.deliver(hangup())).toBe(503);
+    expect((await post('/offers', sign('/offers', fixture('callback-inbound-offer')))).status).toBe(503);
+    expect(await connect('/media')).toBe(503);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 while the event store is down', async () => {
+    const down = () => Promise.reject(new Error('redis down'));
+    const { edge, onEvent } = await setUp({ events: { claim: down, complete: down, release: down } });
+    expect(await edge.deliver(hangup())).toBe(503);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+});

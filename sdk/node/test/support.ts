@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer } from 'node:net';
 import { GossipClient, type GossipClientOptions, type LogFields, type Logger, type TrunkConfig } from '../src/index.js';
 import type { FakeEdge } from '../src/testing/index.js';
 
@@ -36,4 +37,12 @@ export function recordingLogger(): Logger & { lines: LogLine[] } {
   const lines: LogLine[] = [];
   const at = (level: string) => (fields: LogFields, message: string) => void lines.push({ level, fields, message });
   return { lines, debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') };
+}
+
+export async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
