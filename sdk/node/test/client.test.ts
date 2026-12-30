@@ -391,6 +391,17 @@ describe('dialling', () => {
     });
   });
 
+  it.each(['acct7:s3/cr@t9@sip.carrier.example.com', 'acct7:s3cr@[::1]:5060', 'acct7@sip.carrier.example.com'])(
+    'hides the credentials of a host that was written as %s',
+    async (host) => {
+      const details = { host, problem: 'invalid_host' };
+      const body = JSON.stringify({ error: { code: 'invalid_trunk_host', message: `no such host: ${host}`, details } });
+      const error = await failure<GossipApiError>(clientWith(answering(422, body)).trunks.put('main', trunk({ host })));
+      expect(error.details).toEqual({ host: `[hidden]@${host.slice(host.lastIndexOf('@') + 1)}`, problem: 'invalid_host' });
+      expect(inspect(error) + JSON.stringify(error)).not.toMatch(/acct7|s3|t9/);
+    },
+  );
+
   it('two dials with one key at the same time: the second learns what became of the first', async () => {
     const { edge, client } = await ready();
     const { call } = await client.calls.create(dial, { idempotencyKey: 'attempt-1' });
