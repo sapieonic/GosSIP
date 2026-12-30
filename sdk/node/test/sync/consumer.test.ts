@@ -171,7 +171,8 @@ describe('somebody else changes what this process pushed', () => {
     await settle();
     return context;
   }
-  const warnings = (replica: Replica) => replica.logger.lines.filter((l) => l.level === 'warn' && /somebody else/.test(l.message));
+  const notes = (replica: Replica, level = 'info') =>
+    replica.logger.lines.filter((l) => l.level === level && /changed or deleted at the edge/.test(l.message));
 
   it('two databases behind one consumer: both hear of it instead of fighting in silence', async () => {
     const { edge, replica: production } = await synced();
@@ -180,11 +181,11 @@ describe('somebody else changes what this process pushed', () => {
     other.dids.set(number(8), { trunk_id: 'staging' });
     const staging = new Replica(edge, other);
     staging.sync.start();
-    await pass(6 * CHECK);
+    await pass(8 * CHECK);
     for (const replica of [production, staging]) {
       expect(replica.errors.map((e) => e.phase)).toContain('conflict');
       expect(replica.sync.status()).toMatchObject({ state: 'degraded', contested: true });
-      expect(warnings(replica).length).toBeGreaterThan(0);
+      expect(notes(replica, 'warn').length).toBeGreaterThan(0);
     }
     await staging.sync.stop();
     await pass(4 * CHECK);
@@ -198,20 +199,93 @@ describe('somebody else changes what this process pushed', () => {
     ['a password is changed', (edge) => edge.setTrunk('b', trunk({ auth: { mode: 'digest', username: 'acct-1', password: 'other' } }))],
     ['a number is deleted', (edge) => edge.removeDid(number(1))],
     ['a number is changed', (edge) => edge.setDid(number(1), { trunk_id: 'b' })],
-  ])('%s: once is a warning, twice an error', async (_name, meddle) => {
+  ])('%s: noted when it is repaired, an error at the third check in a row', async (_name, meddle) => {
     const { edge, replica, sync } = await synced();
-    meddle(edge);
-    await pass(CHECK);
-    expect(sync.status().state).toBe('synced');
-    expect(warnings(replica)).toHaveLength(1);
-    expect(replica.errors).toEqual([]);
+    for (const times of [1, 2]) {
+      meddle(edge);
+      await pass(CHECK);
+      expect(sync.status().state).toBe('synced');
+      expect(notes(replica)).toHaveLength(times);
+      expect(replica.errors).toEqual([]);
+    }
     meddle(edge);
     await pass(CHECK);
     expect(replica.errors.map((e) => e.phase)).toEqual(['conflict']);
-    expect(JSON.stringify([warnings(replica), String(replica.errors[0]?.error)])).not.toContain(number(1));
+    expect(JSON.stringify([replica.logger.lines, String(replica.errors[0]?.error)])).not.toContain(number(1));
     expect(sync.status().state).toBe('degraded');
     await pass(2 * CHECK);
     expect(sync.status().state).toBe('synced');
+  });
+
+  it('a check that finds nothing begins the count again', async () => {
+    const { edge, replica } = await synced();
+    for (let i = 0; i < 4; i++) {
+      edge.removeTrunk('b');
+      await pass(CHECK);
+      edge.removeTrunk('b');
+      await pass(CHECK);
+      await pass(CHECK);
+    }
+    expect(notes(replica).length).toBeGreaterThanOrEqual(8);
+    expect(replica.errors).toEqual([]);
+  });
+
+  it.each<[string, (db: Database) => void]>([
+    ['a trunk is disabled', (db) => void db.trunks.delete('a')],
+    ['a trunk is changed', (db) => void db.trunks.set('a', trunk({ cps: 1 }))],
+    ['a number is moved', (db) => void db.dids.set(number(1), { trunk_id: 'b' })],
+    ['a number is taken out', (db) => void db.dids.delete(number(1))],
+  ])('%s at one replica and it is taken back at another, ten times: no error, no warning', async (_name, change) => {
+    const { edge, db, replica, sync } = await synced();
+    const second = new Replica(edge, db);
+    second.sync.start();
+    await settle();
+    db.dids.set(number(2), { trunk_id: 'b' });
+    for (let i = 0; i < 10; i++) {
+      change(db);
+      await reported(sync.requestSync());
+      await pass(20_000);
+      db.trunks.set('a', trunk());
+      db.dids.set(number(1), { trunk_id: 'a' });
+      await reported(second.sync.requestSync());
+      await pass(20_000);
+    }
+    expect(edge.trunk('a')?.cps).toBe(5);
+    expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(2)]: 'b' });
+    for (const r of [replica, second]) {
+      expect(r.errors).toEqual([]);
+      expect(notes(r, 'warn')).toEqual([]);
+      expect(r.sync.status().contested).toBe(false);
+    }
+  });
+
+  it('an edit that is taken back just before a check is no fight either', async () => {
+    const { edge, db, replica, sync } = await synced();
+    const second = new Replica(edge, db, { checkIntervalMs: 24 * 60 * MINUTE });
+    second.sync.start();
+    await settle();
+    for (let i = 0; i < 12; i++) {
+      // Every other check of the first replica finds the trunk gone, with an unchanged source.
+      if (i % 2 === 0) {
+        db.trunks.delete('b');
+        await reported(second.sync.requestSync());
+        db.trunks.set('b', trunk());
+      }
+      await pass(sync.status().nextRunAt!.getTime() - Date.now() + 1);
+    }
+    expect(edge.trunkIds).toEqual(['a', 'b']);
+    expect(notes(replica).length).toBeGreaterThanOrEqual(5);
+    expect(replica.errors).toEqual([]);
+  });
+
+  it('is not counted when the application asked for the run', async () => {
+    const { edge, replica, sync } = await synced();
+    for (let i = 0; i < 5; i++) {
+      edge.removeTrunk('b');
+      await reported(sync.requestSync());
+    }
+    expect(edge.trunkIds).toEqual(['a', 'b']);
+    expect(replica.errors).toEqual([]);
   });
 
   it.each([
@@ -235,16 +309,6 @@ describe('somebody else changes what this process pushed', () => {
     expect(sync.status()).toMatchObject({ state: 'synced', contested: false });
   });
 
-  it('two changes with hours between them are no fight', async () => {
-    const { edge, replica } = await synced();
-    edge.removeTrunk('b');
-    await pass(3 * 60 * MINUTE);
-    edge.removeTrunk('b');
-    await pass(CHECK);
-    expect(warnings(replica)).toHaveLength(2);
-    expect(replica.errors).toEqual([]);
-  });
-
   it('an edge restart, an edit and a deletion by another replica are not somebody else', async () => {
     const { edge, db, replica, sync } = await synced();
     const second = new Replica(edge, db);
@@ -262,7 +326,7 @@ describe('somebody else changes what this process pushed', () => {
       await pass(CHECK);
     }
     for (const r of [replica, second]) {
-      expect(warnings(r)).toEqual([]);
+      expect(notes(r, 'warn')).toEqual([]);
       expect(r.errors).toEqual([]);
     }
   });

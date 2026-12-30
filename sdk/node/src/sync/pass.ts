@@ -10,8 +10,6 @@ import type { SyncItemStatus, SyncResult } from './types.js';
 
 const LOST_IN_A_ROW = 3;
 const ITEM_RETRY_MAX_MS = 60_000;
-/** Somebody who changes something once an hour is a person at work, not another sync. */
-const DISTURBED_WINDOW_MS = 3_600_000;
 /** `delete` is no digest, so a refused deletion is told apart from a refused push. */
 const DELETE = 'delete';
 
@@ -33,10 +31,14 @@ export interface PassContext {
   invalidSource: (items: readonly InvalidItem[]) => void;
 }
 
+export type PassWork = Pick<Work, 'retryRejected' | 'force' | 'check' | 'asked'>;
+
 /** Brings the edge from what it has to what the source wants, item by item. */
 export class Pass {
   readonly #c: PassContext;
-  readonly #work: Pick<Work, 'retryRejected' | 'force'>;
+  readonly #work: PassWork;
+  /** Items that were not as this process had pushed them, or still are not. */
+  readonly #stillDisturbed = new Set<string>();
   readonly #desired: Desired;
   /** What the edge has, kept up to date during the pass. */
   readonly #edgeTrunks: Map<string, Trunk>;
@@ -45,7 +47,7 @@ export class Pass {
   /** Keys of the failures that this pass met again or made: only those are worth another try. */
   readonly #stillFailing = new Set<string>();
 
-  constructor(context: PassContext, work: Pick<Work, 'retryRejected' | 'force'>, desired: Desired, trunks: Trunk[], dids: Did[]) {
+  constructor(context: PassContext, work: PassWork, desired: Desired, trunks: Trunk[], dids: Did[]) {
     this.#c = context;
     this.#work = work;
     this.#desired = desired;
@@ -65,6 +67,10 @@ export class Pass {
     if (!this.#c.over()) {
       const { failures } = this.#c.epoch;
       for (const key of failures.keys()) if (!this.#stillFailing.has(key)) failures.delete(key);
+      if (this.#work.check) {
+        const { disturbed } = this.#c.epoch;
+        for (const key of disturbed.keys()) if (!this.#stillDisturbed.has(key)) disturbed.delete(key);
+      }
     }
     return this.#writes;
   }
@@ -121,7 +127,7 @@ export class Pass {
     }
 
     // Numbers go before the trunks they use, trunks come before the numbers that need them.
-    if (mayDeleteDids && this.#desired.dids) {
+    if (this.#desired.dids) {
       const gone = [...this.#edgeDids.values()]
         .filter((d) => !wantedDids.has(d.number) && (goes(d.trunk_id) || (mayDeleteDids && !heldDids.has(d.number))))
         .map((d) => d.number);
@@ -157,15 +163,20 @@ export class Pass {
     }
   }
 
+  /**
+   * Counts only at a check that nobody asked for. Another replica has a good reason to have deleted it
+   * when an edit was taken back since: a trunk disabled there and enabled here looks just the same.
+   */
   #disturbed(kind: 'trunk' | 'did', id: string): void {
     const { epoch, run } = this.#c;
     const key = itemKey(kind, id);
-    const at = monotonicMs();
+    this.#stillDisturbed.add(key);
     const before = epoch.disturbed.get(key);
     if (before?.open) return;
-    const times = before && at - before.at < DISTURBED_WINDOW_MS ? before.times + 1 : 1;
-    epoch.disturbed.set(key, { times, at, open: true });
-    run.disturbed.push({ kind, id, times });
+    const counts = this.#work.check && !this.#work.asked;
+    const times = (before?.times ?? 0) + (counts ? 1 : 0);
+    epoch.disturbed.set(key, { times, open: true });
+    run.disturbed.push({ kind, id, times: counts ? times : 0 });
   }
 
   /**

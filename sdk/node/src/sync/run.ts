@@ -8,6 +8,10 @@ export interface Work {
   full: boolean;
   retryRejected: boolean;
   force: boolean;
+  /** The safety check is due. */
+  check: boolean;
+  /** The application asked for it, so something has probably changed. */
+  asked: boolean;
   waiters: ((report: SyncReport) => void)[];
 }
 
@@ -29,10 +33,10 @@ export class Epoch {
   /** Digests of the numbers this process pushed, to notice when somebody else changes them. */
   readonly dids = new Map<string, string>();
   /**
-   * How often in a row, and when last, somebody else changed or deleted what this process pushed.
-   * `open` until it is as we want it again: a repair that takes several tries is no second change.
+   * At how many safety checks in a row an item was no longer as this process had pushed it. `open`
+   * until it is again: a repair that takes several tries is no second change.
    */
-  readonly disturbed = new Map<string, { times: number; at: number; open: boolean }>();
+  readonly disturbed = new Map<string, { times: number; open: boolean }>();
   complete = false;
 
   constructor(readonly bootId: string) {}
@@ -55,7 +59,7 @@ export class Run {
   lostInARow = 0;
   pushed = 0;
   deleted = 0;
-  /** What somebody else changed or deleted since the last run. */
+  /** What was no longer as this process had pushed it. */
   readonly disturbed: Disturbance[] = [];
   /** How many warnings of each sort this run has logged. */
   readonly warned = new Map<string, number>();
@@ -85,13 +89,15 @@ export function itemKey(kind: 'trunk' | 'did', id: string): string {
 }
 
 export function emptyWork(): Work {
-  return { full: false, retryRejected: false, force: false, waiters: [] };
+  return { full: false, retryRejected: false, force: false, check: false, asked: false, waiters: [] };
 }
 
 export function merge(into: Work, from: Work): Work {
   into.full ||= from.full;
   into.retryRejected ||= from.retryRejected;
   into.force ||= from.force;
+  into.check ||= from.check;
+  into.asked ||= from.asked;
   into.waiters.push(...from.waiters);
   return into;
 }

@@ -20,6 +20,8 @@ import type {
 
 const MAX_BOOT_RESTARTS = 5;
 const MAX_PASSES = 5;
+/** Two can be edits that were taken back just before a check; so many in a row on the same item are not. */
+const CONFLICT_CHECKS = 3;
 const LOCK_RETRY_MS = 2_000;
 const LOCK_TIMEOUT_MS = 10_000;
 const LOCK_RELEASE_TIMEOUT_MS = 5_000;
@@ -143,7 +145,7 @@ export class TrunkSync {
       onUnknownTrunk: () => this.#unknownTrunk(),
     });
     this.#checkAt = this.#nextCheck();
-    this.#kick({ full: true, retryRejected: true, force: false, waiters: [] });
+    this.#kick({ ...emptyWork(), full: true, retryRejected: true, asked: true });
   }
 
   /**
@@ -192,6 +194,8 @@ export class TrunkSync {
         full: true,
         retryRejected: options.retryRejected === true || options.force === true,
         force: options.force === true,
+        check: false,
+        asked: true,
         waiters: [resolve],
       });
     });
@@ -387,7 +391,7 @@ export class TrunkSync {
         const owed = this.#owed;
         const onlyHint = !check && !unknownTrunk && owed !== undefined && !owed.full;
         this.#startedByTimer = true;
-        this.#kick({ full: !onlyHint, retryRejected: check, force: false, waiters: [] });
+        this.#kick({ ...emptyWork(), full: !onlyHint, retryRejected: check, check });
       },
       // One timer cannot be set further ahead than this; it then simply looks again.
       Math.min(Math.max(0, this.#dueAt() - monotonicMs()), 2 ** 31 - 1),
@@ -550,9 +554,9 @@ export class TrunkSync {
       this.#open = undefined;
       const desired = await this.#read(run);
       // Trying again what was refused, or pushing everything, is for the first pass only.
-      const { retryRejected, force } = pass === 1 ? work : emptyWork();
+      const passWork = pass === 1 ? { ...work } : emptyWork();
       const context = this.#passContext(run, epoch);
-      const writes = await new Pass(context, { retryRejected, force }, desired, trunks, dids).run();
+      const writes = await new Pass(context, passWork, desired, trunks, dids).run();
       this.#throwIfOver(run);
       if (writes === 0) return;
       const after = await this.#read(run);
@@ -613,19 +617,20 @@ export class TrunkSync {
   }
 
   /**
-   * Something else writes for our consumer: another deployment with the same token, or a person. Once
-   * is repaired and logged. Again within an hour is a fight that no check can win.
+   * Perhaps something else writes for our consumer: another deployment with the same token, or a
+   * person. Or another replica did, for an edit that has been taken back. So it is repaired and noted,
+   * and called a fight only when check after check finds it again.
    */
   #reportDisturbed(run: Run): void {
     const { disturbed } = run;
-    const repeated = disturbed.some((d) => d.times > 1);
+    const repeated = disturbed.some((d) => d.times >= CONFLICT_CHECKS);
     if (disturbed.length === 0) return;
     const names = disturbed.slice(0, 5).map(({ kind, id }) => `${kind} ${shown(kind, id)}`).join(', ');
-    const text = `somebody else changed or deleted ${disturbed.length} trunks or numbers that this process had pushed (${names})`;
-    this.#log.warn({ items: disturbed.length, repeated }, `gossip: ${text}`);
+    const text = `${disturbed.length} trunks or numbers were changed or deleted at the edge since this process pushed them (${names})`;
+    this.#log[repeated ? 'warn' : 'info']({ items: disturbed.length, repeated }, `gossip: ${text}`);
     if (!repeated) return;
     this.#contestedAt = monotonicMs();
-    this.#error(new Error(`${text}, and not for the first time: do two databases share the consumer?`), 'conflict');
+    this.#error(new Error(`${text}, at ${CONFLICT_CHECKS} checks in a row or more: do two databases share the consumer?`), 'conflict');
   }
 
   #setInvalidSource(items: readonly InvalidItem[]): void {
