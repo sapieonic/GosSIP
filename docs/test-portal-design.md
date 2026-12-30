@@ -1021,6 +1021,7 @@ stdout (one JSON line): {"udp":"127.0.0.2:5070","tcp":"127.0.0.2:5070","hook":"h
 | `+919990000009` | answer, pattern `0xD5` (silence RTP) | muted |
 | `+919990000019` | answer, no RTP at all | (shows `media_timeout`, contrast to muted) |
 | `+919990000010` | answer, DTMF `1 2 3 #` at 1 s | dtmf |
+| `+919990000012` | answer, echo, on hold from 1 s to 5 s | (hold) |
 | `+919990000011` | 180, 503 Q.850 34 | (congestion) |
 
 Hook (loopback only, no auth, dev and tests only): `POST /dial
