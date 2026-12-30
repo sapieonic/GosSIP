@@ -120,6 +120,36 @@ describe('playClip', () => {
     t.edge.stop();
   });
 
+  it.each([
+    ['audio sent just before it', 1900, 0],
+    ['live audio that was never marked', 1000, 30_000],
+  ])('leaves room at the edge for %s', async (_name, queuedMs, earlierMs) => {
+    const t = open();
+    for (let at = 0; at < earlierMs; at += 20) {
+      t.session.sendAudio(Buffer.alloc(160));
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    t.session.sendAudio(Buffer.alloc(queuedMs * 8));
+    const playback = t.session.playClip(Buffer.alloc(5000 * 8), { leadMs: 1500 });
+    t.edge.stalled = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    t.edge.stalled = false;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await playback.done).toEqual({ outcome: 'played', playedMs: 5000 });
+    expect(t.edge.dropped).toBe(0);
+    expect(t.edge.played).toBe((earlierMs + queuedMs + 5000) / 20);
+    t.edge.stop();
+  });
+
+  it('goes on after other audio took all the room behind its last mark', async () => {
+    const t = open();
+    const playback = t.session.playClip(Buffer.alloc(3000 * 8), { leadMs: 1500 });
+    t.session.sendAudio(Buffer.alloc(1900 * 8)); // More than there is room for: the clip has to wait.
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(await playback.done).toEqual({ outcome: 'played', playedMs: 3000 });
+    t.edge.stop();
+  });
+
   it('does not send a burst after the event loop was blocked', async () => {
     const t = open();
     const playback = t.session.playClip(Buffer.alloc(10_000 * 8));

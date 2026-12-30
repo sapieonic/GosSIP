@@ -166,6 +166,8 @@ interface PendingMark {
   readonly name: string;
   /** Set for the SDK's own marks: told the outcome in place of a `mark` event. */
   readonly settle?: (outcome: MarkOutcome) => void;
+  /** The value of `#sent` when it was sent. */
+  readonly upTo: number;
 }
 
 /**
@@ -204,6 +206,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   #playoutEnds = 0;
   #partialBytes = 0;
   #overflowing = false;
+  // Not an estimate: the audio sent, in bytes with padding, and how much of it an echo or a clear has
+  // shown to be out of that queue.
+  #sent = 0;
+  #confirmed = 0;
   #clip: ClipPlayback | undefined;
   #clipCount = 0;
 
@@ -298,6 +304,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     }
     if (!this.#write(encodeMedia(audio))) return 'closed';
     this.#stats.audioBytesSent += audio.length;
+    this.#sent += audio.length;
     this.#partialBytes = (this.#partialBytes + audio.length) % FRAME_BYTES;
     this.#queue(audio.length / BYTES_PER_MS);
     return 'sent';
@@ -311,7 +318,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    */
   sendMark(name: string): SendResult {
     if (!isMarkName(name) || name.startsWith(CLIP_MARK_PREFIX)) return 'invalid';
-    return this.#mark({ name });
+    return this.#mark(name);
   }
 
   /**
@@ -325,6 +332,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#playoutEnds = 0;
     this.#partialBytes = 0;
     this.#overflowing = false;
+    this.#confirmed = this.#sent;
     // Now, not when the echo returns: a clip must not send more audio after the clear.
     this.#clip?.end('cleared');
     return 'sent';
@@ -342,9 +350,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const prefix = `${CLIP_MARK_PREFIX}${this.#start?.stream_id}:${++this.#clipCount}:`;
     const port: ClipPort = {
       send: (audio) => this.sendAudio(audio),
-      mark: (n, settle) => this.#mark({ name: prefix + n, settle }),
+      mark: (n, settle) => this.#mark(prefix + n, settle),
       clear: () => void this.clear(),
       queuedMs: () => this.queuedMs,
+      unconfirmedBytes: () => this.#sent - this.#confirmed,
       finished: () => {
         this.#clip = undefined;
       },
@@ -401,18 +410,17 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     return this.#socket.bufferedAmount > 2 * this.#maxBuffered ? 'backpressure' : undefined;
   }
 
-  #mark(mark: PendingMark): SendResult {
+  #mark(name: string, settle?: PendingMark['settle']): SendResult {
     const refused = this.#refusal() ?? this.#controlRefusal();
     if (refused) return refused;
     if (this.#marks.length >= MAX_PENDING_MARKS) return 'backpressure';
-    if (!this.#write(encodeMark(mark.name))) return 'closed';
-    this.#marks.push(mark);
-    if (this.#partialBytes > 0) {
-      // The edge fills an unfinished 20 ms frame with silence before a mark.
-      const padding = FRAME_BYTES - this.#partialBytes;
-      this.#partialBytes = 0;
-      this.#queue(padding / BYTES_PER_MS);
-    }
+    if (!this.#write(encodeMark(name))) return 'closed';
+    // The edge fills an unfinished 20 ms frame with silence before a mark.
+    const padding = this.#partialBytes > 0 ? FRAME_BYTES - this.#partialBytes : 0;
+    this.#partialBytes = 0;
+    this.#sent += padding;
+    this.#marks.push({ name, upTo: this.#sent, ...(settle && { settle }) });
+    if (padding > 0) this.#queue(padding / BYTES_PER_MS);
     return 'sent';
   }
 
@@ -534,6 +542,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     }
     const index = this.#marks.findIndex((m) => m.name === frame.name);
     const [mark] = index >= 0 ? this.#marks.splice(index, 1) : [];
+    if (mark) this.#confirmed = Math.max(this.#confirmed, mark.upTo);
     if (mark?.settle) return mark.settle(frame.cleared ? 'cleared' : 'played');
     // A clip's mark from an earlier socket, perhaps of a process that is gone.
     if (frame.name.startsWith(CLIP_MARK_PREFIX)) return;
