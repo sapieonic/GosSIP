@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "idempotency_conflict",
+    "message": "X-Gossip-Expected-Boot-Id is not the boot id of this process",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "reason": "boot_id_mismatch"
+    }
+  }
+}

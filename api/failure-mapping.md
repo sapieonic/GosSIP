@@ -207,6 +207,7 @@ Checked in this order before any INVITE is built:
 |---|---|---|---|
 | Bad or missing token | `unauthorized` | 401 | — |
 | Body does not match the schema | `invalid_request` | 400 | — |
+| `X-Gossip-Expected-Boot-Id` is not the boot id of this process | `idempotency_conflict` (`details.reason = "boot_id_mismatch"`) | 409 | — |
 | `stream_url` or a callback URL outside the consumer's allowed URL prefixes | `url_not_allowed` | 422 | — |
 | `trunk_id` unknown for this consumer | `not_found` (`details.resource = "trunk"`) | 404 | — |
 | `to` or `from` would read back as another number in the trunk's `number_format` (ADR 0037) | `invalid_request` (`details.field` = `to` / `from`, `details.problem` = `number_not_dialable_on_trunk`) | 400 | — |
@@ -219,6 +220,13 @@ Checked in this order before any INVITE is built:
 | Same `Idempotency-Key` with a different body, or still in progress | `idempotency_conflict` | 409 | `in_progress`: 1 |
 
 These are not stored under the `Idempotency-Key`.
+
+### 4.2 Errors of the edge itself
+
+A `500 internal_error` before the INVITE is not stored. When the edge fails at a point where an
+INVITE cannot be ruled out, the answer carries `details.reason = "invite_maybe_sent"` (and
+`details.call_id` if there is a call), is stored under the `Idempotency-Key`, and the edge ends
+the call (ADR 0046).
 
 ## 5. Complete error code to HTTP status table
 

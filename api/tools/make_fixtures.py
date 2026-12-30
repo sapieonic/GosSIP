@@ -341,12 +341,16 @@ err("rate_limited", 429, "trunk answered 503 with Retry-After before any 1xx", s
 # Variants of a code whose details have a shape of their own: error-<code>-<variant>.json.
 err("invalid_request", 400, "to cannot be written in this trunk's number_format without changing the number",
     details={"field": "to", "problem": "number_not_dialable_on_trunk"}, suffix="-number_not_dialable_on_trunk")
+err("idempotency_conflict", 409, "X-Gossip-Expected-Boot-Id is not the boot id of this process",
+    details={"reason": "boot_id_mismatch"}, suffix="-boot_id_mismatch")
 err("destination_not_allowed", 403, "this number is outside the ranges the operator assigned to this consumer",
     details={"number": "+912240001234", "allowed_prefixes": ["+918047"], "reason": "did_outside_consumer_prefixes"},
     suffix="-did_outside_consumer_prefixes")
 err("rate_limited", 429, "too many failed authentications from this address", retry=3,
     details={"reason": "auth_failures"}, suffix="-auth_failures")
 err("internal_error", 500, "internal error")
+err("internal_error", 500, "internal error", suffix="-invite_maybe_sent",
+    details={"reason": "invite_maybe_sent", "call_id": "call_01KBZ3Y0A1B2C3D4E5F6G7H8J9"})
 err("not_implemented", 501, "handoff is reserved and not implemented yet")
 err("auth_rejected", 502, "trunk rejected our digest credentials", sip=407,
     details={"call_id": "call_01KBZ3Y1A1B2C3D4E5F6G7H8J9", "q850": None, "call_status": "failed", "call_reason": "auth_rejected"})

@@ -1011,6 +1011,17 @@ func NewCreateCallRequestWithBody(server string, params *CreateCallParams, conte
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
+		if params.XGossipExpectedBootId != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Expected-Boot-Id", *params.XGossipExpectedBootId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Gossip-Expected-Boot-Id", headerParam1)
+		}
+
 	}
 
 	return req, nil
