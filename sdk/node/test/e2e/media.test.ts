@@ -18,8 +18,8 @@ import { FROM, PLAN, RealEdge, SimTrunk, TOKEN, until } from './harness.js';
 
 const WINDOW_MS = 3_000;
 const { echo: ECHO, farEndBye: FAR_END_BYE, tone: TONE, dtmf: DTMF } = PLAN;
-/** Answers, and is on hold from 1 s to 5 s after that. Not every version of the simulated trunk has it. */
-const { hold: HOLD = '' } = PLAN as { hold?: string };
+/** Answers, and is on hold from 1 s to 5 s after that. */
+const HOLD = PLAN.hold;
 
 interface Wire {
   socket: WebSocket;
@@ -334,7 +334,7 @@ describe('against the real edge', () => {
     expect(ended.filter((e) => e.callId === id)).toMatchObject([{ cause: 'stop' }]);
   });
 
-  it.runIf(HOLD)('is told nothing of a hold but a jump in time, as documented', { timeout: 30_000 }, async () => {
+  it('is told nothing of a hold but a jump in time, as documented', { timeout: 30_000 }, async () => {
     const { id, call } = await dial(HOLD);
     const heard: AudioEvent[] = [];
     const jumps: number[] = [];
