@@ -35,27 +35,75 @@ describe('the token belongs to another consumer', () => {
     expect(edge.requests.length).toBeLessThan(60);
   });
 
-  it('on an empty edge one trunk is the worst that happens', async () => {
+  it('asks an edge for nothing but its health, also an empty one', async () => {
     const { edge, db, replica } = swapped();
     for (let i = 0; i < 20; i++) db.trunks.set(`t${i}`, trunk());
     replica.sync.start();
     await pass(3 * CHECK);
-    expect(writes(edge)).toEqual(['PUT /v1/trunks/mine']);
-    expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer' });
-    // The operator must know what to remove.
-    expect(String(replica.errors[0]?.error)).toMatch(/trunk mine/);
-    // That one trunk is not ours, so nobody is told that it is in sync.
+    expect(new Set(edge.log())).toEqual(new Set(['GET /v1/health']));
+    expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer', synced: false });
+    expect(new Set(replica.errors.map((e) => e.phase))).toEqual(new Set(['consumer']));
+    expect(String(replica.errors[0]?.error)).toMatch(/belongs to consumer voice-core, not to agency/);
     expect(replica.results).toEqual([]);
   });
 
-  it('on an empty edge a refused trunk names nobody, so the next one is sent alone as well', async () => {
-    const { edge, db, replica } = swapped();
-    db.trunks.clear();
-    db.trunks.set('bad', trunk({ max_channels: 0 }));
-    for (let i = 0; i < 20; i++) db.trunks.set(`t${i}`, trunk());
+  describe('and the edge is an older one, whose health does not name the consumer', () => {
+    /** `swapped`, without the field. */
+    function older() {
+      const { edge, db } = swapped();
+      const fetch: typeof edge.fetch = async (...args) => {
+        const response = await edge.fetch(...args);
+        if (!String(args[0]).endsWith('/v1/health')) return response;
+        const { consumer: _, ...health } = (await response.json()) as Record<string, unknown>;
+        return new Response(JSON.stringify(health), { status: response.status, headers: response.headers });
+      };
+      return { edge, db, replica: new Replica(edge, db, { consumer: 'agency' }, { fetch }) };
+    }
+
+    it.each<[string, (edge: FakeEdge) => void]>([
+      ['its trunks do', (edge) => edge.setTrunk('theirs', trunk())],
+      ['its numbers do', (edge) => {
+        edge.setTrunk('theirs', trunk());
+        edge.setDid(number(1), { trunk_id: 'theirs' });
+      }],
+    ])('%s: nothing is written', async (_name, fill) => {
+      const { edge, replica } = older();
+      fill(edge);
+      replica.sync.start();
+      await pass(3 * CHECK);
+      expect(writes(edge)).toEqual([]);
+      expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer' });
+    });
+
+    it('it is empty: the first answers to a push end it, and nothing is deleted', async () => {
+      const { edge, db, replica } = older();
+      for (let i = 0; i < 40; i++) db.trunks.set(`t${i}`, trunk());
+      replica.sync.start();
+      await pass(3 * CHECK);
+      expect(writes(edge).length).toBeLessThanOrEqual(16);
+      expect(writes(edge).every((line) => line.startsWith('PUT /v1/trunks/'))).toBe(true);
+      expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer' });
+      expect(String(replica.errors[0]?.error)).toMatch(/trunk (mine|t\d+)/); // what the operator has to remove
+      expect(replica.results).toEqual([]);
+    });
+  });
+
+  it('is found by the answer to a push when the token changes after the look at the health', async () => {
+    const { edge, db } = setUp();
+    for (let i = 0; i < 40; i++) db.trunks.set(`t${i}`, trunk());
+    const replica = new Replica(edge, db, {}, {
+      fetch: async (url, init) => {
+        const response = await edge.fetch(url, init);
+        if (init?.method !== 'PUT') return response;
+        const body = JSON.stringify({ ...((await response.json()) as object), consumer: 'agency' });
+        return new Response(body, { status: response.status, headers: response.headers });
+      },
+    });
     replica.sync.start();
     await settle();
-    expect(writes(edge)).toEqual(['PUT /v1/trunks/bad', 'PUT /v1/trunks/t0']);
+    expect(writes(edge).length).toBeLessThanOrEqual(16);
+    expect(replica.sync.status().lastOutcome).toBe('wrong_consumer');
+    expect(replica.results).toEqual([]);
   });
 
   it('two deployments with each other\'s token do not delete each other', async () => {
@@ -83,10 +131,7 @@ describe('the token belongs to another consumer', () => {
       kind: 'answer',
       status: 200,
       times: Infinity,
-      body: JSON.stringify({
-        ...(await replica.client.health()),
-        trunks: [{ consumer: 'agency', id: 'x', state: 'up', registration_state: 'disabled', last_checked_at: null, active_channels: 0 }],
-      }),
+      body: JSON.stringify({ ...(await replica.client.health()), consumer: 'agency' }),
     });
     edge.requests.length = 0;
     expect((await reported(sync.requestSync())).outcome).toBe('wrong_consumer');

@@ -558,7 +558,7 @@ export class FakeEdge {
     }
   }
 
-  #health(withTrunks: boolean): Health {
+  #health(withToken: boolean): Health {
     const trunks = [...this.#trunks.values()].map(({ trunk }) => ({
       consumer: this.consumer,
       id: trunk.id,
@@ -574,7 +574,7 @@ export class FakeEdge {
       started_at: this.#startedAt.toISOString(),
       draining: this.draining,
       drain: null,
-      ...(withTrunks ? { trunks } : {}),
+      ...(withToken ? { consumer: this.consumer, trunks } : {}),
     };
   }
 

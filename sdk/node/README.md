@@ -413,7 +413,7 @@ What to keep when you adapt them:
 | your source returns an entry that cannot be used: a number without its `+`, no `config`, `trunk_id: undefined`, a `BigInt` | Its item stays on the edge as it is. If the entry has no usable id, it could be any item, so nothing of its kind is deleted. `onError` gets phase `invalid_source`, the state is `degraded`, and everything else is pushed. |
 | the `lock` hangs or is never free | After 10 s without an answer, or a minute of being refused, the sync goes on without it and `onError` gets phase `lock`. |
 | the token is wrong | An error in the log, `onError` with phase `auth`, and a try every 60 s. |
-| the token is that of another deployment | The edge names another consumer than your `consumer`. Nothing is written, `onError` gets phase `consumer`. An edge without any trunk names nobody, so there the first trunk is sent alone: that one is the worst that can happen. |
+| the token is that of another deployment | `GET /v1/health` names another consumer than your `consumer`. Nothing else is asked, written or deleted, and `onError` gets phase `consumer`. |
 | somebody else changes or deletes what the sync pushed | It is pushed again, with a warning. The second time within an hour the state is `degraded` and `onError` gets phase `conflict`: two databases probably share one consumer. |
 | the edge answers 429 or 5xx | The sync waits at least as long as the edge asks. |
 | a dial gets no answer | `error.outcome` is `unknown`: the phone may be ringing. See below. |
@@ -504,7 +504,7 @@ other item is logged at `debug`.
 ## Limits
 
 - **One database per consumer id.** `TrunkSync` deletes what its source does not have. Two services that share a
-  consumer id, or staging with the token of production, delete each other's trunks; `onError` tells you (phase `conflict`)
+  consumer id, or staging with the consumer id and token of production, delete each other's trunks; `onError` tells you (phase `conflict`)
   but cannot decide who is right. Ask the operator for a second consumer, or set `deleteUnknown: false`.
 - **How long a full push takes.** One request per trunk and number, 16 at a time (`concurrency`): 10,000 numbers take
   about 25 s when an answer takes 40 ms. The edge accepts 256 connections from one address by default
@@ -520,7 +520,8 @@ other item is logged at `debug`.
   push replaces the trunk and registers it again, until the old version is gone. Keep such deploys short, or change the
   mapping in a release of its own.
 - **An edge without `edge-started`** (before [ADR 0044](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0044-edge-started-callback.md)): set
-  `checkIntervalMs: 5_000` until it is upgraded.
+  `checkIntervalMs: 5_000` until it is upgraded. Its `GET /v1/health` does not name the consumer either. With the wrong token
+  nothing is written where that consumer has trunks, but on an empty edge the first few trunks are, before the answers tell.
 - **Nothing warns you when `edge-started` never arrives**, for example because your callback route does not pass it to `sync.handleCallback`.
   The sync cannot tell: with several replicas only one of them gets it. Try it once in staging: restart the edge, and one
   replica must call `onBootChange` within seconds. If it takes minutes, only the safety check has found out.

@@ -301,3 +301,35 @@ describe('TrunkSync', () => {
     expect((await onEdge()).trunks).toEqual(['a', 'c', 'good']);
   });
 });
+
+describe('the token of another consumer', () => {
+  it.each(['with trunks', 'empty'])('on an edge %s: asks for its health, and writes nothing', async (what) => {
+    for (const { number } of await look.dids.listAll()) await look.dids.delete(number);
+    for (const { id } of await look.trunks.listAll()) await look.trunks.delete(id);
+    if (what === 'with trunks') await look.trunks.put('theirs', trunk.config());
+    expect((await look.health()).consumer).toBe(CONSUMER);
+
+    const requests: string[] = [];
+    const errors: string[] = [];
+    const sync = new TrunkSync({
+      client: new GossipClient({
+        baseUrl: edge.control,
+        token: TOKEN,
+        fetch: (url, init) => {
+          requests.push(`${init?.method} ${new URL(String(url)).pathname}`);
+          return fetch(url, init);
+        },
+      }),
+      consumer: 'voice-core',
+      source: async () => ({ trunks: [{ id: 'ours', config: trunk.config() }], dids: [{ number: DID, config: { trunk_id: 'ours' } }] }),
+      onError: (_error, { phase }) => void errors.push(phase),
+    });
+    sync.start();
+    expect((await sync.requestSync()).outcome).toBe('wrong_consumer');
+    expect((await sync.requestSync({ force: true })).outcome).toBe('wrong_consumer');
+    await sync.stop();
+    expect(new Set(requests)).toEqual(new Set(['GET /v1/health']));
+    expect(new Set(errors)).toEqual(new Set(['consumer']));
+    expect(await onEdge()).toEqual({ trunks: what === 'empty' ? [] : ['theirs'], numbers: {} });
+  });
+});

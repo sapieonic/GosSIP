@@ -42,8 +42,6 @@ export class Pass {
   readonly #edgeTrunks: Map<string, Trunk>;
   readonly #edgeDids: Map<string, Did>;
   #writes = 0;
-  /** The edge has named the consumer of our token, and it is the right one. */
-  #consumerSeen = false;
   /** Keys of the failures that this pass met again or made: only those are worth another try. */
   readonly #stillFailing = new Set<string>();
 
@@ -72,11 +70,10 @@ export class Pass {
   }
 
   /**
-   * The edge knows us by the token only, and nothing it answers names the consumer while that has no
-   * trunks. So the first trunk on an empty edge is sent alone, and its answer decides about the rest.
+   * The health answer names the consumer before a pass starts, but an older edge does not, and the
+   * token may have been changed since.
    */
   #checkConsumer(consumer: string, how: string): void {
-    this.#consumerSeen = true;
     this.#c.run.failure ??= wrongConsumer(this.#c.consumer, consumer, how);
   }
 
@@ -229,9 +226,7 @@ export class Pass {
       if (isOverLimit(error)) overLimit.push([id, item]);
       this.#failed('trunk', id, item.digest, error);
     };
-    let alone = 0;
-    while (!this.#consumerSeen && alone < items.length && !this.#c.over()) await put(items[alone++]!);
-    await this.#each(items.slice(alone), put);
+    await this.#each(items, put);
     return overLimit;
   }
 
@@ -372,9 +367,9 @@ export class Pass {
 }
 
 /** `undefined` when the consumer is the right one. */
-export function wrongConsumer(expected: string, actual: string, how: string): RunFailure | undefined {
+export function wrongConsumer(expected: string, actual: string, how?: string): RunFailure | undefined {
   if (actual === expected) return undefined;
-  const text = `the token belongs to consumer ${actual}, not to ${expected} (${how}); the sync writes nothing more`;
+  const text = `the token belongs to consumer ${actual}, not to ${expected}${how ? ` (${how})` : ''}; the sync writes nothing more`;
   return new RunFailure('wrong_consumer', 'consumer', new Error(text));
 }
 

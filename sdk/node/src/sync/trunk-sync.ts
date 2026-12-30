@@ -442,6 +442,8 @@ export class TrunkSync {
     run.epoch = epoch;
     this.#draining = health.draining;
     this.#hook(() => this.#o.onHealth?.(health));
+    if (health.consumer !== undefined) run.failure ??= wrongConsumer(this.#o.consumer, health.consumer);
+    // An older edge names it only with what it has.
     for (const { consumer, id } of health.trunks ?? []) {
       run.failure ??= wrongConsumer(this.#o.consumer, consumer, `it has the trunk ${id}`);
     }
