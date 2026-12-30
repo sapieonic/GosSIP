@@ -50,31 +50,31 @@ jobs:
           go generate ./...
           git diff --exit-code
           test -z "$(git status --porcelain | tee /dev/stderr)"
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
       - name: golangci-lint (scenario build tag)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --build-tags scenario ./test/e2e/...
       - name: golangci-lint (chaos build tag)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --build-tags chaos ./test/e2e/...
       - name: golangci-lint (soak build tag)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --build-tags soak ./test/e2e/...
       - name: golangci-lint (otelbench build tag)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --build-tags otelbench ./test/e2e/...
       - name: golangci-lint (testportal build tag)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           args: --build-tags testportal ./test/testportal/...
