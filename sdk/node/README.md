@@ -448,7 +448,7 @@ dial, for up to 15 s (`recoverMs`). If it cannot find out, or the edge says no, 
 
 | `outcome` | Meaning | What to do |
 |---|---|---|
-| `refused` | The edge itself answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. |
+| `refused` | The edge itself answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. A later attempt needs a new `idempotencyKey`: the old one can get the same answer again for 24 hours. |
 | `not_sent` | The request did not reach the edge. | Dial again. |
 | `unknown` | Nobody knows. The phone may be ringing. | Keep the call open. You may ask again as below; do not dial with a new key until you know. |
 
