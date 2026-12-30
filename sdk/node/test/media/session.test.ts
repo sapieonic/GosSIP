@@ -272,9 +272,10 @@ describe('sending', () => {
 
   it('takes exactly 2 s in pieces of any size: their fractions of a millisecond do not add up to a refusal', async () => {
     const t = open({ idleTimeoutMs: 1e9 });
-    for (const size of [37, 53, 111, 159, 161, 1023]) {
-      for (const pause of [0.1, 3333.3, 777.7]) {
-        await vi.advanceTimersByTimeAsync(pause);
+    const next = random(37);
+    for (const size of [37, 111, 480, 1023]) {
+      for (let run = 0; run < 25; run++) {
+        await vi.advanceTimersByTimeAsync(next() * 5_000);
         t.session.clear();
         for (let left = 16_000; left > 0; left -= size) {
           expect(t.session.sendAudio(Buffer.alloc(Math.min(left, size)))).toBe('sent');
