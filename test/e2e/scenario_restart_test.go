@@ -20,11 +20,14 @@ import (
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
 
-// consumerBrain is the part of a consumer that keeps the edge's in-memory tables in step:
-// it polls GET /v1/health and re-pushes its trunks and DIDs whenever the boot id changes.
+// consumerBrain is the part of a consumer that keeps the edge's in-memory tables in step
+// the way the consumer guide asks for (§5), without polling: it pushes its trunks and DIDs
+// when it starts, and again when an edge-started callback arrives and GET /v1/health
+// confirms a boot id it has not pushed to.
 type consumerBrain struct {
 	sc     *scenario
 	name   string
+	fc     *fakeconsumer.Consumer
 	ctl    atomic.Pointer[fakeconsumer.Control]
 	trunks map[string]api.TrunkPutRequest
 	dids   map[string]api.DidPutRequest
@@ -48,23 +51,30 @@ func (b *consumerBrain) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
+		told := len(b.fc.EdgeStarts()) // before the check: an event after it means check again
+		confirmed := false
 		ctl := b.ctl.Load()
 		if res, err := ctl.Health(ctx); err == nil && res.JSON200 != nil {
 			boot := res.JSON200.BootId
 			b.mu.Lock()
 			changed := boot != b.bootID
 			b.mu.Unlock()
+			confirmed = !changed
 			if changed && b.push(ctx, ctl) {
 				b.mu.Lock()
 				b.bootID = boot
 				b.pushes++
 				b.mu.Unlock()
 				b.pushed <- boot
+				confirmed = true
 			}
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
+		// Retry a check or push that failed; otherwise sleep until the edge announces a start.
+		for first := true; ctx.Err() == nil && (first || confirmed && len(b.fc.EdgeStarts()) == told); first = false {
+			select {
+			case <-ctx.Done():
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 	}
 }
@@ -100,8 +110,8 @@ func (b *consumerBrain) pushCount() int {
 	return b.pushes
 }
 
-func newBrain(sc *scenario, name string, ctl *fakeconsumer.Control) *consumerBrain {
-	b := &consumerBrain{sc: sc, name: name, trunks: map[string]api.TrunkPutRequest{}, dids: map[string]api.DidPutRequest{},
+func newBrain(sc *scenario, fc *fakeconsumer.Consumer, ctl *fakeconsumer.Control) *consumerBrain {
+	b := &consumerBrain{sc: sc, name: fc.ID(), fc: fc, trunks: map[string]api.TrunkPutRequest{}, dids: map[string]api.DidPutRequest{},
 		pushed: make(chan string, 4), stopped: make(chan struct{}), gate: make(chan struct{})}
 	close(b.gate)
 	b.ctl.Store(ctl)
@@ -112,7 +122,7 @@ func newBrain(sc *scenario, name string, ctl *fakeconsumer.Control) *consumerBra
 // recorded calls finish while the object store is failing (recordings stay in the spool),
 // and Agency's callback endpoint is down, so the last calls' callbacks sit in the
 // callback outbox (a MemoryStore standing in for a durable one). After the restart both
-// consumers notice the new boot id through health and re-push their trunks and DIDs, the
+// consumers are told by the edge-started callback and re-push their trunks and DIDs, the
 // spool is uploaded with recording callbacks in sequence after each hangup, the outbox is
 // delivered with the event ids first attempted before the restart, and new calls work.
 func TestScenarioEdgeRestart(t *testing.T) {
@@ -128,9 +138,9 @@ func TestScenarioEdgeRestart(t *testing.T) {
 
 	e1 := newEdge(t, edgeConfig{rtpPorts: scenarioPorts(), spoolDir: spool, store: broken, agency: agency, voice: voice,
 		callbackStore: outbox, callbackFlush: time.Second})
-	ag := newBrain(sc, "agency", e1.agencyCtl)
+	ag := newBrain(sc, agency, e1.agencyCtl)
 	ag.trunks["sim"] = trunkSpec(tr, "udp")
-	vc := newBrain(sc, "voice-core", e1.voiceCtl)
+	vc := newBrain(sc, voice, e1.voiceCtl)
 	vc.trunks["carrier"] = trunkSpec(tr, "udp")
 	url := voice.OfferURLFor("restart")
 	vc.dids[did] = api.DidPutRequest{TrunkId: "carrier", OfferUrl: &url}
@@ -280,6 +290,15 @@ func TestScenarioEdgeRestart(t *testing.T) {
 	<-vc.stopped
 	sc.check(ag.pushCount() == 2 && vc.pushCount() == 2, "pushes agency %d voice-core %d, want 2 each", ag.pushCount(), vc.pushCount())
 	sc.calls.Add(int64(len(delivered) + len(pending) + len(after) + len(voiceCalls)))
+
+	// One edge-started callback per consumer and start, never through the outbox.
+	for _, fc := range []*fakeconsumer.Consumer{agency, voice} {
+		var boots []string
+		for _, ev := range fc.EdgeStarts() {
+			boots = append(boots, ev.BootID())
+		}
+		sc.check(fmt.Sprint(boots) == fmt.Sprint([]string{boot1, e2.app.BootID()}), "%s: edge-started boot ids %v", fc.ID(), boots)
+	}
 
 	sc.settled(e2)
 	aEnds := sc.exactlyOneEnding(agency)

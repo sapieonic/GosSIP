@@ -47,7 +47,8 @@ func (a *App) endCalls(ctx context.Context) error {
 // consumer and event, the callbacks dropped because the edge was shutting down (still
 // queued or retrying when the flush budget ran out, or emitted after the dispatcher had
 // closed). Those are lost unless Options.CallbackStore keeps them for the next start
-// (ADR 0028; the default keeps nothing, docs/operations.md).
+// (ADR 0028; the default keeps nothing, docs/operations.md). An edge-started event dropped
+// this way is not a loss, so it is not counted: the next start announces itself (ADR 0044).
 type shutdownDrops struct {
 	next callbacks.Observer
 
@@ -78,7 +79,7 @@ func (o *shutdownDrops) StoreFailed(op callbacks.StoreOp, d callbacks.Delivery, 
 
 func (o *shutdownDrops) Dropped(d callbacks.Delivery, reason callbacks.DropReason) {
 	o.next.Dropped(d, reason)
-	if reason != callbacks.DropShutdown && reason != callbacks.DropClosed {
+	if reason != callbacks.DropShutdown && reason != callbacks.DropClosed || d.Event == callbacks.EventEdgeStarted {
 		return
 	}
 	o.mu.Lock()

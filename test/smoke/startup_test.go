@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sapieonic/gossip/internal/control/api"
+	"github.com/sapieonic/gossip/test/fakeconsumer"
 )
 
 // TestStartupOpsAndAuth starts the binary with a full development configuration and
@@ -78,6 +79,14 @@ func TestStartupOpsAndAuth(t *testing.T) {
 	}
 	if code, _, _ := get(t, e.control+"/metrics", ""); code == http.StatusOK {
 		t.Error("/metrics served on the control address")
+	}
+
+	// --- Every consumer is told once that this process started, with the boot id of the
+	// ready line (edge-started, ADR 0044).
+	for _, fc := range []*fakeconsumer.Consumer{e.agency, e.voice} {
+		if _, err := fc.WaitEdgeStart(ctxT(t, 5*time.Second), boot); err != nil {
+			t.Errorf("%s: %v", fc.ID(), err)
+		}
 	}
 
 	// --- Trunks: one per consumer on the simulated trunk (loopback, development override).

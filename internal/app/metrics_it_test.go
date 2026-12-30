@@ -352,11 +352,12 @@ func TestMetricsEveryFamilyExposed(t *testing.T) {
 	if v := value(m, "sip_calls_ended_total", `consumer="voice-core"`); v > 0 {
 		t.Errorf("voice-core ended calls: %v", v)
 	}
-	// Nothing of agency's leaked into voice-core's series (its configured quotas are its own).
+	// Nothing of agency's leaked into voice-core's series (its configured quotas are its own,
+	// and so is the edge-started callback every consumer gets).
 	for name := range want {
 		if l := series(m, name, `consumer="voice-core"`); len(l) > 0 && !strings.HasPrefix(name, "sip_trunk") && name != "sip_channel_limit" {
 			for _, x := range l {
-				if !strings.HasSuffix(x, " 0") {
+				if !strings.HasSuffix(x, " 0") && !strings.Contains(x, `event="edge-started"`) {
 					t.Errorf("voice-core has a non-zero sample though it did nothing: %s", x)
 				}
 			}

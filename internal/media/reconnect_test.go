@@ -200,3 +200,41 @@ func TestBridgeLossWithFramesInFlight(t *testing.T) {
 		}
 	}
 }
+
+// TestBridgeHeldEchoesSayWhatHappenedToTheAudio: not every echo held over a reconnect is
+// cleared. A mark whose audio the drop flushed is; a mark with no audio left before it at the
+// drop (it was sent on an empty queue, or its audio had just been played) had nothing cleared
+// and keeps cleared=false. The loss is entered directly, so that which frames were still
+// unread at the drop does not depend on the scheduler.
+func TestBridgeHeldEchoesSayWhatHappenedToTheAudio(t *testing.T) {
+	trunk, old := newFakeTrunk(), newFakeConsumer()
+	b := NewBridge(trunk, old, nil, BridgeConfig{Clock: newFakeClock(), Reconnect: true})
+	// Played, but its echo not yet picked up when the socket drops.
+	b.onConsumerFrame(ws.InMedia{Payload: seqBytes(0, 160)})
+	b.onConsumerFrame(ws.InMark{Name: "played"})
+	if _, ok := b.play.NextFrame(); !ok {
+		t.Fatal("nothing to play")
+	}
+	// Unread at the drop.
+	recv := make(chan ws.InFrame, 8)
+	recv <- ws.InMark{Name: "nothing-queued"}
+	recv <- ws.InMedia{Payload: seqBytes(0, 160)}
+	recv <- ws.InMark{Name: "flushed"}
+	b.enterGap(recv, ErrStreamLost)
+	next := newFakeConsumer()
+	b.leaveGap(resumeReq{consumer: next, start: *resumedStartFrame()})
+
+	want := []ws.MarkEcho{{Name: "played"}, {Name: "nothing-queued"}, {Name: "flushed", Cleared: true}}
+	got := next.marks()
+	if len(got) != len(want) {
+		t.Fatalf("%d echoes on the new socket, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if got[i].Name != w.Name || got[i].Cleared != w.Cleared {
+			t.Errorf("echo %d = %s cleared=%t, want %s cleared=%t", i, got[i].Name, got[i].Cleared, w.Name, w.Cleared)
+		}
+	}
+	if n := len(old.marks()); n != 0 {
+		t.Errorf("%d echoes on the dropped socket", n)
+	}
+}

@@ -15,6 +15,8 @@ func (s *Server) routesHooks() {
 		Media:     s.d.Media,
 		Clock:     s.d.Clock,
 		Log:       s.d.Log,
+		// The loop confirms with GET /v1/health and re-pushes on a new boot id (ADR 0044).
+		OnEdgeStarted: s.d.Repush.Trigger,
 	})
 	s.hooks = h
 	s.hook("POST "+config.CallbackPath, h.Callbacks, BodyLimit(hooks.CallbackBodyLimit))

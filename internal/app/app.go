@@ -661,7 +661,21 @@ func (a *App) start(ctx context.Context) error {
 		"boot_id", a.bootID,
 		"sip_udp", a.stack.LocalAddr(sip.UDP), "sip_tcp", a.stack.LocalAddr(sip.TCP),
 		"control", a.controlLn.Addr().String(), "ops", a.opsLn.Addr().String())
+	a.announceStart()
 	return nil
+}
+
+// announceStart tells every consumer that this process has started, so that they push their
+// trunks and DIDs (the edge-started callback, ADR 0044). It is the very last step of a start
+// that succeeded: the control API serves by now (its listener has been bound since New, so a
+// request that beats the first Accept waits in the backlog), and crash recovery is over, so
+// the control API never takes a push that recovery's source filter reset would undo. The
+// final callbacks recovery queued go out on their own, so they may arrive before or after.
+func (a *App) announceStart() {
+	at := callbacks.At(time.Now())
+	for _, id := range a.cfg.ConsumerIDs() {
+		a.callbacks.Announce(&callbacks.EdgeStarted{Consumer: id, OccurredAt: at, BootID: a.bootID})
+	}
 }
 
 // Stop shuts the edge down gracefully (see the package doc). It drains with the
