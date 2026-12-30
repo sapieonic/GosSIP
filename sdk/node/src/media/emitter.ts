@@ -18,6 +18,7 @@ export abstract class SafeEmitter<Events extends object> {
   // Arrays are replaced, never changed, so a listener may subscribe or unsubscribe during a
   // dispatch without a copy being made for every audio frame.
   readonly #listeners = new Map<keyof Events, ReadonlyArray<Entry>>();
+  readonly #failed = new Set<string>();
 
   /** Adds a listener. Returns a function that removes it again. */
   on<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void {
@@ -56,6 +57,16 @@ export abstract class SafeEmitter<Events extends object> {
         this.onListenerError(String(event), err);
       }
     }
+  }
+
+  /**
+   * Whether no listener for `event` has failed before. For logging: a listener for audio that fails
+   * once will fail 50 times a second, and that must not fill the log.
+   */
+  protected isFirstFailure(event: string): boolean {
+    if (this.#failed.has(event)) return false;
+    this.#failed.add(event);
+    return true;
   }
 
   /** Told about every listener failure. It must not throw. */

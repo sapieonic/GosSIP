@@ -338,6 +338,27 @@ describe('the end of a call', () => {
     await settle();
   });
 
+  it('does not fill the log when a listener fails on every frame', async () => {
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const t = setup({ logger: log });
+    const socket = t.connect(startFrame());
+    const errors = vi.fn(() => {
+      throw new Error('and so does this one');
+    });
+    t.calls[0]?.on('audio', () => {
+      throw new Error('bug');
+    });
+    t.calls[0]?.on('error', errors);
+    for (let i = 0; i < 1000; i++) socket.receive(audioFrame(i + 2, i * 20));
+    expect(errors).toHaveBeenCalledTimes(1000); // The application can still count them.
+    expect(log.error.mock.calls.map(([fields]) => fields)).toEqual([
+      { call_id: CALL_A, event: 'audio' },
+      { call_id: CALL_A, event: 'error' },
+    ]);
+    t.registry.close();
+    await settle();
+  });
+
   it('is not disturbed by a logger that throws', async () => {
     const fail = (): never => {
       throw new Error('disk full');

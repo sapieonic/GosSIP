@@ -270,7 +270,7 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   }
 
   protected override onListenerError(event: string, err: unknown): void {
-    this.#log.error({ call_id: this.callId, event }, 'media call listener failed');
+    if (this.isFirstFailure(event)) this.#log.error({ call_id: this.callId, event }, 'media call listener failed');
     if (event !== 'error') {
       this.emit('error', { code: 'listener_error', detail: `listener for ${event} failed`, cause: err });
     }
@@ -417,7 +417,7 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
   }
 
   protected override onListenerError(event: string, err: unknown): void {
-    this.#log.error({ event }, 'media registry listener failed');
+    if (this.isFirstFailure(event)) this.#log.error({ event }, 'media registry listener failed');
     if (event !== 'error') {
       this.emit('error', { code: 'listener_error', detail: `listener for ${event} failed`, cause: err });
     }

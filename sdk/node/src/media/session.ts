@@ -615,7 +615,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   protected override onListenerError(event: string, err: unknown): void {
     if (event === 'error') {
       // Reporting this one as another error event could go on for ever.
-      this.#log.error({ ...this.#ids(), event }, 'media listener failed');
+      if (this.isFirstFailure(event)) this.#log.error({ ...this.#ids(), event }, 'media listener failed');
       return;
     }
     this.#report('listener_error', `listener for ${event} failed`, err);
