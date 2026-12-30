@@ -13,7 +13,7 @@ export interface MediaSocket {
   on(event: 'close', listener: (code?: number) => void): unknown;
   on(event: 'error', listener: (err: Error) => void): unknown;
   on(event: 'ping' | 'pong', listener: () => void): unknown;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- `ws` types this the same way
+  // `any` because `ws` types its listeners this way.
   off?(event: string, listener: (...args: any[]) => void): unknown;
   send(data: string): void;
   ping(): void;
