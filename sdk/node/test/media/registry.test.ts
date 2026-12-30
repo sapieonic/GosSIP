@@ -242,6 +242,27 @@ describe('reconnects', () => {
     await settle();
   });
 
+  it('does not mix up the clips of two sockets', async () => {
+    const t = setup();
+    const first = t.connect(startFrame());
+    const call = t.calls[0] as MediaCall;
+    call.playClip(Buffer.alloc(8000));
+    const second = new FakeSocket();
+    let repeated: Promise<unknown> | undefined;
+    call.on('resumed', () => (repeated = call.playClip(Buffer.alloc(800)).done));
+    t.registry.accept(second);
+    second.receive(resumedFrame(2));
+    // The edge held these over. They are about the first clip, which was not heard to the end.
+    const held = first.of('mark').map((m) => m.name as string);
+    expect(held.length).toBeGreaterThan(0);
+    held.forEach((name, i) => second.receive(markEcho(i + 2, name, true, 2000)));
+    second.receive(markEcho(10, second.of('mark').at(-1)?.name as string, false, 2100));
+    expect(await repeated).toEqual({ outcome: 'played', playedMs: 100 });
+    second.receive(stopFrame(11));
+    second.drop(1000);
+    await settle();
+  });
+
   it('survives several drops, each with a full grace period', async () => {
     const t = setup();
     let socket = t.connect(startFrame());

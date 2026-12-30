@@ -337,7 +337,9 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   playClip(clip: Uint8Array, options: ClipOptions = {}): ClipPlayback {
     if (this.#clip) return ClipPlayback.over('busy');
     if (this.#refusal()) return ClipPlayback.over('ended');
-    const prefix = `${CLIP_MARK_PREFIX}${++this.#clipCount}:`;
+    // With the stream id: the echo of a clip's mark can be held over to the call's next socket, and
+    // must not be taken for the mark of a clip there.
+    const prefix = `${CLIP_MARK_PREFIX}${this.#start?.stream_id}:${++this.#clipCount}:`;
     const port: ClipPort = {
       send: (audio) => this.sendAudio(audio),
       mark: (n, settle) => this.#mark({ name: prefix + n, settle }),
