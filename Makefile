@@ -11,7 +11,7 @@ VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check deploy-check check docker clean print-version testportal testportal-dev testportal-e2e
+.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check deploy-check check docker clean print-version testportal testportal-dev testportal-e2e sdk-check
 
 all: check build
 
@@ -34,6 +34,13 @@ testportal-dev: build testportal
 # browser suite (skipped without node and playwright unless GOSSIP_TESTPORTAL_REQUIRE_BROWSER=1).
 testportal-e2e:
 	$(GO) test -tags testportal -count=1 -v ./test/testportal/...
+
+# Node.js SDK (sdk/node, ADR 0045): what the CI jobs sdk-node and sdk-node-e2e run. Needs Node 20
+# or newer. Not part of check: the edge does not depend on it. After a change in api/ run
+# `npm run generate` in sdk/node.
+sdk-check:
+	cd sdk/node && npm ci --no-audit --no-fund && npm run generate:check && npm run lint && npm test \
+		&& npm run test:pack && npm run test:e2e
 
 # Bundles api/openapi.yaml and regenerates internal/control/api (oapi-codegen, pinned in go.mod).
 generate:
