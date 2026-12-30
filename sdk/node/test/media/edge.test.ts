@@ -55,8 +55,6 @@ let control = '';
 let ops = '';
 let streamUrl = '';
 let refuseUpgrades = false;
-/** Upgrades seen, refused ones included. */
-let upgrades = 0;
 const edgeLog: string[] = [];
 const wires: Wire[] = [];
 const callbacks: Callback[] = [];
@@ -67,6 +65,8 @@ registry.on('ended', (e) => ended.push(e));
 let replica = registry;
 /** Whether a closed replica still accepts upgrades: what docs/media.md says not to do. */
 let acceptWhenClosed = false;
+/** Upgrades seen, refused ones included. */
+let upgrades = 0;
 
 const freePort = async (): Promise<number> => {
   const server = createTcpServer().listen(0, '127.0.0.1');
