@@ -103,6 +103,86 @@ export const stopFrame = (sequence: number, reason = 'remote_hangup'): Record<st
   reason,
 });
 
+/**
+ * Plays out what the session sends the way the edge does (internal/media/playout.go): a queue of
+ * 100 frames that loses its oldest when full, one frame every 20 ms, marks echoed once reached.
+ */
+export class EdgePlayout {
+  readonly socket = new FakeSocket();
+  /** Messages are held back while this is set, as in a network stall. */
+  stalled = false;
+  played = 0;
+  dropped = 0;
+  silenceWhileBusy = 0;
+  maxQueue = 0;
+  #queue = 0;
+  #partial = 0;
+  #pushed = 0;
+  #popped = 0;
+  #read = 0;
+  #marks: Array<{ name: string; after: number }> = [];
+  #sequence = 1;
+  readonly #timer = setInterval(() => this.#tick(), 20);
+
+  /** Frames in the queue now. */
+  get queued(): number {
+    this.#take();
+    return this.#queue;
+  }
+
+  #take(): void {
+    if (this.stalled) return;
+    for (const f of this.socket.frames.slice(this.#read)) {
+      this.#read++;
+      if (f.event === 'media') {
+        this.#partial += Buffer.from(f.payload as string, 'base64').length;
+        for (; this.#partial >= 160; this.#partial -= 160) this.#push();
+      } else if (f.event === 'mark') {
+        this.#pad();
+        this.#marks.push({ name: f.name as string, after: this.#pushed });
+      }
+      else {
+        this.#popped += this.#queue;
+        this.#queue = 0;
+        this.#partial = 0;
+        this.#echo(this.#marks.splice(0), true);
+      }
+      this.maxQueue = Math.max(this.maxQueue, this.#queue);
+    }
+  }
+  #push(): void {
+    if (this.#queue === 100) {
+      this.dropped++;
+      this.#popped++;
+    } else this.#queue++;
+    this.#pushed++;
+  }
+  /** An unfinished frame is filled with silence before a mark, or when nothing else is left to play. */
+  #pad(): void {
+    if (this.#partial > 0) this.#push();
+    this.#partial = 0;
+  }
+  #tick(): void {
+    this.#take();
+    if (this.#queue === 0) this.#pad();
+    if (this.#queue > 0) {
+      this.#queue--;
+      this.#popped++;
+      this.played++;
+    } else if (this.#marks.length > 0 || this.played > 0) this.silenceWhileBusy++;
+    const reached = this.#marks.filter((m) => m.after <= this.#popped);
+    this.#marks = this.#marks.slice(reached.length);
+    this.#echo(reached, false);
+  }
+  #echo(marks: Array<{ name: string }>, cleared: boolean): void {
+    for (const m of marks) this.socket.receive(markEcho(++this.#sequence, m.name, cleared));
+  }
+  stop(): void {
+    clearInterval(this.#timer);
+    this.socket.drop(1000);
+  }
+}
+
 /** A small deterministic generator, so that a failure can be repeated from its seed. */
 export function random(seed: number): () => number {
   let a = seed;

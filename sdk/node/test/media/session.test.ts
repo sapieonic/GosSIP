@@ -8,7 +8,7 @@ import {
   type MarkFrame,
 } from '../../src/media/index.js';
 import { schemaProblem } from './schema.js';
-import { FakeSocket, audioFrame, fixture, markEcho, random, startFrame, stopFrame } from './support.js';
+import { EdgePlayout, FakeSocket, audioFrame, fixture, markEcho, random, startFrame, stopFrame } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -245,32 +245,54 @@ describe('sending', () => {
     expect(t.closes[0]?.unechoedMarks).toHaveLength(128);
   });
 
-  it('estimates what is still unplayed, and says once when the edge must have dropped audio', async () => {
+  it('estimates what is still unplayed, and refuses what the edge could only keep by dropping it', async () => {
     const t = open();
-    t.session.sendAudio(Buffer.alloc(8_000));
+    const send = (ms: number) => t.session.sendAudio(Buffer.alloc(ms * 8));
+    expect(send(1000)).toBe('sent');
     expect(t.session.queuedMs).toBeCloseTo(1000);
     await vi.advanceTimersByTimeAsync(400);
     expect(t.session.queuedMs).toBeCloseTo(600);
+    expect(send(1420)).toBe('queue_full');
+    expect(send(1400)).toBe('sent');
+    expect(send(20)).toBe('queue_full');
+    expect(t.session.queuedMs).toBeCloseTo(2000); // A refusal changes nothing.
+    expect(t.session.stats).toMatchObject({ audioBytesSent: 2400 * 8, audioBytesRefused: 1440 * 8 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(send(20)).toBe('sent');
+
+    // A clear makes room at once.
+    expect(send(2000)).toBe('queue_full');
     t.session.clear();
     expect(t.session.queuedMs).toBe(0);
-
-    t.session.sendAudio(Buffer.alloc(16_000));
-    expect(t.codes()).toEqual([]);
-    t.session.sendAudio(Buffer.alloc(800));
-    t.session.sendAudio(Buffer.alloc(800));
-    expect(t.codes()).toEqual(['playout_overflow']);
-    expect(t.session.queuedMs).toBeCloseTo(2000);
+    expect(send(2000)).toBe('sent');
+    expect(t.socket.of('media')).toHaveLength(4);
+    expect(t.errors).toEqual([]);
     t.socket.drop();
   });
 
-  it('reports an overflow once, also when the listener sends more audio', () => {
-    const t = open();
-    t.session.on('error', () => t.session.sendAudio(Buffer.alloc(160)));
-    t.session.sendAudio(Buffer.alloc(16_000));
-    t.session.sendAudio(Buffer.alloc(160));
-    expect(t.codes()).toEqual(['playout_overflow']);
-    expect(t.socket.of('media')).toHaveLength(3);
-    t.socket.drop();
+  it('never refuses audio for which the edge has room, whatever was sent before', async () => {
+    const next = random(815);
+    for (let run = 0; run < 40; run++) {
+      const edge = new EdgePlayout();
+      const session = new MediaSession(edge.socket, { idleTimeoutMs: 1e9 });
+      edge.socket.receive(startFrame());
+      const seen = new Set<string>();
+      for (let step = 0; step < 60; step++) {
+        const roll = next();
+        if (roll < 0.7) {
+          const audio = Buffer.alloc(1 + Math.floor(next() ** 2 * 16_000));
+          const result = session.sendAudio(audio);
+          seen.add(result);
+          // One frame of slack: the edge plays in steps of 20 ms, the estimate falls steadily.
+          if (result === 'queue_full') expect(Math.ceil(audio.length / 160)).toBeGreaterThanOrEqual(100 - edge.queued - 1);
+        } else if (roll < 0.75) session.clear();
+        else if (roll < 0.8) session.sendMark(`${run}-${step}`);
+        else await vi.advanceTimersByTimeAsync(next() * 900);
+      }
+      expect(seen).toEqual(new Set(['sent', 'queue_full']));
+      expect(edge.dropped).toBe(0);
+      edge.stop();
+    }
   });
 
   it('counts the silence the edge adds before a mark', () => {

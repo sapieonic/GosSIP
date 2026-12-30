@@ -1,7 +1,7 @@
 /** The media module against the real edge and the simulated trunk. */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   MEDIA_SUBPROTOCOL,
@@ -139,7 +139,7 @@ describe('against the real edge', () => {
     expect(await metric('sip_media_ws_invalid_frames_total')).toBe(0);
   });
 
-  it('clears on barge-in, and overflows exactly when it says so', { timeout: 30_000 }, async () => {
+  it('clears on barge-in, and refuses audio that would push out what waits', { timeout: 30_000 }, async () => {
     const { id, call } = await dial(TONE);
     const marks: CallMarkEvent[] = [];
     const errors: string[] = [];
@@ -156,14 +156,15 @@ describe('against the real edge', () => {
     ]);
     expect(errors).toEqual([]);
 
-    // 1 s more than the edge keeps.
-    for (let i = 0; i < 2; i++) expect(call.sendAudio(Buffer.alloc(1_500 * 8, 0x55))).toBe('sent');
-    expect(errors).toEqual(['playout_overflow']);
-    await vi.waitFor(async () => {
-      const dropped = await metric('sip_media_ws_dropped_frames_total', 'to_trunk');
-      expect(dropped).toBeGreaterThanOrEqual(45);
-      expect(dropped).toBeLessThanOrEqual(50);
-    });
+    // Twice in the same moment, so that the second one is 1 s too much.
+    const audio = Buffer.alloc(1_500 * 8, 0x55);
+    expect([call.sendAudio(audio), call.sendAudio(audio)]).toEqual(['sent', 'queue_full']);
+    call.clear(); // makes room at once
+    expect(call.sendAudio(Buffer.alloc(2_000 * 8, 0x55))).toBe('sent');
+    call.sendMark('all of it');
+    await until(() => marks.length === 3, 3_000);
+    expect(marks.at(-1)).toMatchObject({ name: 'all of it', cleared: false });
+    expect(await metric('sip_media_ws_dropped_frames_total', 'to_trunk')).toBe(0);
     await request('DELETE', `/v1/calls/${id}`);
     await until(() => ended.some((e) => e.callId === id));
   });
