@@ -213,6 +213,7 @@ edit(item):                                   (one trunk or DID, after you chang
 sync():                                       (one at a time; see "One sync at a time" below)
     h = GET /v1/health                        (with your token: you also get your trunk states)
     if h failed: try again with back-off (1 s doubling to 1 min)
+    if h.consumer is there and is not you: report it and stop     (you hold another consumer's token)
     if h.boot_id == last_pushed_boot_id and not dirty: done
     last_pushed_boot_id = none                (so a push that does not finish is not taken for one)
     dirty = false                             (an edit that fails from here on sets it again)
@@ -229,6 +230,8 @@ sync():                                       (one at a time; see "One sync at a
   once more after it. While a sync waits to try again, `edge-started` ends the wait; the other
   triggers change nothing, or every dial would start a push while GosSIP is in trouble. The
   responses of the sync's own requests are not triggers.
+* **Check whose token you hold** before you change anything: with the token of another consumer a sync
+  would delete its trunks and DIDs and push yours in their place. An older GosSIP sends no `consumer`.
 * **`edge-started` is a hint.** Do not push because of its `boot_id`; push because
   `GET /v1/health` shows a boot id you have not pushed to. Then an event that is late, repeated
   or from a process that has died since does no harm. The event has no `call_id` and no
