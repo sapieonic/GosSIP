@@ -407,9 +407,7 @@ func TestHoldAndReinvite(t *testing.T) {
 	id, d := r.connect(baseReq())
 	d.push(answered(sdp.PCMA, true)) // answered on hold
 	b := r.waitBridge()
-	if h := b.holdList(); len(h) != 1 || !h[0] {
-		t.Fatalf("holds %v", h)
-	}
+	eventually(t, "hold", func() bool { h := b.holdList(); return len(h) == 1 && h[0] })
 	n := answered(sdp.PCMA, false).Negotiated
 	d.push(dialog.MediaUpdate{Method: "INVITE", Negotiated: n})
 	eventually(t, "unhold", func() bool { h := b.holdList(); return len(h) == 2 && !h[1] })

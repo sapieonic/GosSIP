@@ -247,8 +247,8 @@ func (m *Metrics) ControlAuthFailure(consumer, reason string) {
 	m.add(mControlAuthFailures, 1, consumer, reason)
 }
 
-// IdempotencyHit counts a request that reused an Idempotency-Key (outcome:
-// replayed, conflict, in_progress).
+// IdempotencyHit counts a dial that reused an Idempotency-Key (outcome: replayed,
+// body_mismatch, in_progress) or was meant for another process (boot_id_mismatch).
 func (m *Metrics) IdempotencyHit(consumer, outcome string) {
 	m.add(mIdempotencyHits, 1, consumer, outcome)
 }

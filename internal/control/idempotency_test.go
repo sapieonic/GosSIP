@@ -3,7 +3,9 @@ package control
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,7 +125,10 @@ func TestIdempotencyStoresOnlyPostSendOutcomes(t *testing.T) {
 		{"draining (nothing sent)", &Error{Code: core.ErrDraining, RetryAfterS: 5}, false},
 		{"trunk down (nothing sent)", &Error{Code: core.ErrTrunkDown, RetryAfterS: 30}, false},
 		{"destination (nothing sent)", &Error{Code: core.ErrDestinationNotAllowed}, false},
-		{"internal error", context.DeadlineExceeded, false},
+		{"internal error (nothing sent)", context.DeadlineExceeded, false},
+		{"internal error of the session (nothing sent)", &session.Error{Code: core.ErrInternalError, Message: "x"}, false},
+		{"internal error after the INVITE", fmt.Errorf("dial: %w", &session.Error{Code: core.ErrInternalError, Message: "x",
+			MaybeSent: true, Details: map[string]any{"call_id": failedCallID}}), true},
 		{"refused", Pre1xxError(failedCallID, session.Pre1xx{Transport: session.TransportResponse, SIPStatus: 404}), true},
 		{"auth rejected", Pre1xxError(failedCallID, session.Pre1xx{Transport: session.TransportResponse, SIPStatus: 401}), true},
 		{"rate limited", Pre1xxError(failedCallID, session.Pre1xx{Transport: session.TransportResponse, SIPStatus: 429}), true},
@@ -206,19 +211,139 @@ func TestIdemStoreBounds(t *testing.T) {
 	}
 }
 
-func TestIdempotencyPanicReleasesKey(t *testing.T) {
+// TestIdempotencyPanicBeforeDialReleasesKey: nothing was dialled, so the same key may dial.
+func TestIdempotencyPanicBeforeDialReleasesKey(t *testing.T) {
 	h := newHarness(t)
-	panicked := false
+	urls := h.srv.urls
+	h.srv.urls = nil // the URL check, the last step before the dial, panics
+	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p")
+	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
+	if len(r.errDetails(t)) != 0 || h.calls.dialCount() != 0 {
+		t.Fatalf("details %v, %d dials", r.errDetails(t), h.calls.dialCount())
+	}
+	h.srv.urls = urls
+	expectStatus(t, h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p"), http.StatusCreated)
+}
+
+// TestIdempotencyPanicInDialKeepsKey: once Dial was entered an INVITE cannot be ruled out, so
+// a repeat of the request replays the 500 instead of dialling again (ADR 0046).
+func TestIdempotencyPanicInDialKeepsKey(t *testing.T) {
+	h := newHarness(t)
 	h.calls.dialHook = func(context.Context, core.ConsumerID, api.CallCreateRequest) (api.Call, bool, error) {
-		if !panicked {
-			panicked = true
-			panic("bug")
-		}
-		return api.Call{}, false, nil
+		panic("bug")
 	}
 	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p")
 	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
-	expectStatus(t, h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p"), http.StatusCreated)
+	if d := r.errDetails(t); d["reason"] != "invite_maybe_sent" || d["call_id"] != nil {
+		t.Errorf("details %v", d)
+	}
+	expectReplay(t, h, "p", r)
+}
+
+// expectReplay repeats the request of key and requires the first answer, and no second dial.
+func expectReplay(t *testing.T, h *harness, key string, first result) {
+	t.Helper()
+	again := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, key)
+	if again.status != first.status || !bytes.Equal(again.body, first.body) || again.header.Get("Idempotent-Replayed") != "true" {
+		t.Errorf("not replayed: %d %v %s", again.status, again.header, again.body)
+	}
+	if n := h.calls.dialCount(); n != 1 {
+		t.Errorf("Dial called %d times", n)
+	}
+}
+
+// TestDialAnswerThatCannotBeRendered: the call is live but its 201 cannot be written. The
+// answer names the call, the key keeps it, and the edge hangs the call up, since a consumer
+// that got a 500 will not.
+func TestDialAnswerThatCannotBeRendered(t *testing.T) {
+	h := newHarness(t)
+	id := ""
+	h.calls.dialHook = func(_ context.Context, c core.ConsumerID, _ api.CallCreateRequest) (api.Call, bool, error) {
+		call := h.calls.newCall(c, nil)
+		id = call.Id
+		call.Timings.CreatedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) // json refuses this year
+		return call, true, nil
+	}
+	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p")
+	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
+	if d := r.errDetails(t); d["reason"] != "invite_maybe_sent" || d["call_id"] != id {
+		t.Errorf("details %v, want call %s", d, id)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		call, err := h.calls.Get(context.Background(), agency, id)
+		if err == nil && call.State == api.CommonCallState(core.StateEnding) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the call was not hung up: %+v, %v", call, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	expectReplay(t, h, "p", r)
+}
+
+// TestExpectedBootID: a dial meant for another process of the edge is refused before its key
+// is looked up, so nothing is dialled and the key stays unused (ADR 0046).
+func TestExpectedBootID(t *testing.T) {
+	const other = "boot_01KBZ3HWBYZZZZZZZZZZZZZZZZ"
+	post := func(h *harness, hdr ...string) result {
+		return h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), hdr...)
+	}
+	mismatch := func(t *testing.T, h *harness, r result, dials int) {
+		t.Helper()
+		expectError(t, r, http.StatusConflict, core.ErrIdempotencyConflict)
+		if r.errDetails(t)["reason"] != "boot_id_mismatch" || r.header.Get("Retry-After") != "" {
+			t.Errorf("mismatch %v %s", r.header, r.body)
+		}
+		if n := h.calls.dialCount(); n != dials {
+			t.Errorf("Dial called %d times, want %d", n, dials)
+		}
+	}
+	t.Run("mismatch leaves the key unused", func(t *testing.T) {
+		h := newHarness(t)
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 0)
+		if n := h.srv.idem.len(); n != 0 {
+			t.Errorf("%d keys stored", n)
+		}
+		r := post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID)
+		expectStatus(t, r, http.StatusCreated)
+		if r.header.Get("Idempotent-Replayed") != "" {
+			t.Error("the refused request had used the key")
+		}
+	})
+	t.Run("checked before the key is looked up", func(t *testing.T) {
+		h := newHarness(t)
+		expectStatus(t, post(h, idemKeyHeader, "k"), http.StatusCreated)
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 1)
+		expectStatus(t, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID), http.StatusCreated)
+	})
+	t.Run("without a key", func(t *testing.T) {
+		h := newHarness(t)
+		mismatch(t, h, post(h, ExpectedBootIDHeader, other), 0)
+		expectStatus(t, post(h, ExpectedBootIDHeader, testBootID), http.StatusCreated)
+	})
+	t.Run("while draining", func(t *testing.T) {
+		h := newHarness(t)
+		h.calls.dialHook = func(context.Context, core.ConsumerID, api.CallCreateRequest) (api.Call, bool, error) {
+			return api.Call{}, true, &Error{Code: core.ErrDraining, RetryAfterS: 5}
+		}
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 0)
+		expectError(t, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID), http.StatusServiceUnavailable, core.ErrDraining)
+	})
+	t.Run("malformed", func(t *testing.T) {
+		h := newHarness(t)
+		for _, v := range []string{"", "boot_x", strings.ToLower(testBootID)} {
+			r := post(h, idemKeyHeader, "k", ExpectedBootIDHeader, v)
+			expectError(t, r, http.StatusBadRequest, core.ErrInvalidRequest)
+			if r.errDetails(t)["field"] != ExpectedBootIDHeader {
+				t.Errorf("%q: details %v", v, r.errDetails(t))
+			}
+		}
+		if h.calls.dialCount() != 0 {
+			t.Error("dialled")
+		}
+	})
 }
 
 // TestBodyHashCanonicalNumbers: a number is compared by value, so a client that rebuilds
