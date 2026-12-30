@@ -81,6 +81,38 @@ describe('the code in docs/media.md', () => {
     }
   });
 
+  // The other tests here put a stand-in for verifyRequest under the sample. This one holds every
+  // block against the declarations of the SDK, ws and Node.js.
+  it('fits the real types', () => {
+    const file = join(root, 'test/media/docs-media-md.ts');
+    const names = blocks.map((_, i) => `sample${i}`);
+    const source = `
+      import type { Server } from 'node:http';
+      import type { Logger, MediaCall, MediaCallRegistry as Registry, NonceStore, HangupCallback } from '${name}';
+      ${blocks[0]}
+      declare const server: Server, logger: Logger, consumer: string, secrets: string[], nonceStore: NonceStore;
+      declare const event: HangupCallback, alaw: Buffer;
+      declare const recogniser: { write(audio: Buffer): void }, menu: { press(digit: string): void };
+      declare const prompts: { finished(name: string, cleared: boolean): void };
+      declare const bot: { pause(): void; repeatLastPrompt(): void; dispose(): void };
+      ${blocks
+        .slice(1)
+        .map((block, i) => `export async function ${names[i + 1]}(media: Registry, call: MediaCall) {\n${block}\n}`)
+        .join('\n')}`;
+    const { config } = ts.readConfigFile(join(root, 'tsconfig.json'), ts.sys.readFile) as { config: object };
+    const { options } = ts.parseJsonConfigFileContent(config, ts.sys, root);
+    // Fragments: nothing reads their results.
+    const compilerOptions = { ...options, noUnusedLocals: false, noUnusedParameters: false };
+    const host = ts.createCompilerHost(compilerOptions);
+    const { getSourceFile, fileExists } = host;
+    host.fileExists = (path) => path === file || fileExists(path);
+    host.getSourceFile = (path, language, ...rest) =>
+      path === file ? ts.createSourceFile(path, source, language) : getSourceFile(path, language, ...rest);
+    const program = ts.createProgram([file], compilerOptions, host);
+    const problems = ts.getPreEmitDiagnostics(program, program.getSourceFile(file)!);
+    expect(problems.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
+  }, 30_000);
+
   it('accepts a verified socket', async () => {
     const verify = vi.fn(async () => ({ ok: true }));
     const { media, connect } = await run(verify);

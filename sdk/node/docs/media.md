@@ -32,8 +32,9 @@ const sockets = new WebSocketServer({
 
 server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => socket.destroy()); // without this, a reset during the check ends the process
-  const refuse = (status: number) =>
+  const refuse = (status: number): void => {
     socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+  };
   try {
     // 1. Verify the signature before anything else. `url` is the stream_url exactly as you gave it to
     //    GosSIP, so with wss:// and the query, whatever a proxy in between has made of it.
