@@ -43,7 +43,8 @@ export const wrong: number = client.bootId;
 `;
 
 try {
-  run(process.execPath, [join(root, 'scripts/build.mjs')], root);
+  // As from a fresh checkout: `npm pack` itself has to build.
+  rmSync(join(root, 'dist'), { recursive: true, force: true });
   run('npm', ['pack', '--silent', '--pack-destination', project], root);
   const tarball = readdirSync(project).find((f) => f.endsWith('.tgz'));
   write('package.json', '{ "name": "smoke", "private": true }\n');
