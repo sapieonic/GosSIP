@@ -34,17 +34,18 @@ scope with two-factor sign-in:
 
 1. In GitHub, Settings › Environments, create `npm`, and under "Deployment branches and tags" admit only `main`. Set no required
    reviewers: a run that waits for one holds up the later runs on `main`, and with them the releases of the edge.
-2. npm can trust a workflow only for a package that exists. Staging any version creates it, with an empty `0.0.0-stage`:
+2. npm can trust a workflow only for a package that exists. Staging a version creates it, with a public placeholder `0.0.0-stage`. Stage
+   an empty `0.0.1`, which CI will never publish, from an empty directory:
 
    ```sh
-   cd sdk/node && npm ci
+   mkdir gossip-sdk-name && cd gossip-sdk-name
+   echo '{ "name": "@magick-comms/gossip-sdk", "version": "0.0.1" }' > package.json
    npx npm@latest login
-   npx npm@latest stage publish
-   npx npm@latest stage list @magick-comms/gossip-sdk
-   npx npm@latest stage reject <stage-id>      # or CI cannot publish this version
+   npx npm@latest stage publish --access public
    ```
 
-3. Let npm trust the job:
+   Do not approve it, and **do not reject it before step 4 is done**: rejecting the only staged version deletes the package again.
+3. Let npm trust the job, here or in the settings of the package on npmjs.com (Trusted Publisher, GitHub Actions):
 
    ```sh
    npx npm@latest trust github @magick-comms/gossip-sdk --repo sapieonic/GosSIP --file ci.yml --env npm --allow-publish
@@ -52,7 +53,7 @@ scope with two-factor sign-in:
 
 4. Within two days, run the `ci` workflow on `main` by hand (Actions › ci › Run workflow). After that the unused trust expires: remove
    it with `npm trust revoke`, and repeat step 3.
-5. When the version is on npm, open the package's settings there and choose "Require two-factor authentication and disallow tokens".
+5. When the version is on npm, reject the staged `0.0.1`. Then open the package's settings there and choose "Require two-factor authentication and disallow tokens".
    The trusted job keeps working.
 
 The protocol itself is explained in the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md).
