@@ -1,11 +1,11 @@
 # GosSIP Node.js SDK
 
-Client library for the [GosSIP](../../README.md) edge: the control API, signed callbacks, live audio, and a
+Client library for the [GosSIP](https://github.com/sapieonic/GosSIP/blob/main/README.md) edge: the control API, signed callbacks, live audio, and a
 sync that keeps your trunks and numbers on the edge, whichever side restarts.
 
 Node.js 20 or newer, ES modules and CommonJS, no runtime dependencies. It knows the protocol and nothing else:
 your tenants, your database and your web framework stay yours. It is not published yet
-([ADR 0045](../../docs/adr/0045-node-sdk.md)).
+([ADR 0045](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0045-node-sdk.md)).
 
 | | |
 |---|---|
@@ -16,7 +16,30 @@ your tenants, your database and your web framework stay yours. It is not publish
 | `MediaCallRegistry` | Live audio across reconnects: [docs/media.md](docs/media.md) |
 | `@magick-comms/gossip-sdk/testing` | `FakeEdge` and `signRequest` for your own tests |
 
-The protocol itself is explained in the [consumer guide](../../docs/consumer-guide.md).
+The protocol itself is explained in the [consumer guide](https://github.com/sapieonic/GosSIP/blob/main/docs/consumer-guide.md).
+
+## Install
+
+The package is not on npm yet. Pack it from a checkout and keep the tarball in your repository:
+
+```sh
+cd sdk/node && npm ci && npm pack      # builds, and writes magick-comms-gossip-sdk-0.1.0.tgz
+cp magick-comms-gossip-sdk-0.1.0.tgz <your service>/vendor/
+cd <your service> && npm install ./vendor/magick-comms-gossip-sdk-0.1.0.tgz
+```
+
+`npm ci` in a Docker build needs the tarball, so copy it before:
+
+```dockerfile
+COPY package.json package-lock.json ./
+COPY vendor/ vendor/
+RUN npm ci --omit=dev
+```
+
+Your lock file holds the checksum of the tarball. After you pack a changed one, run `npm install ./vendor/…` again.
+
+**Upgrade the edge first**, then your service. The SDK works with an older edge, but not as well: see
+[Limits](#limits) for one without `edge-started` and [Dialling](#dialling) for one without `X-Gossip-Expected-Boot-Id`.
 
 ## Quick start
 
@@ -75,6 +98,48 @@ The edge forgets everything when it restarts. `TrunkSync` finds out and pushes a
 - at the latest with a safety check, every 5 minutes by default. The check only reads if nothing changed.
 
 You call `sync.requestSync()` after an edit. There is no polling loop to write.
+
+## Try it locally
+
+The repository has a simulated trunk, so you can place a call without a carrier. You need Go, and Linux; on macOS first run
+`sudo ifconfig lo0 alias 127.0.0.2`. In the root of the repository:
+
+```sh
+go build -o bin/ ./cmd/gossip ./test/simtrunk/cmd/gossip-simtrunk
+./bin/gossip-simtrunk &    # a "carrier" on 127.0.0.2:5070; it echoes the audio of +919990000001
+
+export GOSSIP_EXTERNAL_IP=127.0.0.1 GOSSIP_BIND_IP=127.0.0.1
+export GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP=true GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS=true
+export GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS=true GOSSIP_ALLOW_INSECURE_URLS=true
+export GOSSIP_CONTROL_ADDR=127.0.0.1:8080 GOSSIP_OPS_ADDR=127.0.0.1:9090 GOSSIP_SPOOL_DIR=$(mktemp -d)
+export GOSSIP_ADMIN_TOKEN=local-admin-token-0123456789abcdefghij
+export GOSSIP_CONSUMERS=local
+export GOSSIP_CONSUMER_LOCAL_TOKENS=local-control-token-0123456789abcdefgh
+export GOSSIP_CONSUMER_LOCAL_CALLBACK_SECRETS=local-callback-secret-0123456789abcdef
+export GOSSIP_CONSUMER_LOCAL_CALLBACK_URL=http://127.0.0.1:3000/events
+export GOSSIP_CONSUMER_LOCAL_ALLOWED_URL_PREFIXES=http://127.0.0.1:3000/,ws://127.0.0.1:3000/
+./bin/gossip
+```
+
+**The four `ALLOW` settings are for your own machine only.** They switch off what keeps the edge from being used to reach
+private addresses, and allow unencrypted audio. In a second terminal, [`examples/local.mjs`](examples/local.mjs) syncs the trunk, dials, echoes the
+audio and hangs up:
+
+```sh
+cd sdk/node && npm ci && npm run build && node examples/local.mjs
+```
+
+```text
+sync: complete 1 pushed
+call: call_01…
+callback: ringing
+callback: answer
+media: 100 frames of 20 ms
+callback: hangup completed, talked for 3 s
+```
+
+Stop the edge with Ctrl-C and start it again, and run the script once more: nothing needs to be set up again. For tests without
+any of these processes see [Testing your service](#testing-your-service).
 
 ## A complete voice service
 
@@ -298,7 +363,11 @@ function refuse(socket: Duplex, status: number): void {
 }
 ```
 
-What to keep when you adapt it:
+**With Fastify**, take [`examples/fastify.ts`](examples/fastify.ts) (needs `@fastify/websocket`), which is tested the same way. The signature covers
+the raw body, so the callbacks are in a plugin of their own with a parser that leaves the body alone, and both they and the media route call
+`verifyRequest` in `preValidation`. On shutdown call `media.close()` before `app.close()`, and `sync.stop()` last.
+
+What to keep when you adapt them:
 
 - **Verify the raw bytes**, before any JSON parser has touched the body. `url` is the address as configured at the
   edge, whatever a proxy has made of it.
@@ -410,12 +479,16 @@ the check refuses it (`boot_changed`) instead of dialling a second time. An edge
 an edge a restart in the few milliseconds between the check and the repeat can ring the phone twice; if that must
 not happen, set `recover: false` and never repeat, or upgrade the edge.
 
+**Save the attempt before you dial.** Callbacks travel on their own: `ringing`, and even `hangup`, can arrive before `create`
+returns, so your service may not know the `call_id` yet. Write the attempt with its idempotency key first, pass the same id as
+`client_ref`, and find the attempt by the callback's `client_ref`.
+
 `error.callbacksWillFollow` says whether to keep the call open and wait for its `hangup`. In doubt it is `'unknown'`,
 which is truthy.
 
 ## Trunk sync
 
-`source` must read the database each time. A cached answer can undo a newer edit. `sync.status()` is made for a
+`source` must read the **primary** database each time. A cached answer, or one from a read replica that lags behind, can undo a newer edit. `sync.status()` is made for a
 readiness page or a metric: `state` is `synced`, `degraded` (some items have problems), `failing`, `starting` or `stopped`.
 Do not fail your liveness probe on it: a restart of your service does not help the edge.
 
@@ -442,7 +515,7 @@ other item is logged at `debug`.
   for example because the new one sets another field. Then each pushes its own at each of its checks and starts, and every
   push replaces the trunk and registers it again, until the old version is gone. Keep such deploys short, or change the
   mapping in a release of its own.
-- **An edge without `edge-started`** (before [ADR 0044](../../docs/adr/0044-edge-started-callback.md)): set
+- **An edge without `edge-started`** (before [ADR 0044](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0044-edge-started-callback.md)): set
   `checkIntervalMs: 5_000` until it is upgraded.
 - **`lock` is not a guarantee.** A lock that expires while its holder is paused lets two replicas write; the edge
   cannot refuse the late one. The next check repairs it. One case it cannot see: an old password written to

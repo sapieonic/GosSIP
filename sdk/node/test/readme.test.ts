@@ -7,10 +7,23 @@ const root = `${import.meta.dirname}/..`;
 const read = (file: string) => readFileSync(`${root}/${file}`, 'utf8');
 
 describe('README.md', () => {
-  it('has the examples as they are compiled and tested', () => {
+  it('has the examples as they are compiled and tested, or points at them', () => {
     const blocks = [...read('README.md').matchAll(/^```ts\n(.*?)^```$/gms)].map((m) => m[1]);
-    const examples = readdirSync(`${root}/examples`).map((file) => read(`examples/${file}`));
-    expect(blocks.sort()).toEqual(examples.sort());
+    const rest = readdirSync(`${root}/examples`).filter((file) => !blocks.includes(read(`examples/${file}`)));
+    expect(rest).toEqual(['fastify.ts', 'local.mjs']);
+    for (const file of rest) expect(read('README.md')).toContain(`(examples/${file})`);
+    expect(blocks).toHaveLength(readdirSync(`${root}/examples`).length - rest.length);
+  });
+
+  it('works without the repository around it: a link out of the package is absolute, and leads somewhere', () => {
+    const { files } = JSON.parse(read('package.json')) as { files: string[] };
+    const targets = [...read('README.md').matchAll(/\]\(([^)#]+)/g)].map((m) => m[1]!);
+    const repository = 'https://github.com/sapieonic/GosSIP/blob/main/';
+    const inside = targets.filter((target) => !target.startsWith('https:'));
+    expect(inside.filter((target) => !files.includes(target.split('/')[0]!))).toEqual([]);
+    const outside = targets.filter((target) => target.startsWith(repository)).map((target) => target.slice(repository.length));
+    expect(outside.length).toBeGreaterThan(0);
+    expect(outside.filter((path) => !existsSync(`${root}/../../${path}`))).toEqual([]);
   });
 
   it.each(['README.md', 'docs/media.md'])('%s links to files that exist', (file) => {
