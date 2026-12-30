@@ -69,3 +69,4 @@ extends 0040.
 | [0042](0042-robustness-and-flood-limits.md) | Robustness and flood limits (security audit 2026-12; amends 0007 D4, extends 0040; items 10–12 amend the bucket owner rule of 0041 and crash recovery of 0030) |
 | [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) | Known-dialog exemption, RTP stream binding and port order (security audit 2026-12; amends 0007 D4 and 0023) |
 | [0044](0044-edge-started-callback.md) | The edge announces each start with an edge-started callback (amends 0003) |
+| [0045](0045-node-sdk.md) | A Node.js SDK in this repository, unpublished for now |

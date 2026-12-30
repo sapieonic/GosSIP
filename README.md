@@ -130,6 +130,7 @@ test/load/                   SIPp load smoke (make load; not part of check)
 test/testportal/             test portal end-to-end and browser tests (make testportal-e2e)
 scripts/                     fuzz smoke and the mutation check of the security guards
 deploy/                      Dockerfile, docker-compose example, env example, trunk examples, EC2 Terraform
+sdk/node/                    Node.js SDK for consumers: control API, callbacks, trunk sync, media
 docs/                        architecture, operations, consumer guide, spike checklist, ADRs
 ```
 
@@ -144,6 +145,7 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 * [`docs/production-readiness.md`](docs/production-readiness.md): go-live readiness review,
   verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
+* [`sdk/node/`](sdk/node/README.md): Node.js SDK for consumers (not published yet, ADR 0045).
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
 * [`docs/test-portal.md`](docs/test-portal.md): runbook of the browser test portal for staging
   (deploy, guided checks, export, teardown, local stack); design in
