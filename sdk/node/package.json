@@ -31,6 +31,8 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "generate": "node scripts/generate.mjs",
+    "generate:check": "node scripts/generate.mjs --check",
     "lint": "tsc --noEmit",
     "test": "vitest run"
   },
