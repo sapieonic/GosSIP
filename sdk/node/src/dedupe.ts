@@ -61,7 +61,10 @@ export async function handleOnce(
     claim = await within(claiming, waitMs);
   } catch (error) {
     // Granted after all, a claim nobody works on would hold up the next delivery until its lease ends.
-    claiming.then((late) => (late === 'claimed' ? store.release(eventId, token) : undefined)).catch(() => {});
+    // An error does not say that it was not: a client with a time limit of its own rejects a command
+    // that Redis still carries out. The token makes sure that only this claim is given back.
+    const giveBack = (): Promise<void> => ask(() => store.release(eventId, token));
+    claiming.then((late) => (late === 'claimed' ? giveBack() : undefined), giveBack).catch(() => {});
     throw error;
   }
   if (claim === 'done') return 'duplicate';

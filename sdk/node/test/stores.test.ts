@@ -181,6 +181,38 @@ describe('a store that hangs', () => {
     expect(await handleOnce('evt_1', () => {}, { store })).toBe('handled');
   });
 
+  it.each(['at once', 'after a moment'])('a claim that was granted although the client reports an error is given back %s', async (when) => {
+    const memory = new MemoryEventStore();
+    let failing = true;
+    const store: EventStore = {
+      claim: async (...args) => {
+        const claim = memory.claim(...args);
+        if (!failing) return claim;
+        if (when !== 'at once') await new Promise((resolve) => setTimeout(resolve, 1_000));
+        throw new Error('Command timed out'); // ioredis with a commandTimeout
+      },
+      complete: (...args) => memory.complete(...args),
+      release: (...args) => memory.release(...args),
+    };
+    const handler = vi.fn();
+    expect(await settled(handleOnce('evt_1', handler, { store }), 1_000)).toMatchObject({ message: 'Command timed out' });
+    failing = false;
+    expect(await handleOnce('evt_1', handler, { store })).toBe('handled');
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('an error of a claim gives nobody else\'s claim back', async () => {
+    const memory = new MemoryEventStore();
+    expect(memory.claim('evt_1', 60, 'another replica')).toBe('claimed');
+    const store: EventStore = {
+      claim: () => Promise.reject(new Error('Command timed out')),
+      complete: (...args) => memory.complete(...args),
+      release: (...args) => memory.release(...args),
+    };
+    await expect(handleOnce('evt_1', () => {}, { store })).rejects.toThrow('timed out');
+    expect(memory.claim('evt_1', 60, 'third')).toBe('busy');
+  });
+
   it('does not hold up the answer once the handler is done, or has failed', async () => {
     const store = { claim: () => 'claimed' as const, complete: never, release: never };
     expect(await settled(handleOnce('evt_1', () => {}, { store }), 1_500)).toBe('handled');
