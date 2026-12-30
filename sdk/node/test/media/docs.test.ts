@@ -5,10 +5,10 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as ws from 'ws';
-import { MEDIA_SUBPROTOCOL, MediaCallRegistry } from '../../src/media/index.js';
-import { docsBlocks, runSample, startFrame, stopFrame } from './support.js';
+import { MEDIA_SUBPROTOCOL, MediaCallRegistry, type MediaCall } from '../../src/media/index.js';
+import { EdgePlayout, docsBlocks, resumedFrame, runSample, startFrame, stopFrame } from './support.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const { name } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string };
@@ -72,6 +72,7 @@ describe('the code in docs/media.md', () => {
       declare const server: import('node:http').Server, logger: sdk.Logger;
       declare const consumer: string, secrets: string[], nonceStore: sdk.NonceStore;
       declare const event: sdk.HangupCallback, alaw: Buffer;
+      declare function synthesise(text: string, signal: AbortSignal): AsyncIterable<Buffer>;
       declare const recogniser: { write(audio: Buffer): void }, menu: { press(digit: string): void };
       declare const prompts: { finished(name: string, cleared: boolean): void };
       declare const bot: { pause(): void; repeatLastPrompt(): void; dispose(): void };`;
@@ -194,6 +195,87 @@ describe('the code in docs/media.md', () => {
     media.close();
     expect((await open(app.server, '/media')).status).toBe(503);
     expect(await survives(other.socket)).toBe(true);
+  });
+});
+
+describe('the loop for synthesised speech', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  interface Loop {
+    say(text: string): Promise<boolean>;
+    bargeIn(): void;
+  }
+  /** A synthesiser that delivers `chunks` as fast as they are taken, and the loop on a call. */
+  async function start(chunks: Buffer[]) {
+    const registry = new MediaCallRegistry({ idleTimeoutMs: 60_000 }); // The fake edge sends no pings.
+    let call!: MediaCall;
+    registry.on('call', (c) => (call = c));
+    const connect = (frame = startFrame()): EdgePlayout => {
+      const edge = new EdgePlayout();
+      registry.accept(edge.socket);
+      edge.socket.receive(frame);
+      return edge;
+    };
+    const edge = connect();
+    const synthesise = async function* () {
+      yield* chunks;
+    };
+    const loop = await runSample<Loop>('async function speak', {}, { call, synthesise }, '{ say, bargeIn }');
+    return { ...loop, edge, call, connect };
+  }
+
+  it.each([20, 250, 2_000, 10_000])('plays all of it in order, delivered in chunks of %i ms', async (ms) => {
+    const speech = Buffer.from(Array.from({ length: 10_000 * 8 + 3 }, (_, i) => i % 251));
+    const chunks = Array.from({ length: Math.ceil(speech.length / (ms * 8)) }, (_, i) => speech.subarray(i * ms * 8, (i + 1) * ms * 8));
+    const t = await start(chunks);
+    const said = t.say('a long answer');
+    await vi.advanceTimersByTimeAsync(8_400);
+    expect(t.call.stats.audioBytesSent).toBeLessThan(speech.length); // It is paced.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await said).toBe(true);
+    expect(Buffer.concat(t.edge.socket.of('media').map((f) => Buffer.from(f.payload as string, 'base64'))).equals(speech)).toBe(true);
+    expect(t.edge.dropped).toBe(0);
+    expect(t.edge.played).toBe(501);
+    expect(t.edge.maxQueue).toBeLessThanOrEqual(76);
+    t.edge.socket.receive(stopFrame(2));
+    t.edge.stop();
+  });
+
+  it('stops for a barge-in, and speaks again after it', async () => {
+    const t = await start([Buffer.alloc(80_000)]);
+    const said = t.say('a long answer');
+    await vi.advanceTimersByTimeAsync(3_000);
+    t.bargeIn();
+    const sent = t.edge.socket.sent.length;
+    expect(t.edge.socket.frames.at(-1)).toEqual({ event: 'clear' });
+    expect(t.call.queuedMs).toBe(0);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await said).toBe(false);
+    expect(t.edge.socket.sent).toHaveLength(sent);
+    void t.say('another one');
+    const last = t.say('and at once a third');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await last).toBe(true);
+    expect(t.edge.dropped).toBe(0);
+    t.edge.socket.receive(stopFrame(2));
+    t.edge.stop();
+  });
+
+  it('does not go on in mid-sentence on the next socket', async () => {
+    const t = await start([Buffer.alloc(80_000)]);
+    const said = t.say('a long answer');
+    await vi.advanceTimersByTimeAsync(3_000);
+    t.edge.stop();
+    const next = t.connect(resumedFrame(2));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await said).toBe(false);
+    expect(next.socket.sent).toEqual([]);
+    next.socket.receive(stopFrame(2));
+    next.stop();
   });
 });
 

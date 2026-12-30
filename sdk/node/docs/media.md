@@ -145,17 +145,60 @@ listeners. It is reported as an `error` event with code `listener_error`. No eve
 | `playClip(clip)` | Plays a prepared clip at the right pace. |
 
 They never throw. The first three return `sent`, or why nothing was sent: `not_started`, `closed`, `empty`,
-`invalid`, `too_large` or `backpressure`. Audio that was not sent is not kept.
+`invalid`, `too_large`, `queue_full` or `backpressure`. Audio that was not sent is not kept.
 
-**Two limits on audio.** The edge plays in real time and keeps at most **2 s** of unplayed audio per
-call; beyond that it drops the *oldest*. `sendAudio` does not pace, so if you produce speech
-faster than real time, **send more only while `call.queuedMs` is below 1500**. Do not go closer to 2000:
-`queuedMs` is reckoned from what you sent and when, and it cannot see the network. Audio that arrives 150 ms late
-leaves 150 ms more in the edge's queue than it says, and what does not fit is lost without an error here. If you
-send more than 2 s ahead by our own reckoning, an `error` event with code `playout_overflow` says so.
+**The format is 8000 Hz mono A-law, whatever `start.codec` says.** The SDK cannot tell: mu-law, PCM or a WAV header is
+played as loud noise.
 
-Separately, when more than `maxBufferedBytes` (64 KiB, about 6 s) waits in your own socket because the network is
-slow, `sendAudio` returns `backpressure`.
+**The edge keeps at most 2 s of unplayed audio** per call, and plays it in real time. `sendAudio` does not pace: audio
+that would not fit is refused as `queue_full`. That goes by `call.queuedMs`, which is reckoned from what you sent and
+when, and cannot see the network. Audio that arrives 150 ms late leaves 150 ms more in the edge's queue
+than it says, and what does not fit there pushes out the *oldest* audio, without an error here. So keep 500 ms free: send only while
+**`call.queuedMs + audio.length / 8 <= 1500`**. The length counts: a chunk of 2 s never fits.
+
+Speech synthesis is normally faster than real time. This loop feeds it to the call, and stops for a barge-in:
+
+```ts
+import type { MediaCall } from '@magick-comms/gossip-sdk';
+
+/** Resolves to true once all of it was sent, false if the turn or the socket ended first. */
+async function speak(call: MediaCall, speech: AsyncIterable<Buffer>, turn: AbortSignal): Promise<boolean> {
+  for await (const audio of speech) {
+    let rest = audio;
+    while (rest.length > 0) {
+      if (turn.aborted) return false;
+      const chunk = rest.subarray(0, 800); // 100 ms
+      const fits = call.queuedMs + chunk.length / 8 <= 1500;
+      const result = fits ? call.sendAudio(chunk) : 'queue_full';
+      if (result === 'sent') rest = rest.subarray(chunk.length);
+      else if (result === 'queue_full' || result === 'backpressure') await new Promise((next) => setTimeout(next, 20));
+      else return false;
+    }
+  }
+  return !turn.aborted;
+}
+
+let turn = new AbortController();
+const say = (text: string): Promise<boolean> => {
+  turn.abort(); // one voice at a time
+  turn = new AbortController();
+  return speak(call, synthesise(text, turn.signal), turn.signal);
+};
+const bargeIn = (): void => {
+  turn.abort(); // no more audio
+  call.clear(); // and drop what is waiting at the edge
+};
+call.on('interrupted', () => turn.abort()); // or it would go on in mid-sentence on the next socket
+```
+
+To learn when the caller has heard it, send a mark after it.
+
+**`backpressure` sees only a part.** It means that more than `maxBufferedBytes` (64 KiB, about 6 s) waits in this
+process (`call.bufferedAmount`). The operating system takes several hundred kilobytes before that, a minute of audio
+or more, so a slow network can go unnoticed for long, while everything is `sent` and arrives too late. **Marks are the reliable sign**:
+if one does not come back within about a second of when its audio should have been played, the
+network is slow. Then stop, call `clear()`, and send the rest again when the marks are back. `call.stats` has the totals of
+all sockets of the call.
 
 **Mark names** should be used once per call. Names starting with `gossip-sdk:clip:` are refused.
 
@@ -170,17 +213,36 @@ const { outcome, playedMs } = await playback.done; // never rejects
 ```
 
 `outcome` is `played`, `cleared` (you called `clear()`), `cancelled` (`playback.cancel()`, which also
-clears), `ended` (the socket dropped or the call ended) or `busy` (one clip at a time). `playedMs` is what the edge
+clears), `ended` (the socket dropped or the call ended) or `busy` (one clip at a time). `played` means played by the
+edge, not heard: see [Hold](#hold). `playedMs` is what the edge
 has confirmed, so after an interruption you can go on with `alaw.subarray(playedMs * 8)`; up to about half a second is
 heard twice.
 
 Clips are sent 1 s ahead of play-out by default (`leadMs`). At most 1.8 s of audio is ever unconfirmed, what you sent
 before the clip included, so even a network stall followed by a burst cannot overflow the edge. This holds as long as
-you do not send more than a little audio of your own **while** the clip is playing. Right after live audio
+you do not send more than a little audio of your own **while** the clip is playing. There is one queue, so that audio is
+not mixed with the clip but played between two pieces of it. Right after live audio
 without marks, a clip may wait a moment until the edge has confirmed that audio.
 
 `cancel()` reports `cancelled` at once. If the socket is too full for the clear, it is sent as soon as there is
 room; until then the caller still hears the clip and everything else you send is refused with `backpressure`.
+
+## Hold
+
+The other side can put the call on hold. v1 has **no event** for it. While it lasts:
+
+- no `audio` arrives, although `call.isConnected` is true;
+- the edge goes on taking your audio at the normal pace, but sends nothing to the trunk. Marks come back with `cleared: false`
+  and clips end as `played`, **although nobody hears them**;
+- the call goes on, also if the socket drops and comes back.
+
+Otherwise the edge sends a frame every 20 ms, also when the caller is silent. So if there is no `audio` for a second or
+two on a connected call, it is on hold or the network has stalled. You cannot tell which, but in either case do not
+rely on anything having been heard.
+
+After the hold `timestamp` jumps. For two `audio` events of the same socket,
+`now.timestamp - before.timestamp - 20 * (now.lostFrames + 1)` is how long the hold was, in ms; without a hold it is
+0. If a prompt was played in that time, play it again.
 
 ## When a socket drops
 
@@ -224,7 +286,16 @@ comes first:
 **Never bill, release a number or slot, or hang up the call because of `lost` or `shutdown`.** Free what this process
 holds, and wait for the `hangup` (or `inbound-status`) callback, or ask `gossip.calls.get(callId)`.
 
-With several replicas, a call can go from A to B and later back to A. By then A has ended it as `lost`. It
+**With several replicas the callback can reach another one** than the one with the call. Normally that does no harm, as `stop`
+comes on the socket. If the socket was down at the end there is no `stop`, and the replica that had the call ends it as `lost`,
+up to 27 s after the drop with the default window. Pass the callback on to all replicas if that is too late for you.
+
+**`media.hangup()` closes the socket at once.** Nearly always `stop` was there first. On a slow network the callback can
+overtake it, and then the caller's last words, still on their way, are lost. If you need them, wait a moment:
+`setTimeout(() => media.hangup(event.call_id, event.reason), 1000)`. If `stop` comes in that time it ends the call, and the late
+`hangup()` does nothing.
+
+With several replicas, a call can also go from A to B and later back to A. By then A has ended it as `lost`. It
 then arrives at A as a new `call` event, with `start.resumed: true`, and has an `ended` of its own. So `ended` fires
 once per `call_id` and process, unless a lost call comes back. After `stop` or `hangup` a call does not come
 back: a socket for it is closed and reported as `orphan`. That is normally a socket that was only late. If it goes on, ask

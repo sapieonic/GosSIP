@@ -141,8 +141,7 @@ export class EdgePlayout {
       } else if (f.event === 'mark') {
         this.#pad();
         this.#marks.push({ name: f.name as string, after: this.#pushed });
-      }
-      else {
+      } else {
         this.#popped += this.#queue;
         this.#queue = 0;
         this.#partial = 0;

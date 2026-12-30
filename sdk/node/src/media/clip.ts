@@ -9,7 +9,10 @@ export interface ClipOptions {
 }
 
 export type ClipOutcome =
-  /** All of it was played. */
+  /**
+   * The edge has played all of it. The caller heard it only if the call was not on hold: then the edge
+   * plays on but sends nothing, and v1 does not say so (docs/media.md, "Hold").
+   */
   | 'played'
   /** `clear` was sent on the socket (barge-in) while it was playing. */
   | 'cleared'
