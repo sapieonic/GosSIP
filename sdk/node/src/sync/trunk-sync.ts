@@ -267,16 +267,14 @@ export class TrunkSync {
   /** The edge lost a trunk, or the application dialled one that is not in the source. */
   #unknownTrunk(): void {
     if (!this.#started) return;
-    const now = monotonicMs();
-    const at = this.#lastUnknownTrunk + UNKNOWN_TRUNK_GAP_MS;
-    if (now < at) {
-      // Every dial to a trunk nobody has would start a run otherwise.
-      this.#unknownTrunkAt ??= at;
-      this.#schedule();
+    if (this.#open) {
+      this.#open.full = true;
       return;
     }
-    this.#lastUnknownTrunk = now;
-    this.#kick({ full: true, retryRejected: false, force: false, waiters: [] });
+    // Every dial to a trunk nobody has would start a run without the gap. And only #dueAt starts it: while
+    // the edge is in trouble, dials must not shorten the wait.
+    this.#unknownTrunkAt ??= Math.max(monotonicMs(), this.#lastUnknownTrunk + UNKNOWN_TRUNK_GAP_MS);
+    this.#schedule();
   }
 
   #kick(work: Work, mayJoin = true): void {
@@ -364,7 +362,7 @@ export class TrunkSync {
   #dueAt(): number {
     let due = this.#checkAt;
     if (this.#retryAt !== undefined) due = Math.min(due, this.#retryAt);
-    if (this.#unknownTrunkAt !== undefined) due = Math.min(due, this.#unknownTrunkAt);
+    else if (this.#unknownTrunkAt !== undefined) due = Math.min(due, this.#unknownTrunkAt);
     for (const failure of this.#epoch?.failures.values() ?? []) {
       // While whole runs fail, their back-off decides.
       if (!failure.permanent && this.#retryAt === undefined) due = Math.min(due, failure.nextAt);
@@ -381,12 +379,13 @@ export class TrunkSync {
         if (now < this.#dueAt()) return this.#schedule();
         const check = now >= this.#checkAt;
         if (check) this.#checkAt = this.#nextCheck();
-        if (this.#unknownTrunkAt !== undefined && now >= this.#unknownTrunkAt) {
+        const unknownTrunk = this.#unknownTrunkAt !== undefined && now >= this.#unknownTrunkAt;
+        if (unknownTrunk) {
           this.#unknownTrunkAt = undefined;
           this.#lastUnknownTrunk = now;
         }
         const owed = this.#owed;
-        const onlyHint = !check && owed !== undefined && !owed.full;
+        const onlyHint = !check && !unknownTrunk && owed !== undefined && !owed.full;
         this.#startedByTimer = true;
         this.#kick({ full: !onlyHint, retryRejected: check, force: false, waiters: [] });
       },

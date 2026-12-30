@@ -619,6 +619,21 @@ describe('answers of the control API', () => {
     expect(edge.requests.every((r) => r.method === 'GET')).toBe(true);
   });
 
+  it('a deletion that fails is tried again, for numbers and for trunks', async () => {
+    const { edge, db, sync } = await synced();
+    db.trunks.delete('a');
+    db.dids.delete(number(1));
+    edge.fail({ method: 'DELETE', kind: 'answer', status: 500, code: 'internal_error', times: 2 });
+    await reported(sync.requestSync());
+    expect(edge.trunkIds).toEqual(['a', 'b']);
+    expect(sync.status().state).toBe('degraded');
+    await pass(20_000); // long before the next check
+    expect(edge.log('DELETE')).toHaveLength(4);
+    expect(edge.trunkIds).toEqual(['b']);
+    expect(edge.numbers).toEqual({ [number(2)]: 'b' });
+    expect(sync.status().state).toBe('synced');
+  });
+
   it('409 while a number still uses the trunk: tried again', async () => {
     const { edge, db, sync } = await synced();
     db.trunks.delete('a');
