@@ -131,7 +131,7 @@ export class GossipApiError extends GossipError {
     const { status, code, details } = fields;
     const dial = fields.operation === 'createCall';
     const unknown =
-      code === 'internal_error' ||
+      (code === 'internal_error' && !(dial && details['reason'] === 'invite_not_sent')) ||
       // The key belongs to an earlier dial, which may be ringing.
       (dial && code === 'idempotency_conflict') ||
       // Every answer of the edge carries its boot id. Without one, something in between answered.

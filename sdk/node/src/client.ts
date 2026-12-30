@@ -449,6 +449,8 @@ export class CallsApi {
    * restarted edge has forgotten the key and would dial a second time, so then the error is thrown
    * instead. The repeat also names that boot id in `X-Gossip-Expected-Boot-Id`, and an edge that
    * restarted after the check refuses it. Only an edge from before that header would dial again there.
+   * The first request goes without the header: no process has dialled for its key yet, so a restarted
+   * edge may, and with the header the first dial after every restart would be refused for nothing.
    */
   async create(request: CallCreateRequest, options: CreateCallOptions = {}): Promise<CreateCallResult> {
     const key = options.idempotencyKey ?? randomUUID();
@@ -692,7 +694,8 @@ function isAboutTheCall(error: GossipApiError): boolean {
     case 'rate_limited':
       return details['reason'] !== 'auth_failures';
     case 'internal_error':
-      return details['reason'] === 'invite_maybe_sent';
+      // Without a reason the edge cannot tell, or is an older one, which has dropped the key.
+      return details['reason'] === 'invite_maybe_sent' || details['reason'] === 'invite_not_sent';
     case 'not_found':
       return details['resource'] === 'trunk';
     case 'invalid_request':

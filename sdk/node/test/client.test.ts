@@ -596,6 +596,55 @@ describe('dialling', () => {
     expect(edge.callIds).toEqual([callId]);
   });
 
+  const notSent = { method: 'POST', kind: 'answer', status: 500, code: 'internal_error', details: { reason: 'invite_not_sent' } } as const;
+
+  it('a 500 before the INVITE is a refusal: nobody was called, and the same key may dial', async () => {
+    const { edge, client } = await ready();
+    edge.fail(notSent);
+    const error = await failure<GossipApiError>(client.calls.create(dial, { idempotencyKey: 'attempt-1' }));
+    expect(error).toMatchObject({
+      code: 'internal_error',
+      outcome: 'refused',
+      callbacksWillFollow: false,
+      retryable: true,
+      newKeyRequired: false,
+      callId: undefined,
+      bootIdBeforeDial: undefined,
+    });
+    expect((await client.calls.create(dial, { idempotencyKey: 'attempt-1' })).replayed).toBe(false);
+    expect(edge.callIds).toHaveLength(1);
+  });
+
+  it('the same as the answer to a repeat: the first request found the key free, too', async () => {
+    const { edge, client } = await ready();
+    edge.fail({ method: 'POST', kind: 'refuse' });
+    edge.fail(notSent);
+    const asked = client.calls.create(dial, { idempotencyKey: 'attempt-1', expectedBootId: edge.bootId });
+    expect(await settle(failure(asked))).toMatchObject({ code: 'internal_error', outcome: 'refused', bootIdBeforeDial: undefined });
+  });
+
+  it('but not when an older edge restarted before it said so', async () => {
+    const { edge, client } = await ready();
+    const before = edge.bootId;
+    edge.restart();
+    edge.fail(notSent);
+    // Its health answer was the old one; the answer to the dial names the new process.
+    edge.fail({ path: /health/, kind: 'answer', status: 200, body: JSON.stringify({ ...(await client.health()), boot_id: before }) });
+    const asked = client.calls.create(dial, { idempotencyKey: 'attempt-1', expectedBootId: before });
+    expect(await settle(failure(asked))).toMatchObject({ code: 'boot_changed', outcome: 'unknown' });
+  });
+
+  it.each([{}, { reason: 'something_new' }])('a 500 of a dial with details %j stays unknown', async (details) => {
+    const { edge, client } = await ready();
+    edge.fail({ ...notSent, details });
+    expect(await settle(failure(client.calls.create(dial)))).toMatchObject({
+      outcome: 'unknown',
+      callbacksWillFollow: 'unknown',
+      retryable: false,
+      bootIdBeforeDial: undefined,
+    });
+  });
+
   it('the same when the answer to it is lost and asked for', async () => {
     const { edge } = await ready();
     edge.fail({ method: 'POST', kind: 'invite_maybe_sent' });
