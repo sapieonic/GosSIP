@@ -177,3 +177,19 @@ func TestDrainToAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestDialledPanicKeepsTheCallID: the call is live when its view is converted, so a panic
+// there still says which call it is and that the INVITE left (ADR 0046).
+func TestDialledPanicKeepsTheCallID(t *testing.T) {
+	_, err := dialled(session.CallView{ID: "call_X"}, func(session.CallView) api.Call { panic("bug") })
+	var e *control.Error
+	if !errors.As(err, &e) || e.Code != core.ErrInternalError || !e.InviteMaybeSent || e.Details["call_id"] != "call_X" {
+		t.Fatalf("error %+v", err)
+	}
+	if _, ok := core.AsPanic(e.Err); !ok {
+		t.Errorf("cause %v", e.Err)
+	}
+	if c, err := dialled(session.CallView{ID: "call_X"}, func(v session.CallView) api.Call { return api.Call{Id: v.ID} }); err != nil || c.Id != "call_X" {
+		t.Errorf("without a panic: %+v, %v", c, err)
+	}
+}

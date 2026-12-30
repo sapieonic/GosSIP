@@ -117,8 +117,8 @@ func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject
 		return nil, &Error{Code: core.ErrIdempotencyConflict, Message: "the first request with this Idempotency-Key is still in progress",
 			RetryAfterS: 1, Details: map[string]any{"reason": "in_progress"}}
 	}
-	// abort is a no-op after finish; the deferred call also releases the marker if Dial
-	// panics, so the key never stays "in progress" forever.
+	// abort is a no-op after finish; the deferred call also releases the marker if the
+	// handler panics before the dial, so the key never stays "in progress" forever.
 	defer s.idem.abort(c, key)
 	resp := s.dial(ctx, c, req.Body)
 	if resp.storable {
@@ -127,30 +127,79 @@ func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject
 	return resp, nil
 }
 
-// dialResponse is a rendered POST /v1/calls outcome and whether it may be stored under an
-// Idempotency-Key (201, or an error produced after the INVITE was sent).
+// dialResponse is a rendered POST /v1/calls outcome and whether it is stored under an
+// Idempotency-Key: a 201, or an error after which an INVITE cannot be ruled out. A repeat
+// then replays it instead of calling the same person again (ADR 0046).
 type dialResponse struct {
 	*response
 	storable bool
 }
 
-func (s *Server) dial(ctx context.Context, c core.ConsumerID, body *api.CallCreateRequest) dialResponse {
+func (s *Server) dial(ctx context.Context, c core.ConsumerID, body *api.CallCreateRequest) (out dialResponse) {
 	if err := s.checkCallURLs(c, body); err != nil {
 		return dialResponse{response: s.errorResponse(ctx, err)}
 	}
+	callID := "" // the call Dial returned
+	defer func() {
+		// From here on nobody can tell whether an INVITE left before the panic.
+		if v := recover(); v != nil {
+			pe := core.NewPanicError("control", v)
+			pe.Log(s.log, "control: panic in a dial", "request_id", RequestIDFrom(ctx), "call_id", callID)
+			out = s.failedDial(ctx, c, inviteMaybeSent(callID, pe))
+		}
+	}()
 	// The dial outcome must be known even if the client goes away: once the INVITE is out,
 	// the result is stored for the Idempotency-Key. The manager bounds its own wait.
 	call, err := s.opts.Calls.Dial(context.WithoutCancel(ctx), c, *body)
 	if err != nil {
-		e := toError(scopeNotFound(err, "trunk", body.TrunkId))
-		return dialResponse{response: s.errorResponse(ctx, e), storable: postSendCodes[e.Code]}
+		return s.failedDial(ctx, c, toError(scopeNotFound(err, "trunk", body.TrunkId)))
 	}
+	callID = call.Id
 	resp, err := jsonResponse(http.StatusCreated, call)
 	if err != nil {
-		return dialResponse{response: s.errorResponse(ctx, err)}
+		return s.failedDial(ctx, c, inviteMaybeSent(callID, err))
 	}
 	resp.header.Set("Location", "/v1/calls/"+call.Id)
 	return dialResponse{response: resp, storable: true}
+}
+
+// inviteMaybeSent is the internal_error of a dial that failed when an INVITE could no longer
+// be ruled out. callID is "" when no call is known.
+func inviteMaybeSent(callID string, err error) *Error {
+	e := &Error{Code: core.ErrInternalError, Message: "internal error", InviteMaybeSent: true, Err: err}
+	if callID != "" {
+		e.Details = map[string]any{"call_id": callID}
+	}
+	return e
+}
+
+// failedDial renders the error of a dial and decides whether the key keeps it. The consumer
+// takes a 500 for a failure and will not hang up, so a call that may be left behind it is
+// ended here; its hangup callback follows as for any call.
+func (s *Server) failedDial(ctx context.Context, c core.ConsumerID, e *Error) dialResponse {
+	if e.InviteMaybeSent && e.Code == core.ErrInternalError {
+		d := map[string]any{"reason": "invite_maybe_sent"}
+		if id, ok := e.Details["call_id"].(string); ok && id != "" {
+			d["call_id"] = id
+			go s.endCall(context.WithoutCancel(ctx), c, id)
+		}
+		e.Details = d
+	}
+	// guard:M69 an outcome after which an INVITE cannot be ruled out keeps the key
+	return dialResponse{response: s.errorResponse(ctx, e), storable: postSendCodes[e.Code] || e.InviteMaybeSent}
+}
+
+// endCall hangs a call up, whatever is wrong with it. A call that has already ended is not
+// found, which is as good.
+func (s *Server) endCall(ctx context.Context, c core.ConsumerID, id string) {
+	defer func() {
+		if v := recover(); v != nil {
+			core.NewPanicError("control", v).Log(s.log, "control: panic ending a call after a failed dial", "call_id", id)
+		}
+	}()
+	if _, err := s.opts.Calls.Hangup(ctx, c, id); err != nil && toError(err).Code != core.ErrNotFound {
+		s.log.ErrorContext(ctx, "control: ending a call after a failed dial", "call_id", id, "error", err)
+	}
 }
 
 // errorResponse renders err like writeError, for handlers that must keep the rendered bytes.
