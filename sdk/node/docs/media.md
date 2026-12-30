@@ -56,7 +56,7 @@ server.on('upgrade', async (req, socket, head) => {
 **Does the server have other WebSockets**, of another carrier perhaps, or of a browser? Then the path check is what
 keeps them alive. Node.js passes each upgrade to every `upgrade` listener, and a `401` written to a socket that
 another listener has accepted breaks that call. If this is the only listener, answer 404 to other
-paths instead (`return refuse(404)`), or they hang. Do not add this listener next to a framework that handles all
+paths instead (`return refuse(404)`, further down where `refuse` exists), or they hang. Do not add this listener next to a framework that handles all
 upgrades itself, such as `@fastify/websocket`: use its routes.
 
 ### With Fastify
