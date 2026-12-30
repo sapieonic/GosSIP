@@ -561,7 +561,7 @@ export class TrunkSync {
     const names = disturbed.slice(0, 5).map(({ kind, id }) => `${kind} ${shown(kind, id)}`).join(', ');
     const text = `${disturbed.length} trunks or numbers were changed or deleted at the edge since this process pushed them (${names})`;
     this.#log[repeated ? 'warn' : 'info']({ items: disturbed.length, repeated }, `gossip: ${text}`);
-    if (repeated || (this.#isContested() && disturbed.some((d) => d.times > 0))) this.#contestedAt = monotonicMs();
+    if (repeated || this.#isContested()) this.#contestedAt = monotonicMs();
     if (!repeated) return;
     this.#error(new Error(`${text}, at ${CONFLICT_CHECKS} checks in a row or more: do two databases share the consumer?`), 'conflict');
   }

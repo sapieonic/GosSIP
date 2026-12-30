@@ -285,6 +285,30 @@ describe('somebody else changes what this process pushed', () => {
     expect(replica.errors).toEqual([]);
   });
 
+  it('is not counted when the application asks while a check is on its way', async () => {
+    const { edge, replica, sync } = await synced();
+    // The check joins with the request, and what it finds may be an edit that was just taken back.
+    edge.onRequest = (r) => void (r.path === '/v1/health' && sync.requestSync());
+    for (let i = 0; i < 5; i++) {
+      edge.removeTrunk('b');
+      await pass(sync.status().nextRunAt!.getTime() - Date.now() + 1);
+      expect(edge.trunkIds).toEqual(['a', 'b']);
+    }
+    expect(replica.errors).toEqual([]);
+  });
+
+  it('is not counted when a dial finds the trunk missing', async () => {
+    const { edge, replica } = await synced();
+    const request = { to: number(5), from: number(1), trunk_id: 'b', stream_url: 'wss://voice.example.com/media' };
+    for (let i = 0; i < 5; i++) {
+      edge.removeTrunk('b');
+      await expect(replica.client.calls.create(request)).rejects.toMatchObject({ code: 'not_found' });
+      await pass(11_000);
+      expect(edge.trunkIds).toEqual(['a', 'b']);
+    }
+    expect(replica.errors).toEqual([]);
+  });
+
   it('is not counted when the application asked for the run', async () => {
     const { edge, replica, sync } = await synced();
     for (let i = 0; i < 5; i++) {

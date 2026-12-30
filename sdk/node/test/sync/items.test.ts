@@ -175,7 +175,7 @@ describe('changes on the edge', () => {
   });
 
   it('leaves numbers alone when the source does not mention them', async () => {
-    const { edge, db, sync } = setUp({ source: async () => ({ trunks: db.read().trunks }) });
+    const { edge, db, replica, sync } = setUp({ source: async () => ({ trunks: db.read().trunks }) });
     edge.setTrunk('a', trunk());
     edge.setTrunk('old', trunk());
     edge.setDid(number(1), { trunk_id: 'a' });
@@ -185,6 +185,9 @@ describe('changes on the edge', () => {
     await settle();
     expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(2)]: 'old' });
     expect(sync.status().problems).toMatchObject([{ kind: 'trunk', id: 'old', status: 'blocked', code: 'conflict' }]);
+    // It is said once, not at every check.
+    await pass(3 * CHECK);
+    expect(replica.results.filter((r) => r.id === 'old')).toHaveLength(1);
     edge.removeDid(number(2));
     await pass(CHECK);
     expect(edge.trunkIds).toEqual(['a']);
