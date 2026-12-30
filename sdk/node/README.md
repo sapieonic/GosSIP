@@ -286,6 +286,9 @@ What to keep when you adapt it:
 - **Use shared stores** when you have more than one replica. `RedisNonceStore` and `RedisEventStore` take an `ioredis`
   client. The memory stores are for one process and for tests.
 - **Answer 2xx to events you do not know** (`event.event === 'unknown'`). New ones may be added.
+- **Refuse media sockets once the registry is closed** (`media.isClosed`), as above: the edge then tries again and finds
+  another replica. Accepting and closing them uses up a call's reconnects within milliseconds. `media.hasEnded(callId)` tells
+  whether a call is really over; an `ended` event with cause `lost` only means that this process no longer has it.
 - **Start the sync when the server listens.** It does not matter whether the edge is up yet.
 
 ## What happens when…
