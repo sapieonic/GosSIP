@@ -270,6 +270,21 @@ describe('sending', () => {
     t.socket.drop();
   });
 
+  it('takes exactly 2 s in pieces of any size: their fractions of a millisecond do not add up to a refusal', async () => {
+    const t = open();
+    for (const size of [37, 53, 111, 159, 161, 1023]) {
+      for (const pause of [0.1, 3333.3, 777.7]) {
+        await vi.advanceTimersByTimeAsync(pause);
+        t.session.clear();
+        for (let left = 16_000; left > 0; left -= size) {
+          expect(t.session.sendAudio(Buffer.alloc(Math.min(left, size)))).toBe('sent');
+        }
+        expect(t.session.sendAudio(Buffer.alloc(16))).toBe('queue_full');
+      }
+    }
+    t.socket.drop();
+  });
+
   it('never refuses audio for which the edge has room, whatever was sent before', async () => {
     const next = random(815);
     for (let run = 0; run < 40; run++) {
