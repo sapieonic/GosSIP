@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/sapieonic/gossip/internal/callbacks"
 	"github.com/sapieonic/gossip/internal/core"
 	"github.com/sapieonic/gossip/internal/limits"
 	"github.com/sapieonic/gossip/internal/recording"
@@ -82,6 +83,9 @@ type call struct {
 	panics    int                 // panics recovered in the actor (panics.go)
 
 	ringTimeout, maxDuration time.Duration
+
+	final     callbacks.Event // the final callback, kept for a repeat with the same event_id
+	finalSent bool            // the final callback is out, or the call must have none
 
 	// SIP state.
 	sipCallID string

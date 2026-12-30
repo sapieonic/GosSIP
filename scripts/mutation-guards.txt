@@ -157,3 +157,5 @@ M68     | internal/control/handlers_calls.go | // guard:M68 | s/if \*want != s\.
 M69     | internal/control/handlers_calls.go | // guard:M69 | s/postSendCodes\[e\.Code\] \|\| e\.InviteMaybeSent/postSendCodes[e.Code]/ | ./internal/control | ^(TestIdempotencyPanicInDialKeepsKey|TestDialAnswerThatCannotBeRendered)$
 M70     | internal/session/panics.go | // guard:M70 | s/if c\.inviteTried \{/if false {/ | ./internal/session | ^(TestDialFailureAfterInviteEndsTheCall|TestInvitePanicIsNotNotSent)$
 M71     | internal/sip/dialog/layer.go | // guard:M71 | s/if v := recover\(\); v != nil \{/if v := any(nil); v != nil {/ | ./internal/sip/dialog | ^TestInvitePanicReturnsTheDialog$
+M72     | internal/session/call_end.go | // guard:M72 | s/if c\.finalSent \{/if false {/ | ./internal/session | ^(TestFinalCallbackAfterPanic|TestPanicBeforeInvite)$
+M73     | internal/session/panics.go | // guard:M73 | s/if c\.in2 != nil && !c\.answered && !c\.in2\.accepted \{/if false {/ | ./internal/session | ^TestInboundPanicTwiceStillAnswers$

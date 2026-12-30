@@ -241,13 +241,24 @@ func (c *call) emitAnswer() {
 		AnsweredAt: callbacks.At(c.answeredAt), RingMS: ring})
 }
 
+// emitHangup emits the call's final callback. finish runs again when it panicked, so the
+// callback counts as sent only once Emit has returned: a panic inside Emit repeats it rather
+// than lose it, because a consumer that hears of no end keeps the call open for ever. The
+// repeat is the same event, and consumers drop a second one with the same event_id.
 func (c *call) emitHangup(v CallView) {
-	if c.in2 != nil {
-		c.emit(&callbacks.InboundStatus{Envelope: c.envelope(), DID: c.did, Leg: c.leg(), Outcome: c.outcome(v),
-			Offer: c.in2.stats.Summary(c.in2.ans)})
+	if c.finalSent { // guard:M72 a panic later in finish does not send a second final callback
 		return
 	}
-	c.emit(&callbacks.Hangup{Envelope: c.envelope(), Leg: c.leg(), Outcome: c.outcome(v)})
+	if c.final == nil {
+		if c.in2 != nil {
+			c.final = &callbacks.InboundStatus{Envelope: c.envelope(), DID: c.did, Leg: c.leg(), Outcome: c.outcome(v),
+				Offer: c.in2.stats.Summary(c.in2.ans)}
+		} else {
+			c.final = &callbacks.Hangup{Envelope: c.envelope(), Leg: c.leg(), Outcome: c.outcome(v)}
+		}
+	}
+	c.emit(c.final)
+	c.finalSent = true
 }
 
 // outcome is the end-of-call part of hangup and inbound-status.
