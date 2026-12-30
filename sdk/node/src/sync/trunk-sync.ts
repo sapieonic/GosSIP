@@ -581,7 +581,7 @@ export class TrunkSync {
     this.#invalid = all;
     if (items.length === 0) return;
     const some = names.slice(0, 5).join(', ') + (names.length > 5 ? ', ...' : '');
-    const text = `the source returned ${items.length} entries that cannot be used, and nothing they may stand for is deleted (${some})`;
+    const text = `the source returned ${items.length} entries that cannot be used (${some})`;
     this.#log.error({ entries: items.length }, `gossip: ${text}`);
     this.#error(new Error(text), 'invalid_source');
   }

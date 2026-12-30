@@ -61,7 +61,7 @@ export type SyncErrorPhase =
   /** The source threw, hung, or did not return lists. */
   | 'source'
   | 'empty_source'
-  /** The source returned entries that cannot be used. What they may be about is not deleted. */
+  /** The source returned entries that cannot be used. What they may be about stays on the edge, except a number whose trunk goes. */
   | 'invalid_source'
   /** The token belongs to another consumer than `consumer`. Nothing is written. */
   | 'consumer'
