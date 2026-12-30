@@ -4,7 +4,8 @@ import type { ErrorCode } from './types.js';
 /**
  * What a failed request did on the edge:
  *
- * - `refused`: the edge answered and did not do it.
+ * - `refused`: the edge answered and did not do it. For a dial, only an answer with the edge's own
+ *   boot id counts as one: a proxy that says 403 or 504 does not know what the edge did.
  * - `not_sent`: the request never reached the edge.
  * - `unknown`: it was sent, or may have been, and nothing says what became of it. A dial with this
  *   outcome may be ringing a phone right now.
@@ -18,6 +19,7 @@ export interface GossipErrorFields {
   retryable: boolean;
   retryAfterMs?: number | undefined;
   callbacksWillFollow?: boolean | 'unknown' | undefined;
+  callId?: string | undefined;
   bootId?: string | undefined;
   requestId?: string | undefined;
   traceId?: string | undefined;
@@ -49,6 +51,11 @@ export class GossipError extends Error {
   /** Boot id of the edge process that answered, when one did. */
   readonly bootId: string | undefined;
   /**
+   * For a failed dial: the call the edge made for it, when its answer says so. With outcome `unknown`
+   * the call may be ringing; its `hangup` follows, and `calls.get` and `calls.hangup` work with it.
+   */
+  readonly callId: string | undefined;
+  /**
    * For a dial with outcome `unknown`: the edge process that has the Idempotency-Key, if it got the
    * request. Give it to `calls.create` as `expectedBootId`, with the same key, to ask again later
    * what became of the dial. `undefined` when asking again could place a second call.
@@ -66,6 +73,7 @@ export class GossipError extends Error {
     this.retryable = fields.retryable;
     this.retryAfterMs = fields.retryAfterMs;
     this.callbacksWillFollow = fields.callbacksWillFollow ?? false;
+    this.callId = fields.callId;
     this.bootId = fields.bootId;
     this.bootIdBeforeDial = undefined;
     this.requestId = fields.requestId;
@@ -122,17 +130,23 @@ export class GossipApiError extends GossipError {
   constructor(fields: GossipApiErrorFields) {
     const { status, code, details } = fields;
     const dial = fields.operation === 'createCall';
-    const inProgress = code === 'idempotency_conflict' && details['reason'] === 'in_progress';
-    // 500 on a dial says nothing about whether the INVITE went out.
-    const unknown = code === 'internal_error';
+    const reason = details['reason'];
+    const unknown =
+      code === 'internal_error' ||
+      // The key belongs to an earlier dial, which may be ringing. Only the refusal of a dial that was
+      // meant for another process says that nothing happened.
+      (dial && code === 'idempotency_conflict' && reason !== 'boot_id_mismatch') ||
+      // Every answer of the edge carries its boot id. Without one, something in between answered.
+      (dial && fields.bootId === undefined);
     super(`${fields.operation}: ${status} ${code}: ${fields.message}`, {
       code,
       operation: fields.operation,
       outcome: unknown ? 'unknown' : 'refused',
-      // The edge forgets the key of a dial that ended in a 500, so a repeat is a new call.
+      // Blindly repeating a dial that may have gone out can ring the same phone twice.
       retryable: !(dial && unknown) && isRetryable(status, code, details),
       retryAfterMs: fields.retryAfterMs,
-      callbacksWillFollow: dial && (unknown || inProgress) ? 'unknown' : false,
+      callbacksWillFollow: dial && unknown ? 'unknown' : false,
+      callId: dial && typeof details['call_id'] === 'string' ? details['call_id'] : undefined,
       bootId: fields.bootId,
       requestId: fields.requestId,
       traceId: fields.traceId,
@@ -142,6 +156,7 @@ export class GossipApiError extends GossipError {
     this.details = redactJson(details) as Record<string, unknown>;
     this.newKeyRequired =
       dial &&
+      !unknown &&
       (code === 'auth_rejected' ||
         code === 'refused' ||
         code === 'not_sent' ||
@@ -230,11 +245,11 @@ export class GossipResponseError extends GossipError {
     problem: string,
     context: { bootId?: string | undefined; requestId?: string | undefined; traceId?: string | undefined },
   ) {
-    const dialMayBeUp = operation === 'createCall' && code === 'malformed_response';
+    const dialMayBeUp = operation === 'createCall' && (code === 'malformed_response' || context.bootId === undefined);
     super(`${operation}: ${code} (HTTP ${status}): ${problem}`, {
       code,
       operation,
-      outcome: code === 'unexpected_redirect' ? 'refused' : 'unknown',
+      outcome: code === 'unexpected_redirect' && !dialMayBeUp ? 'refused' : 'unknown',
       retryable: !dialMayBeUp && (status >= 500 || status === 429 || status === 408 || (status >= 200 && status < 300)),
       callbacksWillFollow: dialMayBeUp ? 'unknown' : false,
       ...context,

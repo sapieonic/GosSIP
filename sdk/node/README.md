@@ -306,6 +306,9 @@ What to keep when you adapt it:
 - **Refuse media sockets once the registry is closed** (`media.isClosed`), as above: the edge then tries again and finds
   another replica. Accepting and closing them uses up a call's reconnects within milliseconds. `media.hasEnded(callId)` tells
   whether a call is really over; an `ended` event with cause `lost` only means that this process no longer has it.
+- **On a server that has other WebSocket paths, leave those alone.** The example owns its server and answers 404 to every foreign
+  upgrade. Node.js calls all `upgrade` listeners for each request, so on a shared server yours must return without touching the
+  socket when the path is not its own; otherwise it breaks the sockets of the others.
 - **Start the sync when the server listens.** It does not matter whether the edge is up yet.
 
 ## What happens when…
@@ -345,7 +348,7 @@ dial, for up to 15 s (`recoverMs`). If it cannot find out, or the edge says no, 
 
 | `outcome` | Meaning | What to do |
 |---|---|---|
-| `refused` | The edge answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. |
+| `refused` | The edge itself answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. |
 | `not_sent` | The request did not reach the edge. | Dial again. |
 | `unknown` | Nobody knows. The phone may be ringing. | Keep the call open. You may ask again as below; do not dial with a new key until you know. |
 
@@ -359,14 +362,25 @@ then reads the edge's boot id afresh:
   with the old process.
 - There is no usable answer: `GossipRepeatError` with code `unanswered`. The call is as unknown as before.
 
-`bootIdBeforeDial` is missing when asking again could place a second call: after `internal_error`, for which the edge drops the
-key, and when the client had not had any answer from the edge before the dial. (Ask `gossip.health()` once at start, or
+`bootIdBeforeDial` is missing when asking again could place a second call or cannot tell anything, as the table shows, and
+when the client had not had any answer from the edge before the dial. (Ask `gossip.health()` once at start, or
 run `TrunkSync` on the same client.) Do not use `gossip.bootId` in its place: it is what the *last* answer
 said, and does not change when the edge restarts but when the client hears of it.
 
-**What stays possible:** the edge restarts after the SDK has read the boot id and before the repeated dial arrives. That is a few
-milliseconds, but the edge offers no way to tie a dial to a boot id, so the phone can then ring a second time. If that must not
-happen, set `recover: false` and never repeat.
+These answers have the outcome `unknown`, too:
+
+| Answer | Why | Asking again |
+|---|---|---|
+| `409 idempotency_conflict`, `in_progress` | Another request with this key is still dialling. | Yes, with `bootIdBeforeDial`. |
+| `409 idempotency_conflict`, `body_mismatch` | The key was used for another request, and that call may be up. | No. You have used one key for two attempts. |
+| `500 internal_error`, `invite_maybe_sent` | The edge failed after it may have dialled. `error.callId` is the call, if there is one; the edge ends it and sends its `hangup`. | Safe, but you get the same answer. |
+| any other `500 internal_error` | An older edge does not say whether it had dialled. | No: it has dropped the key. |
+| any error without the edge's `X-Gossip-Boot-Id` header, for example a gateway's 504 | Something between you and the edge answered. A proxy in front of the edge must pass this header on. | Yes, with `bootIdBeforeDial`; `create` does it by itself. |
+
+**A restart in between.** Every repeat also carries the boot id in `X-Gossip-Expected-Boot-Id`, so an edge that restarts after
+the check refuses it (`boot_changed`) instead of dialling a second time. An edge older than that header ignores it. With such
+an edge a restart in the few milliseconds between the check and the repeat can ring the phone twice; if that must
+not happen, set `recover: false` and never repeat, or upgrade the edge.
 
 `error.callbacksWillFollow` says whether to keep the call open and wait for its `hangup`. In doubt it is `'unknown'`,
 which is truthy.

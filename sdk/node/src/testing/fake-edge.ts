@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CALL_ID, E164, TRUNK_ID } from '../ids.js';
+import { BOOT_ID, CALL_ID, E164, TRUNK_ID } from '../ids.js';
 import { canonicalJson } from '../sync/desired.js';
 import type {
   Call,
@@ -58,9 +58,12 @@ export interface Fault {
    * - `refuse`: nothing listens, so the request certainly did not arrive.
    * - `hang`: no answer until the client gives up; the request is not carried out.
    * - `lose_response`: the request is carried out, then the connection breaks.
-   * - `answer`: `status` with the error `code`, or with the raw `body`.
+   * - `answer`: `status` with the error `code`, or with the raw `body`. A raw body comes from
+   *   something between you and the edge, so it has none of the edge's headers.
+   * - `invite_maybe_sent`: the edge fails after the INVITE. A dial that would have worked gets a 500
+   *   with `details.call_id`, the same again for the same key, and the edge ends the call.
    */
-  kind: 'refuse' | 'hang' | 'lose_response' | 'answer';
+  kind: 'refuse' | 'hang' | 'lose_response' | 'answer' | 'invite_maybe_sent';
   status?: number;
   code?: ErrorCode;
   retryAfterS?: number;
@@ -402,7 +405,7 @@ export class FakeEdge {
       throw new ConnectionProblem('ECONNRESET', 'read');
     }
     if (fault?.kind === 'answer') return this.#faultReply(fault);
-    const reply = this.#route(request, url.searchParams);
+    const reply = this.#route(request, url.searchParams, fault?.kind === 'invite_maybe_sent');
     if (fault?.kind === 'lose_response') throw new ConnectionProblem('ECONNRESET', 'read');
     return reply;
   }
@@ -420,7 +423,7 @@ export class FakeEdge {
     const status = fault.status ?? 500;
     const reply = fault.code
       ? this.#error(status, fault.code, fault.details, fault.retryAfterS)
-      : { status, headers: this.#headers(), body: fault.body ?? '' };
+      : { status, headers: { 'content-type': 'application/json' }, body: fault.body ?? '' };
     return { ...reply, headers: { ...reply.headers, ...fault.headers } };
   }
 
@@ -457,7 +460,7 @@ export class FakeEdge {
     return this.#error(400, 'invalid_request', { field, problem });
   }
 
-  #route(request: FakeRequest, query: URLSearchParams): Reply {
+  #route(request: FakeRequest, query: URLSearchParams, inviteMaybeSent: boolean): Reply {
     const { method, path, headers, body } = request;
     if (path === '/v1/health' && !headers['authorization']) return this.#json(200, this.#health(false));
     if (headers['authorization'] !== `Bearer ${this.token}`) return this.#error(401, 'unauthorized');
@@ -475,7 +478,7 @@ export class FakeEdge {
           return this.#page(dids, (d) => d.number, query);
         }
         case 'POST calls':
-          return this.#dial(body as CallCreateRequest | undefined, headers['idempotency-key']);
+          return this.#dial(body as CallCreateRequest | undefined, headers, inviteMaybeSent);
         default:
           return this.#notFound('route', `${method} ${path}`);
       }
@@ -663,16 +666,23 @@ export class FakeEdge {
     return this.#json(old ? 200 : 201, did);
   }
 
-  #dial(request: CallCreateRequest | undefined, idempotencyKey: string | undefined): Reply {
+  #dial(request: CallCreateRequest | undefined, headers: Record<string, string>, inviteMaybeSent: boolean): Reply {
+    const idempotencyKey = headers['idempotency-key'];
+    const expectedBootId = headers['x-gossip-expected-boot-id'];
+    if (expectedBootId !== undefined && !BOOT_ID.test(expectedBootId)) return this.#invalid('X-Gossip-Expected-Boot-Id', 'pattern');
+    if (!request) return this.#invalid('body', 'invalid');
+    for (const field of ['to', 'from', 'trunk_id', 'stream_url'] as const) {
+      if (request[field] === undefined) return this.#invalid('body', 'required');
+    }
+    // Before the key is looked up, also while the edge drains.
+    if (expectedBootId !== undefined && expectedBootId !== this.bootId) {
+      return this.#error(409, 'idempotency_conflict', { reason: 'boot_id_mismatch' });
+    }
     const body = canonicalJson(request ?? null);
     const known = idempotencyKey === undefined ? undefined : this.#keys.get(idempotencyKey);
     if (known && known.body !== body) return this.#error(409, 'idempotency_conflict', { reason: 'body_mismatch' });
     if (known) return { ...known.reply, headers: { ...known.reply.headers, 'idempotent-replayed': 'true' } };
 
-    if (!request) return this.#invalid('body', 'invalid');
-    for (const field of ['to', 'from', 'trunk_id', 'stream_url'] as const) {
-      if (request[field] === undefined) return this.#invalid('body', 'required');
-    }
     if (!this.#trunks.has(request.trunk_id)) return this.#notFound('trunk', request.trunk_id);
     if (this.draining) return this.#error(503, 'draining', {}, 30);
     const call: Call = {
@@ -701,7 +711,9 @@ export class FakeEdge {
       duration_s: null,
     };
     this.#calls.set(call.id, { call, callbackUrl: request.callback_urls?.default, sequence: 0 });
-    const reply = this.#json(201, call, { location: `/v1/calls/${call.id}` });
+    const reply = inviteMaybeSent
+      ? this.#error(500, 'internal_error', { reason: 'invite_maybe_sent', call_id: call.id })
+      : this.#json(201, call, { location: `/v1/calls/${call.id}` });
     if (idempotencyKey !== undefined) this.#keys.set(idempotencyKey, { body, reply });
     return reply;
   }
