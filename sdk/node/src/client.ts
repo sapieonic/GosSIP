@@ -713,14 +713,14 @@ function didPath(operation: Operation, number: string): string {
 
 /**
  * Follows the boot id over answers that can arrive out of order. A slow answer of the old process
- * must not look like a second restart, so an id that was already replaced only counts when its
- * request began after the replacement was seen.
+ * must not look like another restart, so an answer changes the boot id only when its request
+ * began after the current one was seen. Should it have come from a newer process after all, the
+ * next request finds out.
  */
 class BootTracker {
   current: string | undefined;
   #clock = 0;
   #currentSince = 0;
-  readonly #retired: string[] = [];
 
   /** Marks the start of a request. */
   tick(): number {
@@ -730,11 +730,7 @@ class BootTracker {
   /** Records an answer; true when `current` changed. */
   see(bootId: string, startedAt: number): boolean {
     if (bootId === this.current) return false;
-    if (this.#retired.includes(bootId) && startedAt <= this.#currentSince) return false;
-    if (this.current !== undefined) {
-      this.#retired.push(this.current);
-      if (this.#retired.length > 16) this.#retired.shift();
-    }
+    if (this.current !== undefined && startedAt <= this.#currentSince) return false;
     this.current = bootId;
     this.#currentSince = this.#clock;
     return true;

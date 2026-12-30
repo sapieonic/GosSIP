@@ -11,7 +11,7 @@ function load(file: string): Schema {
 
 /**
  * Validates against `api/schemas/<ref>` (for example `ws-mark.json#/$defs/from_edge`) and returns
- * the first problem, or undefined. It covers the keywords the ws-*.json schemas use and throws on
+ * the first problem, or undefined. It covers the keywords the schemas in use need and throws on
  * any other, so a new keyword there cannot pass unchecked.
  */
 export function schemaProblem(ref: string, value: unknown): string | undefined {
@@ -58,6 +58,8 @@ function check(schema: Schema, v: unknown, file: string, at: string): string | u
       case 'title':
       case 'description':
       case 'examples':
+      case 'default':
+      case 'format': // an annotation in JSON Schema 2020-12
       case 'then':
       case 'else':
         break;
