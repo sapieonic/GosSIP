@@ -212,6 +212,9 @@ func (s *rtpSession) readLoop() {
 			continue
 		}
 		from := ua.AddrPort()
+		if isRTCP(buf[:n]) {
+			continue
+		}
 		var p rtp.Packet
 		if err := p.Unmarshal(buf[:n]); err != nil {
 			continue
@@ -219,6 +222,14 @@ func (s *rtpSession) readLoop() {
 		s.onPacket(&p, from)
 		s.call.t.notify()
 	}
+}
+
+// isRTCP reports whether b is an RTCP packet (RFC 5761 §4: packet types 192 to 223 where RTP has
+// the marker and payload type). They arrive here because the socket has any free port, which can
+// be the port after another call's, where the edge sends that call's RTCP. Read as RTP they
+// would be echoed as audio and shift the timestamps of the echo.
+func isRTCP(b []byte) bool {
+	return len(b) >= 2 && b[1] >= 192 && b[1] <= 223
 }
 
 func (s *rtpSession) onPacket(p *rtp.Packet, from netip.AddrPort) {
