@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { createVoiceService, type VoiceServiceOptions } from '../examples/voice-service.js';
-import { MEDIA_SUBPROTOCOL, MemoryEventStore, MemoryNonceStore, type NonceStore, streamAnswer } from '../src/index.js';
+import { type InboundOfferAnswer, MEDIA_SUBPROTOCOL, MemoryEventStore, MemoryNonceStore, type NonceStore, streamAnswer } from '../src/index.js';
 import { FakeEdge, newId, type SignedRequest, signRequest } from '../src/testing/index.js';
 import { fixture, freePort, number, readApi, recordingLogger, trunk } from './support.js';
 
@@ -105,7 +105,25 @@ describe('the voice service of the README', () => {
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.text)).toEqual({ action: 'stream', stream_url: 'wss://voice.example.com/media' });
     onOffer.mockRejectedValueOnce(new Error('database'));
-    expect(await post('/offers', sign('/offers', offer))).toEqual({ status: 503, text: '' });
+    const another = { ...offer, event_id: newId('evt') };
+    expect(await post('/offers', sign('/offers', another))).toEqual({ status: 503, text: '' });
+  });
+
+  it('decides once about an offer that arrives twice', async () => {
+    let decide = (_: InboundOfferAnswer) => {};
+    const onOffer = vi.fn<VoiceServiceOptions['onOffer']>(() => new Promise((resolve) => (decide = resolve)));
+    const { sign, post } = await setUp({ onOffer });
+    const offer = fixture('callback-inbound-offer');
+    // The second request comes while the first is still being answered, and once more after that.
+    const both = [post('/offers', sign('/offers', offer)), post('/offers', sign('/offers', offer))];
+    await vi.waitFor(() => expect(onOffer).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    decide(streamAnswer({ stream_url: 'wss://voice.example.com/media?n=1' }));
+    const [first, second] = await Promise.all(both);
+    expect(second).toEqual(first);
+    expect(first?.status).toBe(200);
+    expect(await post('/offers', sign('/offers', offer))).toEqual(first);
+    expect(onOffer).toHaveBeenCalledTimes(1);
   });
 
   it('refuses what is not signed for exactly this address', async () => {

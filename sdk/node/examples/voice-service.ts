@@ -60,6 +60,21 @@ export function createVoiceService(options: VoiceServiceOptions) {
 
   // --- Callbacks and offers ---
 
+  /**
+   * The edge sends an offer a second time, at once, when the connection broke before the answer. Both
+   * get the same answer, so `onOffer` runs once for a call. The second one can reach another replica:
+   * if `onOffer` writes something that must happen once, key it by `call_id` in your database.
+   */
+  const offers = new Map<string, ReturnType<typeof answerInboundOffer>>();
+  function answerOnce(offer: InboundOfferCallback): ReturnType<typeof answerInboundOffer> {
+    const known = offers.get(offer.event_id);
+    if (known) return known;
+    const answer = answerInboundOffer(offer, options.onOffer);
+    offers.set(offer.event_id, answer);
+    setTimeout(() => offers.delete(offer.event_id), 60_000).unref();
+    return answer;
+  }
+
   async function receive(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST' || (req.url !== '/events' && req.url !== '/offers')) {
       res.writeHead(404).end();
@@ -83,7 +98,7 @@ export function createVoiceService(options: VoiceServiceOptions) {
     }
     const event = parseCallback(rawBody);
     if (event.event === 'inbound-offer') {
-      const { status, body } = await answerInboundOffer(event, options.onOffer);
+      const { status, body } = await answerOnce(event);
       res.writeHead(status, { 'content-type': 'application/json' }).end(body && JSON.stringify(body));
       return;
     }
