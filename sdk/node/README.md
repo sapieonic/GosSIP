@@ -3,9 +3,9 @@
 Client library for the [GosSIP](https://github.com/sapieonic/GosSIP/blob/main/README.md) edge: the control API, signed callbacks, live audio, and a
 sync that keeps your trunks and numbers on the edge, whichever side restarts.
 
-Node.js 20 or newer, ES modules and CommonJS, no runtime dependencies. It knows the protocol and nothing else:
-your tenants, your database and your web framework stay yours. It is not published yet
-([ADR 0045](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0045-node-sdk.md)).
+Node.js 20 or newer (CI tests 24), ES modules and CommonJS, no runtime dependencies. It knows the protocol and nothing
+else: your tenants, your database and your web framework stay yours. MIT licence. The reasons for its design are in
+[ADR 0045](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0045-node-sdk.md).
 
 | | |
 |---|---|
@@ -20,7 +20,12 @@ The protocol itself is explained in the [consumer guide](https://github.com/sapi
 
 ## Install
 
-The package is not on npm yet. Pack it from a checkout and keep the tarball in your repository:
+```sh
+npm install @magick-comms/gossip-sdk
+```
+
+For a version that is not on npm, the first one included until it is published, pack a checkout and keep the tarball in
+your repository:
 
 ```sh
 cd sdk/node && npm ci && npm run build && npm pack      # writes magick-comms-gossip-sdk-0.1.0.tgz

@@ -145,7 +145,7 @@ the phase-0 checks on two real trunks ([`docs/spike-checklist.md`](docs/spike-ch
 * [`docs/production-readiness.md`](docs/production-readiness.md): go-live readiness review,
   verdict and the ordered checklist before the first real call.
 * [`docs/consumer-guide.md`](docs/consumer-guide.md): how Agency and voice-core integrate.
-* [`sdk/node/`](sdk/node/README.md): Node.js SDK for consumers (not published yet, ADR 0045).
+* [`sdk/node/`](sdk/node/README.md): Node.js SDK for consumers, `@magick-comms/gossip-sdk` (MIT, ADR 0045).
 * [`docs/spike-checklist.md`](docs/spike-checklist.md): phase-0 checks on real trunks.
 * [`docs/test-portal.md`](docs/test-portal.md): runbook of the browser test portal for staging
   (deploy, guided checks, export, teardown, local stack); design in
@@ -275,5 +275,6 @@ variable run `go test ./internal/config -run TestReadmeConfigTable -update`.
 
 ## Licence
 
-There is no LICENSE file yet. The owner will decide the licence; until then, all rights are
+The Node.js SDK in `sdk/node` is under the [MIT licence](sdk/node/LICENSE). The rest of the
+repository has no LICENSE file yet. The owner will decide its licence; until then, all rights are
 reserved.

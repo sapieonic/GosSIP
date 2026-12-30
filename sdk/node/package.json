@@ -2,8 +2,15 @@
   "name": "@magick-comms/gossip-sdk",
   "version": "0.1.0",
   "description": "Node.js client library for GosSIP, a SIP/RTP edge: control API, signed callbacks, trunk sync and media sessions.",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sapieonic/GosSIP.git",
+    "directory": "sdk/node"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "engines": {

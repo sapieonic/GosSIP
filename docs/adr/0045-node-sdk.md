@@ -1,6 +1,6 @@
-# 0045. A Node.js SDK in this repository, unpublished for now
+# 0045. A Node.js SDK in this repository
 
-- Status: Accepted; publishing and the licence are open (see below)
+- Status: Accepted
 - Date: 2026-12-30
 - Deciders: product owner, lead
 
@@ -35,9 +35,10 @@ trunk among good ones. Both known consumers run on Node.js.
    and guarantee nothing, since the edge has no fencing.
 6. **Its own version line**, from 0.1.0 in `sdk/node/package.json`, changed by hand. The `v*` tags and
    GitHub releases stay the edge's.
-7. **Not published**: `"private": true`, licence `UNLICENSED`, no publish workflow. The registry, whether
-   it is public and under which licence are still open: the owner approved the SDK, not yet its publication. Until then a consumer can use the tarball of `npm pack`.
-8. **Its CI does not block a release of the edge.** The jobs `sdk-node` (Node.js 20, 22, 24) and `sdk-node-e2e` run
+7. **A public package on npm under the MIT licence**, decided by the owner on 2026-12-30. The licence covers `sdk/node`
+   only. There is no publish workflow: a release is `npm publish` in `sdk/node` of an up-to-date `main`, after the version
+   in `package.json` was raised. `prepack` builds it.
+8. **Its CI does not block a release of the edge.** The jobs `sdk-node` and `sdk-node-e2e` run on Node.js 24,
    on every pull request and on `main`, and a failure fails the commit. The `release` job does not
    need them: no artefact of the edge contains the SDK, and an outage of the npm registry must not
    hold up a security fix.
@@ -48,8 +49,8 @@ trunk among good ones. Both known consumers run on Node.js.
 - **SDK commits also release the edge.** semantic-release looks at all commits, so `feat(sdk)` gives the edge a new
   minor version with an unchanged binary. That is noise, not harm, and is left as it is. But
   `feat(sdk)!` or a `BREAKING CHANGE` footer would give the edge a new *major* version: do not mark breaking SDK
-  changes that way while the SDK is unpublished. To be settled together with publishing, for example with a release rule for
-  the scope or a separate release configuration.
+  changes that way. State them in the SDK's own version and in the commit text. A release rule for the scope or a
+  separate release configuration would lift this.
 - `FakeEdge`, for the consumers' tests, repeats behaviour of the edge in TypeScript. The end-to-end run sends the
   same requests to both and compares the answers, which covers those requests and nothing else.
 - The safety check means one health request and two or more list requests per replica every 5 minutes, instead of a health
