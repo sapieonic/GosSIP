@@ -86,7 +86,7 @@ media.on('call', (call) => {
 
 media.on('orphan', ({ callId, endedBy }) => logger.warn({ call_id: callId, ended_by: endedBy }, 'late media socket'));
 
-// In your callback handler, for `hangup` and `inbound-status`:
+// In your callback handler, for `hangup` and `inbound-status` (examples/voice-service.ts has all of it):
 media.hangup(event.call_id, event.reason);
 ```
 
@@ -119,7 +119,7 @@ slow, `sendAudio` returns `backpressure`.
 **Mark names** should be used once per call. Names starting with `gossip-sdk:clip:` are refused.
 
 **There is no hang-up here.** Closing the socket, with any code, only makes the edge connect again. End
-a call with `DELETE /v1/calls/{id}`.
+a call with `gossip.calls.hangup(call.callId)` of the `GossipClient`.
 
 ### Clips
 
@@ -180,14 +180,14 @@ comes first:
 | `lost` | No new socket came to this process in time. | **Not known.** It may be on another replica. |
 | `shutdown` | You called `media.close()`. | Normally not |
 
-**Never bill, release a number or slot, or `DELETE` the call because of `lost` or `shutdown`.** Free what this process
-holds, and wait for the `hangup` (or `inbound-status`) callback, or ask `GET /v1/calls/{id}`.
+**Never bill, release a number or slot, or hang up the call because of `lost` or `shutdown`.** Free what this process
+holds, and wait for the `hangup` (or `inbound-status`) callback, or ask `gossip.calls.get(callId)`.
 
 With several replicas, a call can go from A to B and later back to A. By then A has ended it as `lost`. It
 then arrives at A as a new `call` event, with `start.resumed: true`, and has an `ended` of its own. So `ended` fires
 once per `call_id` and process, unless a lost call comes back. After `stop` or `hangup` a call does not come
 back: a socket for it is closed and reported as `orphan`. That is normally a socket that was only late. If it goes on, ask
-`GET /v1/calls/{id}` before you hang up.
+`gossip.calls.get(callId)` before you hang up.
 
 An ended call is remembered for 15 minutes (`rememberEndedMs`), longer than the edge repeats a callback. One callback can
 come much later: if the edge crashed, it sends `hangup` with `edge_restart` when it is started again, perhaps
@@ -195,7 +195,7 @@ much later. `media.hangup()` then gives a second `ended`, with `call: null`. **S
 idempotent by `call_id`**, as for every callback.
 
 A call whose first `start` here has `resumed: true` comes from another replica, or from before a restart. It arrives
-as a normal `call` event. Take it over, or end it with `DELETE /v1/calls/{id}`.
+as a normal `call` event. Take it over, or end it with `gossip.calls.hangup(callId)`.
 
 **Deploys.** In this order:
 
@@ -214,9 +214,5 @@ look before you log it.
 
 ## Tests
 
-`npm test` covers the module with a fake socket. To run it against the real edge and the
-simulated trunk (needs Go):
-
-```sh
-GOSSIP_MEDIA_EDGE_TEST=1 npx vitest run test/media/edge.test.ts
-```
+`npm test` covers the module with a fake socket and runs the set-up code above. `npm run test:e2e` runs it
+against the real edge and the simulated trunk (needs Go); there the signature of the upgrade is checked as well.
