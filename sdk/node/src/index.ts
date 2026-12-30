@@ -57,11 +57,12 @@ export {
   type SyncReport,
   type SyncResult,
   type SyncStatus,
-  TrunkSync,
-  type TrunkSyncOptions,
   type TrunkSource,
-} from './sync/trunk-sync.js';
+  type TrunkSyncOptions,
+} from './sync/types.js';
+export { TrunkSync } from './sync/trunk-sync.js';
 export type { TrunkSourceData } from './sync/desired.js';
+export * from './media/index.js';
 export { maskNumber } from './redact.js';
 export { SDK_VERSION } from './version.js';
 export type {

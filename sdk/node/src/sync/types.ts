@@ -1,0 +1,130 @@
+import type { GossipClient } from '../client.js';
+import type { Logger } from '../logger.js';
+import type { Health } from '../types.js';
+import type { TrunkSourceData } from './desired.js';
+
+/**
+ * Reads what the edge should have. Called for every run, sometimes twice, and must read the
+ * database each time: a cached answer lets this replica undo a newer edit. Throwing is safe and
+ * changes nothing on the edge; returning an incomplete list is not.
+ */
+export type TrunkSource = (context: { signal: AbortSignal }) => Promise<TrunkSourceData>;
+
+export interface SyncLock {
+  /** Resolves to a release function, or to `null` when another replica holds the lock. */
+  acquire(signal: AbortSignal): Promise<(() => Promise<void> | void) | null>;
+}
+
+export interface TrunkSyncOptions {
+  client: GossipClient;
+  source: TrunkSource;
+  /**
+   * Lets one replica at a time push. Optional: replicas agree without it. It saves duplicate
+   * work and does not make anything correct, because a lock with a lifetime can run out while its
+   * holder is paused, and the edge has no way to refuse the late holder.
+   */
+  lock?: SyncLock;
+  /** Safety check. Default 5 minutes; each wait is 75 to 100 % of it, so replicas spread out. */
+  checkIntervalMs?: number;
+  /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`. */
+  retryBaseMs?: number;
+  /** Default 30 s. */
+  retryMaxMs?: number;
+  /** Wait after a 401. Default 60 s: only a new token helps, and the edge throttles wrong ones. */
+  authRetryMs?: number;
+  /** Requests at the same time. Default 4. */
+  concurrency?: number;
+  /** Longest time the source may take. Default 30 s. */
+  sourceTimeoutMs?: number;
+  /** Delete trunks and numbers of this consumer that the source does not have. Default `true`. */
+  deleteUnknown?: boolean;
+  /**
+   * An empty list of trunks while the edge has some is more often a broken query than a wish.
+   * By default nothing is deleted then, and `onError` is told. `true` takes it literally.
+   */
+  allowEmpty?: boolean;
+  /** Boot id the application stored before it restarted, so that `onBootChange` covers that gap too. */
+  lastBootId?: string;
+  logger?: Logger;
+  /** An item was pushed, deleted or refused, or its state changed. Not called for "still the same". */
+  onResult?: (result: SyncResult) => void;
+  /** After every health answer: trunk states, drain state, boot id. */
+  onHealth?: (health: Health) => void;
+  /** The edge restarted. Every call of the old boot id is over. */
+  onBootChange?: (oldBootId: string, newBootId: string) => void;
+  onError?: (error: unknown, context: { phase: SyncErrorPhase }) => void;
+}
+
+export type SyncErrorPhase = 'edge' | 'auth' | 'source' | 'empty_source' | 'lock' | 'internal';
+
+export type SyncItemStatus =
+  /** The edge has it as the source wants it. */
+  | 'synced'
+  | 'deleted'
+  /** The edge refused it. Tried again when the data changes, the edge restarts, or the safety check runs. */
+  | 'rejected'
+  /** Did not work this time. Tried again soon. */
+  | 'failed'
+  /** Waits for another item: a number for its trunk, or a trunk to be deleted for its numbers. */
+  | 'blocked';
+
+export interface SyncResult {
+  kind: 'trunk' | 'did';
+  /** Trunk id, or the full number: mask it before you log it. */
+  id: string;
+  status: SyncItemStatus;
+  bootId: string;
+  /** Error code of the edge or of the SDK, for example `invalid_trunk_host` or `trunk_not_in_source`. */
+  code?: string | undefined;
+  /** `details.field`, `details.problem` and `details.reason` of the edge's error. */
+  field?: string | undefined;
+  problem?: string | undefined;
+  message?: string | undefined;
+  retryAt?: Date | undefined;
+}
+
+export interface SyncReport {
+  outcome:
+    | 'complete'
+    | 'unreachable'
+    | 'edge_error'
+    | 'unauthorized'
+    | 'source_error'
+    | 'internal_error'
+    | 'stopped';
+  bootId: string | undefined;
+  /** Trunks and numbers sent and accepted, and deleted, by this run. */
+  pushed: number;
+  deleted: number;
+  /** Items that are not as the source wants them. */
+  problems: number;
+}
+
+export interface SyncStatus {
+  state: 'stopped' | 'starting' | 'synced' | 'degraded' | 'failing';
+  bootId: string | undefined;
+  /** Every item was tried under the current boot id at least once. */
+  synced: boolean;
+  draining: boolean;
+  running: boolean;
+  lastCompleteAt: Date | undefined;
+  /** Outcome of the last run, and how many failed in a row. */
+  lastOutcome: SyncReport['outcome'] | undefined;
+  consecutiveFailures: number;
+  nextRunAt: Date | undefined;
+  /** The source was empty while the edge had trunks, so nothing was deleted. */
+  emptySource: boolean;
+  counts: Record<SyncItemStatus, number>;
+  /** The items that are not `synced`. */
+  problems: SyncResult[];
+}
+
+export interface RequestSyncOptions {
+  /** Try items again that the edge refused, although their data did not change. */
+  retryRejected?: boolean;
+  /**
+   * Push every trunk again, changed or not. The edge then resolves the hosts again; a trunk whose
+   * addresses changed is replaced and registers anew.
+   */
+  force?: boolean;
+}

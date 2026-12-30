@@ -1,0 +1,305 @@
+import { type GossipClient, isNotFound } from '../client.js';
+import { GossipApiError, GossipConnectionError, GossipError } from '../errors.js';
+import type { Did, DidConfig, Trunk, TrunkConfig } from '../types.js';
+import { didDiffers, pushedTrunk, type PutReason, trunkPutReason } from './compare.js';
+import type { Desired, DesiredItem } from './desired.js';
+import { asRunFailure, type Epoch, isUnknown, itemKey, jitter, type Run, type Work } from './run.js';
+import type { SyncItemStatus, SyncResult } from './types.js';
+
+const LOST_IN_A_ROW = 3;
+const ITEM_RETRY_MAX_MS = 60_000;
+/** `delete` is no digest, so a refused deletion is told apart from a refused push. */
+const DELETE = 'delete';
+
+export interface PassContext {
+  client: GossipClient;
+  run: Run;
+  epoch: Epoch;
+  concurrency: number;
+  deleteUnknown: boolean;
+  allowEmpty: boolean;
+  retryBaseMs: number;
+  /** No further request may start. */
+  over: () => boolean;
+  result: (result: SyncResult, acted: boolean) => void;
+  emptySource: (empty: boolean) => void;
+}
+
+/** Brings the edge from what it has to what the source wants, item by item. */
+export class Pass {
+  readonly #c: PassContext;
+  readonly #work: Pick<Work, 'retryRejected' | 'force'>;
+  readonly #desired: Desired;
+  /** What the edge has, kept up to date during the pass. */
+  readonly #edgeTrunks: Map<string, Trunk>;
+  readonly #edgeDids: Map<string, Did>;
+  #writes = 0;
+
+  constructor(context: PassContext, work: Pick<Work, 'retryRejected' | 'force'>, desired: Desired, trunks: Trunk[], dids: Did[]) {
+    this.#c = context;
+    this.#work = work;
+    this.#desired = desired;
+    this.#edgeTrunks = new Map(trunks.map((t) => [t.id, t]));
+    this.#edgeDids = new Map(dids.map((d) => [d.number, d]));
+  }
+
+  /** Resolves to the number of changes that were made, or may have been. */
+  async run(): Promise<number> {
+    const { trunks, invalid, unidentified } = this.#desired;
+    const held = (kind: 'trunk' | 'did') => new Set(invalid.filter((i) => i.kind === kind).map((i) => i.id));
+    const heldTrunks = held('trunk');
+    const heldDids = held('did');
+
+    const nothingWanted = trunks.size === 0 && !invalid.some((i) => i.kind === 'trunk');
+    const empty =
+      nothingWanted && !this.#c.allowEmpty && this.#c.deleteUnknown && this.#edgeTrunks.size + this.#edgeDids.size > 0;
+    this.#c.emptySource(empty);
+    const mayDelete = this.#c.deleteUnknown && !empty && !unidentified.trunk;
+    const mayDeleteDids = mayDelete && !unidentified.did;
+
+    this.#forgetGone(heldTrunks, heldDids);
+    for (const { kind, id, problem } of invalid) {
+      this.#report(kind, id, 'rejected', false, { code: problem });
+    }
+
+    // A number whose trunk the source does not have (any more) cannot work, and would keep that
+    // trunk from being deleted.
+    const wantedDids = new Map<string, DesiredItem<DidConfig>>();
+    for (const [number, item] of this.#desired.dids ?? []) {
+      const trunkId = item.config.trunk_id;
+      const known = trunks.has(trunkId) || heldTrunks.has(trunkId);
+      if (known || (!mayDeleteDids && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
+      else this.#report('did', number, 'rejected', false, { code: 'trunk_not_in_source' });
+    }
+
+    // Numbers go before the trunks they use, trunks come before the numbers that need them.
+    if (mayDeleteDids && this.#desired.dids) {
+      const gone = [...this.#edgeDids.keys()].filter((n) => !wantedDids.has(n) && !heldDids.has(n));
+      await this.#each(gone, (number) => this.#deleteDid(number));
+    }
+    const refused = await this.#putTrunks([...trunks]);
+    await this.#putDids([...wantedDids]);
+    if (mayDelete) {
+      const gone = [...this.#edgeTrunks.keys()].filter((id) => !trunks.has(id) && !heldTrunks.has(id));
+      const before = this.#edgeTrunks.size;
+      await this.#each(gone, (id) => this.#deleteTrunk(id));
+      if (refused.length > 0 && this.#edgeTrunks.size < before) {
+        // The limit was full with trunks that are gone now.
+        const again = new Set(refused.map(([id]) => id));
+        for (const id of again) this.#c.epoch.failures.delete(itemKey('trunk', id));
+        await this.#putTrunks(refused);
+        await this.#putDids([...wantedDids].filter(([, item]) => again.has(item.config.trunk_id)));
+      }
+    }
+    return this.#writes;
+  }
+
+  /** Items that are neither wanted nor on the edge leave the books. */
+  #forgetGone(heldTrunks: Set<string>, heldDids: Set<string>): void {
+    const { epoch } = this.#c;
+    const { trunks, dids, invalid } = this.#desired;
+    const invalidKeys = new Set(invalid.map((i) => itemKey(i.kind, i.id)));
+    const relevant = (key: string): boolean => {
+      if (invalidKeys.has(key)) return true;
+      const id = key.slice(key.indexOf(':') + 1);
+      return key.startsWith('trunk:')
+        ? trunks.has(id) || heldTrunks.has(id) || this.#edgeTrunks.has(id)
+        : (dids?.has(id) ?? false) || heldDids.has(id) || (dids !== undefined && this.#edgeDids.has(id));
+    };
+    for (const key of [...epoch.items.keys()]) if (!relevant(key)) epoch.items.delete(key);
+    for (const key of [...epoch.failures.keys()]) if (!relevant(key)) epoch.failures.delete(key);
+    for (const id of [...epoch.trunks.keys()]) if (!this.#edgeTrunks.has(id)) epoch.trunks.delete(id);
+  }
+
+  /** Resolves to the trunks that were refused because a limit is full. */
+  async #putTrunks(items: [string, DesiredItem<TrunkConfig>][]): Promise<[string, DesiredItem<TrunkConfig>][]> {
+    const { epoch, client, run } = this.#c;
+    const overLimit: [string, DesiredItem<TrunkConfig>][] = [];
+    await this.#each(items, async ([id, item]) => {
+      const onEdge = this.#edgeTrunks.get(id);
+      const pushed = epoch.trunks.get(id);
+      const reason: PutReason | undefined = this.#work.force
+        ? 'forced'
+        : trunkPutReason(item.config, item.digest, onEdge, pushed);
+      if (reason === undefined) {
+        // Somebody replaced it for a reason that is not ours to mend (its addresses changed).
+        if (pushed && onEdge) epoch.trunks.set(id, pushedTrunk(item.config, item.digest, onEdge, pushed.unstableDns));
+        this.#done('trunk', id, false);
+        return;
+      }
+      if (this.#isHeld('trunk', id, item.digest)) {
+        if (epoch.failures.get(itemKey('trunk', id))?.overLimit) overLimit.push([id, item]);
+        return;
+      }
+      const error = await this.#write(async () => {
+        const { value } = await client.trunks.put(id, item.config, { signal: run.writes.signal });
+        // Same settings and a new `updated_at`: if the addresses moved as well, this PUT was a needless
+        // replacement caused by the name server, and the next one would be too.
+        const movedByDns =
+          reason === 'replaced_elsewhere' &&
+          value.updated_at !== onEdge?.updated_at &&
+          value.resolved_addresses.join(',') !== onEdge?.resolved_addresses.join(',');
+        epoch.trunks.set(id, pushedTrunk(item.config, item.digest, value, (pushed?.unstableDns ?? false) || movedByDns));
+        this.#edgeTrunks.set(id, value);
+      });
+      if (error === undefined) {
+        run.pushed++;
+        this.#done('trunk', id, true);
+        return;
+      }
+      // The answer was lost, so what the edge has now is not known.
+      if (isUnknown(error)) epoch.trunks.delete(id);
+      if (isOverLimit(error)) overLimit.push([id, item]);
+      this.#failed('trunk', id, item.digest, error);
+    });
+    return overLimit;
+  }
+
+  async #putDids(items: [string, DesiredItem<DidConfig>][]): Promise<void> {
+    const { client, run } = this.#c;
+    await this.#each(items, async ([number, item]) => {
+      if (!didDiffers(item.config, this.#edgeDids.get(number))) {
+        this.#done('did', number, false);
+        return;
+      }
+      if (!this.#edgeTrunks.has(item.config.trunk_id)) {
+        this.#report('did', number, 'blocked', false, { code: 'trunk_not_on_edge' });
+        return;
+      }
+      if (this.#isHeld('did', number, item.digest)) return;
+      const error = await this.#write(async () => {
+        const { value } = await client.dids.put(number, item.config, { signal: run.writes.signal });
+        this.#edgeDids.set(number, value);
+      });
+      if (error !== undefined) return this.#failed('did', number, item.digest, error);
+      run.pushed++;
+      this.#done('did', number, true);
+    });
+  }
+
+  async #deleteDid(number: string): Promise<void> {
+    if (this.#isHeld('did', number, DELETE)) return;
+    const { client, run, epoch } = this.#c;
+    const error = await this.#write(() => client.dids.delete(number, { signal: run.writes.signal }));
+    if (error !== undefined && !isNotFound(error, 'did')) return this.#failed('did', number, DELETE, error);
+    this.#edgeDids.delete(number);
+    // There is room again for a number that was refused because the limit was full.
+    for (const [key, failure] of epoch.failures) {
+      if (failure.overLimit && key.startsWith('did:')) epoch.failures.delete(key);
+    }
+    this.#deleted('did', number, this.#desired.dids?.has(number) === true);
+  }
+
+  async #deleteTrunk(id: string): Promise<void> {
+    const numbers = [...this.#edgeDids.values()].filter((d) => d.trunk_id === id).length;
+    if (numbers > 0) {
+      this.#report('trunk', id, 'blocked', false, { code: 'conflict', message: `${numbers} numbers still use it` });
+      return;
+    }
+    if (this.#isHeld('trunk', id, DELETE)) return;
+    const { client, run, epoch } = this.#c;
+    const error = await this.#write(() => client.trunks.delete(id, { signal: run.writes.signal }));
+    if (error !== undefined && !isNotFound(error, 'trunk')) return this.#failed('trunk', id, DELETE, error);
+    this.#edgeTrunks.delete(id);
+    epoch.trunks.delete(id);
+    this.#deleted('trunk', id, false);
+  }
+
+  /** Runs `task` for every item, a few at a time, until something makes going on pointless. */
+  async #each<T>(items: T[], task: (item: T) => Promise<void>): Promise<void> {
+    const queue = items[Symbol.iterator]();
+    const worker = async () => {
+      for (let next = queue.next(); !next.done && !this.#c.over(); next = queue.next()) await task(next.value);
+    };
+    await Promise.all(Array.from({ length: Math.min(this.#c.concurrency, items.length) }, worker));
+  }
+
+  /** Sends one change. Resolves to its error, after noting what the error says about the whole run. */
+  async #write(send: () => Promise<unknown>): Promise<unknown> {
+    const { run } = this.#c;
+    try {
+      await send();
+      this.#writes++;
+      run.lostInARow = 0;
+      return undefined;
+    } catch (error) {
+      if (isUnknown(error)) this.#writes++;
+      if (error instanceof GossipConnectionError) {
+        // One time-out can be one slow name server; several in a row are the edge or the network.
+        if (++run.lostInARow >= LOST_IN_A_ROW || error.outcome === 'not_sent') run.failure ??= asRunFailure(error);
+      } else {
+        run.lostInARow = 0;
+        const throttled =
+          error instanceof GossipApiError && (error.status === 429 || (error.status === 503 && error.retryAfterMs !== undefined));
+        if (throttled || (error instanceof GossipApiError && error.status === 401)) run.failure ??= asRunFailure(error);
+      }
+      return error ?? new Error('unknown error');
+    }
+  }
+
+  /** An earlier failure of the same change that is not due again. */
+  #isHeld(kind: 'trunk' | 'did', id: string, digest: string): boolean {
+    const failure = this.#c.epoch.failures.get(itemKey(kind, id));
+    if (!failure || failure.digest !== digest || this.#work.retryRejected || this.#work.force) return false;
+    return failure.permanent || Date.now() < failure.nextAt;
+  }
+
+  #failed(kind: 'trunk' | 'did', id: string, digest: string, error: unknown): void {
+    // The process is gone or the run was called off: this says nothing about the item.
+    if (this.#c.run.bootChanged) return;
+    const { failures } = this.#c.epoch;
+    const key = itemKey(kind, id);
+    const before = failures.get(key);
+    const attempts = before?.digest === digest ? before.attempts + 1 : 1;
+    const permanent = isPermanent(error);
+    const asked = error instanceof GossipError ? (error.retryAfterMs ?? 0) : 0;
+    const wait = jitter(Math.min(ITEM_RETRY_MAX_MS, this.#c.retryBaseMs * 2 ** Math.min(attempts, 20)));
+    const nextAt = Date.now() + Math.max(wait, asked);
+    failures.set(key, { digest, permanent, attempts, nextAt, overLimit: isOverLimit(error) });
+    this.#report(kind, id, permanent ? 'rejected' : 'failed', true, {
+      ...problemOf(error),
+      ...(permanent ? {} : { retryAt: new Date(nextAt) }),
+    });
+  }
+
+  #done(kind: 'trunk' | 'did', id: string, acted: boolean): void {
+    this.#c.epoch.failures.delete(itemKey(kind, id));
+    this.#report(kind, id, 'synced', acted, {});
+  }
+
+  /** `refused`: the source has the item but it cannot be on the edge; that is its state, not `deleted`. */
+  #deleted(kind: 'trunk' | 'did', id: string, refused: boolean): void {
+    this.#c.run.deleted++;
+    this.#c.epoch.failures.delete(itemKey(kind, id));
+    if (!refused) this.#report(kind, id, 'deleted', true, {});
+  }
+
+  #report(
+    kind: 'trunk' | 'did',
+    id: string,
+    status: SyncItemStatus,
+    acted: boolean,
+    extra: Partial<Omit<SyncResult, 'kind' | 'id' | 'status' | 'bootId'>>,
+  ): void {
+    this.#c.result({ kind, id, status, bootId: this.#c.epoch.bootId, ...extra }, acted);
+  }
+}
+
+/** Whether trying the same again can only give the same answer. */
+function isPermanent(error: unknown): boolean {
+  if (!(error instanceof GossipError) || error.retryable) return false;
+  // 401 is about our token, and a 404 for a number means its trunk vanished just now.
+  if (error instanceof GossipApiError) return error.code !== 'unauthorized' && error.code !== 'not_found';
+  return error.code === 'invalid_input';
+}
+
+function isOverLimit(error: unknown): boolean {
+  return error instanceof GossipApiError && error.details['problem'] === 'limit_reached';
+}
+
+function problemOf(error: unknown): Pick<SyncResult, 'code' | 'field' | 'problem' | 'message'> {
+  if (!(error instanceof GossipError)) return { code: 'internal_error' };
+  const details: Readonly<Record<string, unknown>> = error instanceof GossipApiError ? error.details : {};
+  const text = (name: string) => (typeof details[name] === 'string' ? (details[name] as string) : undefined);
+  return { code: error.code, field: text('field'), problem: text('problem') ?? text('reason'), message: error.message };
+}

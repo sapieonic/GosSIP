@@ -1,0 +1,96 @@
+import { GossipApiError, GossipConnectionError, GossipError } from '../errors.js';
+import type { PushedTrunk } from './compare.js';
+import type { SyncErrorPhase, SyncReport, SyncResult } from './types.js';
+
+/** One request for work, or several merged into one. */
+export interface Work {
+  /** `false`: only look whether the boot id is still the one that was pushed to. */
+  full: boolean;
+  retryRejected: boolean;
+  force: boolean;
+  waiters: ((report: SyncReport) => void)[];
+}
+
+export interface Failure {
+  digest: string;
+  permanent: boolean;
+  attempts: number;
+  nextAt: number;
+  /** Refused because the consumer has as many as it may have; deleting another one helps. */
+  overLimit: boolean;
+}
+
+/** Everything that is only true for one process of the edge. */
+export class Epoch {
+  readonly trunks = new Map<string, PushedTrunk>();
+  readonly failures = new Map<string, Failure>();
+  readonly items = new Map<string, SyncResult>();
+  complete = false;
+
+  constructor(readonly bootId: string) {}
+}
+
+/** One run. */
+export class Run {
+  /** Ends reads: on stop, and when the edge process is gone. */
+  readonly reads = new AbortController();
+  /**
+   * Ends writes: only when the edge process is gone. A PUT given up while the edge works on it
+   * could land after the PUT of the next run and undo it.
+   */
+  readonly writes = new AbortController();
+  epoch: Epoch | undefined;
+  bootChanged = false;
+  stopped = false;
+  /** A failure that makes trying the other items pointless. */
+  failure: RunFailure | undefined;
+  lostInARow = 0;
+  pushed = 0;
+  deleted = 0;
+}
+
+export class RunFailure extends Error {
+  constructor(
+    readonly outcome: Exclude<SyncReport['outcome'], 'complete'>,
+    readonly phase: SyncErrorPhase,
+    readonly error: unknown,
+    readonly retryAfterMs?: number,
+  ) {
+    super(outcome);
+  }
+}
+
+export class BootChanged extends Error {}
+
+export function itemKey(kind: 'trunk' | 'did', id: string): string {
+  return `${kind}:${id}`;
+}
+
+export function emptyWork(): Work {
+  return { full: false, retryRejected: false, force: false, waiters: [] };
+}
+
+export function merge(into: Work, from: Work): Work {
+  into.full ||= from.full;
+  into.retryRejected ||= from.retryRejected;
+  into.force ||= from.force;
+  into.waiters.push(...from.waiters);
+  return into;
+}
+
+/** 50 to 100 % of a wait, so that replicas that failed together do not come back together. */
+export function jitter(ms: number): number {
+  return ms * (0.5 + Math.random() * 0.5);
+}
+
+export function isUnknown(error: unknown): boolean {
+  return error instanceof GossipError && error.outcome === 'unknown';
+}
+
+export function asRunFailure(error: unknown): RunFailure {
+  if (error instanceof RunFailure) return error;
+  if (error instanceof GossipApiError && error.status === 401) return new RunFailure('unauthorized', 'auth', error);
+  if (error instanceof GossipConnectionError) return new RunFailure('unreachable', 'edge', error);
+  if (error instanceof GossipError) return new RunFailure('edge_error', 'edge', error, error.retryAfterMs);
+  return new RunFailure('internal_error', 'internal', error);
+}
