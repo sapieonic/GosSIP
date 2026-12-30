@@ -102,7 +102,7 @@ type BridgeConfig struct {
 	// nil, the caller must have sent the start frame already.
 	Start *ws.Start
 	// Reconnect keeps Run going when the socket is lost (ADR 0027): the loss is reported
-	// on Lost, the play-out queue is flushed (pending marks are held, to be echoed cleared on
+	// on Lost, the play-out queue is flushed (the echoes of its marks are held, to be sent on
 	// the next socket), trunk audio and digits are dropped and counted, the trunk hears
 	// comfort silence, and the no-RTP timer and recorder tap carry on, until Resume hands
 	// over a new socket. Without it Run returns ErrStreamLost.
@@ -267,7 +267,7 @@ func (b *Bridge) Lost() <-chan error { return b.lost }
 
 // Resume hands Run a new socket after a loss. Run sends start on it (a copy, with
 // MediaTimeMS set to the call's media time; the caller sets Resumed and PreviousStreamID),
-// then every mark echo held since the loss (cleared=true), and bridges on. It does not
+// then every mark echo held since the loss, and bridges on. It does not
 // block; it fails with ErrResumePending if an earlier socket was not taken up yet. If Run
 // has returned the socket is never used; stopping it is the caller's job either way.
 func (b *Bridge) Resume(consumer ConsumerMedia, start *ws.Start) error {
@@ -382,7 +382,7 @@ func (b *Bridge) timedOut() bool {
 
 // enterGap handles a lost socket under Reconnect: the frames the consumer sent before the
 // loss are taken in, the play-out queue is flushed (its marks are parked as cleared echoes
-// for the next socket) and the loss is reported.
+// for the next socket, those with no audio left before them as played) and the loss is reported.
 func (b *Bridge) enterGap(recv <-chan ws.InFrame, lost error) {
 	var pending []ws.InFrame
 	for recv != nil {

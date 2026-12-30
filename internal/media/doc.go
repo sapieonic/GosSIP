@@ -37,7 +37,8 @@
 //
 // Reconnect (ADR 0027). With BridgeConfig.Reconnect a socket that drops (anything but the
 // edge's own Stop) does not end Run. The bridge flushes the play-out queue, parks the echoes
-// of the marks that were pending (cleared=true), reports the loss on Lost and keeps the
+// of the marks not echoed yet (cleared=true when the flush took audio queued before the mark,
+// cleared=false when none was left before it), reports the loss on Lost and keeps the
 // trunk side going: the trunk hears comfort silence, trunk audio and digits are dropped and
 // counted, the recorder tap and the no-RTP timer carry on, and the media clock keeps
 // advancing. Resume hands over the next socket: the bridge sends its start frame (timestamp

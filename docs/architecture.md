@@ -402,7 +402,8 @@ Key points (ADR 0005, 0023, 0025, 0027):
   comfort silence and drops (and counts) trunk audio, while the call actor redials `stream_url`
   with back-off for `GOSSIP_STREAM_RECONNECT_WINDOW` (default 10 s, at most 5 reconnects per
   call). A new socket gets a `start` with `resumed: true` and `previous_stream_id`, then the
-  held marks echoed `cleared: true`; if the window passes the call ends `stream_lost`.
+  echoes of the held marks (`cleared: true` where the drop flushed audio before the mark,
+  `cleared: false` where none was left); if the window passes the call ends `stream_lost`.
 * **Recorder tap.** Sees one trunk frame and one consumer frame (as played, silence included)
   per 20 ms tick, so the two channels stay aligned.
 

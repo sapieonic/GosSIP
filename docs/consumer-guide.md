@@ -328,7 +328,7 @@ Every message is one JSON text frame. Audio is **G.711 A-law**, 8000 Hz, mono, b
 | `media` | GosSIP → you | Exactly 160 bytes (20 ms) per frame, with `sequence` (per socket) and `timestamp` (ms of media time since the call's first `start`). |
 | `media` | you → GosSIP | `{"event":"media","payload":"<base64>"}`, 1–16000 bytes; any length, any pace up to 2 s ahead. |
 | `mark` | you → GosSIP | `{"event":"mark","name":"utterance-17"}` after some audio. |
-| `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` (`cleared: true`). |
+| `mark` | GosSIP → you | Echo when the audio before it has been sent to the trunk (`cleared: false`), or flushed by `clear` or a socket drop (`cleared: true`). |
 | `clear` | you → GosSIP | `{"event":"clear"}`: drop all queued audio now (barge-in). |
 | `dtmf` | GosSIP → you | One per digit (RFC 4733): `digit`, `duration_ms`. |
 | `stop` | GosSIP → you | Last frame, with `reason`; then close 1000. `remote_hangup`, `consumer_hangup`, `system_shutdown` (drain deadline only), or the call's own ending: `max_duration`, `media_timeout`, `ring_timeout`, `session_expired`, `stream_lost`, `stream_unavailable`, `transport_error`, `media_not_acceptable`, `fallback_played`, `internal_error` (the same reason as the `hangup` or `inbound-status` callback). |
@@ -374,10 +374,12 @@ Rules:
 * **Handling a resumed `start`.** The new socket's `start` has the same `call_id` and call
   fields, a new `stream_id`, `resumed: true`, `previous_stream_id` (the socket that dropped) and
   `timestamp` = the media time reached (`sequence` restarts at 1; `timestamp` continues, with a
-  gap for the time without a socket). Right after it, every mark that was still pending when
-  the socket dropped is echoed with `cleared: true`; each mark is echoed exactly once per call,
-  so do not wait for echoes the old socket may have lost: treat the drop as a `clear`. What
-  you do:
+  gap for the time without a socket). Right after it come the echoes of the marks GosSIP
+  had received but not echoed when the socket dropped, in order: `cleared: true` when the drop
+  flushed audio queued before the mark, `cleared: false` when no audio was left before it (you
+  sent it on an empty queue, or its audio had just been played). So read `cleared` on these echoes
+  too; do not assume it. Each mark is echoed at most once per call, so do not wait for
+  echoes the old socket may have lost: treat the drop as a `clear`. What you do:
   * key per-call state by `call_id`, not by connection, and attach the new connection to the
     live call (the upgrade carries `X-Gossip-Call-Id`, but trust the signed `start` frame);
   * handle it idempotently: a resumed `start` for a call you still run continues it (re-send

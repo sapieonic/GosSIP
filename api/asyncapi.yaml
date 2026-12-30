@@ -100,10 +100,12 @@ info:
     * On success the new socket starts with a `start` frame with the same `call_id` and the
       same call fields, a new `stream_id`, `resumed: true`, `previous_stream_id` (the
       `stream_id` of the socket that dropped) and `timestamp` = the media time reached; its
-      `sequence` restarts at 1. Right after `start`, every mark that was still pending at the
-      drop is echoed with `cleared: true`, in order. Each mark is echoed exactly once over the
-      call; an echo the edge had already written to the dropped socket is not repeated, even
-      if the consumer never read it. Then media flows as before.
+      `sequence` restarts at 1. Right after `start`, every mark the edge received but had not
+      echoed at the drop is echoed, in order: with `cleared: true` when the drop flushed audio
+      queued before it, with `cleared: false` when no audio was left before it (it was sent on
+      an empty queue, or its audio had just been played). Each mark is echoed exactly once over
+      the call; an echo the edge had already written to the dropped socket is not repeated,
+      even if the consumer never read it. Then media flows as before.
     * The reconnect is complete only when the new socket is alive: the consumer answered a
       ping (the edge pings as soon as a socket opens) or sent any frame. Until then the window
       that started at the drop keeps running; a resumed socket that dies before it is alive

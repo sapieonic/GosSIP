@@ -61,7 +61,7 @@
           "maxLength": 256
         },
         "cleared": {
-          "description": "true if the mark is echoed because a clear flushed the audio before it, false if that audio was played.",
+          "description": "true if the audio before the mark was flushed, by a clear or because the socket dropped (ADR 0027), or if the mark was echoed early because too many were pending; false if that audio was played or none was queued.",
           "type": "boolean"
         }
       }
