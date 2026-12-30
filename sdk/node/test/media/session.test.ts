@@ -271,7 +271,7 @@ describe('sending', () => {
   });
 
   it('takes exactly 2 s in pieces of any size: their fractions of a millisecond do not add up to a refusal', async () => {
-    const t = open();
+    const t = open({ idleTimeoutMs: 1e9 });
     for (const size of [37, 53, 111, 159, 161, 1023]) {
       for (const pause of [0.1, 3333.3, 777.7]) {
         await vi.advanceTimersByTimeAsync(pause);
