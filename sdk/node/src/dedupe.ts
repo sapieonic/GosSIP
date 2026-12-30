@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { checkNumber } from './options.js';
+import { DEFAULT_STORE_TIMEOUT_MS, within } from './time.js';
 
 export type EventClaim = 'claimed' | 'busy' | 'done';
 
@@ -28,6 +29,8 @@ export interface OnceOptions {
   ttlSeconds?: number;
   /** Longest time a handler may take before another delivery may try, in whole seconds. Default 60 s. */
   leaseSeconds?: number;
+  /** Longest wait for each answer of the store, in milliseconds. Default 1500; the edge waits 5 s in all. */
+  storeTimeoutMs?: number;
 }
 
 /**
@@ -38,7 +41,8 @@ export interface OnceOptions {
  * - `busy`: another delivery of the same event is being handled right now. Answer 503: if that one
  *   fails, the edge must send the event once more.
  *
- * An error of the handler gives the claim back and is thrown on: answer 5xx.
+ * An error of the handler gives the claim back and is thrown on: answer 5xx. So is an error of the
+ * store before the handler ran, or no answer from it in time.
  */
 export async function handleOnce(
   eventId: string,
@@ -48,22 +52,35 @@ export async function handleOnce(
   const { store } = options;
   const leaseSeconds = checkNumber('handleOnce', 'leaseSeconds', options.leaseSeconds ?? 60, { integer: true });
   const ttlSeconds = checkNumber('handleOnce', 'ttlSeconds', options.ttlSeconds ?? 86_400, { integer: true });
+  const waitMs = checkNumber('handleOnce', 'storeTimeoutMs', options.storeTimeoutMs ?? DEFAULT_STORE_TIMEOUT_MS);
+  const ask = <T>(call: () => Promise<T> | T): Promise<T> => within((async () => call())(), waitMs);
   const token = randomUUID();
-  const claim = await store.claim(eventId, leaseSeconds, token);
+  const claiming = (async () => store.claim(eventId, leaseSeconds, token))();
+  let claim: EventClaim;
+  try {
+    claim = await within(claiming, waitMs);
+  } catch (error) {
+    // Granted after all, a claim nobody works on would hold up the next delivery until its lease ends.
+    // An error does not say that it was not: a client with a time limit of its own rejects a command
+    // that Redis still carries out. The token makes sure that only this claim is given back.
+    const giveBack = (): Promise<void> => ask(() => store.release(eventId, token));
+    claiming.then((late) => (late === 'claimed' ? giveBack() : undefined), giveBack).catch(() => {});
+    throw error;
+  }
   if (claim === 'done') return 'duplicate';
   if (claim === 'busy') return 'busy';
   try {
     await handler();
   } catch (error) {
     try {
-      await store.release(eventId, token);
+      await ask(() => store.release(eventId, token));
     } catch {
       // The lease runs out by itself; the handler's error is the one that matters.
     }
     throw error;
   }
   try {
-    await store.complete(eventId, ttlSeconds);
+    await ask(() => store.complete(eventId, ttlSeconds));
   } catch {
     // The work is done, so the answer must be 2xx: an error here would make the edge send the
     // event again and the work would be done twice once the lease has run out.

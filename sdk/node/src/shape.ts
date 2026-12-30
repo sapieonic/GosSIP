@@ -88,6 +88,7 @@ export const healthShape = obj({
   version: str,
   boot_id: str,
   draining: bool,
+  consumer: optional(str),
   trunks: optional(arr(obj({ id: str, state: str, registration_state: str, active_channels: num }))),
 });
 

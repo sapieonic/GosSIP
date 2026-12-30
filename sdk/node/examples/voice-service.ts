@@ -49,6 +49,7 @@ export function createVoiceService(options: VoiceServiceOptions) {
   const gossip = new GossipClient({ baseUrl: options.edgeUrl, token: options.token, logger });
   const sync = new TrunkSync({
     client: gossip,
+    consumer,
     source: options.loadTrunks,
     logger,
     onBootChange: (oldBootId) => options.onEdgeRestart(oldBootId),
@@ -66,16 +67,17 @@ export function createVoiceService(options: VoiceServiceOptions) {
    * if `onOffer` writes something that must happen once, key it by `call_id` in your database.
    */
   const offers = new Map<string, ReturnType<typeof answerInboundOffer>>();
-  function answerOnce(offer: InboundOfferCallback): ReturnType<typeof answerInboundOffer> {
+  function answerOnce(offer: InboundOfferCallback, receivedAtMs: number): ReturnType<typeof answerInboundOffer> {
     const known = offers.get(offer.event_id);
     if (known) return known;
-    const answer = answerInboundOffer(offer, options.onOffer);
+    const answer = answerInboundOffer(offer, options.onOffer, { receivedAtMs });
     offers.set(offer.event_id, answer);
     setTimeout(() => offers.delete(offer.event_id), 60_000).unref();
     return answer;
   }
 
   async function receive(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const receivedAtMs = performance.now();
     if (req.method !== 'POST' || (req.url !== '/events' && req.url !== '/offers')) {
       res.writeHead(404).end();
       return;
@@ -98,13 +100,17 @@ export function createVoiceService(options: VoiceServiceOptions) {
     }
     const event = parseCallback(rawBody);
     if (event.event === 'inbound-offer') {
-      const { status, body } = await answerOnce(event);
+      const { status, body } = await answerOnce(event, receivedAtMs);
       res.writeHead(status, { 'content-type': 'application/json' }).end(body && JSON.stringify(body));
       return;
     }
-    // `edge-started` only starts a sync. An event this version does not know still gets its 2xx.
-    if (sync.handleCallback(event) || event.event === 'unknown') {
-      res.writeHead(204).end();
+    if (event.event === 'edge-started') {
+      // It only starts a sync. A replica that is not syncing says 503, and the edge tries again.
+      res.writeHead(sync.handleCallback(event) ? 204 : 503).end();
+      return;
+    }
+    if (event.event === 'unknown') {
+      res.writeHead(204).end(); // from a newer edge: still a 2xx, or it counts as an error there
       return;
     }
     if (event.event === 'hangup' || event.event === 'inbound-status') media.hangup(event.call_id, event.reason);
@@ -182,10 +188,10 @@ export function createVoiceService(options: VoiceServiceOptions) {
 
     /** For a deploy. Live calls go on: the edge connects their audio again, to a replica that still runs. */
     async stop(): Promise<void> {
-      await sync.stop();
-      const closed = new Promise((resolve) => server.close(resolve));
+      const closed = new Promise((resolve) => server.close(resolve)); // no new connections from here on
       media.close();
       server.closeIdleConnections();
+      await sync.stop(); // an `edge-started` on an open connection now gets 503
       await closed;
     },
   };

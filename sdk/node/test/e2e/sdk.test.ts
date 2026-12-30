@@ -178,6 +178,38 @@ describe('a voice service', () => {
     expect(next.bootId).not.toBe(bootId);
     await until(() => names(next.call.id).includes('hangup'));
   });
+
+  it('does not call twice when the edge restarts between the health check and the repeat', { timeout: 60_000 }, async () => {
+    const posts: string[] = [];
+    const restartAfterHealth: typeof fetch = async (url, init) => {
+      const post = init?.method === 'POST';
+      if (post) posts.push(String(new Headers(init.headers).get('x-gossip-expected-boot-id')));
+      const response = await fetch(url, init);
+      // The answer to the dial is lost, which makes the client ask again.
+      if (post && posts.length === 1) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      if (!post && posts.length === 1) {
+        await until(() => events.some((e) => e.event === 'answer' && e.client_ref === 'attempt-5'));
+        await edge.crash();
+        await edge.start();
+        // With its trunk back, the new process would dial.
+        await vi.waitFor(async () => expect((await onEdge()).trunks).toContain('sim'), { timeout: 15_000 });
+      }
+      return response;
+    };
+    const { boot_id: bootId } = await look.health();
+    const client = new GossipClient({ baseUrl: edge.control, token: TOKEN, fetch: restartAfterHealth });
+    await client.health(); // a boot id to compare with
+    const request = { to: PLAN.tone, from: FROM, trunk_id: 'sim', stream_url: `${publicUrl.replace('http', 'ws')}/media`, client_ref: 'attempt-5' };
+    const error = await client.calls.create(request, { idempotencyKey: 'attempt-5', recoverMs: 40_000 }).catch((e: unknown) => e);
+    expect(posts).toEqual(['null', bootId]);
+    expect(error).toMatchObject({ outcome: 'unknown', bootIdBeforeDial: undefined });
+    expect(await edge.metric('sip_control_idempotency_hits_total', 'boot_id_mismatch')).toBe(1);
+    expect(await edge.metric('sip_invites_total', 'outbound')).toBe(0);
+    // The one call there was, which ended with its process.
+    const lost = await until(() => events.find((e) => e.event === 'hangup' && e.client_ref === 'attempt-5'));
+    expect(lost).toMatchObject({ reason: 'edge_restart' });
+    expect(new Set(events.flatMap((e) => ('call_id' in e && e.client_ref === 'attempt-5' ? [e.call_id] : []))).size).toBe(1);
+  });
 });
 
 describe('TrunkSync', () => {
@@ -192,6 +224,7 @@ describe('TrunkSync', () => {
     // Nobody passes callbacks on to this one: edge-started is suppressed.
     sync = new TrunkSync({
       client: new GossipClient({ baseUrl: edge.control, token: TOKEN }),
+      consumer: CONSUMER,
       source: async () => ({
         trunks: [...wanted].map(([id, config]) => ({ id, config })),
         dids: [...numbers].map(([number, trunk_id]) => ({ number, config: { trunk_id } })),
@@ -266,5 +299,37 @@ describe('TrunkSync', () => {
     expect(problems['bad']).toMatchObject({ status: 'rejected', code: 'invalid_request', field: 'max_channels' });
     expect(problems['nowhere']).toMatchObject({ status: 'rejected', code: 'invalid_trunk_host', problem: 'no_addresses' });
     expect((await onEdge()).trunks).toEqual(['a', 'c', 'good']);
+  });
+});
+
+describe('the token of another consumer', () => {
+  it.each(['with trunks', 'empty'])('on an edge %s: asks for its health, and writes nothing', async (what) => {
+    for (const { number } of await look.dids.listAll()) await look.dids.delete(number);
+    for (const { id } of await look.trunks.listAll()) await look.trunks.delete(id);
+    if (what === 'with trunks') await look.trunks.put('theirs', trunk.config());
+    expect((await look.health()).consumer).toBe(CONSUMER);
+
+    const requests: string[] = [];
+    const errors: string[] = [];
+    const sync = new TrunkSync({
+      client: new GossipClient({
+        baseUrl: edge.control,
+        token: TOKEN,
+        fetch: (url, init) => {
+          requests.push(`${init?.method} ${new URL(String(url)).pathname}`);
+          return fetch(url, init);
+        },
+      }),
+      consumer: 'voice-core',
+      source: async () => ({ trunks: [{ id: 'ours', config: trunk.config() }], dids: [{ number: DID, config: { trunk_id: 'ours' } }] }),
+      onError: (_error, { phase }) => void errors.push(phase),
+    });
+    sync.start();
+    expect((await sync.requestSync()).outcome).toBe('wrong_consumer');
+    expect((await sync.requestSync({ force: true })).outcome).toBe('wrong_consumer');
+    await sync.stop();
+    expect(new Set(requests)).toEqual(new Set(['GET /v1/health']));
+    expect(new Set(errors)).toEqual(new Set(['consumer']));
+    expect(await onEdge()).toEqual({ trunks: what === 'empty' ? [] : ['theirs'], numbers: {} });
   });
 });

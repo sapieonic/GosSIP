@@ -52,14 +52,18 @@
     "build": "node scripts/build.mjs",
     "generate": "node scripts/generate.mjs",
     "generate:check": "node scripts/generate.mjs --check",
+    "prepack": "npm run build",
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:pack": "node scripts/pack-smoke.mjs"
   },
   "devDependencies": {
+    "@fastify/websocket": "11.3.8",
     "@types/node": "20.19.43",
     "@types/ws": "8.18.2",
+    "fastify": "5.12.10",
+    "js-yaml": "4.3.3",
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "vitest": "4.1.12",

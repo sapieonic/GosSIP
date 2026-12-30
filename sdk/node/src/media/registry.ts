@@ -10,6 +10,7 @@ import {
   type AudioEvent,
   type MediaErrorEvent,
   type MediaSessionOptions,
+  type MediaSessionStats,
   type SendResult,
 } from './session.js';
 import { systemClock, type MediaSocket, type MonotonicClock } from './socket.js';
@@ -186,6 +187,8 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   readonly history: SocketHistory;
   #start: StartFrame;
   #session: MediaSession | undefined;
+  /** Of the sockets before this one. */
+  #pastStats: MediaSessionStats | undefined;
   #unsubscribe: Array<() => void> = [];
   #grace: NodeJS.Timeout | undefined;
   #ended: MediaCallEnded | undefined;
@@ -218,6 +221,21 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   /** See {@link MediaSession.queuedMs}. */
   get queuedMs(): number {
     return this.#session?.queuedMs ?? 0;
+  }
+
+  /** See {@link MediaSession.bufferedAmount}. 0 while there is no socket. */
+  get bufferedAmount(): number {
+    return this.#session?.bufferedAmount ?? 0;
+  }
+
+  /** The totals of all sockets of this call, up to now. A `lost` call that comes back starts at 0. */
+  get stats(): MediaSessionStats {
+    const past = this.#pastStats;
+    const now = this.#session?.stats;
+    if (!past || !now) return (past ?? now)!; // A call begins with a socket.
+    const total = { ...now };
+    for (const key of Object.keys(total) as Array<keyof typeof total>) total[key] += past[key];
+    return total;
   }
 
   /** See {@link MediaSession.sendAudio}. `closed` while there is no socket: the audio is not kept. */
@@ -284,6 +302,7 @@ export class MediaCall extends SafeEmitter<MediaCallEvents> {
   /** Lets go of the socket. Returns the marks that will never be echoed on it. */
   #release(closeCode: number): readonly string[] {
     const session = this.#session;
+    this.#pastStats = this.stats;
     this.#session = undefined;
     for (const remove of this.#unsubscribe) remove();
     this.#unsubscribe = [];
@@ -411,7 +430,8 @@ export class MediaCallRegistry extends SafeEmitter<MediaCallRegistryEvents> {
 
   /**
    * Reports that a call is over, from its `hangup` or `inbound-status` callback. It may come
-   * before, during or after the call's socket, and more than once. Returns whether this is what
+   * before, during or after the call's socket, and more than once. A socket that is still open is
+   * closed at once. Returns whether this is what
    * ended the call here; false for a call that had ended here already, `lost` ones included.
    */
   hangup(callId: string, reason: string | null = null): boolean {

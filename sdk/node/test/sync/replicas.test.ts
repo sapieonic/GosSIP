@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DidConfig, SyncLock, TrunkConfig } from '../../src/index.js';
+import type { DidConfig, TrunkConfig } from '../../src/index.js';
 import { FakeEdge } from '../../src/testing/index.js';
 import { number, trunk } from '../support.js';
-import { CHECK, Database, gate, MINUTE, pass, random, Replica, reported, settle, setUp } from './support.js';
+import { CHECK, Database, gate, MINUTE, pass, random, Replica, reported, settle } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
 
@@ -19,7 +19,7 @@ async function two(options: ConstructorParameters<typeof Replica>[2] = {}) {
   return { edge, db, a, b };
 }
 
-describe('two replicas without a lock', () => {
+describe('two replicas', () => {
   it('a late writer finds and repairs its own stale write', async () => {
     const { edge, db, a, b } = await two();
     const held = gate();
@@ -98,123 +98,6 @@ describe('two replicas without a lock', () => {
     const before = edge.replacements;
     await pass(40 * CHECK);
     expect(edge.replacements).toBe(before);
-  });
-});
-
-describe('the lock', () => {
-  function sharedLock() {
-    let held = false;
-    let releases = 0;
-    const lock: SyncLock = {
-      acquire: async () => {
-        if (held) return null;
-        held = true;
-        return () => {
-          held = false;
-          releases++;
-        };
-      },
-    };
-    return { lock, take: () => (held = true), free: () => (held = false), isHeld: () => held, releases: () => releases };
-  }
-
-  it('that another replica holds delays the run, and the caller is told only when it is done', async () => {
-    const { lock, take, free, isHeld } = sharedLock();
-    const { edge, db, a } = await two({ lock });
-    // One of them had to wait for its first run.
-    await pass(3_000);
-    edge.requests.length = 0;
-    take();
-    db.trunks.set('main', trunk({ cps: 1 }));
-    let done = false;
-    void a.sync.requestSync().then(() => (done = true));
-    await pass(10_000);
-    expect(done).toBe(false);
-    expect(edge.log('PUT')).toEqual([]);
-    free();
-    await pass(2_000);
-    expect(done).toBe(true);
-    expect(edge.trunk('main')?.cps).toBe(1);
-    expect(isHeld()).toBe(false);
-  });
-
-  it('is given back when the run fails', async () => {
-    const { lock, isHeld, releases } = sharedLock();
-    const { sync } = setUp({ lock, source: () => Promise.reject(new Error('db')) });
-    sync.start();
-    await settle();
-    expect(releases()).toBe(1);
-    expect(isHeld()).toBe(false);
-  });
-
-  it.each([
-    ['fails', () => Promise.reject(new Error('redis down'))],
-    ['never answers', () => new Promise<never>(() => {})],
-  ])('that %s does not keep trunks off the edge', async (_name, acquire) => {
-    const { edge, db, replica, sync } = setUp({ lock: { acquire } });
-    db.trunks.set('main', trunk());
-    sync.start();
-    await pass(10_000);
-    expect(edge.trunkIds).toEqual(['main']);
-    expect(replica.errors).toMatchObject([{ phase: 'lock' }]);
-  });
-
-  it('that is granted too late is given back', async () => {
-    const held = gate();
-    const release = vi.fn();
-    const { sync } = setUp({ lock: { acquire: () => held.wait.then(() => release) } });
-    sync.start();
-    await pass(11_000);
-    held.open();
-    await settle();
-    expect(release).toHaveBeenCalledTimes(1);
-  });
-
-  it('that is never given back does not stop the sync', async () => {
-    const acquire = vi.fn(async () => () => new Promise<void>(() => {}));
-    const { edge, db, replica, sync } = setUp({ lock: { acquire } });
-    sync.start();
-    await settle();
-    db.trunks.set('main', trunk());
-    const report = sync.requestSync();
-    await pass(5_000);
-    expect(edge.trunkIds).toEqual(['main']);
-    expect(await reported(report, 5_000)).toMatchObject({ outcome: 'complete' });
-    expect(replica.errors.map((e) => e.phase)).toEqual(['lock', 'lock']);
-    expect(sync.status()).toMatchObject({ state: 'synced', running: false });
-  });
-
-  it('that is never free is waited for a minute, then left aside, and used again when it works', async () => {
-    let free = false;
-    const release = vi.fn();
-    const { edge, db, replica, sync } = setUp({ lock: { acquire: async () => (free ? release : null) } });
-    db.trunks.set('main', trunk());
-    sync.start();
-    const report = sync.requestSync();
-    await pass(55_000);
-    expect(edge.trunkIds).toEqual([]);
-    expect(await reported(report, 10_000)).toMatchObject({ outcome: 'complete' });
-    expect(edge.trunkIds).toEqual(['main']);
-    // It is said once, and the next run does not wait another minute.
-    db.trunks.set('main', trunk({ cps: 1 }));
-    await reported(sync.requestSync());
-    expect(edge.trunk('main')?.cps).toBe(1);
-    expect(replica.errors.map((e) => e.phase)).toEqual(['lock']);
-    expect(replica.logger.lines.filter((l) => /has been taken for 60 s/.test(l.message))).toHaveLength(1);
-    free = true;
-    await reported(sync.requestSync());
-    expect(release).toHaveBeenCalledTimes(1);
-  });
-
-  it('is not taken just to look at the boot id', async () => {
-    const acquire = vi.fn(async () => () => {});
-    const { edge, db, sync } = setUp({ lock: { acquire } });
-    db.trunks.set('main', trunk());
-    sync.start();
-    await settle();
-    sync.handleCallback(edge.edgeStarted('boot_01ARZ3NDEKTSV4RRFFQ69G5FAV'));
-    await settle();
-    expect(acquire).toHaveBeenCalledTimes(1);
   });
 });
 

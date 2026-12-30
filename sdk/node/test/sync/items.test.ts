@@ -175,7 +175,7 @@ describe('changes on the edge', () => {
   });
 
   it('leaves numbers alone when the source does not mention them', async () => {
-    const { edge, db, sync } = setUp({ source: async () => ({ trunks: db.read().trunks }) });
+    const { edge, db, replica, sync } = setUp({ source: async () => ({ trunks: db.read().trunks }) });
     edge.setTrunk('a', trunk());
     edge.setTrunk('old', trunk());
     edge.setDid(number(1), { trunk_id: 'a' });
@@ -185,6 +185,9 @@ describe('changes on the edge', () => {
     await settle();
     expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(2)]: 'old' });
     expect(sync.status().problems).toMatchObject([{ kind: 'trunk', id: 'old', status: 'blocked', code: 'conflict' }]);
+    // It is said once, not at every check.
+    await pass(3 * CHECK);
+    expect(replica.results.filter((r) => r.id === 'old')).toHaveLength(1);
     edge.removeDid(number(2));
     await pass(CHECK);
     expect(edge.trunkIds).toEqual(['a']);
@@ -234,8 +237,8 @@ describe('bad data', () => {
     expect(replica.outcomes).toEqual([
       `did:${number(1)} synced`,
       `did:${number(2)} blocked trunk_not_on_edge`,
-      'did:12 rejected invalid_input',
-      'trunk:bad id! rejected invalid_input',
+      'did:12 rejected invalid_id_in_source',
+      'trunk:bad id! rejected invalid_id_in_source',
       'trunk:good synced',
       'trunk:no-channels rejected invalid_request',
       'trunk:private rejected invalid_trunk_host',
@@ -470,7 +473,7 @@ describe('the source', () => {
       [number(1), 'rejected', 'not_serialisable'],
       ['b', 'rejected', 'not_serialisable'],
     ]);
-    expect(replica.errors).toEqual([]);
+    expect(replica.errors.map((e) => e.phase)).toEqual(['invalid_source']);
   });
 
   it('with the same id twice leaves that item alone', async () => {
@@ -551,6 +554,18 @@ describe('answers of the control API', () => {
     expect(edge.log('PUT')).toHaveLength(1);
   });
 
+  it.each([undefined, 'PUT'] as const)('429 for failed logins is about the token, not about the pace (%s)', async (method) => {
+    const { edge, db, replica, sync } = await synced({ concurrency: 1 });
+    db.trunks.set('a', trunk({ host: 'a.example.com', cps: 1 })).set('b', trunk({ host: 'b.example.com', cps: 1 }));
+    const details = { reason: 'auth_failures' };
+    edge.fail({ ...(method ? { method } : {}), kind: 'answer', status: 429, code: 'rate_limited', retryAfterS: 3, details, times: Infinity });
+    expect((await reported(sync.requestSync())).outcome).toBe('unauthorized');
+    expect(replica.errors).toMatchObject([{ phase: 'auth' }]);
+    const before = edge.requests.length;
+    await pass(25_000);
+    expect(edge.requests.length).toBe(before);
+  });
+
   it('429: waits as long as asked, then goes on', async () => {
     const { edge, db, sync } = await synced({ concurrency: 1 });
     for (let i = 0; i < 5; i++) db.trunks.set(`t${i}`, trunk());
@@ -605,6 +620,21 @@ describe('answers of the control API', () => {
     edge.fail({ kind: 'answer', status: 404, code: 'not_found', details: { resource: 'route' }, times: Infinity });
     expect((await reported(sync.requestSync())).outcome).toBe('edge_error');
     expect(edge.requests.every((r) => r.method === 'GET')).toBe(true);
+  });
+
+  it('a deletion that fails is tried again, for numbers and for trunks', async () => {
+    const { edge, db, sync } = await synced();
+    db.trunks.delete('a');
+    db.dids.delete(number(1));
+    edge.fail({ method: 'DELETE', kind: 'answer', status: 500, code: 'internal_error', times: 2 });
+    await reported(sync.requestSync());
+    expect(edge.trunkIds).toEqual(['a', 'b']);
+    expect(sync.status().state).toBe('degraded');
+    await pass(20_000); // long before the next check
+    expect(edge.log('DELETE')).toHaveLength(4);
+    expect(edge.trunkIds).toEqual(['b']);
+    expect(edge.numbers).toEqual({ [number(2)]: 'b' });
+    expect(sync.status().state).toBe('synced');
   });
 
   it('409 while a number still uses the trunk: tried again', async () => {

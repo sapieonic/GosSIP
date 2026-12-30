@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import type { MediaSocket } from '../../src/media/socket.js';
 
 const api = join(dirname(fileURLToPath(import.meta.url)), '../../../../api');
@@ -103,6 +104,85 @@ export const stopFrame = (sequence: number, reason = 'remote_hangup'): Record<st
   reason,
 });
 
+/**
+ * Plays out what the session sends the way the edge does (internal/media/playout.go): a queue of
+ * 100 frames that loses its oldest when full, one frame every 20 ms, marks echoed once reached.
+ */
+export class EdgePlayout {
+  readonly socket = new FakeSocket();
+  /** Messages are held back while this is set, as in a network stall. */
+  stalled = false;
+  played = 0;
+  dropped = 0;
+  silenceWhileBusy = 0;
+  maxQueue = 0;
+  #queue = 0;
+  #partial = 0;
+  #pushed = 0;
+  #popped = 0;
+  #read = 0;
+  #marks: Array<{ name: string; after: number }> = [];
+  #sequence = 1;
+  readonly #timer = setInterval(() => this.#tick(), 20);
+
+  /** Frames in the queue now. */
+  get queued(): number {
+    this.#take();
+    return this.#queue;
+  }
+
+  #take(): void {
+    if (this.stalled) return;
+    for (const f of this.socket.frames.slice(this.#read)) {
+      this.#read++;
+      if (f.event === 'media') {
+        this.#partial += Buffer.from(f.payload as string, 'base64').length;
+        for (; this.#partial >= 160; this.#partial -= 160) this.#push();
+      } else if (f.event === 'mark') {
+        this.#pad();
+        this.#marks.push({ name: f.name as string, after: this.#pushed });
+      } else {
+        this.#popped += this.#queue;
+        this.#queue = 0;
+        this.#partial = 0;
+        this.#echo(this.#marks.splice(0), true);
+      }
+      this.maxQueue = Math.max(this.maxQueue, this.#queue);
+    }
+  }
+  #push(): void {
+    if (this.#queue === 100) {
+      this.dropped++;
+      this.#popped++;
+    } else this.#queue++;
+    this.#pushed++;
+  }
+  /** An unfinished frame is filled with silence before a mark, or when nothing else is left to play. */
+  #pad(): void {
+    if (this.#partial > 0) this.#push();
+    this.#partial = 0;
+  }
+  #tick(): void {
+    this.#take();
+    if (this.#queue === 0) this.#pad();
+    if (this.#queue > 0) {
+      this.#queue--;
+      this.#popped++;
+      this.played++;
+    } else if (this.#marks.length > 0 || this.played > 0) this.silenceWhileBusy++;
+    const reached = this.#marks.filter((m) => m.after <= this.#popped);
+    this.#marks = this.#marks.slice(reached.length);
+    this.#echo(reached, false);
+  }
+  #echo(marks: Array<{ name: string }>, cleared: boolean): void {
+    for (const m of marks) this.socket.receive(markEcho(++this.#sequence, m.name, cleared));
+  }
+  stop(): void {
+    clearInterval(this.#timer);
+    this.socket.drop(1000);
+  }
+}
+
 /** A small deterministic generator, so that a failure can be repeated from its seed. */
 export function random(seed: number): () => number {
   let a = seed;
@@ -112,4 +192,28 @@ export function random(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+/** The code blocks of docs/media.md. People copy them, so the tests run them. */
+export const docsBlocks = [...readFileSync(join(root, 'docs/media.md'), 'utf8').matchAll(/^```ts\n(.*?)^```$/gms)].map((m) => m[1]!);
+
+/**
+ * Runs the one block of docs/media.md that contains `marker`, and returns the value of `result` in it.
+ * `scope` has the names the block uses without declaring them, `modules` what it imports.
+ */
+export async function runSample<T>(
+  marker: string,
+  modules: Record<string, unknown>,
+  scope: Record<string, unknown>,
+  result = 'undefined',
+): Promise<T> {
+  const [sample, ...others] = docsBlocks.filter((block) => block.includes(marker));
+  if (!sample || others.length > 0) throw new Error(`not in exactly one block: ${marker}`);
+  const { outputText } = ts.transpileModule(sample, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  const names = { require: (id: string) => modules[id], exports: {}, ...scope };
+  const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<T>;
+  return new AsyncFunction(...Object.keys(names), `${outputText}\nreturn ${result};`)(...Object.values(names));
 }

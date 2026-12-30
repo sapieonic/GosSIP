@@ -107,6 +107,34 @@ describe('verifyRequest', () => {
     expect(await reason(input({ nonceStore: odd }))).toBe('nonce_replayed');
   });
 
+  it('does not wait for a store that hangs, and lets the next attempt in', async () => {
+    vi.useFakeTimers();
+    try {
+      const memory = new MemoryNonceStore({ now: () => NOW * 1000 });
+      let slow = true;
+      const add = async (key: string, ttl: number) => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, 10_000));
+        return memory.add(key, ttl);
+      };
+      for (const [options, ms] of [[{}, 1_500], [{ storeTimeoutMs: 200 }, 200]] as const) {
+        let result: unknown;
+        void verifyRequest(input({ nonceStore: { add }, ...options })).then((r) => (result = r));
+        await vi.advanceTimersByTimeAsync(ms - 1);
+        expect(result).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(result).toEqual({ ok: false, reason: 'nonce_store_unavailable', httpStatus: 503 });
+      }
+      // The store took the nonces in the end. The edge signs each attempt with a new one.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(memory.size).toBe(2);
+      slow = false;
+      expect(await reason(input({ nonceStore: { add } }))).toBe('ok');
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(verifyRequest(input({ storeTimeoutMs: Number.NaN }))).rejects.toThrow(/storeTimeoutMs/);
+  });
+
   it('keeps a nonce at least as long as its timestamp stays acceptable', async () => {
     const add = vi.fn(() => true);
     await verifyRequest(input({ nonceStore: { add } }));

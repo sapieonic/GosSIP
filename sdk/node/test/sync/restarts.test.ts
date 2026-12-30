@@ -153,7 +153,7 @@ describe('the edge restarts', () => {
     expect(replica.boots).toEqual([]);
     // One that says what is known already is not worth a request.
     sync.handleCallback(edge.edgeStarted());
-    sync.noteBootId('not a boot id');
+    sync.handleCallback(edge.edgeStarted('not a boot id'));
     await settle();
     expect(edge.log()).toHaveLength(1);
   });
@@ -163,6 +163,18 @@ describe('the edge restarts', () => {
     expect(sync.handleCallback({ event: 'unknown', name: 'x', event_id: undefined, body: {} })).toBe(false);
     await settle();
     expect(edge.log()).toEqual([]);
+  });
+
+  it('does not claim to have handled it before start or after stop, so that another replica gets it', async () => {
+    const { edge, db, sync } = await synced();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(true);
+    const stopped = sync.stop();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+    await stopped;
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+    expect(new Replica(edge, db).sync.handleCallback(edge.edgeStarted())).toBe(false);
+    sync.start();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(true);
   });
 
   it('is fine when only one of the replicas gets the message', async () => {
@@ -270,9 +282,66 @@ describe('the edge restarts', () => {
     await pass(2_000);
     expect(edge.log('GET')).toEqual(['GET /v1/health', 'GET /v1/trunks', 'GET /v1/dids']);
   });
+
+  it.each(['after the failure', 'also just before it', 'also while it happens'])('dials do not shorten the back-off of an edge in trouble: %s', async (when) => {
+    const { edge, replica, sync } = await synced();
+    const dial = () =>
+      replica.client.calls
+        .create({ to: number(2), from: number(1), trunk_id: 'nobody', stream_url: 'wss://voice.example.com/m' })
+        .catch(() => {});
+    if (when === 'also just before it') {
+      await dial();
+      await settle();
+      await dial(); // too soon after the first: it waits for its turn
+    }
+    if (when === 'also while it happens') {
+      edge.onRequest = (r) => {
+        if (r.method === 'PUT') void dial();
+      };
+    }
+    edge.fail({ method: 'PUT', kind: 'answer', status: 503, code: 'capacity_exceeded', retryAfterS: 60 });
+    edge.restart();
+    sync.handleCallback(edge.edgeStarted());
+    await settle();
+    expect(sync.status().state).toBe('failing');
+    edge.requests.length = 0;
+    for (let i = 0; i < 59; i++) {
+      await dial();
+      await pass(1_000);
+    }
+    expect(edge.log('GET')).toEqual([]);
+    await pass(5_000);
+    expect(edge.trunkIds).toEqual(['main']);
+    expect(edge.numbers).toEqual({ [number(1)]: 'main' });
+  });
 });
 
 describe('both restart', () => {
+  it('an application that dies in the middle of a push leaves nothing behind that the next one does not find', async () => {
+    const { edge, db, sync } = await synced();
+    for (let i = 2; i < 12; i++) {
+      db.trunks.set(`t${i}`, trunk());
+      db.dids.set(number(i), { trunk_id: `t${i}` });
+    }
+    db.trunks.delete('main');
+    db.dids.delete(number(1));
+    let writes = 0;
+    edge.onRequest = (r) => {
+      if (r.method !== 'GET' && ++writes === 5) void sync.stop();
+    };
+    void sync.requestSync().catch(() => {});
+    await settle();
+    expect(edge.trunkIds).toContain('main');
+    expect(Object.keys(edge.numbers).length).toBeLessThan(10);
+    edge.onRequest = undefined;
+    db.trunks.delete('t2'); // was pushed already, or is about to be
+    db.dids.delete(number(2));
+    new Replica(edge, db).sync.start();
+    await settle();
+    expect(edge.trunkIds).toEqual([...db.trunks.keys()].sort());
+    expect(Object.keys(edge.numbers).sort()).toEqual([...db.dids.keys()].sort());
+  });
+
   it.each(['application first', 'edge first'])('%s', async (order) => {
     const { edge, db, sync } = await synced();
     edge.down();
@@ -419,7 +488,7 @@ describe('stop', () => {
     const edge = new FakeEdge();
     db.trunks.set('main', trunk());
     const client = clientFor(edge, { token: () => (hangs ? new Promise<string>(() => {}) : edge.token) });
-    const sync = new TrunkSync({ client, source: async () => db.read() });
+    const sync = new TrunkSync({ client, consumer: edge.consumer, source: async () => db.read() });
     // At its first request, and with a change under way.
     for (const phase of ['GET', 'PUT']) {
       edge.onRequest = (r) => void (phase === 'PUT' && r.path.startsWith('/v1/dids') && (hangs = true));
@@ -434,15 +503,13 @@ describe('stop', () => {
     }
   });
 
-  it('does not wait for a source, a lock or a back-off', async () => {
+  it('does not wait for a source or a back-off', async () => {
     const never = () => new Promise<never>(() => {});
-    for (const options of [{ source: never }, { lock: { acquire: never } }]) {
-      const { sync } = setUp(options);
-      sync.start();
-      await settle();
-      expect(sync.status().running).toBe(true);
-      await sync.stop();
-    }
+    const hanging = setUp({ source: never }).sync;
+    hanging.start();
+    await settle();
+    expect(hanging.status().running).toBe(true);
+    await hanging.stop();
     const { edge, sync } = setUp();
     edge.down();
     sync.start();

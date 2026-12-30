@@ -1,4 +1,5 @@
 import { checkNumber } from './options.js';
+import { monotonicMs } from './time.js';
 import type { InboundOfferAnswer, InboundOfferCallback, InboundOfferReject, InboundOfferStream } from './types.js';
 
 /** The edge gives the consumer 4 s from the INVITE; the answer needs some of it to travel back. */
@@ -107,6 +108,12 @@ function checkUrl(field: string, value: unknown, protocols: string[]): void {
 export interface AnswerOfferOptions {
   /** Kept back from the edge's deadline for the way back. Default 500 ms. */
   marginMs?: number;
+  /**
+   * `performance.now()` when the request arrived. Give it when you did something before this call,
+   * such as reading the body and asking a nonce store: that time is part of the edge's limit.
+   * Default: now.
+   */
+  receivedAtMs?: number;
 }
 
 export interface OfferResponse {
@@ -124,7 +131,7 @@ export interface OfferResponse {
  * then plays the number's fallback clip or sends 480, which is better than an answer that comes
  * too late. `signal` aborts at that moment, so `decide` can undo what it had prepared.
  *
- * The budget is counted from now with the length the edge put in the offer
+ * The budget is counted from `receivedAtMs` with the length the edge put in the offer
  * (`offer_deadline_at - occurred_at`), not against the wall clock, so a clock difference between
  * the two machines does not eat it.
  */
@@ -136,7 +143,9 @@ export async function answerInboundOffer(
   const marginMs = checkNumber('answerInboundOffer', 'marginMs', options.marginMs ?? DEFAULT_MARGIN_MS, { min: 0, max: MAX_BUDGET_MS });
   const length = Date.parse(offer.offer_deadline_at) - Date.parse(offer.occurred_at);
   const total = Number.isFinite(length) && length > 0 ? Math.min(length, MAX_BUDGET_MS) : MAX_BUDGET_MS;
-  const budget = Math.max(0, total - marginMs);
+  const now = monotonicMs();
+  const receivedAt = checkNumber('answerInboundOffer', 'receivedAtMs', options.receivedAtMs ?? now, { min: 0, max: now });
+  const budget = Math.max(0, total - marginMs - (now - receivedAt));
 
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -145,8 +154,6 @@ export async function answerInboundOffer(
   });
   try {
     const decision = (async () => decide(offer, controller.signal))();
-    // Nobody waits for it any more after the deadline; a late error must not crash the process.
-    decision.catch(() => {});
     const answer = await Promise.race([decision, timeout]);
     if (answer === 'timeout') {
       controller.abort();

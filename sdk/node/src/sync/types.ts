@@ -10,33 +10,28 @@ import type { TrunkSourceData } from './desired.js';
  */
 export type TrunkSource = (context: { signal: AbortSignal }) => Promise<TrunkSourceData>;
 
-export interface SyncLock {
-  /**
-   * Resolves to a release function, or to `null` when another replica holds the lock: the sync then
-   * asks again every second or two. After a minute of `null` it goes on without the lock and tells
-   * `onError`, as it does when this rejects or takes more than 10 s. Releasing may take 5 s.
-   */
-  acquire(signal: AbortSignal): Promise<(() => Promise<void> | void) | null>;
-}
-
 export interface TrunkSyncOptions {
   client: GossipClient;
-  source: TrunkSource;
   /**
-   * Lets one replica at a time push. Optional: replicas agree without it. It saves duplicate
-   * work and does not make anything correct, because a lock with a lifetime can run out while its
-   * holder is paused, and the edge has no way to refuse the late holder.
+   * Your consumer id, as in the callbacks. The edge knows the consumer from the token alone, and the
+   * sync deletes what its source does not have: with the token of another deployment it would delete
+   * live trunks there. So nothing is written once the edge names another consumer than this.
    */
-  lock?: SyncLock;
+  consumer: string;
+  source: TrunkSource;
   /** Safety check. Default 5 minutes, at least 1 s; each wait is 75 to 100 % of it, so replicas spread out. */
   checkIntervalMs?: number;
-  /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`. */
+  /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`; each is 50 to 100 % of that at random. */
   retryBaseMs?: number;
   /** Default 30 s. */
   retryMaxMs?: number;
   /** Wait after a 401. Default 60 s: only a new token helps, and the edge throttles wrong ones. */
   authRetryMs?: number;
-  /** Requests at the same time, 1 to 100. Default 4. */
+  /**
+   * Requests at the same time, 1 to 100. Default 16. The edge closes connections above
+   * `GOSSIP_HTTP_MAX_CONNS_PER_IP` (default 256) for one address, and replicas behind one NAT share it:
+   * keep replicas × `concurrency`, plus your dials, well below.
+   */
   concurrency?: number;
   /** Longest time the source may take. Default 30 s. */
   sourceTimeoutMs?: number;
@@ -60,7 +55,19 @@ export interface TrunkSyncOptions {
   onError?: (error: unknown, context: { phase: SyncErrorPhase }) => void;
 }
 
-export type SyncErrorPhase = 'edge' | 'auth' | 'source' | 'empty_source' | 'lock' | 'internal';
+export type SyncErrorPhase =
+  | 'edge'
+  | 'auth'
+  /** The source threw, hung, or did not return lists. */
+  | 'source'
+  | 'empty_source'
+  /** The source returned entries that cannot be used. What they may be about stays on the edge, except a number whose trunk goes. */
+  | 'invalid_source'
+  /** The token belongs to another consumer than `consumer`. Nothing is written. */
+  | 'consumer'
+  /** At four safety checks in a row, the same item was no longer as this process had pushed it. */
+  | 'conflict'
+  | 'internal';
 
 export type SyncItemStatus =
   /** The edge has it as the source wants it. */
@@ -94,6 +101,7 @@ export interface SyncReport {
     | 'unreachable'
     | 'edge_error'
     | 'unauthorized'
+    | 'wrong_consumer'
     | 'source_error'
     | 'internal_error'
     | 'stopped';
@@ -119,6 +127,8 @@ export interface SyncStatus {
   nextRunAt: Date | undefined;
   /** The source returned no trunks, or no numbers, while the edge had some; those were not deleted. */
   emptySource: boolean;
+  /** Somebody else keeps changing what this process pushed, as far as the last checks have seen. */
+  contested: boolean;
   /** How many items are in which state now. A deleted one is no longer an item; `onResult` tells of it. */
   counts: Record<Exclude<SyncItemStatus, 'deleted'>, number>;
   /** The items that are not `synced`. */

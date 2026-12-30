@@ -9,7 +9,10 @@ export interface ClipOptions {
 }
 
 export type ClipOutcome =
-  /** All of it was played. */
+  /**
+   * The edge has played all of it. The caller heard it only if the call was not on hold: then the edge
+   * plays on but sends nothing, and v1 does not say so (docs/media.md, "Hold").
+   */
   | 'played'
   /** `clear` was sent on the socket (barge-in) while it was playing. */
   | 'cleared'
@@ -137,7 +140,7 @@ export class ClipPlayback {
     const port = this.#port;
     if (!port) return;
     clearTimeout(this.#timer);
-    // Sending can call the application's listeners, and one of those may cancel the clip.
+    // A send that fails calls the application's error listener, and that may cancel the clip.
     while (!this.#over) {
       if (this.#markIsDue() && !this.#mark(port)) return;
       const chunk = this.#clip.subarray(this.#sent, this.#sent + CHUNK_BYTES);
@@ -150,6 +153,7 @@ export class ClipPlayback {
       const early = port.queuedMs() + chunk.length / BYTES_PER_MS - this.#leadMs;
       if (early > 0) return this.#wait(Math.max(MIN_WAIT_MS, early));
       const result = port.send(chunk);
+      // Not `queue_full`: the lead leaves room.
       if (result === 'backpressure') return this.#wait(RETRY_MS);
       if (result !== 'sent') return this.end('ended');
       this.#sent += chunk.length;

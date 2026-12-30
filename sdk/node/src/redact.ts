@@ -24,10 +24,11 @@ export function maskNumber(value: string): string {
   return `+${country}***${tail}`;
 }
 
-/** Hides URLs and phone numbers inside a longer text. */
+/** Hides URLs, credentials in front of a host (`user:password@`) and phone numbers inside a longer text. */
 export function redactText(text: string): string {
   return text
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']*/gi, '[url]')
+    .replace(/[^\s"']+@(?=[^\s"'@])/g, '[hidden]@')
     .replace(/(?:\+|%2B)[0-9]{7,15}/gi, (n) => maskNumber(n.replace(/^%2B/i, '+')));
 }
 

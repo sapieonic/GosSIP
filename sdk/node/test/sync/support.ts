@@ -45,6 +45,7 @@ export class Replica {
     this.client = clientFor(edge, { logger: this.logger, ...client });
     this.sync = new TrunkSync({
       client: this.client,
+      consumer: edge.consumer,
       source: async () => db.read(),
       logger: this.logger,
       onResult: (r) => this.results.push(r),

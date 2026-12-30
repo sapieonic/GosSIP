@@ -19,6 +19,7 @@ export const PLAN = {
   farEndBye: '+919990000007',
   tone: '+919990000008',
   dtmf: '+919990000010',
+  hold: '+919990000012',
 };
 
 export function until<T>(what: () => T, timeout = 15_000): Promise<NonNullable<T>> {

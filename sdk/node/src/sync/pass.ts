@@ -1,9 +1,11 @@
 import { type GossipClient, isNotFound } from '../client.js';
 import { GossipApiError, GossipConnectionError, GossipError } from '../errors.js';
+import { maskNumber } from '../redact.js';
+import { monotonicMs } from '../time.js';
 import type { Did, DidConfig, Trunk, TrunkConfig } from '../types.js';
 import { didDiffers, pushedTrunk, type PutReason, trunkPutReason } from './compare.js';
-import type { Desired, DesiredItem } from './desired.js';
-import { asRunFailure, type Epoch, isUnknown, itemKey, jitter, type Run, type Work } from './run.js';
+import type { Desired, DesiredItem, InvalidItem } from './desired.js';
+import { asRunFailure, type Epoch, isAboutTheToken, isUnknown, itemKey, jitter, type Run, RunFailure, type Work } from './run.js';
 import type { SyncItemStatus, SyncResult } from './types.js';
 
 const LOST_IN_A_ROW = 3;
@@ -13,6 +15,7 @@ const DELETE = 'delete';
 
 export interface PassContext {
   client: GossipClient;
+  consumer: string;
   run: Run;
   epoch: Epoch;
   concurrency: number;
@@ -24,12 +27,18 @@ export interface PassContext {
   result: (result: SyncResult, acted: boolean) => void;
   /** For which kinds the source returned nothing although the edge has some. */
   emptySource: (kinds: { trunk: boolean; did: boolean }) => void;
+  /** Entries of the source that cannot be used; called on every pass, also with none. */
+  invalidSource: (items: readonly InvalidItem[]) => void;
 }
+
+export type PassWork = Pick<Work, 'retryRejected' | 'force' | 'check' | 'asked'>;
 
 /** Brings the edge from what it has to what the source wants, item by item. */
 export class Pass {
   readonly #c: PassContext;
-  readonly #work: Pick<Work, 'retryRejected' | 'force'>;
+  readonly #work: PassWork;
+  /** Items that were not as this process had pushed them, or still are not. */
+  readonly #stillDisturbed = new Set<string>();
   readonly #desired: Desired;
   /** What the edge has, kept up to date during the pass. */
   readonly #edgeTrunks: Map<string, Trunk>;
@@ -38,7 +47,7 @@ export class Pass {
   /** Keys of the failures that this pass met again or made: only those are worth another try. */
   readonly #stillFailing = new Set<string>();
 
-  constructor(context: PassContext, work: Pick<Work, 'retryRejected' | 'force'>, desired: Desired, trunks: Trunk[], dids: Did[]) {
+  constructor(context: PassContext, work: PassWork, desired: Desired, trunks: Trunk[], dids: Did[]) {
     this.#c = context;
     this.#work = work;
     this.#desired = desired;
@@ -48,15 +57,30 @@ export class Pass {
 
   /** Resolves to the number of changes that were made, or may have been. */
   async run(): Promise<number> {
-    await this.#converge();
+    for (const [kind, items] of [['trunk', this.#edgeTrunks], ['did', this.#edgeDids]] as const) {
+      for (const [id, { consumer }] of items) this.#checkConsumer(consumer, `it has the ${kind} ${kind === 'did' ? maskNumber(id) : id}`);
+    }
+    if (!this.#c.over()) await this.#converge();
     // Every item was looked at, so a failure that did not come up belongs to a change nobody wants to
     // make now: its item is fine, or waits for another one. It must go, whatever the reason: its
     // time would come, nothing would be tried, and the next run would start at once, for ever.
     if (!this.#c.over()) {
       const { failures } = this.#c.epoch;
       for (const key of failures.keys()) if (!this.#stillFailing.has(key)) failures.delete(key);
+      if (this.#work.check) {
+        const { disturbed } = this.#c.epoch;
+        for (const key of disturbed.keys()) if (!this.#stillDisturbed.has(key)) disturbed.delete(key);
+      }
     }
     return this.#writes;
+  }
+
+  /**
+   * The health answer names the consumer before a pass starts, but an older edge does not, and the
+   * token may have been changed since.
+   */
+  #checkConsumer(consumer: string, how: string): void {
+    this.#c.run.failure ??= wrongConsumer(this.#c.consumer, consumer, how);
   }
 
   async #converge(): Promise<void> {
@@ -80,9 +104,14 @@ export class Pass {
         [...this.#edgeDids.values()].some((d) => stays(d.trunk_id)),
     };
     this.#c.emptySource(empty);
+    this.#c.invalidSource(invalid);
     const mayDelete = this.#c.deleteUnknown && !empty.trunk && !unidentified.trunk;
-    const mayDeleteDids = mayDelete && !unidentified.did;
+    // Whatever a bad row about a number stands for, a trunk that the source has switched off must go,
+    // and it cannot while numbers use it.
+    const goes = (trunkId: string) => mayDelete && !stays(trunkId);
+    const mayDeleteDids = mayDelete && !unidentified.did && !empty.did;
 
+    this.#findDisturbed();
     this.#forgetGone(heldTrunks, heldDids);
     for (const { kind, id, problem } of invalid) {
       this.#report(kind, id, 'rejected', false, { code: problem });
@@ -93,16 +122,17 @@ export class Pass {
     const wantedDids = new Map<string, DesiredItem<DidConfig>>();
     for (const [number, item] of this.#desired.dids ?? []) {
       const trunkId = item.config.trunk_id;
-      if (stays(trunkId) || (!mayDeleteDids && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
+      if (stays(trunkId) || (!mayDelete && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
       else this.#report('did', number, 'rejected', false, { code: 'trunk_not_in_source' });
     }
 
     // Numbers go before the trunks they use, trunks come before the numbers that need them.
-    if (mayDeleteDids && this.#desired.dids) {
+    if (this.#desired.dids) {
       const gone = [...this.#edgeDids.values()]
-        .filter((d) => !wantedDids.has(d.number) && !heldDids.has(d.number) && !(empty.did && stays(d.trunk_id)))
+        .filter((d) => !wantedDids.has(d.number) && (goes(d.trunk_id) || (mayDeleteDids && !heldDids.has(d.number))))
         .map((d) => d.number);
-      await this.#each(gone, (number) => this.#deleteDid(number));
+      const refused = (number: string) => this.#desired.dids?.has(number) === true || heldDids.has(number);
+      await this.#each(gone, (number) => this.#deleteDid(number, refused(number)));
     }
     const refused = await this.#putTrunks([...trunks]);
     await this.#putDids([...wantedDids]);
@@ -120,7 +150,39 @@ export class Pass {
     }
   }
 
-  /** Items that are neither wanted nor on the edge leave the books. */
+  /** What this process pushed, and the source has not changed since, must still be there. */
+  #findDisturbed(): void {
+    const { epoch } = this.#c;
+    for (const [id, pushed] of epoch.trunks) {
+      if (!this.#edgeTrunks.has(id) && this.#desired.trunks.get(id)?.digest === pushed.digest) this.#disturbed('trunk', id);
+    }
+    for (const [number, digest] of epoch.dids) {
+      const item = this.#desired.dids?.get(number);
+      if (item?.digest === digest && didDiffers(item.config, this.#edgeDids.get(number))) this.#disturbed('did', number);
+      if (item?.digest !== digest || !this.#edgeDids.has(number)) epoch.dids.delete(number);
+    }
+  }
+
+  /**
+   * Counts only at a check that nobody asked for. Another replica has a good reason to have deleted it
+   * when an edit was taken back since: a trunk disabled there and enabled here looks just the same.
+   */
+  #disturbed(kind: 'trunk' | 'did', id: string): void {
+    const { epoch, run } = this.#c;
+    const key = itemKey(kind, id);
+    this.#stillDisturbed.add(key);
+    const before = epoch.disturbed.get(key);
+    if (before?.open) return;
+    const counts = this.#work.check && !this.#work.asked;
+    const times = (before?.times ?? 0) + (counts ? 1 : 0);
+    epoch.disturbed.set(key, { times, open: true });
+    run.disturbed.push({ kind, id, times: counts ? times : 0 });
+  }
+
+  /**
+   * Items that are not wanted leave the books, also when a guard keeps them on the edge: nobody has
+   * looked whether they are right. What stands in the way of a deletion stays.
+   */
   #forgetGone(heldTrunks: Set<string>, heldDids: Set<string>): void {
     const { epoch } = this.#c;
     const { trunks, dids, invalid } = this.#desired;
@@ -128,9 +190,10 @@ export class Pass {
     const relevant = (key: string): boolean => {
       if (invalidKeys.has(key)) return true;
       const id = key.slice(key.indexOf(':') + 1);
-      return key.startsWith('trunk:')
-        ? trunks.has(id) || heldTrunks.has(id) || this.#edgeTrunks.has(id)
-        : (dids?.has(id) ?? false) || heldDids.has(id) || (dids !== undefined && this.#edgeDids.has(id));
+      const isTrunk = key.startsWith('trunk:');
+      if (isTrunk ? trunks.has(id) || heldTrunks.has(id) : dids?.has(id) || heldDids.has(id)) return true;
+      const undeleted = epoch.failures.get(key)?.digest === DELETE || epoch.items.get(key)?.status === 'blocked';
+      return undeleted && (isTrunk ? this.#edgeTrunks.has(id) : dids !== undefined && this.#edgeDids.has(id));
     };
     for (const key of [...epoch.items.keys()]) if (!relevant(key)) epoch.items.delete(key);
     for (const id of [...epoch.trunks.keys()]) if (!this.#edgeTrunks.has(id)) epoch.trunks.delete(id);
@@ -140,7 +203,7 @@ export class Pass {
   async #putTrunks(items: [string, DesiredItem<TrunkConfig>][]): Promise<[string, DesiredItem<TrunkConfig>][]> {
     const { epoch, client, run } = this.#c;
     const overLimit: [string, DesiredItem<TrunkConfig>][] = [];
-    await this.#each(items, async ([id, item]) => {
+    const put = async ([id, item]: [string, DesiredItem<TrunkConfig>]): Promise<void> => {
       const onEdge = this.#edgeTrunks.get(id);
       const pushed = epoch.trunks.get(id);
       const reason: PutReason | undefined = this.#work.force
@@ -156,8 +219,12 @@ export class Pass {
         if (epoch.failures.get(itemKey('trunk', id))?.overLimit) overLimit.push([id, item]);
         return;
       }
+      if (reason === 'drift') this.#disturbed('trunk', id);
       const error = await this.#write(async () => {
         const { value } = await client.trunks.put(id, item.config, { signal: run.writes.signal });
+        this.#checkConsumer(value.consumer, `the trunk ${id} was just created or replaced there and may have to be removed`);
+        // An edge that had to change nothing had what we want: another replica was faster.
+        if (reason === 'replaced_elsewhere' && value.updated_at !== onEdge?.updated_at) this.#disturbed('trunk', id);
         // Same settings and a new `updated_at`: if the addresses moved as well, this PUT was a needless
         // replacement caused by the name server, and the next one would be too.
         const movedByDns =
@@ -169,6 +236,7 @@ export class Pass {
       });
       if (error === undefined) {
         run.pushed++;
+        if (run.failure?.outcome === 'wrong_consumer') return;
         this.#done('trunk', id, true);
         return;
       }
@@ -176,12 +244,13 @@ export class Pass {
       if (isUnknown(error)) epoch.trunks.delete(id);
       if (isOverLimit(error)) overLimit.push([id, item]);
       this.#failed('trunk', id, item.digest, error);
-    });
+    };
+    await this.#each(items, put);
     return overLimit;
   }
 
   async #putDids(items: [string, DesiredItem<DidConfig>][]): Promise<void> {
-    const { client, run } = this.#c;
+    const { client, epoch, run } = this.#c;
     await this.#each(items, async ([number, item]) => {
       if (!didDiffers(item.config, this.#edgeDids.get(number))) {
         this.#done('did', number, false);
@@ -195,6 +264,7 @@ export class Pass {
       const error = await this.#write(async () => {
         const { value } = await client.dids.put(number, item.config, { signal: run.writes.signal });
         this.#edgeDids.set(number, value);
+        epoch.dids.set(number, item.digest);
       });
       if (error !== undefined) return this.#failed('did', number, item.digest, error);
       run.pushed++;
@@ -202,17 +272,18 @@ export class Pass {
     });
   }
 
-  async #deleteDid(number: string): Promise<void> {
+  async #deleteDid(number: string, refused: boolean): Promise<void> {
     if (this.#isHeld('did', number, DELETE)) return;
     const { client, run, epoch } = this.#c;
     const error = await this.#write(() => client.dids.delete(number, { signal: run.writes.signal }));
     if (error !== undefined && !isNotFound(error, 'did')) return this.#failed('did', number, DELETE, error);
     this.#edgeDids.delete(number);
+    epoch.dids.delete(number);
     // There is room again for a number that was refused because the limit was full.
     for (const [key, failure] of epoch.failures) {
       if (failure.overLimit && key.startsWith('did:')) epoch.failures.delete(key);
     }
-    this.#deleted('did', number, this.#desired.dids?.has(number) === true);
+    this.#deleted('did', number, refused);
   }
 
   async #deleteTrunk(id: string): Promise<void> {
@@ -256,7 +327,7 @@ export class Pass {
         run.lostInARow = 0;
         const throttled =
           error instanceof GossipApiError && (error.status === 429 || (error.status === 503 && error.retryAfterMs !== undefined));
-        if (throttled || (error instanceof GossipApiError && error.status === 401)) run.failure ??= asRunFailure(error);
+        if (throttled || isAboutTheToken(error)) run.failure ??= asRunFailure(error);
       }
       return error ?? new Error('unknown error');
     }
@@ -267,7 +338,7 @@ export class Pass {
     const failure = this.#c.epoch.failures.get(itemKey(kind, id));
     if (!failure || failure.digest !== digest || this.#work.retryRejected || this.#work.force) return false;
     this.#stillFailing.add(itemKey(kind, id));
-    return failure.permanent || Date.now() < failure.nextAt;
+    return failure.permanent || monotonicMs() < failure.nextAt;
   }
 
   #failed(kind: 'trunk' | 'did', id: string, digest: string, error: unknown): void {
@@ -279,17 +350,19 @@ export class Pass {
     const attempts = before?.digest === digest ? before.attempts + 1 : 1;
     const permanent = isPermanent(error);
     const asked = error instanceof GossipError ? (error.retryAfterMs ?? 0) : 0;
-    const wait = jitter(Math.min(ITEM_RETRY_MAX_MS, this.#c.retryBaseMs * 2 ** Math.min(attempts, 20)));
-    const nextAt = Date.now() + Math.max(wait, asked);
+    const spread = jitter(Math.min(ITEM_RETRY_MAX_MS, this.#c.retryBaseMs * 2 ** Math.min(attempts, 20)));
+    const wait = Math.max(spread, asked);
     this.#stillFailing.add(key);
-    failures.set(key, { digest, permanent, attempts, nextAt, overLimit: isOverLimit(error) });
+    failures.set(key, { digest, permanent, attempts, nextAt: monotonicMs() + wait, overLimit: isOverLimit(error) });
     this.#report(kind, id, permanent ? 'rejected' : 'failed', true, {
       ...problemOf(error),
-      ...(permanent ? {} : { retryAt: new Date(nextAt) }),
+      ...(permanent ? {} : { retryAt: new Date(Date.now() + wait) }),
     });
   }
 
   #done(kind: 'trunk' | 'did', id: string, acted: boolean): void {
+    const disturbed = this.#c.epoch.disturbed.get(itemKey(kind, id));
+    if (disturbed) disturbed.open = false;
     this.#c.epoch.failures.delete(itemKey(kind, id));
     this.#report(kind, id, 'synced', acted, {});
   }
@@ -310,6 +383,13 @@ export class Pass {
   ): void {
     this.#c.result({ kind, id, status, bootId: this.#c.epoch.bootId, ...extra }, acted);
   }
+}
+
+/** `undefined` when the consumer is the right one. */
+export function wrongConsumer(expected: string, actual: string, how?: string): RunFailure | undefined {
+  if (actual === expected) return undefined;
+  const text = `the token belongs to consumer ${actual}, not to ${expected}${how ? ` (${how})` : ''}; the sync writes nothing more`;
+  return new RunFailure('wrong_consumer', 'consumer', new Error(text));
 }
 
 /** Whether trying the same again can only give the same answer. */

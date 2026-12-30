@@ -21,7 +21,7 @@ trunk among good ones. Both known consumers run on Node.js.
    of its own the SDK would test against a copy.
 2. **A protocol library.** It knows the edge's API, callbacks and media frames. It knows no tenants,
    billing, database, web framework or telemetry library: the application passes functions
-   (`source`, `lock`, stores, `logger`, `onRequest`).
+   (`source`, stores, `logger`, `onRequest`).
 3. **No runtime dependencies**, Node.js 20 or newer, ES modules and CommonJS. A library that every
    call passes through should not bring a dependency tree along. Sockets are taken by
    shape, so the application's `ws` is used.
@@ -31,8 +31,8 @@ trunk among good ones. Both known consumers run on Node.js.
    boot id in `GET /v1/health` decides, never the callback. Each trunk is pushed once per boot id and process, because a
    password cannot be compared; the edge ignores an identical PUT.
 5. **No distributed lock is needed.** Replicas push the same data, and each reads the source again after
-   it wrote, so the last edit wins. A lock may be passed to save the duplicate work. It is not a guarantee,
-   since the edge has no fencing.
+   it wrote, so the last edit wins. The SDK does not take a lock either: it would save only duplicate work,
+   and guarantee nothing, since the edge has no fencing.
 6. **Its own version line**, from 0.1.0 in `sdk/node/package.json`, changed by hand. The `v*` tags and
    GitHub releases stay the edge's.
 7. **Not published**: `"private": true`, licence `UNLICENSED`, no publish workflow. The registry, whether
@@ -63,3 +63,12 @@ trunk among good ones. Both known consumers run on Node.js.
 - **State on the edge's disk.** ADR 0003 stands: the consumers own the trunks and credentials. It would not help with
   edits made while the edge is down, which need the same comparison.
 - **A generated client.** It would cover the requests, which are the easy part. Only the types are generated.
+
+## References
+
+- No prior art applies: `docs/research/prior-art.md` covers SIP and RTP behaviour, and the SDK contains neither.
+- `api/openapi.yaml`, `api/asyncapi.yaml`, `api/signing.md` and `api/fixtures/` (the contract the types and tests come from);
+  `docs/consumer-guide.md` §4 and §5.
+- [ADR 0003](0003-in-memory-pushed-tables-and-boot-id.md), [0044](0044-edge-started-callback.md) (what `TrunkSync` relies on),
+  [0017](0017-signing-v1.md) (signing), [0046](0046-no-second-dial-for-one-request.md) (repeats of a dial).
+- `sdk/node/README.md`, `sdk/node/docs/media.md`, `.github/workflows/ci.yml`.

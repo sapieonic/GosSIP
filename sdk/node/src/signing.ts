@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { NonceStore } from './nonce-store.js';
 import { numberProblem } from './options.js';
+import { DEFAULT_STORE_TIMEOUT_MS, within } from './time.js';
 
 // api/signing.md, version 1. The checks run in the same order as in the edge's own verifier
 // (internal/signing/verify.go), so both give the same reason for the same request.
@@ -56,6 +57,11 @@ export interface VerifyRequestInput {
   secrets: readonly string[];
   /** Remembers nonces. All replicas that verify for one consumer must share one store. */
   nonceStore: NonceStore;
+  /**
+   * Longest wait for the nonce store, in milliseconds. Default 1500. The edge itself waits 5 s for the
+   * answer to a callback, 3 s for a media socket and 4 s for an offer, the time of `onOffer` included.
+   */
+  storeTimeoutMs?: number;
   /** Accepted clock difference, 1 to 3600 s. Default 300 s. */
   toleranceS?: number;
   /** Current time in milliseconds; for tests. */
@@ -78,6 +84,9 @@ export async function verifyRequest(input: VerifyRequestInput): Promise<VerifyRe
   const tolerance = input.toleranceS ?? DEFAULT_TOLERANCE_S;
   const problem = numberProblem(tolerance, { max: MAX_TOLERANCE_S });
   if (problem) throw new TypeError(`verifyRequest: toleranceS ${problem}`);
+  const storeTimeoutMs = input.storeTimeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
+  const timeoutProblem = numberProblem(storeTimeoutMs);
+  if (timeoutProblem) throw new TypeError(`verifyRequest: storeTimeoutMs ${timeoutProblem}`);
 
   const consumer = single(input.headers, 'x-gossip-consumer');
   const timestamp = single(input.headers, 'x-gossip-timestamp');
@@ -113,7 +122,11 @@ export async function verifyRequest(input: VerifyRequestInput): Promise<VerifyRe
   // Only a genuine request may use up room in the replay store.
   let fresh: boolean;
   try {
-    fresh = await input.nonceStore.add(`${consumer}:${nonce}`, Math.max(MIN_NONCE_TTL_S, 2 * tolerance));
+    const key = `${consumer}:${nonce}`;
+    const add = (async () => input.nonceStore.add(key, Math.max(MIN_NONCE_TTL_S, 2 * tolerance)))();
+    // A store that answers later has used the nonce up, which is fine: the edge signs every attempt
+    // with a new one.
+    fresh = await within(add, storeTimeoutMs);
   } catch {
     return { ok: false, reason: 'nonce_store_unavailable', httpStatus: 503 };
   }

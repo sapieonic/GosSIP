@@ -108,6 +108,31 @@ describe('a call on one socket', () => {
 });
 
 describe('reconnects', () => {
+  it('adds up the figures of all sockets', () => {
+    const t = setup({ maxBufferedBytes: 10_000 });
+    const first = t.connect(startFrame());
+    const call = t.calls[0]!;
+    first.receive(audioFrame(4)); // 2 lost
+    call.sendAudio(Buffer.alloc(800));
+    first.bufferedAmount = 9_999;
+    expect(call.bufferedAmount).toBe(9_999);
+    call.sendAudio(Buffer.alloc(160));
+    const one = { messagesReceived: 2, audioFramesLost: 2, audioBytesSent: 800, audioBytesRefused: 160 };
+    expect(call.stats).toMatchObject(one);
+    first.drop();
+    expect(call.stats).toMatchObject(one);
+    expect(call.bufferedAmount).toBe(0);
+
+    const second = t.connect(resumedFrame(2));
+    second.receive('{');
+    call.sendAudio(Buffer.alloc(160));
+    const both = { messagesReceived: 4, messagesInvalid: 1, messagesUnknown: 0, audioFramesLost: 2, audioBytesSent: 960, audioBytesRefused: 160 };
+    expect(call.stats).toEqual(both);
+    second.receive(stopFrame(2));
+    expect(call.stats).toEqual({ ...both, messagesReceived: 5 });
+    second.drop(1000);
+  });
+
   it('moves the call to the new socket and says what was lost', async () => {
     const t = setup();
     const first = t.connect(startFrame());
@@ -378,6 +403,30 @@ describe('a call lost from this process', () => {
     expect(t.seen.filter((s) => s.startsWith('mark'))).toEqual(['mark m cleared sdk']);
     t.registry.close();
     await settle();
+  });
+});
+
+describe('what is kept', () => {
+  it('forgets a socket that closes before its start', async () => {
+    const { registry } = setup();
+    const socket = new FakeSocket();
+    const close = vi.spyOn(registry.accept(socket), 'close');
+    socket.drop();
+    registry.close(); // closes the sockets it still knows
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('does not keep the process alive, neither with a socket nor while waiting for one', () => {
+    const timers = [vi.spyOn(globalThis, 'setInterval'), vi.spyOn(globalThis, 'setTimeout')];
+    const running = (): boolean[] => timers.flatMap((spy) => spy.mock.results.map((r) => (r.value as NodeJS.Timeout).hasRef()));
+    const t = setup();
+    const socket = t.connect();
+    expect(running()).toEqual([false, false]); // the pings, and the time allowed for start
+    socket.receive(startFrame());
+    socket.drop();
+    expect(running()).toEqual([false, false, false]); // the grace period
+    t.registry.close();
+    for (const spy of timers) spy.mockRestore();
   });
 });
 

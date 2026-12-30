@@ -1,7 +1,7 @@
 /** The media module against the real edge and the simulated trunk. */
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { type AddressInfo, connect, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   MEDIA_SUBPROTOCOL,
@@ -18,6 +18,8 @@ import { FROM, PLAN, RealEdge, SimTrunk, TOKEN, until } from './harness.js';
 
 const WINDOW_MS = 3_000;
 const { echo: ECHO, farEndBye: FAR_END_BYE, tone: TONE, dtmf: DTMF } = PLAN;
+/** Answers, and is on hold from 1 s to 5 s after that. */
+const HOLD = PLAN.hold;
 
 interface Wire {
   socket: WebSocket;
@@ -34,6 +36,8 @@ let edge: RealEdge;
 let trunk: SimTrunk;
 let http: Server;
 let streamUrl = '';
+/** The same through {@link Network}. */
+let slowUrl = '';
 let refuseUpgrades = false;
 const wires: Wire[] = [];
 const callbacks: Callback[] = [];
@@ -60,8 +64,54 @@ const request = async (method: string, path: string, body?: unknown): Promise<Re
 
 const metric = (name: string, labels = ''): Promise<number> => edge.metric(name, labels);
 
-async function dial(to: string): Promise<{ id: string; call: MediaCall }> {
-  const body = { to, from: FROM, trunk_id: 'sim', stream_url: streamUrl, stream_params: { test: 'media' } };
+/** Stands between the edge and us, and can hold back what goes through without closing anything. */
+class Network {
+  /** Nothing gets through to the edge, or in either direction. */
+  stalled: 'no' | 'to edge' | 'both' = 'no';
+  readonly #late: Array<() => void> = [];
+  readonly #sockets = new Set<Socket>();
+  readonly #server: TcpServer;
+
+  constructor(target: number) {
+    this.#server = createTcpServer((edgeSide) => {
+      const ourSide = connect(target, '127.0.0.1');
+      this.#join(edgeSide, ourSide, () => this.stalled === 'both');
+      this.#join(ourSide, edgeSide, () => this.stalled !== 'no');
+    });
+  }
+  async listen(): Promise<number> {
+    await new Promise<void>((resolve) => this.#server.listen(0, '127.0.0.1', resolve));
+    return (this.#server.address() as AddressInfo).port;
+  }
+  /** Everything that was held back arrives at once. */
+  recover(): void {
+    this.stalled = 'no';
+    for (const deliver of this.#late.splice(0)) deliver();
+  }
+  /** The connections so far are dead, and neither end is told. New ones work. */
+  replace(): void {
+    this.#late.length = 0;
+    for (const socket of this.#sockets) socket.removeAllListeners().on('error', () => undefined).resume();
+    this.stalled = 'no';
+  }
+  close(): void {
+    this.#server.close();
+    for (const socket of this.#sockets) socket.destroy();
+  }
+  #join(from: Socket, to: Socket, isStalled: () => boolean): void {
+    this.#sockets.add(from);
+    from.on('data', (data) => {
+      if (isStalled()) this.#late.push(() => to.write(data));
+      else to.write(data);
+    });
+    from.on('error', () => to.destroy());
+    from.on('close', () => to.destroy());
+  }
+}
+let network: Network;
+
+async function dial(to: string, url = streamUrl): Promise<{ id: string; call: MediaCall }> {
+  const body = { to, from: FROM, trunk_id: 'sim', stream_url: url, stream_params: { test: 'media' } };
   const { id } = (await request('POST', '/v1/calls', body)) as { id: string };
   return { id, call: await until(() => registry.get(id)) as MediaCall };
 }
@@ -97,10 +147,16 @@ describe('against the real edge', () => {
       });
     });
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
-    const consumer = `127.0.0.1:${(http.address() as AddressInfo).port}`;
+    const { port } = http.address() as AddressInfo;
+    const consumer = `127.0.0.1:${port}`;
     streamUrl = `ws://${consumer}/media`;
+    network = new Network(port);
+    slowUrl = `ws://127.0.0.1:${await network.listen()}/media`;
 
-    edge = await RealEdge.prepare(consumer, '15000-15099', { GOSSIP_STREAM_RECONNECT_WINDOW: `${WINDOW_MS / 1000}s` });
+    edge = await RealEdge.prepare(consumer, '15000-15099', {
+      GOSSIP_STREAM_RECONNECT_WINDOW: `${WINDOW_MS / 1000}s`,
+      GOSSIP_CONSUMER_AGENCY_ALLOWED_URL_PREFIXES: [consumer, new URL(slowUrl).host].map((h) => `http://${h}/,ws://${h}/`).join(),
+    });
     trunk = await SimTrunk.start(edge.sip);
     await edge.start();
     await request('PUT', '/v1/trunks/sim', trunk.config());
@@ -110,6 +166,7 @@ describe('against the real edge', () => {
     registry.close();
     await edge?.dispose();
     await trunk?.stop();
+    network?.close();
     http?.closeAllConnections();
     http?.close();
   });
@@ -139,7 +196,7 @@ describe('against the real edge', () => {
     expect(await metric('sip_media_ws_invalid_frames_total')).toBe(0);
   });
 
-  it('clears on barge-in, and overflows exactly when it says so', { timeout: 30_000 }, async () => {
+  it('clears on barge-in, and refuses audio that would push out what waits', { timeout: 30_000 }, async () => {
     const { id, call } = await dial(TONE);
     const marks: CallMarkEvent[] = [];
     const errors: string[] = [];
@@ -156,14 +213,15 @@ describe('against the real edge', () => {
     ]);
     expect(errors).toEqual([]);
 
-    // 1 s more than the edge keeps.
-    for (let i = 0; i < 2; i++) expect(call.sendAudio(Buffer.alloc(1_500 * 8, 0x55))).toBe('sent');
-    expect(errors).toEqual(['playout_overflow']);
-    await vi.waitFor(async () => {
-      const dropped = await metric('sip_media_ws_dropped_frames_total', 'to_trunk');
-      expect(dropped).toBeGreaterThanOrEqual(45);
-      expect(dropped).toBeLessThanOrEqual(50);
-    });
+    // Twice in the same moment, so that the second one is 1 s too much.
+    const audio = Buffer.alloc(1_500 * 8, 0x55);
+    expect([call.sendAudio(audio), call.sendAudio(audio)]).toEqual(['sent', 'queue_full']);
+    call.clear(); // makes room at once
+    expect(call.sendAudio(Buffer.alloc(2_000 * 8, 0x55))).toBe('sent');
+    call.sendMark('all of it');
+    await until(() => marks.length === 3, 3_000);
+    expect(marks.at(-1)).toMatchObject({ name: 'all of it', cleared: false });
+    expect(await metric('sip_media_ws_dropped_frames_total', 'to_trunk')).toBe(0);
     await request('DELETE', `/v1/calls/${id}`);
     await until(() => ended.some((e) => e.callId === id));
   });
@@ -232,6 +290,80 @@ describe('against the real edge', () => {
     expect((await first.done).outcome).toBe('ended');
     // The edge did hold marks of the first clip over.
     expect(wires.at(-1)!.frames[1]).toMatchObject({ event: 'mark', cleared: true });
+    await request('DELETE', `/v1/calls/${id}`);
+    await until(() => ended.some((e) => e.callId === id));
+  });
+
+  /** 160 bytes that say which frame of a clip they are. Never silence. */
+  const numbered = (frames: number): Buffer =>
+    Buffer.concat(Array.from({ length: frames }, (_, i) => Buffer.alloc(160, Buffer.from([1 + (i >> 7), 1 + (i & 127)]))));
+  const numbersIn = (heard: AudioEvent[]): number[] =>
+    heard.map(({ audio }) => (audio[0]! - 1) * 128 + audio[1]! - 1).filter((n) => n >= 0 && n < 1000);
+
+  it('plays every frame of a clip although the network stalls for 3 s in the middle', { timeout: 30_000 }, async () => {
+    const { id, call } = await dial(ECHO, slowUrl);
+    const droppedToTrunk = () => metric('sip_media_ws_dropped_frames_total', 'to_trunk');
+    const before = await droppedToTrunk();
+    const heard: AudioEvent[] = [];
+    call.on('audio', (e) => heard.push(e));
+    const { done } = call.playClip(numbered(300), { leadMs: 1_500 });
+    await until(() => numbersIn(heard).length > 50);
+    network.stalled = 'to edge';
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    network.recover();
+    expect(await done).toEqual({ outcome: 'played', playedMs: 6_000 });
+    // All of it was sent, and the edge played all of what it got.
+    expect(call.stats).toMatchObject({ audioBytesSent: 300 * 160, audioBytesRefused: 0 });
+    expect((await droppedToTrunk()) - before).toBe(0);
+    // It comes back in order. The way back may lose a frame: the edge's jitter buffer drops one, at
+    // most once a second, when the trunk's packets came in unevenly (internal/rtp/jitter.go, "shrink").
+    await until(() => numbersIn(heard).some((n) => n >= 298));
+    const numbers = numbersIn(heard);
+    expect(numbers).toEqual([...new Set(numbers)].sort((a, b) => a - b));
+    expect(numbers.length).toBeGreaterThanOrEqual(300 - 6);
+    await request('DELETE', `/v1/calls/${id}`);
+    await until(() => ended.some((e) => e.callId === id));
+  });
+
+  it('gets a call back whose connection died without a word', { timeout: 40_000 }, async () => {
+    const { id, call } = await dial(ECHO, slowUrl);
+    const seen: string[] = [];
+    call.on('interrupted', () => seen.push('interrupted'));
+    call.on('resumed', () => seen.push('resumed'));
+    network.replace();
+    const lost = call.playClip(Buffer.alloc(80_000, 0x66));
+    // The edge notices by its pings: every 5 s, and 10 s for the answer.
+    await until(() => seen.includes('resumed'), 18_000);
+    expect(seen).toEqual(['interrupted', 'resumed']);
+    expect(await lost.done).toEqual({ outcome: 'ended', playedMs: 0 });
+    expect((await call.playClip(Buffer.alloc(800, 0x55)).done).outcome).toBe('played');
+    await request('DELETE', `/v1/calls/${id}`);
+    await until(() => ended.some((e) => e.callId === id));
+    expect(ended.filter((e) => e.callId === id)).toMatchObject([{ cause: 'stop' }]);
+  });
+
+  it('is told nothing of a hold but a jump in time, as documented', { timeout: 30_000 }, async () => {
+    const { id, call } = await dial(HOLD);
+    const heard: AudioEvent[] = [];
+    const jumps: number[] = [];
+    call.on('audio', (e) => {
+      const before = heard.at(-1);
+      if (before) jumps.push(e.timestamp - before.timestamp - 20 * (e.lostFrames + 1));
+      heard.push(e);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const count = heard.length;
+    const { outcome } = await call.playClip(numbered(75)).done;
+    expect(outcome).toBe('played'); // to nobody
+    expect(call.isConnected).toBe(true);
+    expect(heard).toHaveLength(count);
+
+    await until(() => heard.length > count + 25);
+    const [jump, ...others] = jumps.filter((ms) => ms !== 0);
+    expect(jump).toBeGreaterThan(3_000);
+    expect(jump).toBeLessThan(5_000);
+    expect(others).toEqual([]);
+    expect(numbersIn(heard)).toEqual([]);
     await request('DELETE', `/v1/calls/${id}`);
     await until(() => ended.some((e) => e.callId === id));
   });
