@@ -798,6 +798,8 @@ export interface components {
             deadline_at: components["schemas"]["Timestamp"];
             active_calls: number;
         };
+        /** @description Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs. */
+        BootId: string;
         /**
          * @description Telephone number in E.164 form with a leading '+'.
          * @example +919812345678
@@ -831,10 +833,8 @@ export interface components {
             recording?: components["schemas"]["HttpUrl"];
             "inbound-status"?: components["schemas"]["HttpUrl"];
         };
-        /** @description Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge. */
+        /** @description Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge. */
         ClientRef: string | null;
-        /** @description Identifier of one edge process lifetime: 'boot_' followed by a ULID. A new value means in-memory state (trunks, DIDs, idempotency keys) was lost and consumers must re-push trunks and DIDs. */
-        BootId: string;
         /**
          * @description Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.
          * @example call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7
@@ -917,7 +917,7 @@ export interface components {
                 sip_status: components["schemas"]["NullableSipStatus"];
                 /** @description Seconds to wait before retrying, when retrying makes sense: rate_limited, quota_exceeded, capacity_exceeded, draining, trunk_down, idempotency_conflict with reason in_progress, and conflict on a recording that is still uploading. Also sent as the Retry-After header. null otherwise. */
                 retry_after_s: number | null;
-                /** @description Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch or in_progress); host and problem (invalid_trunk_host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty. */
+                /** @description Code-specific structured data. Documented keys: field and problem (invalid_request; problem is a short code, for a schema violation the rule that failed such as pattern, format or required, and never the submitted value); resource and id (not_found); limit (quota_exceeded, capacity_exceeded: consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports when the edge has no free RTP port pair, system_resources when it is out of file descriptors or socket buffers); reason (idempotency_conflict: body_mismatch, in_progress or boot_id_mismatch); host and problem (invalid_trunk_host; problem is one of private_address, loopback_address, link_local_address, own_address, reserved_address, invalid_host, no_addresses, or unresolvable: the DNS lookup failed or timed out, which is usually temporary, while the others need another host; the resolved addresses are never echoed, so the edge is not a DNS oracle); url (url_not_allowed); number and allowed_prefixes (destination_not_allowed), plus reason did_outside_consumer_prefixes on PUT /v1/dids/{number}; number (did_owned_by_other_consumer); call_id, q850, call_status and call_reason (auth_rejected, refused, rate_limited, not_sent); reason invite_maybe_sent, and call_id if there is a call (internal_error on POST /v1/calls when an INVITE cannot be ruled out); reason (rate_limited: auth_failures, when the caller's address has failed bearer authentication too often; no call_id then); recording_status (conflict on GET /v1/calls/{id}/recording); state (conflict on POST /v1/calls/{id}/recording: ending or ended, the call is over); reason (conflict on POST /v1/calls/{id}/recording: no_recording_bucket); did_count (conflict on DELETE /v1/trunks/{id}); trunk_id (trunk_down). Always an object, possibly empty. */
                 details: Record<string, never>;
             } & unknown;
         };
@@ -1360,6 +1360,12 @@ export interface components {
     parameters: {
         /** @description See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request. */
         IdempotencyKey: string;
+        /**
+         * @description Dial only if this is the boot id of the process that answers; otherwise 409
+         *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
+         *     with every repeat of a dial. See "Idempotency".
+         */
+        ExpectedBootId: components["schemas"]["BootId"];
         CallId: components["schemas"]["CallId"];
         TrunkId: components["schemas"]["TrunkId"];
         /** @description E.164 number. Send '+' as is or as %2B; both are accepted. The server never turns '+' into a space in the path. */
@@ -1405,6 +1411,12 @@ export interface operations {
             header?: {
                 /** @description See "Idempotency". Strongly recommended for every dial. An empty value is refused with 400 invalid_request. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description Dial only if this is the boot id of the process that answers; otherwise 409
+                 *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
+                 *     with every repeat of a dial. See "Idempotency".
+                 */
+                "X-Gossip-Expected-Boot-Id"?: components["parameters"]["ExpectedBootId"];
             };
             path?: never;
             cookie?: never;

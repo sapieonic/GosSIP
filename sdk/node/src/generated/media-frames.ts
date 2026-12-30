@@ -98,7 +98,7 @@ export interface components {
          * @example vobiz-mumbai-1
          */
         TrunkId: string;
-        /** @description Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge. */
+        /** @description Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge. */
         ClientRef: string | null;
         /** @description Audio format of every media frame in both directions. Fixed in v1. */
         MediaFormat: {
