@@ -69,7 +69,16 @@ export type SendResult =
   | 'invalid'
   /** More than 2 s of audio at once. Nothing was sent. Use {@link MediaSession.playClip}. */
   | 'too_large'
-  /** The socket, or the list of unplayed marks, is full. Nothing was sent. */
+  /**
+   * The edge's queue has no room: with this audio, more than 2 s would be waiting to be played, and the
+   * edge would drop the oldest of it. Nothing was sent. Try again as {@link MediaSession.queuedMs} falls.
+   */
+  | 'queue_full'
+  /**
+   * Too much waits in this process ({@link MediaSession.bufferedAmount}), or 128 marks have not come
+   * back. Nothing was sent. The operating system holds much more before this shows: marks that do not
+   * come back in time are the reliable sign of a slow network.
+   */
   | 'backpressure';
 
 export interface AudioEvent {
@@ -98,8 +107,6 @@ export type MediaErrorCode =
   /** Nothing was heard from the edge for too long. The socket is dropped. */
   | 'idle_timeout'
   | 'socket_error'
-  /** More than 2 s of unplayed audio was sent: the edge has dropped the oldest part. */
-  | 'playout_overflow'
   /** One of your listeners threw, or returned a promise that rejected. */
   | 'listener_error';
 
@@ -143,7 +150,7 @@ export interface MediaSessionStats {
   /** Audio frames the edge dropped because we read too slowly. */
   readonly audioFramesLost: number;
   readonly audioBytesSent: number;
-  /** Audio bytes refused with `backpressure`. */
+  /** Audio bytes refused with `queue_full` or `backpressure`. */
   readonly audioBytesRefused: number;
 }
 
@@ -220,7 +227,6 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   // An estimate of the edge's play-out queue: when the audio sent so far will have been played.
   #playoutEnds = 0;
   #partialBytes = 0;
-  #overflowing = false;
   // Not an estimate: the audio sent, in bytes with padding, and how much of it an echo or a clear has
   // shown to be out of that queue.
   #sent = 0;
@@ -294,11 +300,16 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     return { ...this.#stats };
   }
 
+  /** Bytes that wait in this process for the operating system to take them. */
+  get bufferedAmount(): number {
+    return this.#socket.bufferedAmount;
+  }
+
   /**
    * About how much of the audio you sent is still waiting to be played, in ms. The edge keeps at
-   * most 2000. It is an estimate from the amount sent and the time passed, and it is low by as much
-   * as the network is late: audio that arrives 150 ms late is 150 ms longer in the edge's queue
-   * than it says. So stay well below 2000, at most 1500. For certainty use marks.
+   * most 2000. It is reckoned from the amount sent and the time passed, so it does not see the
+   * network: audio that arrives 150 ms late waits 150 ms longer at the edge than this says. So plan
+   * for at most 1500. For certainty use marks.
    */
   get queuedMs(): number {
     return Math.max(0, this.#playoutEnds - this.#clock.now());
@@ -308,9 +319,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    * Sends A-law audio (8000 Hz, mono), 1 to 16000 bytes (2 s). Longer audio is `too_large`: the edge
    * keeps 2 s, so the beginning would never be heard.
    *
-   * It is not paced. The edge plays in real time and drops the *oldest* audio beyond those 2 s. If
-   * you produce audio faster than real time, send more only while {@link queuedMs} is below 1500. For
-   * audio that is ready in advance use {@link playClip}.
+   * It is not paced. The edge plays in real time and drops the *oldest* audio beyond those 2 s, so
+   * audio that cannot fit any more is refused as `queue_full`. To allow for the network, send only while
+   * `queuedMs + audio.length / 8 <= 1500` (docs/media.md has the loop). For audio that is ready in
+   * advance use {@link playClip}.
    */
   sendAudio(audio: Uint8Array): SendResult {
     const refused = this.#refusal();
@@ -318,15 +330,21 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     if (audio.length === 0) return 'empty';
     if (audio.length > MAX_AUDIO_BYTES) return 'too_large';
     this.#payClear();
-    if (this.#owedClear || this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered) {
+    const ms = audio.length / BYTES_PER_MS;
+    const full =
+      this.#owedClear || this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered
+        ? 'backpressure'
+        : // Rounded down: adding up fractions must not refuse the last of exactly 2 s.
+          Math.floor(this.queuedMs + ms) > EDGE_PLAYOUT_MS && 'queue_full';
+    if (full) {
       this.#stats.audioBytesRefused += audio.length;
-      return 'backpressure';
+      return full;
     }
     if (!this.#write(encodeMedia(audio))) return 'closed';
     this.#stats.audioBytesSent += audio.length;
     this.#sent += audio.length;
     this.#partialBytes = (this.#partialBytes + audio.length) % FRAME_BYTES;
-    this.#queue(audio.length / BYTES_PER_MS);
+    this.#queue(ms);
     return 'sent';
   }
 
@@ -432,7 +450,6 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#owedClear = undefined;
     this.#playoutEnds = 0;
     this.#partialBytes = 0;
-    this.#overflowing = false;
     this.#confirmed = this.#sent;
     this.#sentAtClear = this.#sent;
     for (const mark of this.#marks) mark.cleared ||= mark.ahead > 0;
@@ -468,7 +485,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#sent += padding;
     const ahead = this.#sent - this.#sentAtClear;
     this.#marks.push({ name, upTo: this.#sent, ahead, cleared: false, ...(settle && { settle }) });
-    if (padding > 0) this.#queue(padding / BYTES_PER_MS);
+    this.#queue(padding / BYTES_PER_MS);
     return 'sent';
   }
 
@@ -483,14 +500,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   }
 
   #queue(ms: number): void {
-    const now = this.#clock.now();
-    const ends = Math.max(now, this.#playoutEnds) + ms;
-    const overflow = ends > now + EDGE_PLAYOUT_MS;
-    this.#playoutEnds = overflow ? now + EDGE_PLAYOUT_MS : ends;
-    // Everything is up to date before the report: a listener may send, and come back here.
-    const isNew = overflow && !this.#overflowing;
-    this.#overflowing = overflow;
-    if (isNew) this.#report('playout_overflow', 'more than 2 s of audio queued at the edge');
+    this.#playoutEnds = Math.max(this.#clock.now(), this.#playoutEnds) + ms;
   }
 
   // -------------------------------------------------------------------------------------------

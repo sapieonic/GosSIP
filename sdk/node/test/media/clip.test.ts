@@ -1,74 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaSession, type MediaErrorEvent } from '../../src/media/index.js';
-import { FakeSocket, markEcho, startFrame, stopFrame } from './support.js';
+import { EdgePlayout, markEcho, startFrame, stopFrame } from './support.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
   expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers();
 });
-
-/**
- * Plays out what the session sends the way the edge does (internal/media/playout.go): a queue of
- * 100 frames that loses its oldest when full, one frame every 20 ms, marks echoed once reached.
- */
-class EdgePlayout {
-  readonly socket = new FakeSocket();
-  /** Messages are held back while this is set, as in a network stall. */
-  stalled = false;
-  played = 0;
-  dropped = 0;
-  silenceWhileBusy = 0;
-  maxQueue = 0;
-  #queue = 0;
-  #pushed = 0;
-  #popped = 0;
-  #read = 0;
-  #marks: Array<{ name: string; after: number }> = [];
-  #sequence = 1;
-  readonly #timer = setInterval(() => this.#tick(), 20);
-
-  #take(): void {
-    if (this.stalled) return;
-    for (const f of this.socket.frames.slice(this.#read)) {
-      this.#read++;
-      if (f.event === 'media') {
-        const frames = Math.ceil(Buffer.from(f.payload as string, 'base64').length / 160);
-        for (let i = 0; i < frames; i++) {
-          if (this.#queue === 100) {
-            this.dropped++;
-            this.#popped++;
-          } else this.#queue++;
-          this.#pushed++;
-        }
-      } else if (f.event === 'mark') this.#marks.push({ name: f.name as string, after: this.#pushed });
-      else {
-        this.#popped += this.#queue;
-        this.#queue = 0;
-        this.#echo(this.#marks.splice(0), true);
-      }
-      this.maxQueue = Math.max(this.maxQueue, this.#queue);
-    }
-  }
-  #tick(): void {
-    this.#take();
-    if (this.#queue > 0) {
-      this.#queue--;
-      this.#popped++;
-      this.played++;
-    } else if (this.#marks.length > 0 || this.played > 0) this.silenceWhileBusy++;
-    const reached = this.#marks.filter((m) => m.after <= this.#popped);
-    this.#marks = this.#marks.slice(reached.length);
-    this.#echo(reached, false);
-  }
-  #echo(marks: Array<{ name: string }>, cleared: boolean): void {
-    for (const m of marks) this.socket.receive(markEcho(++this.#sequence, m.name, cleared));
-  }
-  stop(): void {
-    clearInterval(this.#timer);
-    this.socket.drop(1000);
-  }
-}
 
 function open() {
   const edge = new EdgePlayout();
@@ -150,12 +88,36 @@ describe('playClip', () => {
     t.edge.stop();
   });
 
-  it('goes on after other audio took all the room behind its last mark', async () => {
+  // A clip first sends a mark of its own if it does not know what is still in the edge's queue.
+  it.each([['which leaves nothing to wait for', false], ['also when an older mark comes back after it', true]])(
+    'starts at once after a clear, %s',
+    async (_name, marked) => {
+      const t = open();
+      t.edge.stalled = true;
+      t.session.sendAudio(Buffer.alloc(800 * 8));
+      if (marked) t.session.sendMark('m');
+      t.session.sendAudio(Buffer.alloc(800 * 8));
+      t.session.clear();
+      if (marked) t.edge.socket.receive(markEcho(2, 'm', true));
+      const before = t.edge.socket.sent.length;
+      t.session.playClip(Buffer.alloc(3000 * 8));
+      expect(t.edge.socket.frames[before]).toMatchObject({ event: 'media' });
+      t.edge.stop();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  );
+
+  it('goes on after live audio took its turn for a while', async () => {
     const t = open();
-    const playback = t.session.playClip(Buffer.alloc(3000 * 8), { leadMs: 1500 });
-    t.session.sendAudio(Buffer.alloc(1900 * 8)); // More than there is room for: the clip has to wait.
+    const playback = t.session.playClip(Buffer.alloc(3000 * 8), { leadMs: 500 });
+    // As fast as it is played, so there is never less than the lead in the queue. It is not marked.
+    for (let i = 0; i < 200; i++) {
+      expect(t.session.sendAudio(Buffer.alloc(160))).toBe('sent');
+      await vi.advanceTimersByTimeAsync(20);
+    }
     await vi.advanceTimersByTimeAsync(8000);
     expect(await playback.done).toEqual({ outcome: 'played', playedMs: 3000 });
+    expect(t.edge.dropped).toBe(0);
     t.edge.stop();
   });
 
