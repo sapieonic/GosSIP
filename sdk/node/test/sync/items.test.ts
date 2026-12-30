@@ -268,7 +268,7 @@ describe('bad data', () => {
 
   it('a host that does not resolve right now is tried again soon, with growing waits', async () => {
     const { edge, db, replica, sync } = await synced();
-    edge.dns.set('new.example.com', []);
+    edge.dns.set('new.example.com', null);
     db.trunks.set('new', trunk({ host: 'new.example.com' }));
     db.dids.set(number(3), { trunk_id: 'new' });
     await reported(sync.requestSync());

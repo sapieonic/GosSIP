@@ -19,6 +19,9 @@ import { type SignedRequest, signRequest } from './signed-request.js';
 const DEFAULT_TOKEN = 'test-control-token';
 const DEFAULT_SECRET = 'test-callback-secret-0123456789abcdef';
 
+/** Cursors are opaque: a client must not be able to pass an id for one. */
+const CURSOR_PREFIX = 't1:';
+
 export interface FakeEdgeOptions {
   /** Default `voice-core`. */
   consumer?: string;
@@ -29,6 +32,8 @@ export interface FakeEdgeOptions {
   callbackUrl?: string;
   /** Receives callbacks and resolves to the HTTP status you answer. Default: a real POST to the URL. */
   deliver?: (request: SignedRequest) => Promise<number> | number;
+  /** As the operator's `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS`. */
+  allowPrivateTrunkHosts?: boolean;
   /** Default 50. */
   maxTrunks?: number;
   /** Default 10 000. */
@@ -108,8 +113,11 @@ export class FakeEdge {
   readonly secrets: string[];
   /** Every request that arrived, oldest first. It holds passwords and tokens: do not print it. */
   readonly requests: FakeRequest[] = [];
-  /** Host name to addresses. A missing name gives 203.0.113.10, an empty list does not resolve. */
-  readonly dns = new Map<string, string[]>();
+  /**
+   * Host name to addresses. A host that is not here has 203.0.113.10. An empty list is a name that
+   * does not exist (`no_addresses`); `null` a name server that does not answer (`unresolvable`).
+   */
+  readonly dns = new Map<string, string[] | null>();
   /** Every callback the edge tried to deliver. */
   readonly sent: SignedRequest[] = [];
 
@@ -534,11 +542,16 @@ export class FakeEdge {
     const limit = Number(query.get('limit') ?? 100);
     if (!Number.isInteger(limit) || limit < 1) return this.#invalid('limit', 'minimum');
     if (limit > 500) return this.#invalid('limit', 'maximum');
-    const after = query.get('cursor') ?? '';
+    const cursor = query.get('cursor') ?? '';
+    const decoded = Buffer.from(cursor, 'base64url').toString();
+    if (cursor !== '' && !decoded.startsWith(CURSOR_PREFIX)) return this.#invalid('cursor', 'invalid_cursor');
+    const after = decoded.slice(CURSOR_PREFIX.length);
     const rest = all.filter((item) => idOf(item) > after).sort((a, b) => (idOf(a) < idOf(b) ? -1 : 1));
     const items = rest.slice(0, limit);
     const last = items.at(-1);
-    return this.#json(200, { items, next_cursor: rest.length > limit && last !== undefined ? idOf(last) : null });
+    const more = rest.length > limit && last !== undefined;
+    const next_cursor = more ? Buffer.from(CURSOR_PREFIX + idOf(last)).toString('base64url') : null;
+    return this.#json(200, { items, next_cursor });
   }
 
   /** Strictly increasing, so that two changes within a millisecond can be told apart. */
@@ -549,18 +562,23 @@ export class FakeEdge {
 
   #putTrunk(id: string, config: TrunkConfig | undefined): Reply {
     if (!TRUNK_ID.test(id)) return this.#invalid('trunk_id', 'pattern');
-    if (!config) return this.#invalid('body', 'required');
+    if (!config) return this.#invalid('body', 'invalid');
     const required = ['host', 'transport', 'auth', 'number_format', 'caller_id_header', 'max_channels', 'cps'] as const;
-    for (const field of required) if (config[field] === undefined) return this.#invalid(field, 'required');
+    for (const field of required) if (config[field] === undefined) return this.#invalid('body', 'required');
     if (config.max_channels < 1) return this.#invalid('max_channels', 'minimum');
     const { auth, register } = config;
-    if (auth.mode === 'digest' && !auth.username) return this.#invalid('auth.username', 'required');
-    if (auth.mode === 'digest' && !auth.password) return this.#invalid('auth.password', 'required');
+    if (auth.mode === 'digest' && !auth.username) return this.#invalid('auth', 'required');
+    if (auth.mode === 'digest' && !auth.password) return this.#invalid('auth', 'required');
 
-    const addresses = this.dns.get(config.host) ?? ['203.0.113.10'];
+    const isAddress = /^\d+(\.\d+){3}$/.test(config.host);
+    const found = this.dns.get(config.host);
+    const addresses = found === undefined ? [isAddress ? config.host : '203.0.113.10'] : found;
     const badHost = (problem: string) => this.#error(422, 'invalid_trunk_host', { host: config.host, problem });
-    if (addresses.length === 0) return badHost('unresolvable');
-    if (addresses.some((a) => /^(10|127|192\.168)\./.test(a))) return badHost('private_address');
+    if (addresses === null) return badHost('unresolvable');
+    if (addresses.length === 0) return badHost('no_addresses');
+    if (!this.#options.allowPrivateTrunkHosts && addresses.some((a) => /^(10|192\.168)\./.test(a))) {
+      return badHost('private_address');
+    }
 
     const old = this.#trunks.get(id);
     const now = this.#timestamp();
@@ -626,7 +644,7 @@ export class FakeEdge {
 
   #putDid(number: string, config: DidConfig | undefined): Reply {
     if (!E164.test(number)) return this.#invalid('number', 'pattern');
-    if (!config?.trunk_id) return this.#invalid('trunk_id', 'required');
+    if (config?.trunk_id === undefined) return this.#invalid('body', 'required');
     if (!this.#trunks.has(config.trunk_id)) return this.#notFound('trunk', config.trunk_id);
     if (this.#foreignNumbers.has(number)) return this.#error(409, 'did_owned_by_other_consumer', { number });
     const old = this.#dids.get(number);
@@ -651,9 +669,9 @@ export class FakeEdge {
     if (known && known.body !== body) return this.#error(409, 'idempotency_conflict', { reason: 'body_mismatch' });
     if (known) return { ...known.reply, headers: { ...known.reply.headers, 'idempotent-replayed': 'true' } };
 
-    if (!request) return this.#invalid('body', 'required');
+    if (!request) return this.#invalid('body', 'invalid');
     for (const field of ['to', 'from', 'trunk_id', 'stream_url'] as const) {
-      if (!request[field]) return this.#invalid(field, 'required');
+      if (request[field] === undefined) return this.#invalid('body', 'required');
     }
     if (!this.#trunks.has(request.trunk_id)) return this.#notFound('trunk', request.trunk_id);
     if (this.draining) return this.#error(503, 'draining', {}, 30);
