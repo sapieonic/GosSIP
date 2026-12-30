@@ -11,7 +11,7 @@ VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev
 GOLANGCI_LINT ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check check docker clean print-version testportal testportal-dev testportal-e2e
+.PHONY: all build generate test race e2e smoke scenario chaos soak otel-bench load lint vet fmt vuln fuzz-smoke mutation contract-tools grafana-check deploy-check check docker clean print-version testportal testportal-dev testportal-e2e
 
 all: check build
 
@@ -113,6 +113,18 @@ grafana-check:
 	terraform -chdir=grafana/terraform init -backend=false -input=false
 	terraform -chdir=grafana/terraform validate
 	$(GO) test -count=1 ./grafana
+
+# The EC2 deployment (deploy/terraform/README.md): fmt, validate, the modules' tests on mocked
+# providers and the host's deploy script on fake commands. No credentials; never applies.
+deploy-check:
+	terraform fmt -check -recursive deploy/terraform
+	terraform -chdir=deploy/terraform init -backend=false -input=false
+	terraform -chdir=deploy/terraform validate
+	terraform -chdir=deploy/terraform test
+	terraform -chdir=deploy/terraform/gcp-vpn init -backend=false -input=false
+	terraform -chdir=deploy/terraform/gcp-vpn validate
+	terraform -chdir=deploy/terraform/gcp-vpn test
+	./deploy/terraform/tests/deploy-script-test.sh
 
 check: vet lint race fuzz-smoke vuln
 

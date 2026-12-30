@@ -170,8 +170,13 @@ func TestAdaptersOnTheRealManager(t *testing.T) {
 	if err != nil || !bool(st.Draining) || !st.DeadlineAt.Equal(dl) {
 		t.Fatalf("Drain: %v %+v", err, st)
 	}
-	if got := drainer.DrainStatus(); got == nil || !bool(got.Draining) || got.ActiveCalls != 0 {
-		t.Errorf("DrainStatus: %+v", got)
+	// Dial returns a refusal just before the call leaves the live count, so give it a moment.
+	now := drainer.DrainStatus()
+	for end := time.Now().Add(5 * time.Second); now != nil && now.ActiveCalls != 0 && time.Now().Before(end); now = drainer.DrainStatus() {
+		time.Sleep(time.Millisecond)
+	}
+	if now == nil || !bool(now.Draining) || now.ActiveCalls != 0 {
+		t.Errorf("DrainStatus: %+v", now)
 	}
 	if _, err := calls.Dial(ctx, c, dialReq("+919800000004")); code(t, err) != core.ErrDraining {
 		t.Errorf("dial while draining: %v", err)

@@ -6,7 +6,9 @@ the [README](../README.md#configuration); metrics in [`metrics.md`](metrics.md).
 
 GosSIP runs as **one instance** (ADR 0013) on one EC2 host with an Elastic IP, in Docker with
 **host networking** (ADR 0012). See [`../deploy/docker-compose.yml`](../deploy/docker-compose.yml)
-and [`../deploy/gossip.env.example`](../deploy/gossip.env.example).
+and [`../deploy/gossip.env.example`](../deploy/gossip.env.example). Terraform that creates such a
+host in AWS Mumbai, with everything in sections 1 to 5 and 8 set up, is in
+[`../deploy/terraform`](../deploy/terraform/README.md).
 
 Security: the threat model is [`security/threat-model.md`](security/threat-model.md), and the
 2026-12 audit's hardening checklist (firewall, secrets, Caddy, test portal off) is in

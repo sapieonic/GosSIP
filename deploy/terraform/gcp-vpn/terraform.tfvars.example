@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+aws_account_id = "111122223333"
+environment    = "production" # as in the main module
+
+gcp_project = "my-gcp-project"
+gcp_network = "default" # the VM's VPC network
+# gcp_region = "asia-south1"
+
+# The consumer VM's internal address. Give the VM a reserved internal address first, or list its
+# subnet instead. Put the same list in the main module's control_client_cidrs.
+gcp_client_cidrs = ["10.160.0.2/32"]

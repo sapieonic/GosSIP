@@ -80,7 +80,8 @@ pinned by digest, secrets as Docker secrets) with
 [`deploy/gossip.env.example`](deploy/gossip.env.example), and read
 [`docs/operations.md`](docs/operations.md) first (security groups, Elastic IP, drain, crash
 exposure, alerts). Before the first real call, work through the go-live checklist in
-[`docs/production-readiness.md`](docs/production-readiness.md).
+[`docs/production-readiness.md`](docs/production-readiness.md). To create the whole host in AWS
+with Terraform, see [`deploy/terraform`](deploy/terraform/README.md).
 
 ## Repository layout
 
@@ -127,7 +128,7 @@ test/smoke/                  the built binary as a process: config, signals, cal
 test/load/                   SIPp load smoke (make load; not part of check)
 test/testportal/             test portal end-to-end and browser tests (make testportal-e2e)
 scripts/                     fuzz smoke and the mutation check of the security guards
-deploy/                      Dockerfile, docker-compose example, env example, trunk examples
+deploy/                      Dockerfile, docker-compose example, env example, trunk examples, EC2 Terraform
 docs/                        architecture, operations, consumer guide, spike checklist, ADRs
 ```
 

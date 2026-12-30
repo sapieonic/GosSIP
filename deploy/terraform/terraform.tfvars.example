@@ -1,0 +1,62 @@
+# Copy to terraform.tfvars (gitignored) and fill in. No secrets belong here.
+# Every variable, with its default, is described in variables.tf.
+
+aws_account_id = "111122223333"
+environment    = "production"
+
+# First apply: leave this out. Then push an image and set both values (README.md, "Deploy").
+# image = {
+#   digest  = "sha256:..."
+#   version = "v2.0.0"
+# }
+
+# The services that use the edge. URLs must be https:// or wss://.
+consumers = {
+  agency = {
+    callback_url         = "https://agency.example.com/api/v1/gossip/events"
+    allowed_url_prefixes = ["https://agency.example.com/api/v1/", "wss://agency.example.com/api/v1/"]
+    did_prefixes         = ["+9180471"] # numbers it may claim for inbound calls
+    reserved_channels    = 20
+    max_channels         = 80
+    recording            = true
+  }
+}
+
+global_channels              = 100
+allowed_destination_prefixes = ["+91"]
+
+# Firewall: the only public addresses that reach SIP and RTP. Ask each carrier for its signalling
+# AND media addresses; they often differ, and a missing media range means one-way audio.
+trunks = {
+  # Plivo's India ranges as read from its docs on 2026-12-27. Confirm them, and the media
+  # ranges, with Plivo.
+  plivo = {
+    signalling_cidrs = ["15.207.90.192/31", "204.89.151.128/27", "204.89.151.160/27"]
+    media_cidrs      = ["15.207.90.192/31", "204.89.151.128/27", "204.89.151.160/27"]
+  }
+  # another-carrier = {
+  #   signalling_cidrs = ["203.0.113.7/32"]
+  #   signalling_port  = 5078
+  #   media_cidrs      = ["203.0.113.0/27"]
+  #   media_ports      = { from = 10200, to = 12200 }
+  # }
+}
+
+# Consumers in AWS: connect their VPC (README.md, "Connect the consumers") and let their security
+# group in.
+# peer_vpcs = {
+#   agency = { vpc_id = "vpc-...", cidr = "172.31.0.0/16", route_table_ids = ["rtb-..."] }
+# }
+# control_client_security_group_ids = ["sg-..."]
+
+# Private networks that may call the control API and read metrics. Consumers in Google Cloud go
+# here, with the VPN in gcp-vpn/.
+# control_client_cidrs = ["10.20.0.0/16"]
+# ops_client_cidrs     = ["10.30.0.0/24"]
+
+# alarm_email              = "ops@example.com"
+# recording_retention_days = 90
+# otel = {
+#   endpoint     = "https://otlp-gateway-prod-ap-south-1.grafana.net/otlp"
+#   service_name = "gossip"
+# }

@@ -155,6 +155,21 @@ jobs:
       # Same pinned version as `make vuln`.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
+  # The EC2 deployment (deploy/terraform): formatting, validation, the modules' tests on mocked
+  # providers, and the host scripts. No credentials; nothing is applied from CI.
+  # `make deploy-check` runs the same, without shellcheck.
+  deploy-terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.x # the tests mock an ephemeral resource, which 1.11 cannot
+          terraform_wrapper: false
+      - run: make deploy-check
+      - name: shellcheck
+        run: shellcheck -e SC1091 deploy/terraform/files/*.sh deploy/terraform/tests/*.sh
+
   # Grafana Cloud as code (grafana/, docs/telemetry-design.md §6): Terraform formatting and
   # validation without a backend or credentials, and the Grafana rules rendered as a Prometheus
   # rule file for promtool. Nothing is applied from CI. `make grafana-check` runs the same.
@@ -290,7 +305,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    needs: [lint, test, smoke, scenario, fuzz-smoke, vuln, grafana, build, testportal, mutation]
+    needs: [lint, test, smoke, scenario, fuzz-smoke, vuln, grafana, deploy-terraform, build, testportal, mutation]
     timeout-minutes: 10
     permissions:
       contents: write       # push the tag and create the release

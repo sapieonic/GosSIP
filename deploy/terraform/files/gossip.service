@@ -1,0 +1,18 @@
+# Runs the current release in Docker. Stopping it drains live calls first, also when the host
+# shuts down: systemd stops this unit before docker.service.
+[Unit]
+Description=GosSIP SIP/RTP edge
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+RequiresMountsFor=/var/lib/gossip
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/gossip/current/gossip-run.sh start
+ExecStop=/bin/bash /etc/gossip/current/gossip-run.sh stop
+TimeoutStartSec=5min
+TimeoutStopSec=13min
+
+[Install]
+WantedBy=multi-user.target
