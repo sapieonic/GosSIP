@@ -28,7 +28,7 @@ package came from.
 ## Consequences
 
 - npm trusts a workflow only for a package that exists, so the package is created once by hand
-  (`sdk/node/README.md`, "Releasing"). Until then `sdk-package` says so and publishes nothing.
+  (`sdk/node/README.md`, "Releasing"). Until then `sdk-publish` fails on `main`; the release of the edge does not need it.
 - The branch rule of the environment is part of the protection and lives in GitHub's settings, not in this
   repository. Without it, a push to any branch can publish. With it, whoever can merge to `main` can publish, so the
   approvals that `main` requires are the approvals of a release.
