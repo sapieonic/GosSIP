@@ -1,5 +1,5 @@
 # Keeps third-party pins fresh (security audit 2026-12, INFRA-2/INFRA-4): GitHub Actions,
-# Go modules and the Docker base images. Updates arrive as pull requests and go through CI.
+# Go modules, the npm tools of the Node.js SDK and the Docker base images. Updates arrive as pull requests and go through CI.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,6 +12,14 @@ updates:
       interval: weekly
     groups:
       go-modules:
+        patterns: ["*"]
+  # Development only: the SDK has no runtime dependencies.
+  - package-ecosystem: npm
+    directory: /sdk/node
+    schedule:
+      interval: weekly
+    groups:
+      sdk-node:
         patterns: ["*"]
   - package-ecosystem: docker
     directory: /deploy

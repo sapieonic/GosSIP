@@ -56,7 +56,10 @@ Boundaries:
 * **Never SIP to SIP.** An inbound INVITE can only become a WebSocket stream; an outbound INVITE
   is only built from an authenticated control call. There is no proxy, redirect or refer path.
 * **Consumers own their engines.** GosSIP does no AMD, IVR, transcoding beyond G.711 μ-law ↔
-  A-law, or carrier XML. Consumer adapters live in the consumers' repositories.
+  A-law, or carrier XML. Consumer adapters live in the consumers' repositories. What every adapter needs of the
+  protocol (control client, push of trunks and DIDs, signature checks, media WebSocket) is in the Node.js SDK,
+  [`sdk/node`](../sdk/node/README.md) (ADR 0045). It is a client of the contracts in `api/`: no Go package uses it, and it is not in the
+  edge's image.
 
 ## 2. Packages
 

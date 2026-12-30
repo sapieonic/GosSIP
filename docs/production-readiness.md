@@ -94,7 +94,9 @@ the items below.
 5. **Consumer side exists.** Agency and voice-core adapters: control client, signature
    verification with a replay cache, WebSocket endpoint with `clear`/`mark`, a push of
    trunks and DIDs at start and on `edge-started` (consumer guide §5; with `allowed_prefixes` and `allowed_caller_ids` on every trunk),
-   time-outs for missing `hangup`s. *Open, outside this repository: nothing works without them.*
+   time-outs for missing `hangup`s. The Node.js SDK ([`sdk/node`](../sdk/node/README.md), ADR 0045) has the protocol part;
+   shared stores (Redis) for nonces and events, the tables, the time-outs and the wiring are the consumer's.
+   *Open, outside this repository: nothing works without them.*
 6. **Deploy artefact.** *Fixed in the compose file:* image by digest from `${GOSSIP_IMAGE:?}`,
    `GOSSIP_VERSION` required, `build:` removed (commented). *To do:* CI only builds `gossip:ci`
    and pushes nothing; a trusted release pipeline must build and push the image by digest (with

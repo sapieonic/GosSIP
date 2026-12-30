@@ -4,6 +4,10 @@ How a product (Agency, voice-core, or a future one) integrates with GosSIP. GosS
 look like "one more carrier", so the integration should be a new carrier adapter next to the
 VoiceLink, Plivo, Twilio and VoBiz ones, not a new engine.
 
+**In Node.js, start with the SDK** in [`sdk/node`](../sdk/node/README.md). It has what this guide asks for:
+the push of trunks and DIDs (section 5), repeats of a dial (section 4), signature checks, callbacks and the
+media WebSocket. Read this guide for what they mean, and for other languages.
+
 The contracts are the source of truth; this guide explains how to use them:
 
 | Contract | What |
@@ -182,7 +186,8 @@ dials twice, and any `500` may be a call that went out and whose key was dropped
 GosSIP keeps trunks and DIDs in memory only. A process that starts has empty tables and a new
 **boot id**, which `GET /v1/health` returns and every response carries in `X-Gossip-Boot-Id`. You
 push your trunks and DIDs to it, and again after each restart. You do not need to poll for that:
-GosSIP tells you when it starts.
+GosSIP tells you when it starts. In Node.js, `TrunkSync` of the [SDK](../sdk/node/README.md) does all of this
+section; you give it a function that reads your tables.
 
 **When to push.** Remember two things: `last_pushed_boot_id`, the boot id of the process you last
 pushed everything to, and `dirty`, which says that this process may not have what your tables say.

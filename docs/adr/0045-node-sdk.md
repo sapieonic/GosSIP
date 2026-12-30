@@ -63,3 +63,12 @@ trunk among good ones. Both known consumers run on Node.js.
 - **State on the edge's disk.** ADR 0003 stands: the consumers own the trunks and credentials. It would not help with
   edits made while the edge is down, which need the same comparison.
 - **A generated client.** It would cover the requests, which are the easy part. Only the types are generated.
+
+## References
+
+- No prior art applies: `docs/research/prior-art.md` covers SIP and RTP behaviour, and the SDK contains neither.
+- `api/openapi.yaml`, `api/asyncapi.yaml`, `api/signing.md` and `api/fixtures/` (the contract the types and tests come from);
+  `docs/consumer-guide.md` §4 and §5.
+- [ADR 0003](0003-in-memory-pushed-tables-and-boot-id.md), [0044](0044-edge-started-callback.md) (what `TrunkSync` relies on),
+  [0017](0017-signing-v1.md) (signing), [0046](0046-no-second-dial-for-one-request.md) (repeats of a dial).
+- `sdk/node/README.md`, `sdk/node/docs/media.md`, `.github/workflows/ci.yml`.
