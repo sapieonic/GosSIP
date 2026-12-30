@@ -266,8 +266,7 @@ export function encodeClear(): string {
   return '{"event":"clear"}';
 }
 
-/** Size in bytes of the text frames that carry `audioBytes` bytes of audio. */
+/** Size in bytes of the text frame that carries `audioBytes` bytes of audio, or a few more. */
 export function encodedAudioSize(audioBytes: number): number {
-  const frames = Math.ceil(audioBytes / MAX_AUDIO_BYTES);
-  return Math.ceil(audioBytes / 3) * 4 + frames * 34;
+  return Math.ceil(audioBytes / 3) * 4 + 34;
 }

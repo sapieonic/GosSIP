@@ -156,18 +156,26 @@ describe('receiving', () => {
 });
 
 describe('sending', () => {
-  it('splits long audio at the frame limit, and every frame passes the strict schema', () => {
+  it('sends up to 2 s at once, and every frame passes the strict schema', () => {
     const t = open();
-    const audio = Buffer.from(Array.from({ length: 40_001 }, (_, i) => i % 256));
+    const audio = Buffer.from(Array.from({ length: 16_000 }, (_, i) => i % 256));
     expect(t.session.sendAudio(audio)).toBe('sent');
     expect(t.session.sendMark('m')).toBe('sent');
     expect(t.session.clear()).toBe('sent');
-    const media = t.socket.of('media');
-    expect(media.map((f) => Buffer.from(f.payload as string, 'base64').length)).toEqual([16_000, 16_000, 8_001]);
-    expect(Buffer.concat(media.map((f) => Buffer.from(f.payload as string, 'base64')))).toEqual(audio);
-    for (const f of media) expect(schemaProblem('ws-media.json#/$defs/from_consumer', f)).toBeUndefined();
+    const [media] = t.socket.of('media');
+    expect(Buffer.from(media?.payload as string, 'base64')).toEqual(audio);
+    expect(schemaProblem('ws-media.json#/$defs/from_consumer', media)).toBeUndefined();
     expect(schemaProblem('ws-mark.json#/$defs/from_consumer', t.socket.of('mark')[0])).toBeUndefined();
     expect(schemaProblem('ws-clear.json', t.socket.of('clear')[0])).toBeUndefined();
+    t.socket.drop();
+  });
+
+  it('refuses audio whose beginning the edge would drop', () => {
+    const t = open();
+    expect(t.session.sendAudio(Buffer.alloc(16_001))).toBe('too_large');
+    expect(t.session.sendAudio(Buffer.alloc(48_000))).toBe('too_large');
+    expect(t.socket.sent).toEqual([]);
+    expect(t.session.queuedMs).toBe(0);
     t.socket.drop();
   });
 

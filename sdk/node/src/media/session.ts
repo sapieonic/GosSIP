@@ -66,7 +66,7 @@ export type SendResult =
   | 'empty'
   /** Not a valid mark name, or one kept for the SDK. */
   | 'invalid'
-  /** More audio than the socket may hold at once. Use {@link MediaSession.playClip}. */
+  /** More than 2 s of audio at once. Nothing was sent. Use {@link MediaSession.playClip}. */
   | 'too_large'
   /** The socket, or the list of unplayed marks, is full. Nothing was sent. */
   | 'backpressure';
@@ -271,33 +271,32 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
 
   /**
    * About how much of the audio you sent is still waiting to be played, in ms. The edge keeps at
-   * most 2000. It is an estimate from the amount sent and the time passed; for certainty use marks.
+   * most 2000. It is an estimate from the amount sent and the time passed, and it is low by as much
+   * as the network is late: audio that arrives 150 ms late is 150 ms longer in the edge's queue
+   * than it says. So stay well below 2000, at most 1500. For certainty use marks.
    */
   get queuedMs(): number {
     return Math.max(0, this.#playoutEnds - this.#clock.now());
   }
 
   /**
-   * Sends A-law audio (8000 Hz, mono), in as many frames as its length needs. Either all of it is
-   * sent or none.
+   * Sends A-law audio (8000 Hz, mono), 1 to 16000 bytes (2 s). Longer audio is `too_large`: the edge
+   * keeps 2 s, so the beginning would never be heard.
    *
-   * It is not paced. The edge plays in real time from a queue of 2 s and drops the *oldest* audio
-   * beyond that, so do not send more than 2 s ahead (see {@link queuedMs}); for longer audio
-   * that is ready in advance use {@link playClip}.
+   * It is not paced. The edge plays in real time and drops the *oldest* audio beyond those 2 s. If
+   * you produce audio faster than real time, send more only while {@link queuedMs} is below 1500. For
+   * audio that is ready in advance use {@link playClip}.
    */
   sendAudio(audio: Uint8Array): SendResult {
     const refused = this.#refusal();
     if (refused) return refused;
     if (audio.length === 0) return 'empty';
-    const size = encodedAudioSize(audio.length);
-    if (size > this.#maxBuffered) return 'too_large';
-    if (this.#socket.bufferedAmount + size > this.#maxBuffered) {
+    if (audio.length > MAX_AUDIO_BYTES) return 'too_large';
+    if (this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered) {
       this.#stats.audioBytesRefused += audio.length;
       return 'backpressure';
     }
-    for (let at = 0; at < audio.length; at += MAX_AUDIO_BYTES) {
-      if (!this.#write(encodeMedia(audio.subarray(at, at + MAX_AUDIO_BYTES)))) return 'closed';
-    }
+    if (!this.#write(encodeMedia(audio))) return 'closed';
     this.#stats.audioBytesSent += audio.length;
     this.#partialBytes = (this.#partialBytes + audio.length) % FRAME_BYTES;
     this.#queue(audio.length / BYTES_PER_MS);
