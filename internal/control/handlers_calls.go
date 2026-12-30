@@ -58,6 +58,27 @@ func (s *Server) checkCallURLs(c core.ConsumerID, req *api.CallCreateRequest) er
 	return nil
 }
 
+// checkExpectedBoot refuses a dial meant for another process of the edge (ADR 0046). The
+// idempotency keys of an earlier process are gone, so a request repeated after a restart
+// would otherwise be a new dial. It comes before the key is looked up, so a refusal leaves
+// the key unused.
+func (s *Server) checkExpectedBoot(c core.ConsumerID, want *string) error {
+	if want == nil {
+		return nil
+	}
+	if *want == "" { // the validator lets an empty header pass, like an empty Idempotency-Key
+		return &Error{Code: core.ErrInvalidRequest, Message: ExpectedBootIDHeader + " is empty",
+			Details: map[string]any{"field": ExpectedBootIDHeader, "problem": "pattern"}}
+	}
+	if *want != s.opts.BootID { // guard:M68 a dial repeated after a restart is not dialled again
+		s.opts.Metrics.IdempotencyHit(string(c), "boot_id_mismatch")
+		return &Error{Code: core.ErrIdempotencyConflict,
+			Message: ExpectedBootIDHeader + " is not the boot id of this process",
+			Details: map[string]any{"reason": "boot_id_mismatch"}}
+	}
+	return nil
+}
+
 func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject) (api.CreateCallResponseObject, error) {
 	s := h.s
 	c, err := consumerOf(ctx)
@@ -66,6 +87,9 @@ func (h *strict) CreateCall(ctx context.Context, req api.CreateCallRequestObject
 	}
 	if req.Body == nil {
 		return nil, &Error{Code: core.ErrInvalidRequest, Details: map[string]any{"field": "body", "problem": "required"}}
+	}
+	if err := s.checkExpectedBoot(c, req.Params.XGossipExpectedBootId); err != nil {
+		return nil, err
 	}
 	if req.Params.IdempotencyKey == nil {
 		return s.dial(ctx, c, req.Body), nil

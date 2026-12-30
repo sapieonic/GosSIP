@@ -218,6 +218,63 @@ func journalEntries(t testing.TB, dir string) []string {
 	return m
 }
 
+// TestRepeatedDialAfterRestart: the edge dies while a dial of the consumer is unanswered as
+// far as the consumer knows. It repeats the request with the same key to the new process,
+// which has lost its keys. With the boot id the request was first meant for
+// (X-Gossip-Expected-Boot-Id, ADR 0046) nothing is dialled and the callee's phone does not
+// ring a second time.
+func TestRepeatedDialAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	p1, ready1 := startEdge(t, e)
+	tr := newTrunk(t)
+	const number, key = "+919812300041", "lead-41-attempt-1"
+	tr.SetScript(number, answered(0))
+	req := api.CallCreateRequest{To: number, From: fromNum, TrunkId: "carrier", StreamUrl: e.agency.StreamURL("again")}
+	dial := func(key, boot string) *api.CreateCallResponse {
+		t.Helper()
+		res, err := e.agencyCtl().CreateCallWithResponse(ctxT(t, 20*time.Second),
+			&api.CreateCallParams{IdempotencyKey: &key, XGossipExpectedBootId: &boot}, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	invited := func() int {
+		n := 0
+		for _, c := range tr.Calls() {
+			if c.State().To == number {
+				n++
+			}
+		}
+		return n
+	}
+
+	putTrunk(t, e.agencyCtl(), "carrier", trunkSpec(tr, false))
+	boot1 := ready1.Str("boot_id")
+	first := dial(key, boot1)
+	if first.JSON201 == nil {
+		t.Fatalf("first dial: %d %s", first.StatusCode(), first.Body)
+	}
+	p1.signal(syscall.SIGKILL)
+	p1.wait(10 * time.Second)
+
+	_, ready2 := startEdge(t, e)
+	putTrunk(t, e.agencyCtl(), "carrier", trunkSpec(tr, false))
+	again := dial(key, boot1)
+	if again.JSON409 == nil || again.JSON409.Error.Details["reason"] != "boot_id_mismatch" {
+		t.Fatalf("repeat with the old boot id: %d %s", again.StatusCode(), again.Body)
+	}
+	// The refusal is for the boot id alone and used nothing up: a new decision to call dials,
+	// even with the same key. It also gives a wrong second INVITE time to show up.
+	if res := dial(key, ready2.Str("boot_id")); res.JSON201 == nil || res.HTTPResponse.Header.Get("Idempotent-Replayed") != "" {
+		t.Fatalf("dial with the current boot id: %d %s", res.StatusCode(), res.Body)
+	}
+	if n := invited(); n != 2 {
+		t.Errorf("the trunk got %d calls to %s, want the first and the deliberate one", n, number)
+	}
+}
+
 // TestCrashLoopEdgeStarted: the edge is killed twice right after starting, while agency's
 // callback endpoint is down. A killed process never comes back through a later one: once
 // agency's endpoint is up again it gets the living process's boot id only, and voice-core,

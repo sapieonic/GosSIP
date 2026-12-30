@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -219,6 +220,69 @@ func TestIdempotencyPanicReleasesKey(t *testing.T) {
 	r := h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p")
 	expectError(t, r, http.StatusInternalServerError, core.ErrInternalError)
 	expectStatus(t, h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), idemKeyHeader, "p"), http.StatusCreated)
+}
+
+// TestExpectedBootID: a dial meant for another process of the edge is refused before its key
+// is looked up, so nothing is dialled and the key stays unused (ADR 0046).
+func TestExpectedBootID(t *testing.T) {
+	const other = "boot_01KBZ3HWBYZZZZZZZZZZZZZZZZ"
+	post := func(h *harness, hdr ...string) result {
+		return h.do(tokAgency, http.MethodPost, callsPath, callBodyFor(t), hdr...)
+	}
+	mismatch := func(t *testing.T, h *harness, r result, dials int) {
+		t.Helper()
+		expectError(t, r, http.StatusConflict, core.ErrIdempotencyConflict)
+		if r.errDetails(t)["reason"] != "boot_id_mismatch" || r.header.Get("Retry-After") != "" {
+			t.Errorf("mismatch %v %s", r.header, r.body)
+		}
+		if n := h.calls.dialCount(); n != dials {
+			t.Errorf("Dial called %d times, want %d", n, dials)
+		}
+	}
+	t.Run("mismatch leaves the key unused", func(t *testing.T) {
+		h := newHarness(t)
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 0)
+		if n := h.srv.idem.len(); n != 0 {
+			t.Errorf("%d keys stored", n)
+		}
+		r := post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID)
+		expectStatus(t, r, http.StatusCreated)
+		if r.header.Get("Idempotent-Replayed") != "" {
+			t.Error("the refused request had used the key")
+		}
+	})
+	t.Run("checked before the key is looked up", func(t *testing.T) {
+		h := newHarness(t)
+		expectStatus(t, post(h, idemKeyHeader, "k"), http.StatusCreated)
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 1)
+		expectStatus(t, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID), http.StatusCreated)
+	})
+	t.Run("without a key", func(t *testing.T) {
+		h := newHarness(t)
+		mismatch(t, h, post(h, ExpectedBootIDHeader, other), 0)
+		expectStatus(t, post(h, ExpectedBootIDHeader, testBootID), http.StatusCreated)
+	})
+	t.Run("while draining", func(t *testing.T) {
+		h := newHarness(t)
+		h.calls.dialHook = func(context.Context, core.ConsumerID, api.CallCreateRequest) (api.Call, bool, error) {
+			return api.Call{}, true, &Error{Code: core.ErrDraining, RetryAfterS: 5}
+		}
+		mismatch(t, h, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, other), 0)
+		expectError(t, post(h, idemKeyHeader, "k", ExpectedBootIDHeader, testBootID), http.StatusServiceUnavailable, core.ErrDraining)
+	})
+	t.Run("malformed", func(t *testing.T) {
+		h := newHarness(t)
+		for _, v := range []string{"", "boot_x", strings.ToLower(testBootID)} {
+			r := post(h, idemKeyHeader, "k", ExpectedBootIDHeader, v)
+			expectError(t, r, http.StatusBadRequest, core.ErrInvalidRequest)
+			if r.errDetails(t)["field"] != ExpectedBootIDHeader {
+				t.Errorf("%q: details %v", v, r.errDetails(t))
+			}
+		}
+		if h.calls.dialCount() != 0 {
+			t.Error("dialled")
+		}
+	})
 }
 
 // TestBodyHashCanonicalNumbers: a number is compared by value, so a client that rebuilds

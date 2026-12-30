@@ -279,7 +279,7 @@ var table = [numMetrics]Def{
 		"Control API requests refused by authentication or signature checks.", nil},
 	mIdempotencyHits: {"sip_control_idempotency_hits_total", Counter, "{request}",
 		[]string{LabelConsumer, LabelOutcome},
-		"Requests that reused an Idempotency-Key (replayed, conflict, in_progress).", nil},
+		"Dials that reused an Idempotency-Key (replayed, body_mismatch, in_progress) or named another process in X-Gossip-Expected-Boot-Id (boot_id_mismatch).", nil},
 	mLimitRefusals: {"sip_limit_refusals_total", Counter, "{call}",
 		[]string{LabelConsumer, LabelLimit},
 		"Outbound calls refused before an INVITE was sent, and inbound INVITEs refused, by a quota or capacity limit (consumer_channels, consumer_cps, trunk_channels, trunk_cps, global_channels, rtp_ports, system_resources; inbound only: inbound_trunk_cps, inbound_unconfirmed_trunk, inbound_unconfirmed_consumer), or outbound because the trunk is down after failed OPTIONS probes (trunk_down).", nil},

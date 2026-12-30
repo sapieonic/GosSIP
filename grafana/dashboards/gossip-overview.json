@@ -2980,7 +2980,7 @@
         "type": "prometheus",
         "uid": "${prom}"
       },
-      "description": "sip_control_idempotency_hits_total by outcome (replayed, conflict, in_progress).",
+      "description": "sip_control_idempotency_hits_total by outcome (replayed, body_mismatch, in_progress, boot_id_mismatch).",
       "fieldConfig": {
         "defaults": {
           "color": {
