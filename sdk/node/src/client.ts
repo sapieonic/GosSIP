@@ -171,6 +171,10 @@ interface RequestSpec {
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_RECOVER_MS = 15_000;
 const LIST_PAGE = 500;
+/** More pages than any edge has: 5 million items. */
+const MAX_PAGES = 10_000;
+/** The largest real answer, a full page of trunks with their longest lists, is a few MB. */
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 /** Client of the GosSIP control API. One instance per edge and token; safe to share. */
 export class GossipClient {
@@ -358,13 +362,14 @@ export class GossipClient {
         throw new GossipResponseError('unexpected_redirect', operation, status, 'redirects are not followed', context);
       }
 
-      let text: string;
+      let text: string | undefined;
       try {
-        text = await untilAborted(response.text(), controller.signal);
+        text = await untilAborted(readText(response), controller.signal);
       } catch {
         throw stopped() ?? new GossipConnectionError('connection_lost', operation, 'unknown');
       }
 
+      if (text === undefined) throw malformed('the body is too large');
       if (status < 200 || status >= 300) {
         const error = parseJson(text);
         const problem = errorShape(error, 'body');
@@ -765,6 +770,7 @@ async function listAll<T>(
   options: RequestOptions,
 ): Promise<T[]> {
   const items: T[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
   do {
     const page: Answer<Page<T>> = await listPage<T>(send, operation, path, item, {
@@ -774,11 +780,13 @@ async function listAll<T>(
     });
     items.push(...page.body.items);
     const next = page.body.next_cursor ?? undefined;
-    if (next !== undefined && next === cursor) {
+    // A page that was there before would be followed for ever.
+    if (next !== undefined && (seen.has(next) || seen.size >= MAX_PAGES)) {
       throw new GossipResponseError('malformed_response', operation, page.status, 'the cursor does not advance', {
         bootId: page.bootId,
       });
     }
+    if (next !== undefined) seen.add(next);
     cursor = next;
   } while (cursor !== undefined);
   return items;
@@ -899,6 +907,25 @@ function parseJson(text: string): unknown {
     return JSON.parse(text);
   } catch {
     return undefined;
+  }
+}
+
+/** The body as text, or `undefined` when it is larger than anything the edge sends. */
+async function readText(response: Response): Promise<string | undefined> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      reader.cancel().catch(() => {});
+      return undefined;
+    }
+    text += decoder.decode(value, { stream: true });
   }
 }
 

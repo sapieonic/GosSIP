@@ -68,6 +68,47 @@ describe('resources', () => {
     expect(await failure(client.trunks.listAll())).toMatchObject({ code: 'malformed_response' });
   });
 
+  it('does not follow cursors that go round in a circle', async () => {
+    let requests = 0;
+    const next: Record<string, string> = { a: 'b', b: 'c', c: 'a' };
+    const client = clientWith(async (url) => {
+      if (++requests > 50) throw new Error('still going');
+      const cursor = new URL(String(url)).searchParams.get('cursor') ?? 'c';
+      return new Response(JSON.stringify({ items: [], next_cursor: next[cursor] }));
+    });
+    expect(await failure(client.dids.listAll())).toMatchObject({ code: 'malformed_response' });
+    expect(requests).toBe(4);
+  });
+
+  it('stops reading a body that is larger than any answer of the edge', async () => {
+    let sent = 0;
+    let cancelled = false;
+    const megabyte = new Uint8Array(1024 * 1024).fill(0x20);
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++sent > 100) controller.error(new Error('read too much'));
+        else controller.enqueue(megabyte);
+      },
+      cancel: () => void (cancelled = true),
+    });
+    const error = await failure(clientWith(async () => new Response(endless)).trunks.list());
+    expect(error).toMatchObject({ code: 'malformed_response', status: 200 });
+    expect(sent).toBeLessThan(40);
+    expect(cancelled).toBe(true);
+  });
+
+  it('reads characters that are split between two chunks', async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ items: [], next_cursor: 'é€😀' }));
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+          controller.close();
+        },
+      });
+    expect((await clientWith(async () => new Response(body())).trunks.list()).next_cursor).toBe('é€😀');
+  });
+
   it('accepts the response fixtures of the contract', async () => {
     const body = (name: string) => JSON.stringify(fixture(name));
     const id = newId('call');
