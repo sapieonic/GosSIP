@@ -270,6 +270,9 @@ Other branches:
   to `stream`.
 * The caller sends CANCEL while the offer is pending → 200 to the CANCEL, 487 to the INVITE,
   `inbound-status` `canceled`.
+* The CANCEL is there before the dialog layer has taken the INVITE → 200 and 487 from the SIP
+  stack; the INVITE is not routed, so there is no call, no offer and no callback. It is logged
+  (`inbound INVITE cancelled before it was routed`) and not counted in `sip_invites_total`.
 * INVITEs on a registered trunk are matched through the registration: the registry adds the
   trunk's pinned addresses to its inbound sources.
 

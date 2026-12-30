@@ -385,7 +385,17 @@ Trunk example (`api/fixtures/trunk-put-request.json`):
    once and at once, if time remains, with the same `X-Gossip-Event-Id` and
    `X-Gossip-Delivery-Attempt: 2`, so de-duplicate offers by `event_id`.
 6. When the call ends you get exactly one `inbound-status` callback (the inbound twin of
-   `hangup`).
+   `hangup`), whether or not you answered the offer.
+7. A caller can give up at any moment, so expect these two cases:
+   * **The caller cancels while the offer is on its way.** GosSIP drops the offer request. The
+     `inbound-status` (`canceled`) can then reach you before the offer, or without it: handle an
+     `inbound-status` for a `call_id` you have never seen, and do not start work for an offer
+     whose `inbound-status` you already have.
+   * **The caller cancels at once**, within a few milliseconds of the INVITE and before GosSIP has
+     taken the call. The trunk gets 487. No call exists: you get **no offer and no callback**, and
+     there is nothing to clean up. The trunk's own records list such an attempt; if you compare
+     them with yours, this is the difference. INVITEs GosSIP refuses itself (a limit, draining, an
+     unknown number) reach you just as little.
 
 Do no slow work before answering the offer. Accept, answer `stream`, then prepare your pipeline
 while the WebSocket opens.
@@ -565,7 +575,7 @@ fields.
 | `hangup` | Exactly once per outbound call that got `201`. |
 | `recording` | Exactly once per `hangup` / `inbound-status` with `recording_pending: true`: `recording.status` is `uploaded` (the file is in your bucket) or `failed` (given up, with `failure_reason`; no `sha256`, `size_bytes`, `duration_ms` or `ended_at`). Can come long after `hangup` (days for a failed one). |
 | `inbound-offer` | Request-response, see section 6. |
-| `inbound-status` | Exactly once per offered inbound call. |
+| `inbound-status` | Exactly once per offered inbound call. An attempt the caller cancels before GosSIP has taken the call, and one GosSIP refuses, is never offered (section 6). |
 | `edge-started` | Once per start of the GosSIP process: push your trunks and DIDs (section 5). Not about a call: it has only `event`, `event_id`, `consumer`, `occurred_at` and `boot_id`, no `X-Gossip-Call-Id` header, and no order relative to any call's events. |
 
 `hangup` and `inbound-status` carry `status`, `reason`, `sip_status`, `q850`, `ended_by`,
