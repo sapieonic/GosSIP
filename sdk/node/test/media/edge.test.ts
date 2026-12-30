@@ -265,7 +265,8 @@ describe.runIf(process.env.GOSSIP_MEDIA_EDGE_TEST)('against the real edge', () =
     ]);
     expect(errors).toEqual([]);
 
-    call.sendAudio(Buffer.alloc(3_000 * 8, 0x55)); // 1 s more than the edge keeps
+    // 1 s more than the edge keeps.
+    for (let i = 0; i < 2; i++) expect(call.sendAudio(Buffer.alloc(1_500 * 8, 0x55))).toBe('sent');
     expect(errors).toEqual(['playout_overflow']);
     await vi.waitFor(async () => {
       const dropped = await metric('sip_media_ws_dropped_frames_total', 'to_trunk');

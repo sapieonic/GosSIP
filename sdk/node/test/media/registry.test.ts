@@ -126,7 +126,7 @@ describe('reconnects', () => {
     expect(call.isConnected).toBe(true);
     expect(call.sendMark('three')).toBe('sent');
     // The edge echoes the mark it still held. The application has been told already.
-    second.receive(markEcho(2, 'two', true));
+    second.receive(markEcho(2, 'two', true, 2000));
     second.receive(audioFrame(3, 2000));
     second.receive(markEcho(4, 'three'));
     expect(t.seen).toEqual([
@@ -153,7 +153,7 @@ describe('reconnects', () => {
     const second = t.connect(resumedFrame(2));
     expect(first.closedWith?.code).toBe(1000);
     first.receive(audioFrame(2, 20)); // Late, on the old socket.
-    second.receive(markEcho(2, 'm', true));
+    second.receive(markEcho(2, 'm', true, 2000));
     second.receive(audioFrame(3, 2000));
     await settle();
     expect(t.seen).toEqual([
@@ -215,24 +215,27 @@ describe('reconnects', () => {
     call.sendMark('again');
     const second = t.connect(resumedFrame(2));
     call.sendMark('again');
-    second.receive(markEcho(2, 'again', true)); // the one from before
+    second.receive(markEcho(2, 'again', true, 2000)); // the one from before
     second.receive(audioFrame(3, 2000));
-    second.receive(markEcho(4, 'again')); // the new one
+    second.receive(markEcho(4, 'again', false, 2020)); // the new one
     expect(t.seen.filter((s) => s.startsWith('mark'))).toEqual(['mark again cleared sdk', 'mark again played edge']);
     second.receive(stopFrame(5));
     second.drop(1000);
     await settle();
   });
 
-  it('does not wait for the echo of a mark that never reached the edge', async () => {
+  it.each([
+    ['with audio in between', true],
+    ['on hold, when no audio comes', false],
+  ])('knows the echo of a new mark from one held over, %s', async (_name, audio) => {
     const t = setup();
     t.connect(startFrame());
     const call = t.calls[0] as MediaCall;
-    call.sendMark('again'); // lost on the way
+    call.sendMark('again'); // lost on the way, so the edge holds nothing over
     const second = t.connect(resumedFrame(2));
-    second.receive(audioFrame(2, 2000)); // so nothing was held over
     call.sendMark('again');
-    second.receive(markEcho(3, 'again'));
+    if (audio) second.receive(audioFrame(2, 2000));
+    second.receive(markEcho(audio ? 3 : 2, 'again', false, 2020));
     expect(t.seen.at(-1)).toBe('mark again played edge');
     second.receive(stopFrame(4));
     second.drop(1000);
@@ -335,6 +338,39 @@ describe('the end of a call', () => {
     const second = t.connect(resumedFrame(2));
     expect(second.closedWith?.code).toBe(1000);
     expect(t.seen).toEqual(['call', 'interrupted 1006', 'ended hangup']);
+    await settle();
+  });
+
+  it('does not fill the log when a listener fails on every frame', async () => {
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const t = setup({ logger: log });
+    const socket = t.connect(startFrame());
+    const errors = vi.fn(() => {
+      throw new Error('and so does this one');
+    });
+    t.calls[0]?.on('audio', () => {
+      throw new Error('bug');
+    });
+    t.calls[0]?.on('error', errors);
+    for (let i = 0; i < 1000; i++) socket.receive(audioFrame(i + 2, i * 20));
+    expect(errors).toHaveBeenCalledTimes(1000); // The application can still count them.
+    expect(log.error.mock.calls.map(([fields]) => fields)).toEqual([
+      { call_id: CALL_A, event: 'audio' },
+      { call_id: CALL_A, event: 'error' },
+    ]);
+    t.registry.close();
+    await settle();
+  });
+
+  it('is not disturbed by a logger that throws', async () => {
+    const fail = (): never => {
+      throw new Error('disk full');
+    };
+    const t = setup({ logger: { debug: fail, info: fail, warn: fail, error: fail } });
+    const socket = t.connect(startFrame());
+    t.connect(resumedFrame(2)).receive(stopFrame(2));
+    expect(socket.closedWith?.code).toBe(1000);
+    expect(t.ended).toMatchObject([{ cause: 'stop' }]);
     await settle();
   });
 

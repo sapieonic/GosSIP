@@ -1,4 +1,4 @@
-import { noopLogger, type Logger } from '../logger.js';
+import type { Logger } from '../logger.js';
 import { ClipPlayback, type ClipOptions, type ClipPort, type MarkOutcome } from './clip.js';
 import { SafeEmitter } from './emitter.js';
 import {
@@ -18,6 +18,7 @@ import {
   type StartFrame,
   type StopFrame,
 } from './frames.js';
+import { safeLogger } from './log.js';
 import {
   SOCKET_CLOSED,
   SOCKET_OPEN,
@@ -65,7 +66,7 @@ export type SendResult =
   | 'empty'
   /** Not a valid mark name, or one kept for the SDK. */
   | 'invalid'
-  /** More audio than the socket may hold at once. Use {@link MediaSession.playClip}. */
+  /** More than 2 s of audio at once. Nothing was sent. Use {@link MediaSession.playClip}. */
   | 'too_large'
   /** The socket, or the list of unplayed marks, is full. Nothing was sent. */
   | 'backpressure';
@@ -219,7 +220,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   constructor(socket: MediaSocket, options: MediaSessionOptions = {}) {
     super();
     this.#socket = socket;
-    this.#log = options.logger ?? noopLogger;
+    this.#log = safeLogger(options.logger);
     this.#clock = options.clock ?? systemClock;
     this.#maxBuffered = options.maxBufferedBytes ?? 64 * 1024;
     this.#maxMessage = options.maxMessageBytes ?? 256 * 1024;
@@ -270,33 +271,32 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
 
   /**
    * About how much of the audio you sent is still waiting to be played, in ms. The edge keeps at
-   * most 2000. It is an estimate from the amount sent and the time passed; for certainty use marks.
+   * most 2000. It is an estimate from the amount sent and the time passed, and it is low by as much
+   * as the network is late: audio that arrives 150 ms late is 150 ms longer in the edge's queue
+   * than it says. So stay well below 2000, at most 1500. For certainty use marks.
    */
   get queuedMs(): number {
     return Math.max(0, this.#playoutEnds - this.#clock.now());
   }
 
   /**
-   * Sends A-law audio (8000 Hz, mono), in as many frames as its length needs. Either all of it is
-   * sent or none.
+   * Sends A-law audio (8000 Hz, mono), 1 to 16000 bytes (2 s). Longer audio is `too_large`: the edge
+   * keeps 2 s, so the beginning would never be heard.
    *
-   * It is not paced. The edge plays in real time from a queue of 2 s and drops the *oldest* audio
-   * beyond that, so do not send more than 2 s ahead (see {@link queuedMs}); for longer audio
-   * that is ready in advance use {@link playClip}.
+   * It is not paced. The edge plays in real time and drops the *oldest* audio beyond those 2 s. If
+   * you produce audio faster than real time, send more only while {@link queuedMs} is below 1500. For
+   * audio that is ready in advance use {@link playClip}.
    */
   sendAudio(audio: Uint8Array): SendResult {
     const refused = this.#refusal();
     if (refused) return refused;
     if (audio.length === 0) return 'empty';
-    const size = encodedAudioSize(audio.length);
-    if (size > this.#maxBuffered) return 'too_large';
-    if (this.#socket.bufferedAmount + size > this.#maxBuffered) {
+    if (audio.length > MAX_AUDIO_BYTES) return 'too_large';
+    if (this.#socket.bufferedAmount + encodedAudioSize(audio.length) > this.#maxBuffered) {
       this.#stats.audioBytesRefused += audio.length;
       return 'backpressure';
     }
-    for (let at = 0; at < audio.length; at += MAX_AUDIO_BYTES) {
-      if (!this.#write(encodeMedia(audio.subarray(at, at + MAX_AUDIO_BYTES)))) return 'closed';
-    }
+    if (!this.#write(encodeMedia(audio))) return 'closed';
     this.#stats.audioBytesSent += audio.length;
     this.#partialBytes = (this.#partialBytes + audio.length) % FRAME_BYTES;
     this.#queue(audio.length / BYTES_PER_MS);
@@ -378,6 +378,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    * @internal For the registry, while it handles a resumed `start`. The marks lost with the call's
    * previous socket: the edge echoes those it had received right after `start`, before any other
    * frame. They have been reported already, so this session drops their echoes.
+   *
+   * Such an echo has the timestamp of `start` itself (`leaveGap` in internal/media/bridge.go sends
+   * both without letting the media clock move). The clock moves by 20 ms with every tick, also on
+   * hold and when the trunk is silent, so the echo of a mark sent on this socket has a later one.
    */
   ignoreEchoes(names: readonly string[]): void {
     this.#stale = [...names];
@@ -403,8 +407,9 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#marks.push(mark);
     if (this.#partialBytes > 0) {
       // The edge fills an unfinished 20 ms frame with silence before a mark.
-      this.#queue((FRAME_BYTES - this.#partialBytes) / BYTES_PER_MS);
+      const padding = FRAME_BYTES - this.#partialBytes;
       this.#partialBytes = 0;
+      this.#queue(padding / BYTES_PER_MS);
     }
     return 'sent';
   }
@@ -424,10 +429,10 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const ends = Math.max(now, this.#playoutEnds) + ms;
     const overflow = ends > now + EDGE_PLAYOUT_MS;
     this.#playoutEnds = overflow ? now + EDGE_PLAYOUT_MS : ends;
-    if (overflow && !this.#overflowing) {
-      this.#report('playout_overflow', 'more than 2 s of audio queued at the edge');
-    }
+    // Everything is up to date before the report: a listener may send, and come back here.
+    const isNew = overflow && !this.#overflowing;
     this.#overflowing = overflow;
+    if (isNew) this.#report('playout_overflow', 'more than 2 s of audio queued at the edge');
   }
 
   // -------------------------------------------------------------------------------------------
@@ -449,6 +454,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const parsed = parseEdgeFrame(messageText(data));
     if (parsed.kind === 'unknown') {
       this.#stats.messagesUnknown++;
+      this.#advance(parsed.sequence);
       return;
     }
     if (parsed.kind === 'invalid') {
@@ -457,6 +463,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
         this.close(CLOSE_POLICY, 'invalid start frame');
         return;
       }
+      this.#advance(parsed.sequence);
       return this.#reject('invalid_frame', parsed.event ? `${parsed.event}: ${parsed.detail}` : parsed.detail);
     }
     this.#onFrame(parsed.frame);
@@ -470,11 +477,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     }
     if (this.#state === 'waiting') return this.#reject('frame_before_start', frame.event);
 
-    // Only audio is ever dropped, but the gap can show up on any frame that follows it.
-    const lost = Math.max(0, frame.sequence - this.#lastSequence - 1);
-    this.#lastSequence = Math.max(this.#lastSequence, frame.sequence);
-    this.#lostSinceAudio += lost;
-    this.#stats.audioFramesLost += lost;
+    this.#advance(frame.sequence);
     // The echoes held over from the previous socket come before everything else.
     if (frame.event !== 'mark') this.#stale = [];
 
@@ -500,6 +503,19 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     }
   }
 
+  /**
+   * Counts lost audio from the sequence number. Every frame on the socket has one, so this is for
+   * every frame, also those we cannot read. Only audio is ever dropped by the edge, but the gap can
+   * show up on any frame that follows it.
+   */
+  #advance(sequence: number | undefined): void {
+    if (sequence === undefined || this.#state !== 'live') return;
+    const lost = Math.max(0, sequence - this.#lastSequence - 1);
+    this.#lastSequence = Math.max(this.#lastSequence, sequence);
+    this.#lostSinceAudio += lost;
+    this.#stats.audioFramesLost += lost;
+  }
+
   #onStart(frame: StartFrame): void {
     this.#start = frame;
     this.#state = 'live';
@@ -509,7 +525,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   }
 
   #onMark(frame: MarkFrame): void {
-    const stale = this.#stale.indexOf(frame.name);
+    const stale = frame.timestamp === this.#start?.timestamp ? this.#stale.indexOf(frame.name) : -1;
     if (stale >= 0) {
       this.#stale.splice(stale, 1);
       return;
@@ -614,7 +630,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   protected override onListenerError(event: string, err: unknown): void {
     if (event === 'error') {
       // Reporting this one as another error event could go on for ever.
-      this.#log.error({ ...this.#ids(), event }, 'media listener failed');
+      if (this.isFirstFailure(event)) this.#log.error({ ...this.#ids(), event }, 'media listener failed');
       return;
     }
     this.#report('listener_error', `listener for ${event} failed`, err);

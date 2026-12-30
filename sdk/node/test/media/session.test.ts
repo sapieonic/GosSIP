@@ -76,6 +76,20 @@ describe('receiving', () => {
     t.socket.drop();
   });
 
+  it('does not take a frame it cannot read for lost audio', () => {
+    const t = open();
+    t.socket.receive(audioFrame(2));
+    t.socket.receive({ event: 'hold', sequence: 3, timestamp: 20 });
+    t.socket.receive({ ...fixture('ws-dtmf'), sequence: 4, digit: 'new' });
+    t.socket.receive({ event: 'without a sequence' });
+    t.socket.receive(audioFrame(5));
+    t.socket.receive({ event: 'hold', sequence: 8 }); // 6 and 7 lost
+    t.socket.receive(audioFrame(9));
+    expect(t.audio.map((a) => a.lostFrames)).toEqual([0, 0, 2]);
+    expect(t.session.stats).toMatchObject({ audioFramesLost: 2, messagesUnknown: 3 });
+    t.socket.drop();
+  });
+
   it('accepts a message as text, one buffer, an array of fragments, or an ArrayBuffer', () => {
     const t = open();
     const text = (n: number): string => JSON.stringify(audioFrame(n));
@@ -156,18 +170,26 @@ describe('receiving', () => {
 });
 
 describe('sending', () => {
-  it('splits long audio at the frame limit, and every frame passes the strict schema', () => {
+  it('sends up to 2 s at once, and every frame passes the strict schema', () => {
     const t = open();
-    const audio = Buffer.from(Array.from({ length: 40_001 }, (_, i) => i % 256));
+    const audio = Buffer.from(Array.from({ length: 16_000 }, (_, i) => i % 256));
     expect(t.session.sendAudio(audio)).toBe('sent');
     expect(t.session.sendMark('m')).toBe('sent');
     expect(t.session.clear()).toBe('sent');
-    const media = t.socket.of('media');
-    expect(media.map((f) => Buffer.from(f.payload as string, 'base64').length)).toEqual([16_000, 16_000, 8_001]);
-    expect(Buffer.concat(media.map((f) => Buffer.from(f.payload as string, 'base64')))).toEqual(audio);
-    for (const f of media) expect(schemaProblem('ws-media.json#/$defs/from_consumer', f)).toBeUndefined();
+    const [media] = t.socket.of('media');
+    expect(Buffer.from(media?.payload as string, 'base64')).toEqual(audio);
+    expect(schemaProblem('ws-media.json#/$defs/from_consumer', media)).toBeUndefined();
     expect(schemaProblem('ws-mark.json#/$defs/from_consumer', t.socket.of('mark')[0])).toBeUndefined();
     expect(schemaProblem('ws-clear.json', t.socket.of('clear')[0])).toBeUndefined();
+    t.socket.drop();
+  });
+
+  it('refuses audio whose beginning the edge would drop', () => {
+    const t = open();
+    expect(t.session.sendAudio(Buffer.alloc(16_001))).toBe('too_large');
+    expect(t.session.sendAudio(Buffer.alloc(48_000))).toBe('too_large');
+    expect(t.socket.sent).toEqual([]);
+    expect(t.session.queuedMs).toBe(0);
     t.socket.drop();
   });
 
@@ -238,6 +260,16 @@ describe('sending', () => {
     t.session.sendAudio(Buffer.alloc(800));
     expect(t.codes()).toEqual(['playout_overflow']);
     expect(t.session.queuedMs).toBeCloseTo(2000);
+    t.socket.drop();
+  });
+
+  it('reports an overflow once, also when the listener sends more audio', () => {
+    const t = open();
+    t.session.on('error', () => t.session.sendAudio(Buffer.alloc(160)));
+    t.session.sendAudio(Buffer.alloc(16_000));
+    t.session.sendAudio(Buffer.alloc(160));
+    expect(t.codes()).toEqual(['playout_overflow']);
+    expect(t.socket.of('media')).toHaveLength(3);
     t.socket.drop();
   });
 
@@ -353,6 +385,28 @@ describe('listeners', () => {
     });
     t.socket.receive('junk');
     expect(error).toHaveBeenCalledTimes(1);
+    t.socket.drop();
+  });
+
+  it('contains a logger that throws', () => {
+    const fail = (): never => {
+      throw new Error('disk full');
+    };
+    const t = open({ logger: { debug: fail, info: fail, warn: fail, error: fail } });
+    expect(() => t.socket.receive('junk')).not.toThrow();
+    expect(t.codes()).toEqual(['invalid_frame']);
+    t.socket.receive(audioFrame(2));
+    expect(t.audio).toHaveLength(1);
+    t.socket.drop();
+  });
+
+  it('removes a listener added with once', () => {
+    const t = open({}, null);
+    const listener = vi.fn();
+    t.session.once('start', listener);
+    t.session.off('start', listener);
+    t.socket.receive(startFrame());
+    expect(listener).not.toHaveBeenCalled();
     t.socket.drop();
   });
 
