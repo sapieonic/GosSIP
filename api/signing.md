@@ -1,8 +1,8 @@
 # GosSIP request signing, version 1
 
 Every HTTP request the edge sends to a consumer is signed: callbacks (`ringing`, `answer`,
-`hangup`, `recording`, `inbound-status`), the inbound offer, and the WebSocket upgrade request
-for the media stream. Consumers verify the signature before trusting anything in the request.
+`hangup`, `recording`, `inbound-status`, `edge-started`), the inbound offer, and the WebSocket
+upgrade request for the media stream. Consumers verify the signature before trusting anything in the request.
 
 The signature proves two things: the request came from the edge (only the edge and the consumer
 know the consumer's callback secret), and the method, URL, time, nonce, consumer and body were not

@@ -22,6 +22,7 @@ const (
 	testSecretNew = "gsk_test_agency_next_0b1c2d3e4f5061728394a5b6c7d8e9f0"
 	testCallA     = "call_01KBZ3V8Q6W2M5N7P9R1T3X5Y7"
 	testCallB     = "call_01KBZ3W9ZZ8Y7X6W5V4T3S2R1Q"
+	testBoot      = "boot_01KBZ3HWBYHHHHHHHHHHHHHHHH"
 )
 
 var testEpoch = time.Date(2026, 12, 8, 10, 15, 30, 0, time.UTC)

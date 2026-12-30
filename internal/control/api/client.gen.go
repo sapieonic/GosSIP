@@ -5699,6 +5699,11 @@ type WebhookInitiatorInterface interface {
 
 	AnswerCallback(ctx context.Context, targetURL string, params *AnswerCallbackParams, body AnswerCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EdgeStartedCallbackWithBody fires the edge-started webhook with any body
+	EdgeStartedCallbackWithBody(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	EdgeStartedCallback(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// HangupCallbackWithBody fires the hangup webhook with any body
 	HangupCallbackWithBody(ctx context.Context, targetURL string, params *HangupCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -5739,6 +5744,30 @@ func (p *WebhookInitiator) AnswerCallbackWithBody(ctx context.Context, targetURL
 
 func (p *WebhookInitiator) AnswerCallback(ctx context.Context, targetURL string, params *AnswerCallbackParams, body AnswerCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAnswerCallbackWebhookRequest(targetURL, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := p.applyWebhookEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return p.Client.Do(req)
+}
+
+func (p *WebhookInitiator) EdgeStartedCallbackWithBody(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEdgeStartedCallbackWebhookRequestWithBody(targetURL, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := p.applyWebhookEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return p.Client.Do(req)
+}
+
+func (p *WebhookInitiator) EdgeStartedCallback(ctx context.Context, targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEdgeStartedCallbackWebhookRequest(targetURL, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5882,6 +5911,103 @@ func NewAnswerCallbackWebhookRequest(targetURL string, params *AnswerCallbackPar
 
 // NewAnswerCallbackWebhookRequestWithBody builds a POST request for the answer webhook with any body
 func NewAnswerCallbackWebhookRequestWithBody(targetURL string, params *AnswerCallbackParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+	_ = err
+
+	reqURL, err := url.Parse(targetURL)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, reqURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Consumer", params.XGossipConsumer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Consumer", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Timestamp", params.XGossipTimestamp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Timestamp", headerParam1)
+
+		var headerParam2 string
+
+		headerParam2, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Nonce", params.XGossipNonce, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Nonce", headerParam2)
+
+		var headerParam3 string
+
+		headerParam3, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Signature", params.XGossipSignature, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Signature", headerParam3)
+
+		var headerParam4 string
+
+		headerParam4, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Event", params.XGossipEvent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Event", headerParam4)
+
+		var headerParam5 string
+
+		headerParam5, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Event-Id", params.XGossipEventId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Event-Id", headerParam5)
+
+		var headerParam6 string
+
+		headerParam6, err = runtime.StyleParamWithOptions("simple", false, "X-Gossip-Delivery-Attempt", params.XGossipDeliveryAttempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Gossip-Delivery-Attempt", headerParam6)
+
+	}
+	return req, nil
+}
+
+// NewEdgeStartedCallbackWebhookRequest builds a application/json POST request for the edge-started webhook
+func NewEdgeStartedCallbackWebhookRequest(targetURL string, params *EdgeStartedCallbackParams, body EdgeStartedCallbackJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEdgeStartedCallbackWebhookRequestWithBody(targetURL, params, "application/json", bodyReader)
+}
+
+// NewEdgeStartedCallbackWebhookRequestWithBody builds a POST request for the edge-started webhook with any body
+func NewEdgeStartedCallbackWebhookRequestWithBody(targetURL string, params *EdgeStartedCallbackParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 	_ = err
 

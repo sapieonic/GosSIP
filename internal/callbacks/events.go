@@ -9,7 +9,7 @@ import (
 // EventName is the value of a callback's "event" field and X-Gossip-Event header.
 type EventName string
 
-// Event names (callback-envelope.json).
+// Event names (callback-envelope.json, and callback-edge-started.json).
 const (
 	EventRinging       EventName = "ringing"
 	EventAnswer        EventName = "answer"
@@ -17,9 +17,10 @@ const (
 	EventRecording     EventName = "recording"
 	EventInboundOffer  EventName = "inbound-offer"
 	EventInboundStatus EventName = "inbound-status"
+	EventEdgeStarted   EventName = "edge-started"
 )
 
-// Envelope holds the fields every callback carries (callback-envelope.json). Event,
+// Envelope holds the fields every callback of a call carries (callback-envelope.json). Event,
 // EventID and Sequence are filled by the Dispatcher (or the OfferClient); Direction is
 // filled for events that only exist in one direction.
 type Envelope struct {
@@ -72,22 +73,39 @@ type Outcome struct {
 	RecordingPending bool         `json:"recording_pending"`
 }
 
-// Payload is anything the encoder can serialise: every callback event and the inbound offer.
+// Payload is anything the encoder can serialise: every callback event, of a call or of the
+// edge itself, and the inbound offer.
 type Payload interface {
 	// Name is the event name.
 	Name() EventName
-	// Header gives access to the envelope.
-	Header() *Envelope
 	// normalise fills the fields that are fixed by the event type.
 	normalise()
 }
 
-// Event is a callback the Dispatcher delivers: ringing, answer, hangup, recording or
-// inbound-status. The inbound offer is a Payload but not an Event; it goes through the
-// OfferClient.
-type Event interface {
+// CallPayload is a Payload about one call: it carries the per-call envelope.
+type CallPayload interface {
 	Payload
+	// Header gives access to the envelope.
+	Header() *Envelope
+}
+
+// Event is a call's callback the Dispatcher delivers with Emit: ringing, answer, hangup,
+// recording or inbound-status. The inbound offer is a CallPayload but not an Event; it goes
+// through the OfferClient. EdgeStarted belongs to no call; it goes through Announce.
+type Event interface {
+	CallPayload
 	queued()
+}
+
+// EdgeStarted tells a consumer that an edge process has started and serves its control API
+// (callback-edge-started.json, ADR 0044). It is about the edge, not about a call, so it has
+// no call id, sequence, direction or client_ref.
+type EdgeStarted struct {
+	Event      EventName       `json:"event"`
+	EventID    string          `json:"event_id"`
+	Consumer   core.ConsumerID `json:"consumer"`
+	OccurredAt Timestamp       `json:"occurred_at"`
+	BootID     string          `json:"boot_id"`
 }
 
 // Ringing is the outbound ringing callback (callback-ringing.json).
@@ -252,6 +270,9 @@ func (*InboundStatus) Name() EventName { return EventInboundStatus }
 // Name implements Payload.
 func (*InboundOffer) Name() EventName { return EventInboundOffer }
 
+// Name implements Payload.
+func (*EdgeStarted) Name() EventName { return EventEdgeStarted }
+
 func (e *Ringing) normalise() { e.Event, e.Direction = EventRinging, core.DirectionOutbound }
 func (e *Answer) normalise()  { e.Event, e.Direction = EventAnswer, core.DirectionOutbound }
 func (e *Hangup) normalise()  { e.Event, e.Direction = EventHangup, core.DirectionOutbound }
@@ -261,6 +282,7 @@ func (e *InboundStatus) normalise() {
 func (e *InboundOffer) normalise() {
 	e.Event, e.Direction = EventInboundOffer, core.DirectionInbound
 }
+func (e *EdgeStarted) normalise() { e.Event = EventEdgeStarted }
 func (e *Recording) normalise() {
 	e.Event = EventRecording
 	r := &e.Recording
@@ -283,10 +305,11 @@ func (*InboundStatus) queued() {}
 
 // Compile-time checks.
 var (
-	_ Event   = (*Ringing)(nil)
-	_ Event   = (*Answer)(nil)
-	_ Event   = (*Hangup)(nil)
-	_ Event   = (*Recording)(nil)
-	_ Event   = (*InboundStatus)(nil)
-	_ Payload = (*InboundOffer)(nil)
+	_ Event       = (*Ringing)(nil)
+	_ Event       = (*Answer)(nil)
+	_ Event       = (*Hangup)(nil)
+	_ Event       = (*Recording)(nil)
+	_ Event       = (*InboundStatus)(nil)
+	_ CallPayload = (*InboundOffer)(nil)
+	_ Payload     = (*EdgeStarted)(nil)
 )

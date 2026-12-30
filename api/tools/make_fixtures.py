@@ -309,6 +309,11 @@ write("health-response-consumer.json", {"status": "ok", "version": "0.1.0", "boo
            "last_checked_at": ts(T0, -12000), "active_channels": 0}]},
       openapi="#/components/schemas/Health", kind="response", http_status=200, note="agency token: only agency trunks")
 drain = {"draining": True, "started_at": ts(T0, 0), "deadline_at": ts(T0, 600000), "active_calls": 37}
+# The callback the same process sent when it started: consumer-level, so no per-call envelope.
+write("callback-edge-started.json", {"event": "edge-started", "event_id": "evt_" + ulid(62), "consumer": "voice-core",
+                                     "occurred_at": ts(T0, -3600000 + 1240), "boot_id": BOOT},
+      "schemas/callback-edge-started.json", kind="callback", direction="edge_to_consumer",
+      note="one per consumer per edge process start; boot_id is the one in health-response-*.json")
 write("health-response-draining.json", {"status": "draining", "version": "0.1.0", "boot_id": BOOT, "started_at": ts(T0, -3600000),
       "draining": True, "drain": drain}, openapi="#/components/schemas/Health", kind="response", http_status=200)
 write("admin-drain-request.json", {"deadline_s": 600}, openapi="#/components/schemas/DrainRequest", kind="request")

@@ -279,6 +279,21 @@ func (e TrunkState) Valid() bool {
 	}
 }
 
+// Defines values for CallbackEdgeStartedEvent.
+const (
+	EdgeStarted CallbackEdgeStartedEvent = "edge-started"
+)
+
+// Valid indicates whether the value is a known member of the CallbackEdgeStartedEvent enum.
+func (e CallbackEdgeStartedEvent) Valid() bool {
+	switch e {
+	case EdgeStarted:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CallbackEnvelopeEvent.
 const (
 	CallbackEnvelopeEventAnswer        CallbackEnvelopeEvent = "answer"
@@ -1184,7 +1199,32 @@ type CallbackAnswer struct {
 	TrunkId CommonTrunkId `json:"trunk_id"`
 }
 
-// CallbackEnvelope Fields every callback event carries. Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1.
+// CallbackEdgeStarted The edge process has started and its control API is serving. Sent once per process start to every consumer that has a configured callback URL, and only to that URL (never a per-call one or an offer URL). A consumer-level event: it belongs to no call, so it does not carry the per-call envelope (no sequence, call_id, direction or client_ref) and has no order relative to call events. It is a hint, never state: confirm with GET /v1/health and act on the boot_id found there (push trunks, then DIDs, when it is new). Duplicates and late deliveries are then harmless, and it may never arrive, so do not depend on it alone. Direction: edge to consumer. Open like every edge-to-consumer payload: ignore fields you do not know. ADR 0044.
+type CallbackEdgeStarted struct {
+	// BootId Boot id of the process that sent the event, as in GET /v1/health and the X-Gossip-Boot-Id response header at that moment.
+	BootId CommonBootId `json:"boot_id"`
+
+	// Consumer Identifier of a consumer (a product that uses the edge), set by the operator in edge configuration. Examples: agency, voice-core.
+	//
+	// Examples: agency, voice-core
+	Consumer CommonConsumerId `json:"consumer"`
+
+	// Event Event name. Also sent as the X-Gossip-Event header.
+	Event CallbackEdgeStartedEvent `json:"event"`
+
+	// EventId Unique identifier of one callback event: 'evt_' followed by a ULID. The same event keeps the same event_id across delivery retries, so consumers can drop duplicates.
+	EventId CommonEventId `json:"event_id"`
+
+	// OccurredAt When the edge began serving its control API.
+	//
+	// Examples: 2026-12-08T10:15:30.123Z
+	OccurredAt CommonTimestamp `json:"occurred_at"`
+}
+
+// CallbackEdgeStartedEvent Event name. Also sent as the X-Gossip-Event header.
+type CallbackEdgeStartedEvent string
+
+// CallbackEnvelope Fields every callback event of a call carries (every event except the consumer-level edge-started, which has a schema of its own). Events are POSTed as JSON (Content-Type: application/json) and signed as described in api/signing.md. Edge-to-consumer payloads are open: consumers MUST ignore fields they do not know, so the edge can add fields within v1.
 type CallbackEnvelope struct {
 	// CallId Edge-assigned call identifier: 'call_' followed by a ULID (Crockford base32, 26 characters). Unique across all consumers and boots.
 	//
@@ -1875,6 +1915,29 @@ type AnswerCallbackParams struct {
 	XGossipDeliveryAttempt DeliveryAttempt `json:"X-Gossip-Delivery-Attempt"`
 }
 
+// EdgeStartedCallbackParams defines parameters for EdgeStartedCallback.
+type EdgeStartedCallbackParams struct {
+	XGossipConsumer SigConsumer `json:"X-Gossip-Consumer"`
+
+	// XGossipTimestamp Unix time in seconds, decimal. See api/signing.md.
+	XGossipTimestamp SigTimestamp `json:"X-Gossip-Timestamp"`
+
+	// XGossipNonce 32 lower-case hex characters (128 random bits). See api/signing.md.
+	XGossipNonce SigNonce `json:"X-Gossip-Nonce"`
+
+	// XGossipSignature One or two comma-separated v1=<hex> entries. See api/signing.md.
+	XGossipSignature SigSignature `json:"X-Gossip-Signature"`
+
+	// XGossipEvent Same as the body's event field (for routing without parsing).
+	XGossipEvent EventName `json:"X-Gossip-Event"`
+
+	// XGossipEventId Same as the body's event_id field.
+	XGossipEventId EventIdHeader `json:"X-Gossip-Event-Id"`
+
+	// XGossipDeliveryAttempt 1 for the first attempt, then 2, 3, … Not signed; information only.
+	XGossipDeliveryAttempt DeliveryAttempt `json:"X-Gossip-Delivery-Attempt"`
+}
+
 // HangupCallbackParams defines parameters for HangupCallback.
 type HangupCallbackParams struct {
 	XGossipConsumer SigConsumer `json:"X-Gossip-Consumer"`
@@ -2007,6 +2070,9 @@ type PutTrunkJSONRequestBody = TrunkPutRequest
 
 // AnswerCallbackJSONRequestBody defines body for AnswerCallback for application/json ContentType.
 type AnswerCallbackJSONRequestBody = CallbackAnswer
+
+// EdgeStartedCallbackJSONRequestBody defines body for EdgeStartedCallback for application/json ContentType.
+type EdgeStartedCallbackJSONRequestBody = CallbackEdgeStarted
 
 // HangupCallbackJSONRequestBody defines body for HangupCallback for application/json ContentType.
 type HangupCallbackJSONRequestBody = CallbackHangup
@@ -2785,6 +2851,9 @@ type WebhookReceiverInterface interface {
 	// Outbound call answered
 	// HandleAnswerCallbackWebhook handles the POST webhook for answer.
 	HandleAnswerCallbackWebhook(w http.ResponseWriter, r *http.Request, params AnswerCallbackParams)
+	// The edge (re)started and lost its trunks and DIDs
+	// HandleEdgeStartedCallbackWebhook handles the POST webhook for edge-started.
+	HandleEdgeStartedCallbackWebhook(w http.ResponseWriter, r *http.Request, params EdgeStartedCallbackParams)
 	// Outbound call ended
 	// HandleHangupCallbackWebhook handles the POST webhook for hangup.
 	HandleHangupCallbackWebhook(w http.ResponseWriter, r *http.Request, params HangupCallbackParams)
@@ -2979,6 +3048,186 @@ func AnswerCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(w
 		}
 
 		si.HandleAnswerCallbackWebhook(w, r, params)
+	})
+	for _, mw := range middlewares {
+		h = mw(h)
+	}
+	return h
+}
+
+// EdgeStartedCallbackWebhookHandler returns the http.Handler for the edge-started webhook.
+// Mount this at the URL path advertised to webhook senders. errHandler
+// may be nil; if so, parameter-binding errors return 400 with the error
+// message. Middlewares are applied in the order provided -- the last
+// argument becomes the outermost wrapper.
+func EdgeStartedCallbackWebhookHandler(si WebhookReceiverInterface, errHandler func(w http.ResponseWriter, r *http.Request, err error), middlewares ...WebhookReceiverMiddlewareFunc) http.Handler {
+	if errHandler == nil {
+		errHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+	}
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		_ = err
+
+		// Parameter object where we will unmarshal all parameters from the request.
+		var params EdgeStartedCallbackParams
+
+		// ------------- Required header parameter "X-Gossip-Consumer" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Consumer")]; found {
+			var XGossipConsumer SigConsumer
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Consumer", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Consumer", valueList[0], &XGossipConsumer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Consumer", Err: err})
+				return
+			}
+			params.XGossipConsumer = XGossipConsumer
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Consumer is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Consumer", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Timestamp" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Timestamp")]; found {
+			var XGossipTimestamp SigTimestamp
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Timestamp", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Timestamp", valueList[0], &XGossipTimestamp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Timestamp", Err: err})
+				return
+			}
+			params.XGossipTimestamp = XGossipTimestamp
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Timestamp is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Timestamp", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Nonce" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Nonce")]; found {
+			var XGossipNonce SigNonce
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Nonce", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Nonce", valueList[0], &XGossipNonce, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Nonce", Err: err})
+				return
+			}
+			params.XGossipNonce = XGossipNonce
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Nonce is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Nonce", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Signature" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Signature")]; found {
+			var XGossipSignature SigSignature
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Signature", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Signature", valueList[0], &XGossipSignature, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Signature", Err: err})
+				return
+			}
+			params.XGossipSignature = XGossipSignature
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Signature is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Signature", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Event" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Event")]; found {
+			var XGossipEvent EventName
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Event", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Event", valueList[0], &XGossipEvent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Event", Err: err})
+				return
+			}
+			params.XGossipEvent = XGossipEvent
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Event is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Event", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Event-Id" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Event-Id")]; found {
+			var XGossipEventId EventIdHeader
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Event-Id", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Event-Id", valueList[0], &XGossipEventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Event-Id", Err: err})
+				return
+			}
+			params.XGossipEventId = XGossipEventId
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Event-Id is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Event-Id", Err: err})
+			return
+		}
+
+		// ------------- Required header parameter "X-Gossip-Delivery-Attempt" -------------
+		if valueList, found := r.Header[http.CanonicalHeaderKey("X-Gossip-Delivery-Attempt")]; found {
+			var XGossipDeliveryAttempt DeliveryAttempt
+			n := len(valueList)
+			if n != 1 {
+				errHandler(w, r, &TooManyValuesForParamError{ParamName: "X-Gossip-Delivery-Attempt", Count: n})
+				return
+			}
+
+			err = runtime.BindStyledParameterWithOptions("simple", "X-Gossip-Delivery-Attempt", valueList[0], &XGossipDeliveryAttempt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+			if err != nil {
+				errHandler(w, r, &InvalidParamFormatError{ParamName: "X-Gossip-Delivery-Attempt", Err: err})
+				return
+			}
+			params.XGossipDeliveryAttempt = XGossipDeliveryAttempt
+
+		} else {
+			err := fmt.Errorf("Header parameter X-Gossip-Delivery-Attempt is required, but not found")
+			errHandler(w, r, &RequiredHeaderError{ParamName: "X-Gossip-Delivery-Attempt", Err: err})
+			return
+		}
+
+		si.HandleEdgeStartedCallbackWebhook(w, r, params)
 	})
 	for _, mw := range middlewares {
 		h = mw(h)

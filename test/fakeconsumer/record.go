@@ -10,6 +10,9 @@ import (
 	"github.com/sapieonic/gossip/internal/signing"
 )
 
+// BootID returns the "boot_id" field of an edge-started event.
+func (e Event) BootID() string { return e.String("boot_id") }
+
 // Event is one callback (or inbound offer) the consumer accepted. Retries of the same
 // event_id are recorded once, with Deliveries counting every verified attempt.
 type Event struct {
@@ -131,7 +134,7 @@ func (c *Consumer) reject(endpoint, label string, r *http.Request, url string, e
 }
 
 // Events returns the accepted events of callID in arrival order. An empty callID returns
-// every accepted event.
+// every call's accepted events (edge-started belongs to no call: see EdgeStarts).
 func (c *Consumer) Events(callID string) []Event {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -155,6 +158,21 @@ func (c *Consumer) EventNames(callID string) []string {
 		out = append(out, e.Event)
 	}
 	return out
+}
+
+// EdgeStarts returns the accepted edge-started events in arrival order.
+func (c *Consumer) EdgeStarts() []Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Event(nil), c.edgeStarts...)
+}
+
+// EdgeStartDeliveries returns every verified attempt to deliver an edge-started event,
+// failure-injected ones included, in arrival order.
+func (c *Consumer) EdgeStartDeliveries() []Delivery {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Delivery(nil), c.edgeDeliveries...)
 }
 
 // Deliveries returns every delivery attempt for callID (all calls when empty), including

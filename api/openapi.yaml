@@ -122,7 +122,8 @@ info:
 
     ## Boot id
     Every response carries `X-Gossip-Boot-Id`. When it changes, the edge has restarted and lost
-    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs.
+    its in-memory trunks, DIDs, calls and idempotency keys: re-push trunks, then DIDs. The edge
+    also announces each start with the `edge-started` callback (see `webhooks`).
 
     ## Tracing
     Requests may carry a W3C `traceparent` (and `tracestate`) header. It is optional and not
@@ -134,9 +135,11 @@ info:
     WebSocket upgrade carry a `traceparent` of their own. See `docs/consumer-guide.md`.
 
     ## Callbacks
-    See `webhooks`. All callbacks are signed (`api/signing.md`), carry the envelope in
-    `schemas/callback-envelope.json`, and are retried with back-off on 408, 429, 5xx,
-    timeouts and connection errors, keeping per-call order.
+    See `webhooks`. All callbacks are signed (`api/signing.md`) and are retried with back-off on
+    408, 429, 5xx, timeouts and connection errors, keeping per-call order. Callbacks about a call
+    carry the envelope in `schemas/callback-envelope.json`; `edge-started` is about the edge
+    itself and has no call fields. **Answer 2xx to event names you do not know**: the edge may
+    add events within v1.
   contact:
     name: GosSIP maintainers
 servers:
@@ -821,6 +824,37 @@ webhooks:
               completed:
                 externalValue: fixtures/callback-inbound-status-completed.json
       responses: *callbackResponses
+  edge-started:
+    post:
+      operationId: edgeStartedCallback
+      summary: The edge (re)started and lost its trunks and DIDs
+      description: |
+        Sent once per edge process start to every consumer, at its configured callback URL (never a
+        per-call URL), as soon as the control API serves. It belongs to no call: no `call_id`,
+        `sequence`, `direction` or `client_ref`, and no order relative to call events (the
+        `hangup`s with `reason: edge_restart` of a crashed run may arrive before or after it).
+
+        It is a hint to look, not state to store. On receipt call `GET /v1/health` and, when the
+        boot id **found there** is not the one you last pushed to, push trunks, then DIDs. A
+        duplicate, replayed or late message is then harmless. It can also be missed (you were
+        unreachable for longer than the retry window; an older edge never sends it), so keep the
+        other triggers of `docs/consumer-guide.md` section 5.
+      parameters: *callbackHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/callback-edge-started.json' }
+            examples:
+              started:
+                externalValue: fixtures/callback-edge-started.json
+      responses:
+        '2XX':
+          description: Accepted. Any 2xx counts; the body is ignored. Answer before you push, not after.
+        '4XX':
+          description: Not retried (except 408 and 429, which are retried). The event is dropped and counted.
+        '5XX':
+          description: Retried with exponential back-off (0.5 s doubling to 30 s, with jitter) for up to 10 minutes, or until the edge stops, then dropped and counted. It is never kept for the next process, which announces its own boot id.
 
 components:
   securitySchemes:
