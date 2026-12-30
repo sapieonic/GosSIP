@@ -15,7 +15,7 @@ export interface paths {
          * Dial an outbound call
          * @description Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
          *     outcomes" in the API description. Checks run in this order, and the first failure is
-         *     returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+         *     returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
          *     without a recording bucket is `400 invalid_request`, `details.field = record`,
          *     `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
          *     in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -1368,8 +1368,8 @@ export interface components {
         IdempotencyKey: string;
         /**
          * @description Dial only if this is the boot id of the process that answers; otherwise 409
-         *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-         *     with every repeat of a dial. See "Idempotency".
+         *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+         *     "Idempotency" for when to send it.
          */
         ExpectedBootId: components["schemas"]["BootId"];
         CallId: components["schemas"]["CallId"];
@@ -1419,8 +1419,8 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /**
                  * @description Dial only if this is the boot id of the process that answers; otherwise 409
-                 *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-                 *     with every repeat of a dial. See "Idempotency".
+                 *     idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+                 *     "Idempotency" for when to send it.
                  */
                 "X-Gossip-Expected-Boot-Id"?: components["parameters"]["ExpectedBootId"];
             };
