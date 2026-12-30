@@ -56,7 +56,8 @@ owner decided that the edge must ride through such drops.
 - **Marks.** Marks still pending at the drop are echoed with `cleared: true` on the new
   socket right after `start`, in order. Every mark the edge received is echoed exactly once
   over the call; an echo already handed to the dropped socket is not repeated even if it was
-  never delivered.
+  never delivered. (Corrected: a mark with no audio left before it at the drop is echoed with
+  `cleared: false`; the current rule is in the [consumer guide](../consumer-guide.md), section 7.)
 - **Hanging up.** Closing the socket is never a hang-up; consumers end a call with
   `DELETE /v1/calls/{id}` (already the rule).
 - **Initial dial unchanged.** A socket that cannot be opened at answer still ends the call at

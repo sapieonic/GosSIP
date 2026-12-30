@@ -2,7 +2,7 @@
 
 - Status: Accepted; publishing and the licence are open (see below)
 - Date: 2026-12-30
-- Deciders: lead
+- Deciders: product owner, lead
 
 ## Context
 
@@ -36,7 +36,7 @@ trunk among good ones. Both known consumers run on Node.js.
 6. **Its own version line**, from 0.1.0 in `sdk/node/package.json`, changed by hand. The `v*` tags and
    GitHub releases stay the edge's.
 7. **Not published**: `"private": true`, licence `UNLICENSED`, no publish workflow. The registry, whether
-   it is public and under which licence are decisions of the owner. Until then a consumer can use the tarball of `npm pack`.
+   it is public and under which licence are still open: the owner approved the SDK, not yet its publication. Until then a consumer can use the tarball of `npm pack`.
 8. **Its CI does not block a release of the edge.** The jobs `sdk-node` (Node.js 20, 22, 24) and `sdk-node-e2e` run
    on every pull request and on `main`, and a failure fails the commit. The `release` job does not
    need them: no artefact of the edge contains the SDK, and an outage of the npm registry must not

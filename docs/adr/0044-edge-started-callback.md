@@ -3,7 +3,7 @@
 - Status: Accepted (amends [0003](0003-in-memory-pushed-tables-and-boot-id.md): how a consumer learns of a
   new boot id)
 - Date: 2026-12-30
-- Deciders: lead
+- Deciders: product owner, lead
 
 ## Context
 
