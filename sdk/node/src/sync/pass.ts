@@ -100,7 +100,10 @@ export class Pass {
     this.#c.emptySource(empty);
     this.#c.invalidSource(invalid);
     const mayDelete = this.#c.deleteUnknown && !empty.trunk && !unidentified.trunk;
-    const mayDeleteDids = mayDelete && !unidentified.did;
+    // Whatever a bad row about a number stands for, a trunk that the source has switched off must go,
+    // and it cannot while numbers use it.
+    const goes = (trunkId: string) => mayDelete && !stays(trunkId);
+    const mayDeleteDids = mayDelete && !unidentified.did && !empty.did;
 
     this.#findDisturbed();
     this.#forgetGone(heldTrunks, heldDids);
@@ -113,16 +116,17 @@ export class Pass {
     const wantedDids = new Map<string, DesiredItem<DidConfig>>();
     for (const [number, item] of this.#desired.dids ?? []) {
       const trunkId = item.config.trunk_id;
-      if (stays(trunkId) || (!mayDeleteDids && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
+      if (stays(trunkId) || (!mayDelete && this.#edgeTrunks.has(trunkId))) wantedDids.set(number, item);
       else this.#report('did', number, 'rejected', false, { code: 'trunk_not_in_source' });
     }
 
     // Numbers go before the trunks they use, trunks come before the numbers that need them.
     if (mayDeleteDids && this.#desired.dids) {
       const gone = [...this.#edgeDids.values()]
-        .filter((d) => !wantedDids.has(d.number) && !heldDids.has(d.number) && !(empty.did && stays(d.trunk_id)))
+        .filter((d) => !wantedDids.has(d.number) && (goes(d.trunk_id) || (mayDeleteDids && !heldDids.has(d.number))))
         .map((d) => d.number);
-      await this.#each(gone, (number) => this.#deleteDid(number));
+      const refused = (number: string) => this.#desired.dids?.has(number) === true || heldDids.has(number);
+      await this.#each(gone, (number) => this.#deleteDid(number, refused(number)));
     }
     const refused = await this.#putTrunks([...trunks]);
     await this.#putDids([...wantedDids]);
@@ -164,7 +168,10 @@ export class Pass {
     run.disturbed.push({ kind, id, times });
   }
 
-  /** Items that are neither wanted nor on the edge leave the books. */
+  /**
+   * Items that are not wanted leave the books, also when a guard keeps them on the edge: nobody has
+   * looked whether they are right. What stands in the way of a deletion stays.
+   */
   #forgetGone(heldTrunks: Set<string>, heldDids: Set<string>): void {
     const { epoch } = this.#c;
     const { trunks, dids, invalid } = this.#desired;
@@ -172,9 +179,10 @@ export class Pass {
     const relevant = (key: string): boolean => {
       if (invalidKeys.has(key)) return true;
       const id = key.slice(key.indexOf(':') + 1);
-      return key.startsWith('trunk:')
-        ? trunks.has(id) || heldTrunks.has(id) || this.#edgeTrunks.has(id)
-        : (dids?.has(id) ?? false) || heldDids.has(id) || (dids !== undefined && this.#edgeDids.has(id));
+      const isTrunk = key.startsWith('trunk:');
+      if (isTrunk ? trunks.has(id) || heldTrunks.has(id) : dids?.has(id) || heldDids.has(id)) return true;
+      const undeleted = epoch.failures.get(key)?.digest === DELETE || epoch.items.get(key)?.status === 'blocked';
+      return undeleted && (isTrunk ? this.#edgeTrunks.has(id) : dids !== undefined && this.#edgeDids.has(id));
     };
     for (const key of [...epoch.items.keys()]) if (!relevant(key)) epoch.items.delete(key);
     for (const id of [...epoch.trunks.keys()]) if (!this.#edgeTrunks.has(id)) epoch.trunks.delete(id);
@@ -253,7 +261,7 @@ export class Pass {
     });
   }
 
-  async #deleteDid(number: string): Promise<void> {
+  async #deleteDid(number: string, refused: boolean): Promise<void> {
     if (this.#isHeld('did', number, DELETE)) return;
     const { client, run, epoch } = this.#c;
     const error = await this.#write(() => client.dids.delete(number, { signal: run.writes.signal }));
@@ -264,7 +272,7 @@ export class Pass {
     for (const [key, failure] of epoch.failures) {
       if (failure.overLimit && key.startsWith('did:')) epoch.failures.delete(key);
     }
-    this.#deleted('did', number, this.#desired.dids?.has(number) === true);
+    this.#deleted('did', number, refused);
   }
 
   async #deleteTrunk(id: string): Promise<void> {

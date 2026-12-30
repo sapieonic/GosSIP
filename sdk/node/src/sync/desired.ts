@@ -23,7 +23,7 @@ export interface DesiredItem<C> {
 /** An entry of the source that cannot be sent. What it is about stays on the edge as it is. */
 export interface InvalidItem {
   kind: 'trunk' | 'did';
-  /** As the source gave it, or `(entry 3)` when there is no text to show. */
+  /** As the source gave it, or `(no id 1)`, `(no id 2)` … when there is no text to show. */
   id: string;
   problem:
     /** No id, or one the edge could not have, such as a number without its `+`. */
@@ -42,7 +42,7 @@ export interface Desired {
   /** `undefined`: the source does not manage numbers. */
   dids: Map<string, DesiredItem<DidConfig>> | undefined;
   invalid: InvalidItem[];
-  /** An entry without a usable id could be any item on the edge, so nothing of its kind may be deleted. */
+  /** An entry without a usable id could be any item on the edge: a trunk like that stops every deletion, a number that of numbers. */
   unidentified: { trunk: boolean; did: boolean };
   /** Digest of everything, to see whether the source changed while a run was at work. */
   digest: string;
@@ -117,7 +117,8 @@ export function readDesired(data: unknown, digester: Digester): Desired {
     const seen = new Set<string>();
     const repeated = new Set<string>();
     const unusable = new Map<string, InvalidItem['problem']>();
-    for (const [i, entry] of entries.entries()) {
+    let withoutId = 0;
+    for (const entry of entries) {
       const record = isRecord(entry) ? entry : {};
       const id = record[idField];
       if (typeof id !== 'string' || !idPattern.test(id)) {
@@ -125,7 +126,7 @@ export function readDesired(data: unknown, digester: Digester): Desired {
         unidentified[kind] = true;
         invalid.push({
           kind,
-          id: typeof id === 'string' && id !== '' ? id : `(entry ${i})`,
+          id: typeof id === 'string' && id !== '' ? id : `(no id ${++withoutId})`,
           problem: missing ? 'no_id_in_source' : 'invalid_id_in_source',
         });
         continue;
@@ -167,6 +168,9 @@ export function readDesired(data: unknown, digester: Digester): Desired {
           ({ trunk_id: id }) => (typeof id === 'string' && TRUNK_ID.test(id) ? undefined : 'invalid_trunk_id_in_source'),
           (config) => config,
         );
+  // A query without ORDER BY gives the rows in any order. That is no change, and no new error.
+  const order = ({ kind, id, problem }: InvalidItem) => `${kind} ${id} ${problem}`;
+  invalid.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   const digests = (items: Map<string, DesiredItem<unknown>>) => [...items].map(([id, i]) => [id, i.digest]).sort();
   return {
     trunks: trunkItems,

@@ -98,13 +98,54 @@ describe('a mapping bug deletes nothing', () => {
     expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(3)]: 'b' });
   });
 
-  it('the trunk of a protected number stays, although the source does not have it any more', async () => {
+  it.each<[string, (data: { trunks: Entry[]; dids: Entry[] }) => void]>([
+    ['another number without its +', ({ dids }) => void (dids[0]!['number'] = '918055500001')],
+    ['no usable number at all', ({ dids }) => dids.forEach((d) => delete d['number'])],
+    ['an unusable row about its own number', ({ dids }) => dids.push({ number: number(3), config: {} })],
+  ])('a trunk that was switched off goes, with its numbers, in spite of %s', async (_name, change) => {
     const { db, edge, spoil, sync } = await synced();
     db.trunks.delete('b');
-    spoil(({ dids }) => void (dids[2]!['config'] = {}));
+    db.dids.delete(number(3));
+    spoil(change);
     await reported(sync.requestSync());
+    expect(edge.trunkIds).toEqual(['a']);
+    // The numbers of the other trunk are in doubt, so they stay.
+    expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(2)]: 'a' });
+    expect(sync.status().state).toBe('degraded');
+  });
+
+  it('but stays, with its numbers, when a trunk row has no usable id: that row could be it', async () => {
+    const { db, edge, spoil, sync } = await synced();
+    db.trunks.delete('b');
+    spoil(({ trunks }) => void trunks.push({ id: 'org/b', config: trunk() }));
+    await reported(sync.requestSync());
+    expect(edge.log('DELETE')).toEqual([]);
     expect(edge.trunkIds).toEqual(['a', 'b']);
-    expect(edge.numbers[number(3)]).toBe('b');
+  });
+
+  it('what only a guard keeps on the edge is not called synced', async () => {
+    const { db, spoil, sync } = await synced();
+    expect(sync.status().counts).toMatchObject({ synced: 5 });
+    db.dids.delete(number(2));
+    spoil(({ trunks }) => void trunks.push({ id: 'bad id', config: trunk() }));
+    await reported(sync.requestSync());
+    expect(sync.status().counts).toMatchObject({ synced: 4, rejected: 1 });
+  });
+
+  it('bad rows in another order are the same rows: no new error, no second pass', async () => {
+    let reads = 0;
+    const bad = [{ id: 'x' }, { id: 'y' }, {}, { id: 'z z' }, { id: null }, { id: 'x' }];
+    const source = async () => {
+      const rows = reads++ % 2 ? bad : [...bad].reverse();
+      return { trunks: [{ id: 'a', config: trunk() }, ...rows] as unknown as { id: string; config: TrunkConfig }[] };
+    };
+    const { replica, sync } = setUp({ source });
+    sync.start();
+    await settle();
+    expect(reads).toBe(2);
+    await pass(4 * CHECK);
+    expect(replica.errors.map((e) => e.phase)).toEqual(['invalid_source']);
+    expect(sync.status().problems.map((p) => p.id)).toEqual(['(no id 1)', '(no id 2)', 'x', 'y', 'z z']);
   });
 });
 
