@@ -380,6 +380,9 @@ What to keep when you adapt them:
   client; see [Redis](#redis) for how to set it up. The memory stores are for one process and for tests.
 - **Take the time when a request arrives** and give it to `answerInboundOffer` as `receivedAtMs`. The edge waits 4 s for an offer, the time
   for the body and the nonce store included.
+- **Expect an `inbound-status` before its offer, or without one.** A caller can hang up while the offer is on its way. Store the
+  status under its `call_id` even when you have never seen that call, and in `onOffer` answer `rejectAnswer` for a call whose status
+  you already have. Otherwise you keep a call open that no callback will close.
 - **Answer 503 to an `edge-started` that `sync.handleCallback` returns `false` for.** This replica is not syncing (not started yet, or
   stopping), so the edge delivers it again, to another one.
 - **Answer 2xx to events you do not know** (`event.event === 'unknown'`). New ones may be added.
