@@ -419,7 +419,7 @@ describe('stop', () => {
     const edge = new FakeEdge();
     db.trunks.set('main', trunk());
     const client = clientFor(edge, { token: () => (hangs ? new Promise<string>(() => {}) : edge.token) });
-    const sync = new TrunkSync({ client, source: async () => db.read() });
+    const sync = new TrunkSync({ client, consumer: edge.consumer, source: async () => db.read() });
     // At its first request, and with a change under way.
     for (const phase of ['GET', 'PUT']) {
       edge.onRequest = (r) => void (phase === 'PUT' && r.path.startsWith('/v1/dids') && (hangs = true));

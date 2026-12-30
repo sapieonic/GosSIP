@@ -20,7 +20,7 @@ const checks = `
 if (typeof sdk.TrunkSync !== 'function' || typeof sdk.MediaCallRegistry !== 'function') throw new Error('exports are missing');
 const edge = new testing.FakeEdge();
 const client = new sdk.GossipClient({ baseUrl: 'http://edge.example.com', token: edge.token, fetch: edge.fetch });
-const sync = new sdk.TrunkSync({ client, source: async () => ({ trunks: [] }) });
+const sync = new sdk.TrunkSync({ client, consumer: edge.consumer, source: async () => ({ trunks: [] }) });
 sync.start();
 sync.requestSync().then(async (report) => {
   if (report.outcome !== 'complete' || report.bootId !== edge.bootId) throw new Error(JSON.stringify(report));
@@ -35,7 +35,7 @@ import { FakeEdge } from '@magick-comms/gossip-sdk/testing';
 const edge = new FakeEdge();
 const client = new GossipClient({ baseUrl: 'http://edge.example.com', token: edge.token, fetch: edge.fetch });
 const data: TrunkSourceData = { trunks: [] };
-export const sync = new TrunkSync({ client, source: async () => data });
+export const sync = new TrunkSync({ client, consumer: 'voice-core', source: async () => data });
 export const report: Promise<SyncReport> = sync.requestSync();
 export const bootId = (event: GossipCallback): string | undefined => (event.event === 'edge-started' ? event.boot_id : undefined);
 // @ts-expect-error the types are real, not any

@@ -5,7 +5,7 @@ import { FakeEdge } from '@magick-comms/gossip-sdk/testing';
 export async function survivesARestart(loadTrunks: TrunkSource): Promise<string[]> {
   const edge = new FakeEdge();
   const gossip = new GossipClient({ baseUrl: 'http://edge.example.com', token: edge.token, fetch: edge.fetch });
-  const sync = new TrunkSync({ client: gossip, source: loadTrunks });
+  const sync = new TrunkSync({ client: gossip, consumer: edge.consumer, source: loadTrunks });
   sync.start();
   await sync.requestSync();
 

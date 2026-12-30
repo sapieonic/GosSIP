@@ -15,6 +15,7 @@ export interface Failure {
   digest: string;
   permanent: boolean;
   attempts: number;
+  /** On the monotonic clock. */
   nextAt: number;
   /** Refused because the consumer has as many as it may have; deleting another one helps. */
   overLimit: boolean;
@@ -25,6 +26,10 @@ export class Epoch {
   readonly trunks = new Map<string, PushedTrunk>();
   readonly failures = new Map<string, Failure>();
   readonly items = new Map<string, SyncResult>();
+  /** Digests of the numbers this process pushed, to notice when somebody else changes them. */
+  readonly dids = new Map<string, string>();
+  /** How often in a row, and when last, somebody else changed or deleted what this process pushed. */
+  readonly disturbed = new Map<string, { times: number; at: number }>();
   complete = false;
 
   constructor(readonly bootId: string) {}
@@ -47,6 +52,16 @@ export class Run {
   lostInARow = 0;
   pushed = 0;
   deleted = 0;
+  /** What somebody else changed or deleted since the last run. */
+  readonly disturbed: Disturbance[] = [];
+  /** How many warnings of each sort this run has logged. */
+  readonly warned = new Map<string, number>();
+}
+
+export interface Disturbance {
+  kind: 'trunk' | 'did';
+  id: string;
+  times: number;
 }
 
 export class RunFailure extends Error {
@@ -87,9 +102,14 @@ export function isUnknown(error: unknown): boolean {
   return error instanceof GossipError && error.outcome === 'unknown';
 }
 
+/** A 401, or the 429 the edge answers after too many of them. */
+export function isAboutTheToken(error: unknown): error is GossipApiError {
+  return error instanceof GossipApiError && (error.status === 401 || error.details['reason'] === 'auth_failures');
+}
+
 export function asRunFailure(error: unknown): RunFailure {
   if (error instanceof RunFailure) return error;
-  if (error instanceof GossipApiError && error.status === 401) return new RunFailure('unauthorized', 'auth', error);
+  if (isAboutTheToken(error)) return new RunFailure('unauthorized', 'auth', error, error.retryAfterMs);
   if (error instanceof GossipConnectionError) return new RunFailure('unreachable', 'edge', error);
   if (error instanceof GossipError) return new RunFailure('edge_error', 'edge', error, error.retryAfterMs);
   return new RunFailure('internal_error', 'internal', error);

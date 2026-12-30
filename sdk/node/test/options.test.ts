@@ -48,7 +48,7 @@ describe('a numeric option that is not a usable number is refused', () => {
 
   it.each(['checkIntervalMs', 'retryBaseMs', 'retryMaxMs', 'authRetryMs', 'concurrency', 'sourceTimeoutMs'])('TrunkSync %s', (name) => {
     for (const value of BAD) {
-      expect(() => new TrunkSync({ client, source: async () => ({ trunks: [] }), [name]: value })).toThrow(
+      expect(() => new TrunkSync({ client, consumer: 'voice-core', source: async () => ({ trunks: [] }), [name]: value })).toThrow(
         new RegExp(`TrunkSync: ${name} must be a`),
       );
     }

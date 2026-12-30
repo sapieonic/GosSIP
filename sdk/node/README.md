@@ -31,6 +31,7 @@ const gossip = new GossipClient({
 // Keeps the edge's trunks and numbers equal to what this function returns.
 const sync = new TrunkSync({
   client: gossip,
+  consumer: 'voice-core', // your consumer id at the edge
   source: async () => ({
     trunks: [
       {
@@ -133,6 +134,7 @@ export function createVoiceService(options: VoiceServiceOptions) {
   const gossip = new GossipClient({ baseUrl: options.edgeUrl, token: options.token, logger });
   const sync = new TrunkSync({
     client: gossip,
+    consumer,
     source: options.loadTrunks,
     logger,
     onBootChange: (oldBootId) => options.onEdgeRestart(oldBootId),
@@ -324,9 +326,11 @@ What to keep when you adapt it:
 | another consumer owns a number | That number is `rejected` with `did_owned_by_other_consumer`; the rest goes on. |
 | your source throws or hangs | Nothing on the edge changes. It is asked again with back-off. |
 | your source returns no trunks, or no numbers, although the edge has some | None of that kind are deleted, `onError` gets phase `empty_source`. See [Limits](#limits) for how to remove the last one. |
-| one item cannot be written as JSON (a `BigInt`, a cycle) | It is `rejected` with `not_serialisable` and stays on the edge as it is; the others are pushed. |
+| your source returns an entry that cannot be used: a number without its `+`, no `config`, `trunk_id: undefined`, a `BigInt` | Its item stays on the edge as it is. If the entry has no usable id, it could be any item, so nothing of its kind is deleted. `onError` gets phase `invalid_source`, the state is `degraded`, and everything else is pushed. |
 | the `lock` hangs or is never free | After 10 s without an answer, or a minute of being refused, the sync goes on without it and `onError` gets phase `lock`. |
 | the token is wrong | An error in the log, `onError` with phase `auth`, and a try every 60 s. |
+| the token is that of another deployment | The edge names another consumer than your `consumer`. Nothing is written, `onError` gets phase `consumer`. An edge without any trunk names nobody, so there the first trunk is sent alone: that one is the worst that can happen. |
+| somebody else changes or deletes what the sync pushed | It is pushed again, with a warning. The second time within an hour the state is `degraded` and `onError` gets phase `conflict`: two databases probably share one consumer. |
 | the edge answers 429 or 5xx | The sync waits at least as long as the edge asks. |
 | a dial gets no answer | `error.outcome` is `unknown`: the phone may be ringing. See below. |
 | a dial finds its trunk missing (404) | The dial fails, and a sync starts, at most one per 10 s. |
@@ -375,12 +379,18 @@ Do not fail your liveness probe on it: a restart of your service does not help t
 
 The hooks `onResult`, `onHealth`, `onBootChange` and `onError` may throw; the sync goes on. Results carry
 full numbers, so use `maskNumber` before you log them. The SDK's own logs and errors never contain tokens, passwords,
-stream URLs or full numbers.
+stream URLs or full numbers. A run that changed something logs one line at `info`, and one for each deletion; every
+other item is logged at `debug`.
 
 ## Limits
 
 - **One database per consumer id.** `TrunkSync` deletes what its source does not have. Two services that share a
-  consumer id would delete each other's trunks; ask the operator for a second consumer, or set `deleteUnknown: false`.
+  consumer id, or staging with the token of production, delete each other's trunks; `onError` tells you (phase `conflict`)
+  but cannot decide who is right. Ask the operator for a second consumer, or set `deleteUnknown: false`.
+- **How long a full push takes.** One request per trunk and number, 16 at a time (`concurrency`): 10,000 numbers take
+  about 25 s when an answer takes 40 ms. The edge accepts 256 connections from one address by default
+  (`GOSSIP_HTTP_MAX_CONNS_PER_IP`) and closes the others, so keep replicas × `concurrency` plus your dials well below that when
+  your replicas share an address.
 - **An empty list is not believed, a short one is.** With no trunks at all, or no numbers at all, nothing of that kind is
   deleted. So the last one stays until you remove it on purpose: take it out of your database, then call
   `gossip.dids.delete(number)`, and for a trunk `gossip.trunks.delete(id)` once its numbers are gone. Or set `allowEmpty: true`
@@ -414,7 +424,7 @@ import { FakeEdge } from '@magick-comms/gossip-sdk/testing';
 export async function survivesARestart(loadTrunks: TrunkSource): Promise<string[]> {
   const edge = new FakeEdge();
   const gossip = new GossipClient({ baseUrl: 'http://edge.example.com', token: edge.token, fetch: edge.fetch });
-  const sync = new TrunkSync({ client: gossip, source: loadTrunks });
+  const sync = new TrunkSync({ client: gossip, consumer: edge.consumer, source: loadTrunks });
   sync.start();
   await sync.requestSync();
 

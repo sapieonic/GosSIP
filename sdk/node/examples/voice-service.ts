@@ -49,6 +49,7 @@ export function createVoiceService(options: VoiceServiceOptions) {
   const gossip = new GossipClient({ baseUrl: options.edgeUrl, token: options.token, logger });
   const sync = new TrunkSync({
     client: gossip,
+    consumer,
     source: options.loadTrunks,
     logger,
     onBootChange: (oldBootId) => options.onEdgeRestart(oldBootId),

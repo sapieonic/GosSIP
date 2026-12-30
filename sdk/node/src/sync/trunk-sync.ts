@@ -1,12 +1,13 @@
 import type { ParsedCallback } from '../callbacks.js';
 import { errorName, type GossipClient } from '../client.js';
 import { GossipError, GossipInputError } from '../errors.js';
-import { BOOT_ID } from '../ids.js';
+import { BOOT_ID, CONSUMER_ID } from '../ids.js';
 import { guarded, type Logger } from '../logger.js';
 import { numberProblem, type NumberRange } from '../options.js';
 import { maskNumber, redactText } from '../redact.js';
+import { monotonicMs } from '../time.js';
 import { type Desired, Digester, type InvalidItem, readDesired } from './desired.js';
-import { Pass, type PassContext } from './pass.js';
+import { Pass, type PassContext, wrongConsumer } from './pass.js';
 import { asRunFailure, BootChanged, emptyWork, Epoch, itemKey, jitter, merge, Run, RunFailure, type Work } from './run.js';
 import type {
   RequestSyncOptions,
@@ -31,6 +32,8 @@ const UNKNOWN_TRUNK_GAP_MS = 10_000;
  * book-keeping of failures costs one run a second and not as many as the edge can answer.
  */
 const TIMER_GAP_MS = 1_000;
+/** Warnings of one sort that a run may log; the summary at its end counts the rest. */
+const WARNINGS = 5;
 
 type NumericOption =
   | 'checkIntervalMs'
@@ -95,6 +98,7 @@ export class TrunkSync {
   #lockedSince: number | undefined;
   #lockGivenUp = false;
 
+  #contested = false;
   #failures = 0;
   #lastOutcome: SyncReport['outcome'] | undefined;
   #lastCompleteAt: number | undefined;
@@ -110,13 +114,16 @@ export class TrunkSync {
       if (problem) throw new GossipInputError('TrunkSync', name, problem);
       return value;
     };
+    if (typeof options.consumer !== 'string' || !CONSUMER_ID.test(options.consumer)) {
+      throw new GossipInputError('TrunkSync', 'consumer', 'must be your consumer id at the edge');
+    }
     this.#o = {
       ...options,
       checkIntervalMs: given('checkIntervalMs', 300_000, { min: TIMER_GAP_MS }),
       retryBaseMs: given('retryBaseMs', 1_000),
       retryMaxMs: given('retryMaxMs', 30_000),
       authRetryMs: given('authRetryMs', 60_000),
-      concurrency: given('concurrency', 4, { max: 100, integer: true }),
+      concurrency: given('concurrency', 16, { max: 100, integer: true }),
       sourceTimeoutMs: given('sourceTimeoutMs', 30_000),
       deleteUnknown: options.deleteUnknown ?? true,
       allowEmpty: options.allowEmpty ?? false,
@@ -222,7 +229,7 @@ export class TrunkSync {
     if (!this.#started) state = 'stopped';
     else if (this.#failures > 0) state = 'failing';
     else if (!synced) state = 'starting';
-    else state = problems.length > 0 || emptySource ? 'degraded' : 'synced';
+    else state = problems.length > 0 || emptySource || this.#contested ? 'degraded' : 'synced';
     const next = this.#timer ? this.#dueAt() : undefined;
     return {
       state,
@@ -233,8 +240,9 @@ export class TrunkSync {
       lastCompleteAt: this.#lastCompleteAt === undefined ? undefined : new Date(this.#lastCompleteAt),
       lastOutcome: this.#lastOutcome,
       consecutiveFailures: this.#failures,
-      nextRunAt: next === undefined ? undefined : new Date(next),
+      nextRunAt: next === undefined ? undefined : new Date(Date.now() + next - monotonicMs()),
       emptySource,
+      contested: this.#contested,
       counts,
       problems,
     };
@@ -256,7 +264,7 @@ export class TrunkSync {
   /** The edge lost a trunk, or the application dialled one that is not in the source. */
   #unknownTrunk(): void {
     if (!this.#started) return;
-    const now = Date.now();
+    const now = monotonicMs();
     const at = this.#lastUnknownTrunk + UNKNOWN_TRUNK_GAP_MS;
     if (now < at) {
       // Every dial to a trunk nobody has would start a run otherwise.
@@ -279,7 +287,7 @@ export class TrunkSync {
     this.#timer = undefined;
     this.#loop = this.#work().finally(() => {
       this.#loop = undefined;
-      if (this.#startedByTimer) this.#timerNotBefore = Date.now() + TIMER_GAP_MS;
+      if (this.#startedByTimer) this.#timerNotBefore = monotonicMs() + TIMER_GAP_MS;
       this.#startedByTimer = false;
       // A request can slip in between the last look at #next and this line.
       if (this.#next && this.#started) this.#kick(emptyWork());
@@ -311,7 +319,7 @@ export class TrunkSync {
       if (ended === 'locked') {
         // Nothing is done yet, so whoever waits goes on waiting.
         this.#owed = work;
-        this.#retryAt = Date.now() + jitter(LOCK_RETRY_MS);
+        this.#retryAt = monotonicMs() + jitter(LOCK_RETRY_MS);
         continue;
       }
       this.#lastOutcome = ended.outcome;
@@ -326,25 +334,28 @@ export class TrunkSync {
     this.#failures++;
     this.#owed = { ...work, waiters: [] };
     const { retryBaseMs, retryMaxMs, authRetryMs } = this.#o;
+    const onlyAPersonHelps = failure.outcome === 'unauthorized' || failure.outcome === 'wrong_consumer';
     const backOff =
-      failure.outcome === 'unauthorized' ? authRetryMs : Math.min(retryMaxMs, retryBaseMs * 2 ** Math.min(this.#failures - 1, 20));
+      onlyAPersonHelps ? authRetryMs : Math.min(retryMaxMs, retryBaseMs * 2 ** Math.min(this.#failures - 1, 20));
     // The edge's own wish is a minimum, so the spread goes on top of it.
     const wish = failure.retryAfterMs === undefined ? 0 : failure.retryAfterMs + jitter(retryBaseMs);
-    this.#retryAt = Date.now() + Math.max(jitter(backOff), wish);
+    const wait = Math.max(jitter(backOff), wish);
+    this.#retryAt = monotonicMs() + wait;
     const fields = {
       outcome: failure.outcome,
       ...describe(failure.error),
       failures: this.#failures,
-      retry_in_ms: this.#retryAt - Date.now(),
+      retry_in_ms: Math.round(wait),
     };
     if (failure.outcome === 'unauthorized') this.#log.error(fields, 'gossip: the edge refuses our token; nothing can be synced');
+    else if (failure.outcome === 'wrong_consumer') this.#log.error(fields, `gossip: ${(failure.error as Error).message}`);
     else this.#log.warn(fields, 'gossip: sync failed');
     this.#error(failure.error, failure.phase);
     return this.#report(failure.outcome);
   }
 
   #nextCheck(): number {
-    return Date.now() + this.#o.checkIntervalMs * (0.75 + Math.random() * 0.25);
+    return monotonicMs() + this.#o.checkIntervalMs * (0.75 + Math.random() * 0.25);
   }
 
   #dueAt(): number {
@@ -363,7 +374,7 @@ export class TrunkSync {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(
       () => {
-        const now = Date.now();
+        const now = monotonicMs();
         if (now < this.#dueAt()) return this.#schedule();
         const check = now >= this.#checkAt;
         if (check) this.#checkAt = this.#nextCheck();
@@ -377,7 +388,7 @@ export class TrunkSync {
         this.#kick({ full: !onlyHint, retryRejected: check, force: false, waiters: [] });
       },
       // One timer cannot be set further ahead than this; it then simply looks again.
-      Math.min(Math.max(0, this.#dueAt() - Date.now()), 2 ** 31 - 1),
+      Math.min(Math.max(0, this.#dueAt() - monotonicMs()), 2 ** 31 - 1),
     );
     this.#timer.unref?.();
   }
@@ -431,6 +442,10 @@ export class TrunkSync {
     run.epoch = epoch;
     this.#draining = health.draining;
     this.#hook(() => this.#o.onHealth?.(health));
+    for (const { consumer, id } of health.trunks ?? []) {
+      run.failure ??= wrongConsumer(this.#o.consumer, consumer, `it has the trunk ${id}`);
+    }
+    this.#throwIfOver(run);
 
     if (!work.full && epoch.complete) {
       this.#open = undefined;
@@ -443,12 +458,18 @@ export class TrunkSync {
     try {
       await this.#converge(work, run, epoch);
     } finally {
+      this.#reportDisturbed(run);
       await this.#release(release);
     }
     this.#throwIfOver(run);
     epoch.complete = true;
     this.#lastCompleteAt = Date.now();
-    return this.#report('complete', run);
+    const report = this.#report('complete', run);
+    const { pushed, deleted, problems } = report;
+    if (pushed + deleted > 0 || run.warned.size > 0) {
+      this.#log.info({ boot_id: epoch.bootId, pushed, deleted, problems }, 'gossip: sync complete');
+    }
+    return report;
   }
 
   /** Forgets everything about the previous process of the edge. */
@@ -480,8 +501,8 @@ export class TrunkSync {
         this.#lockGivenUp = false;
         return release;
       }
-      this.#lockedSince ??= Date.now();
-      if (Date.now() - this.#lockedSince < LOCK_WAIT_MS) return null;
+      this.#lockedSince ??= monotonicMs();
+      if (monotonicMs() - this.#lockedSince < LOCK_WAIT_MS) return null;
       if (!this.#lockGivenUp) {
         this.#lockGivenUp = true;
         const text = `the sync lock has been taken for ${LOCK_WAIT_MS / 1000} s; going on without it`;
@@ -564,6 +585,7 @@ export class TrunkSync {
   #passContext(run: Run, epoch: Epoch): PassContext {
     return {
       client: this.#client,
+      consumer: this.#o.consumer,
       run,
       epoch,
       concurrency: this.#o.concurrency,
@@ -571,7 +593,7 @@ export class TrunkSync {
       allowEmpty: this.#o.allowEmpty,
       retryBaseMs: this.#o.retryBaseMs,
       over: () => run.bootChanged || run.stopped || run.failure !== undefined,
-      result: (result, acted) => this.#result(epoch, result, acted),
+      result: (result, acted) => this.#result(run, epoch, result, acted),
       emptySource: (kinds) => this.#setEmptySource(kinds),
       invalidSource: (items) => this.#setInvalidSource(items),
     };
@@ -588,6 +610,20 @@ export class TrunkSync {
     this.#empty = empty;
   }
 
+  /**
+   * Something else writes for our consumer: another deployment with the same token, or a person. Once
+   * is repaired and logged. Again within an hour is a fight that no check can win.
+   */
+  #reportDisturbed(run: Run): void {
+    const { disturbed } = run;
+    this.#contested = disturbed.some((d) => d.times > 1);
+    if (disturbed.length === 0) return;
+    const names = disturbed.slice(0, 5).map(({ kind, id }) => `${kind} ${shown(kind, id)}`).join(', ');
+    const text = `somebody else changed or deleted ${disturbed.length} trunks or numbers that this process had pushed (${names})`;
+    this.#log.warn({ items: disturbed.length, repeated: this.#contested }, `gossip: ${text}`);
+    if (this.#contested) this.#error(new Error(`${text}, and not for the first time: do two databases share the consumer?`), 'conflict');
+  }
+
   #setInvalidSource(items: readonly InvalidItem[]): void {
     const names = items.map(({ kind, id, problem }) => `${kind} ${shown(kind, id)}: ${problem}`);
     const all = names.join(', ');
@@ -600,7 +636,7 @@ export class TrunkSync {
     this.#error(new Error(text), 'invalid_source');
   }
 
-  #result(epoch: Epoch, result: SyncResult, acted: boolean): void {
+  #result(run: Run, epoch: Epoch, result: SyncResult, acted: boolean): void {
     const key = itemKey(result.kind, result.id);
     const before = epoch.items.get(key);
     if (result.status === 'deleted') epoch.items.delete(key);
@@ -615,8 +651,15 @@ export class TrunkSync {
       field: result.field,
       problem: result.problem,
     };
-    if (result.status === 'synced' || result.status === 'deleted') this.#log.info(fields, 'gossip: synced');
-    else this.#log.warn(fields, 'gossip: not synced');
+    // A full push can be thousands of items. Its summary is one line; what was deleted is worth its own.
+    if (result.status === 'synced') this.#log.debug(fields, 'gossip: synced');
+    else if (result.status === 'deleted') this.#log.info(fields, 'gossip: deleted');
+    else {
+      const sort = `${result.status} ${result.code}`;
+      const count = (run.warned.get(sort) ?? 0) + 1;
+      run.warned.set(sort, count);
+      this.#log[count <= WARNINGS ? 'warn' : 'debug'](fields, 'gossip: not synced');
+    }
     this.#hook(() => this.#o.onResult?.(result));
   }
 

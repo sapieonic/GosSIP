@@ -551,6 +551,18 @@ describe('answers of the control API', () => {
     expect(edge.log('PUT')).toHaveLength(1);
   });
 
+  it.each([undefined, 'PUT'] as const)('429 for failed logins is about the token, not about the pace (%s)', async (method) => {
+    const { edge, db, replica, sync } = await synced({ concurrency: 1 });
+    db.trunks.set('a', trunk({ host: 'a.example.com', cps: 1 })).set('b', trunk({ host: 'b.example.com', cps: 1 }));
+    const details = { reason: 'auth_failures' };
+    edge.fail({ ...(method ? { method } : {}), kind: 'answer', status: 429, code: 'rate_limited', retryAfterS: 3, details, times: Infinity });
+    expect((await reported(sync.requestSync())).outcome).toBe('unauthorized');
+    expect(replica.errors).toMatchObject([{ phase: 'auth' }]);
+    const before = edge.requests.length;
+    await pass(25_000);
+    expect(edge.requests.length).toBe(before);
+  });
+
   it('429: waits as long as asked, then goes on', async () => {
     const { edge, db, sync } = await synced({ concurrency: 1 });
     for (let i = 0; i < 5; i++) db.trunks.set(`t${i}`, trunk());

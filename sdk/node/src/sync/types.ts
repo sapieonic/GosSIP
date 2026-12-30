@@ -21,6 +21,12 @@ export interface SyncLock {
 
 export interface TrunkSyncOptions {
   client: GossipClient;
+  /**
+   * Your consumer id, as in the callbacks. The edge knows the consumer from the token alone, and the
+   * sync deletes what its source does not have: with the token of another deployment it would delete
+   * live trunks there. So nothing is written once the edge names another consumer than this.
+   */
+  consumer: string;
   source: TrunkSource;
   /**
    * Lets one replica at a time push. Optional: replicas agree without it. It saves duplicate
@@ -36,7 +42,11 @@ export interface TrunkSyncOptions {
   retryMaxMs?: number;
   /** Wait after a 401. Default 60 s: only a new token helps, and the edge throttles wrong ones. */
   authRetryMs?: number;
-  /** Requests at the same time, 1 to 100. Default 4. */
+  /**
+   * Requests at the same time, 1 to 100. Default 16. The edge closes connections above
+   * `GOSSIP_HTTP_MAX_CONNS_PER_IP` (default 256) for one address, and replicas behind one NAT share it:
+   * keep replicas × `concurrency`, plus your dials, well below.
+   */
   concurrency?: number;
   /** Longest time the source may take. Default 30 s. */
   sourceTimeoutMs?: number;
@@ -68,6 +78,10 @@ export type SyncErrorPhase =
   | 'empty_source'
   /** The source returned entries that cannot be used. What they may be about is not deleted. */
   | 'invalid_source'
+  /** The token belongs to another consumer than `consumer`. Nothing is written. */
+  | 'consumer'
+  /** What this process pushed was changed or deleted again and again by somebody else. */
+  | 'conflict'
   | 'lock'
   | 'internal';
 
@@ -103,6 +117,7 @@ export interface SyncReport {
     | 'unreachable'
     | 'edge_error'
     | 'unauthorized'
+    | 'wrong_consumer'
     | 'source_error'
     | 'internal_error'
     | 'stopped';
@@ -128,6 +143,8 @@ export interface SyncStatus {
   nextRunAt: Date | undefined;
   /** The source returned no trunks, or no numbers, while the edge had some; those were not deleted. */
   emptySource: boolean;
+  /** The last run found again that somebody else changes what this process pushed. */
+  contested: boolean;
   /** How many items are in which state now. A deleted one is no longer an item; `onResult` tells of it. */
   counts: Record<Exclude<SyncItemStatus, 'deleted'>, number>;
   /** The items that are not `synced`. */

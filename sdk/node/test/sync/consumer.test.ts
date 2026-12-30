@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { GossipInputError, TrunkSync } from '../../src/index.js';
+import { FakeEdge } from '../../src/testing/index.js';
+import { clientFor, number, trunk } from '../support.js';
+import { CHECK, Database, MINUTE, pass, Replica, reported, settle, setUp } from './support.js';
+
+beforeEach(() => void vi.useFakeTimers());
+
+const writes = (edge: FakeEdge) => edge.log().filter((line) => !line.startsWith('GET'));
+
+describe('the token belongs to another consumer', () => {
+  /** An edge of `voice-core` with a trunk and a number, and a replica of `agency` with that edge's token. */
+  function swapped() {
+    const edge = new FakeEdge({ deliver: () => 204 });
+    const db = new Database();
+    db.trunks.set('mine', trunk());
+    db.dids.set(number(9), { trunk_id: 'mine' });
+    return { edge, db, replica: new Replica(edge, db, { consumer: 'agency' }) };
+  }
+
+  it('writes nothing where another consumer has trunks, and says so loudly', async () => {
+    const { edge, replica } = swapped();
+    edge.setTrunk('theirs', trunk());
+    edge.setDid(number(1), { trunk_id: 'theirs' });
+    replica.sync.start();
+    await settle();
+    expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer', synced: false });
+    expect(replica.errors.map((e) => e.phase)).toEqual(['consumer']);
+    expect(String(replica.errors[0]?.error)).toMatch(/belongs to consumer voice-core, not to agency/);
+    expect(replica.logger.lines.some((l) => l.level === 'error' && /consumer/.test(l.message))).toBe(true);
+    await pass(3 * CHECK);
+    expect(writes(edge)).toEqual([]);
+    expect(edge.trunkIds).toEqual(['theirs']);
+    // Only a person can put this right, so there is no hurry.
+    expect(edge.requests.length).toBeLessThan(60);
+  });
+
+  it('on an empty edge one trunk is the worst that happens', async () => {
+    const { edge, db, replica } = swapped();
+    for (let i = 0; i < 20; i++) db.trunks.set(`t${i}`, trunk());
+    replica.sync.start();
+    await pass(3 * CHECK);
+    expect(writes(edge)).toEqual(['PUT /v1/trunks/mine']);
+    expect(replica.sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'wrong_consumer' });
+    // The operator must know what to remove.
+    expect(String(replica.errors[0]?.error)).toMatch(/trunk mine/);
+  });
+
+  it('on an empty edge a refused trunk names nobody, so the next one is sent alone as well', async () => {
+    const { edge, db, replica } = swapped();
+    db.trunks.clear();
+    db.trunks.set('bad', trunk({ max_channels: 0 }));
+    for (let i = 0; i < 20; i++) db.trunks.set(`t${i}`, trunk());
+    replica.sync.start();
+    await settle();
+    expect(writes(edge)).toEqual(['PUT /v1/trunks/bad', 'PUT /v1/trunks/t0']);
+  });
+
+  it('two deployments with each other\'s token do not delete each other', async () => {
+    const edges = [new FakeEdge({ consumer: 'agency', deliver: () => 204 }), new FakeEdge({ deliver: () => 204 })] as const;
+    const names = ['voice-core', 'agency'] as const;
+    const replicas = edges.map((edge, i) => {
+      edge.setTrunk('live', trunk());
+      const db = new Database();
+      db.trunks.set('live', trunk({ cps: 1 }));
+      return new Replica(edge, db, { consumer: names[i]! });
+    });
+    for (const r of replicas) r.sync.start();
+    await pass(3 * CHECK);
+    for (const edge of edges) expect(writes(edge)).toEqual([]);
+  });
+
+  it('is found by a look at the boot id, too, when the token is changed later', async () => {
+    const { edge, db, replica, sync } = setUp();
+    db.trunks.set('a', trunk());
+    sync.start();
+    await settle();
+    expect(sync.status().state).toBe('synced');
+    edge.fail({
+      path: /health/,
+      kind: 'answer',
+      status: 200,
+      times: Infinity,
+      body: JSON.stringify({
+        ...(await replica.client.health()),
+        trunks: [{ consumer: 'agency', id: 'x', state: 'up', registration_state: 'disabled', last_checked_at: null, active_channels: 0 }],
+      }),
+    });
+    edge.requests.length = 0;
+    expect((await reported(sync.requestSync())).outcome).toBe('wrong_consumer');
+    expect(edge.log()).toEqual(['GET /v1/health']);
+  });
+
+  it('works by itself once the token is right', async () => {
+    const { edge, db } = swapped();
+    edge.setTrunk('theirs', trunk());
+    let token = edge.token;
+    const right = new FakeEdge({ consumer: 'agency', token: 'right-token', deliver: () => 204 });
+    const fixed = new Replica(edge, db, { consumer: 'agency' }, {
+      token: () => token,
+      fetch: (...args) => (token === 'right-token' ? right : edge).fetch(...args),
+    });
+    fixed.sync.start();
+    await settle();
+    token = 'right-token';
+    await pass(MINUTE);
+    expect(fixed.sync.status().state).toBe('synced');
+    expect(right.trunkIds).toEqual(['mine']);
+  });
+
+  it.each([undefined, '', 'Voice Core', 7])('refuses %s as consumer', (consumer) => {
+    const client = clientFor(new FakeEdge());
+    const options = { client, consumer: consumer as string, source: async () => ({ trunks: [] }) };
+    expect(() => new TrunkSync(options)).toThrow(GossipInputError);
+  });
+});
+
+describe('somebody else changes what this process pushed', () => {
+  async function synced(options = {}) {
+    const context = setUp(options);
+    context.db.trunks.set('a', trunk()).set('b', trunk());
+    context.db.dids.set(number(1), { trunk_id: 'a' });
+    context.sync.start();
+    await settle();
+    return context;
+  }
+  const warnings = (replica: Replica) => replica.logger.lines.filter((l) => l.level === 'warn' && /somebody else/.test(l.message));
+
+  it('two databases behind one consumer: both hear of it instead of fighting in silence', async () => {
+    const { edge, replica: production } = await synced();
+    const other = new Database();
+    other.trunks.set('staging', trunk());
+    other.dids.set(number(8), { trunk_id: 'staging' });
+    const staging = new Replica(edge, other);
+    staging.sync.start();
+    await pass(6 * CHECK);
+    for (const replica of [production, staging]) {
+      expect(replica.errors.map((e) => e.phase)).toContain('conflict');
+      expect(replica.sync.status()).toMatchObject({ state: 'degraded', contested: true });
+      expect(warnings(replica).length).toBeGreaterThan(0);
+    }
+    await staging.sync.stop();
+    await pass(2 * CHECK);
+    expect(production.sync.status()).toMatchObject({ state: 'synced', contested: false });
+    expect(edge.trunkIds).toEqual(['a', 'b']);
+  });
+
+  it.each<[string, (edge: FakeEdge) => void]>([
+    ['a trunk is deleted', (edge) => edge.removeTrunk('b')],
+    ['a trunk is changed', (edge) => edge.setTrunk('b', trunk({ cps: 1 }))],
+    ['a password is changed', (edge) => edge.setTrunk('b', trunk({ auth: { mode: 'digest', username: 'acct-1', password: 'other' } }))],
+    ['a number is deleted', (edge) => edge.removeDid(number(1))],
+    ['a number is changed', (edge) => edge.setDid(number(1), { trunk_id: 'b' })],
+  ])('%s: once is a warning, twice an error', async (_name, meddle) => {
+    const { edge, replica, sync } = await synced();
+    meddle(edge);
+    await pass(CHECK);
+    expect(sync.status().state).toBe('synced');
+    expect(warnings(replica)).toHaveLength(1);
+    expect(replica.errors).toEqual([]);
+    meddle(edge);
+    await pass(CHECK);
+    expect(replica.errors.map((e) => e.phase)).toEqual(['conflict']);
+    expect(JSON.stringify([warnings(replica), String(replica.errors[0]?.error)])).not.toContain(number(1));
+    expect(sync.status().state).toBe('degraded');
+    await pass(CHECK);
+    expect(sync.status().state).toBe('synced');
+  });
+
+  it('two changes with hours between them are no fight', async () => {
+    const { edge, replica } = await synced();
+    edge.removeTrunk('b');
+    await pass(3 * 60 * MINUTE);
+    edge.removeTrunk('b');
+    await pass(CHECK);
+    expect(warnings(replica)).toHaveLength(2);
+    expect(replica.errors).toEqual([]);
+  });
+
+  it('an edge restart, an edit and a deletion by another replica are not somebody else', async () => {
+    const { edge, db, replica, sync } = await synced();
+    const second = new Replica(edge, db);
+    second.sync.start();
+    await settle();
+    for (let i = 0; i < 3; i++) {
+      db.trunks.set('b', trunk({ cps: 1 + i, auth: { mode: 'digest', username: 'acct-1', password: `pw-${i}` } }));
+      await reported(sync.requestSync());
+      await reported(second.sync.requestSync());
+      db.trunks.delete('b');
+      await reported(second.sync.requestSync());
+      await reported(sync.requestSync());
+      edge.restart();
+      sync.handleCallback(edge.edgeStarted());
+      await pass(CHECK);
+    }
+    for (const r of [replica, second]) {
+      expect(warnings(r)).toEqual([]);
+      expect(r.errors).toEqual([]);
+    }
+  });
+});
+
+describe('the log', () => {
+  it('calls a deletion a deletion, with the id', async () => {
+    const { db, replica, sync } = setUp();
+    db.trunks.set('a', trunk()).set('b', trunk());
+    db.dids.set(number(1), { trunk_id: 'a' }).set(number(2), { trunk_id: 'b' });
+    sync.start();
+    await settle();
+    db.trunks.delete('a');
+    db.dids.delete(number(1));
+    replica.logger.lines.length = 0;
+    await reported(sync.requestSync());
+    const lines = replica.logger.lines.filter((l) => l.level === 'info').map((l) => [l.message, l.fields['kind'], l.fields['id']]);
+    expect(lines).toContainEqual(['gossip: deleted', 'trunk', 'a']);
+    expect(lines).toContainEqual(['gossip: deleted', 'did', '+91***01']);
+  });
+
+  it('has a few lines for a full push, however many items there are', async () => {
+    const { db, edge, replica, sync } = setUp();
+    db.trunks.set('a', trunk());
+    for (let i = 0; i < 500; i++) db.dids.set(number(i), { trunk_id: 'a' });
+    sync.start();
+    await settle();
+    const loud = () => replica.logger.lines.filter((l) => l.level !== 'debug');
+    expect(loud().length).toBeLessThan(5);
+    expect(loud()).toContainEqual({
+      level: 'info',
+      message: 'gossip: sync complete',
+      fields: expect.objectContaining({ pushed: 501, deleted: 0, problems: 0, boot_id: edge.bootId }),
+    });
+    expect(replica.logger.lines.filter((l) => l.level === 'debug' && l.message === 'gossip: synced')).toHaveLength(501);
+
+    // The same when something is wrong with all of them.
+    edge.dns.set('gone.example.com', []);
+    edge.restart();
+    replica.logger.lines.length = 0;
+    db.trunks.set('a', trunk({ host: 'gone.example.com' }));
+    await reported(sync.requestSync());
+    expect(loud().length).toBeLessThan(20);
+    expect(loud()).toContainEqual(expect.objectContaining({ fields: expect.objectContaining({ problems: 501 }) }));
+    // A check that changes nothing has nothing to say.
+    replica.logger.lines.length = 0;
+    await reported(sync.requestSync());
+    expect(loud()).toEqual([]);
+  });
+});

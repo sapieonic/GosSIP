@@ -8,6 +8,7 @@ const gossip = new GossipClient({
 // Keeps the edge's trunks and numbers equal to what this function returns.
 const sync = new TrunkSync({
   client: gossip,
+  consumer: 'voice-core', // your consumer id at the edge
   source: async () => ({
     trunks: [
       {

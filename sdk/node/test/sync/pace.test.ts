@@ -94,6 +94,41 @@ it('the timer leaves a second between its runs, whatever the back-off is set to'
   expect(runs).toBeLessThanOrEqual(62);
 });
 
+describe('the clock of the machine is set', () => {
+  const HOURS = [-5, 5];
+
+  it.each(HOURS)('by %i hours: the safety check comes when it would have', async (hours) => {
+    const { edge, db, sync } = setUp();
+    db.trunks.set('a', trunk());
+    sync.start();
+    await settle();
+    vi.setSystemTime(Date.now() + hours * HOUR);
+    edge.removeTrunk('a');
+    const before = edge.requests.length;
+    await pass(CHECK * 0.7);
+    expect(edge.requests.length).toBe(before);
+    expect(sync.status().nextRunAt!.getTime() - Date.now()).toBeGreaterThan(0);
+    expect(sync.status().nextRunAt!.getTime() - Date.now()).toBeLessThanOrEqual(CHECK);
+    await pass(CHECK * 0.3);
+    expect(edge.trunkIds).toEqual(['a']);
+  });
+
+  it.each(HOURS)('by %i hours: a failed run and a failed item are tried again soon', async (hours) => {
+    const { edge, db, sync } = setUp();
+    db.trunks.set('a', trunk());
+    edge.fail({ kind: 'refuse' });
+    sync.start();
+    await settle();
+    vi.setSystemTime(Date.now() + hours * HOUR);
+    edge.fail({ method: 'PUT', ...failOnce });
+    await pass(1_000);
+    expect(sync.status().problems).toMatchObject([{ id: 'a', status: 'failed' }]);
+    vi.setSystemTime(Date.now() + hours * HOUR);
+    await pass(2_100);
+    expect(edge.trunkIds).toEqual(['a']);
+  });
+});
+
 describe('random failures and edits', () => {
   it.each(Array.from({ length: 40 }, (_, i) => i + 1))('seed %i: few runs, and the right end', async (seed) => {
     const next = random(seed);

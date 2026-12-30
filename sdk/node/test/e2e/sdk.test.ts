@@ -192,6 +192,7 @@ describe('TrunkSync', () => {
     // Nobody passes callbacks on to this one: edge-started is suppressed.
     sync = new TrunkSync({
       client: new GossipClient({ baseUrl: edge.control, token: TOKEN }),
+      consumer: CONSUMER,
       source: async () => ({
         trunks: [...wanted].map(([id, config]) => ({ id, config })),
         dids: [...numbers].map(([number, trunk_id]) => ({ number, config: { trunk_id } })),
