@@ -115,12 +115,29 @@ func parseInt(v string, lo, hi int) (int, error) {
 
 // parseFloat accepts lo < v <= hi.
 func parseFloat(v string, lo, hi float64) (float64, error) {
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, fmt.Errorf("%q is not a number", v)
+	f, err := parseFinite(v)
+	if err != nil {
+		return 0, err
 	}
 	if f <= lo || f > hi {
 		return 0, fmt.Errorf("%g must be greater than %g and at most %g", f, lo, hi)
+	}
+	return f, nil
+}
+
+// parseFloatOrZero accepts 0 <= v <= hi, for a limit that 0 turns off.
+func parseFloatOrZero(v string, hi float64) (float64, error) {
+	f, err := parseFinite(v)
+	if err == nil && (f < 0 || f > hi) {
+		return 0, fmt.Errorf("%g is out of range 0-%g", f, hi)
+	}
+	return f, err
+}
+
+func parseFinite(v string) (float64, error) {
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%q is not a number", v)
 	}
 	return f, nil
 }

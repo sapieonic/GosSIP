@@ -259,6 +259,26 @@ func TestLoadVariables(t *testing.T) {
 			check: func(t *testing.T, c Config) { want(t, c.StreamReconnectWindow, time.Duration(0)) }},
 		{name: "stream reconnect window negative", set: map[string]string{"GOSSIP_STREAM_RECONNECT_WINDOW": "-1s"}, wantErr: "GOSSIP_STREAM_RECONNECT_WINDOW: \"-1s\" must be positive"},
 		{name: "stream reconnect window too long", set: map[string]string{"GOSSIP_STREAM_RECONNECT_WINDOW": "301"}, wantErr: "GOSSIP_STREAM_RECONNECT_WINDOW: 5m1s exceeds the maximum"},
+		// inbound admission (ADR 0038)
+		{name: "inbound admission defaults", check: func(t *testing.T, c Config) {
+			want(t, c.InboundCPSPerTrunk, 10.0)
+			want(t, c.InboundUnconfirmedPerTrunk, 20)
+			want(t, c.InboundUnconfirmedPerConsumer, 50)
+		}},
+		{name: "inbound admission zero disables", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "0",
+			"GOSSIP_INBOUND_UNCONFIRMED_PER_TRUNK": "0", "GOSSIP_INBOUND_UNCONFIRMED_PER_CONSUMER": "0"},
+			check: func(t *testing.T, c Config) {
+				want(t, c.InboundCPSPerTrunk, 0.0)
+				want(t, c.InboundUnconfirmedPerTrunk, 0)
+				want(t, c.InboundUnconfirmedPerConsumer, 0)
+			}},
+		{name: "inbound cps 0.0", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "0.0"},
+			check: func(t *testing.T, c Config) { want(t, c.InboundCPSPerTrunk, 0.0) }},
+		{name: "inbound cps below one", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "0.5"},
+			check: func(t *testing.T, c Config) { want(t, c.InboundCPSPerTrunk, 0.5) }},
+		{name: "inbound cps negative", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "-1"}, wantErr: "GOSSIP_INBOUND_CPS_PER_TRUNK: -1 is out of range 0-10000"},
+		{name: "inbound cps too high", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "10001"}, wantErr: "GOSSIP_INBOUND_CPS_PER_TRUNK: 10001 is out of range 0-10000"},
+		{name: "inbound cps malformed", set: map[string]string{"GOSSIP_INBOUND_CPS_PER_TRUNK": "NaN"}, wantErr: "GOSSIP_INBOUND_CPS_PER_TRUNK: \"NaN\" is not a number"},
 		{name: "no rtp timeout malformed", set: map[string]string{"GOSSIP_NO_RTP_TIMEOUT": "abc"}, wantErr: "GOSSIP_NO_RTP_TIMEOUT:"},
 		// ended-call retention
 		{name: "call retention", set: map[string]string{"GOSSIP_CALL_RETENTION": "2h"},
