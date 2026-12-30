@@ -108,6 +108,31 @@ describe('a call on one socket', () => {
 });
 
 describe('reconnects', () => {
+  it('adds up the figures of all sockets', () => {
+    const t = setup({ maxBufferedBytes: 10_000 });
+    const first = t.connect(startFrame());
+    const call = t.calls[0]!;
+    first.receive(audioFrame(4)); // 2 lost
+    call.sendAudio(Buffer.alloc(800));
+    first.bufferedAmount = 9_999;
+    expect(call.bufferedAmount).toBe(9_999);
+    call.sendAudio(Buffer.alloc(160));
+    const one = { messagesReceived: 2, audioFramesLost: 2, audioBytesSent: 800, audioBytesRefused: 160 };
+    expect(call.stats).toMatchObject(one);
+    first.drop();
+    expect(call.stats).toMatchObject(one);
+    expect(call.bufferedAmount).toBe(0);
+
+    const second = t.connect(resumedFrame(2));
+    second.receive('{');
+    call.sendAudio(Buffer.alloc(160));
+    const both = { messagesReceived: 4, messagesInvalid: 1, messagesUnknown: 0, audioFramesLost: 2, audioBytesSent: 960, audioBytesRefused: 160 };
+    expect(call.stats).toEqual(both);
+    second.receive(stopFrame(2));
+    expect(call.stats).toEqual({ ...both, messagesReceived: 5 });
+    second.drop(1000);
+  });
+
   it('moves the call to the new socket and says what was lost', async () => {
     const t = setup();
     const first = t.connect(startFrame());

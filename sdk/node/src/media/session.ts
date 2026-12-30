@@ -74,7 +74,11 @@ export type SendResult =
    * edge would drop the oldest of it. Nothing was sent. Try again as {@link MediaSession.queuedMs} falls.
    */
   | 'queue_full'
-  /** The socket, or the list of unplayed marks, is full. Nothing was sent. */
+  /**
+   * Too much waits in this process ({@link MediaSession.bufferedAmount}), or 128 marks have not come
+   * back. Nothing was sent. The operating system holds much more before this shows: marks that do not
+   * come back in time are the reliable sign of a slow network.
+   */
   | 'backpressure';
 
 export interface AudioEvent {
@@ -294,6 +298,11 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
 
   get stats(): MediaSessionStats {
     return { ...this.#stats };
+  }
+
+  /** Bytes that wait in this process for the operating system to take them. */
+  get bufferedAmount(): number {
+    return this.#socket.bufferedAmount;
   }
 
   /**
