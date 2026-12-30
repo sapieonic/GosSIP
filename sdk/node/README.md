@@ -101,8 +101,8 @@ You call `sync.requestSync()` after an edit. There is no polling loop to write.
 
 ## Try it locally
 
-The repository has a simulated trunk, so you can place a call without a carrier. You need Go, and Linux; on macOS first run
-`sudo ifconfig lo0 alias 127.0.0.2`. In the root of the repository:
+The repository has a simulated trunk, so you can place a call without a carrier. You need Go and Linux
+(the trunk uses 127.0.0.2, which other systems do not have by default). In the root of the repository:
 
 ```sh
 go build -o bin/ ./cmd/gossip ./test/simtrunk/cmd/gossip-simtrunk
@@ -517,6 +517,9 @@ other item is logged at `debug`.
   mapping in a release of its own.
 - **An edge without `edge-started`** (before [ADR 0044](https://github.com/sapieonic/GosSIP/blob/main/docs/adr/0044-edge-started-callback.md)): set
   `checkIntervalMs: 5_000` until it is upgraded.
+- **Nothing warns you when `edge-started` never arrives**, for example because your callback route does not pass it to `sync.handleCallback`.
+  The sync cannot tell: with several replicas only one of them gets it. Try it once in staging: restart the edge, and one
+  replica must call `onBootChange` within seconds. If it takes minutes, only the safety check has found out.
 - **`lock` is not a guarantee.** A lock that expires while its holder is paused lets two replicas write; the edge
   cannot refuse the late one. The next check repairs it. One case it cannot see: an old password written to
   a trunk whose host has changing DNS answers. Any later push of that trunk, or `requestSync({ force: true })`, repairs that.
