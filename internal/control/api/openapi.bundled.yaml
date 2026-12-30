@@ -59,7 +59,7 @@ info:
     | `invalid_trunk_host` | 422 | Trunk host does not resolve to public addresses only (SSRF guard). `details.problem` says why; `unresolvable` (the DNS lookup failed or timed out) is usually temporary and the only one worth retrying unchanged. |
     | `url_not_allowed` | 422 | A stream, callback or offer URL is outside the consumer's allowed URL prefixes, or its path is not canonical: not percent-encoded exactly as it would be sent, or with a `.`/`..` segment, a `;` path parameter, a backslash, `%2F`, `%2E`, `%5C`, `%00` or a full-width `.`, `/` or `\`, or a segment that ends in a dot or encoded white space. |
     | `quota_exceeded` | 429 | The consumer's own channel or CPS budget is used up. `details.limit`. |
-    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
+    | `rate_limited` | 429 | The trunk answered 429, or 503 with Retry-After, before any 1xx. A retry needs a new `Idempotency-Key`: the old one replays this answer. On any operation: the caller's address has failed bearer authentication too often (`details.reason = auth_failures`, see "Authentication"). |
     | `internal_error` | 500 | Bug or unexpected failure in the edge. On `POST /v1/calls` with `details.reason = invite_maybe_sent`: the INVITE may have been sent (see "POST /v1/calls outcomes"). |
     | `not_implemented` | 501 | Reserved feature (handoff). |
     | `auth_rejected` | 502 | The trunk answered 401/407 again after our digest credentials, before any 1xx. |
@@ -101,6 +101,9 @@ info:
       anew because of this answer. Without that reason nothing was sent. Repeating the request
       with the same `Idempotency-Key` is safe after both.
 
+    A response without `X-Gossip-Boot-Id`, such as a 502 or 504 of a proxy, is not from the edge and
+    says nothing about the call: treat it as no answer.
+
     502 is used for trunk refusals because the edge acted as a gateway and the upstream refused;
     429 for `rate_limited` so ordinary HTTP back-off logic applies; 504 for `not_sent` because the
     upstream did not answer in time.
@@ -127,9 +130,14 @@ info:
       cannot be ruled out). Errors where nothing was sent (`invalid_request`, limits,
       `trunk_down`, `draining`, any other `internal_error`, …) are not stored, so the same key
       can be retried.
+    * A stored error is replayed for as long as the key is kept, even one with `retry_after_s`
+      (`rate_limited`). The same key asks for the outcome of that attempt; to dial again, after
+      waiting or after correcting the trunk, use a new key.
     * Keys are lost on restart (the boot id changes), so a repeat after a restart would dial again.
-      To rule that out, send the boot id the first request went to in
-      `X-Gossip-Expected-Boot-Id`. When the process that answers has another one, the answer is
+      To rule that out, send in `X-Gossip-Expected-Boot-Id` the boot id you knew (from any answer
+      of the edge) before the first request. You may send it with every dial or only with a
+      repeat, but never a newer one than that; if you knew none, send no header and do not repeat
+      the dial. When the process that answers has another one, the answer is
       `409 idempotency_conflict`, `details.reason = boot_id_mismatch`: nothing is dialled or
       stored, and the key stays unused. The header is optional, works with or without an
       `Idempotency-Key`, and is checked right after the token and the request's form: before the
@@ -191,7 +199,7 @@ paths:
       description: |
         Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
         outcomes" in the API description. Checks run in this order, and the first failure is
-        returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+        returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
         without a recording bucket is `400 invalid_request`, `details.field = record`,
         `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
         in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -991,8 +999,8 @@ components:
       required: false
       description: |
         Dial only if this is the boot id of the process that answers; otherwise 409
-        idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-        with every repeat of a dial. See "Idempotency".
+        idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+        "Idempotency" for when to send it.
       schema: {$ref: '#/components/schemas/common__BootId'}
     CallId:
       name: call_id

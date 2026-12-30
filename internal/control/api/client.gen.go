@@ -124,7 +124,7 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -146,7 +146,7 @@ type ClientInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -452,7 +452,7 @@ func (c *Client) StartDrain(ctx context.Context, body StartDrainJSONRequestBody,
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -484,7 +484,7 @@ func (c *Client) CreateCallWithBody(ctx context.Context, params *CreateCallParam
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -1727,7 +1727,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -1749,7 +1749,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 	// outcomes" in the API description. Checks run in this order, and the first failure is
-	// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+	// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 	// without a recording bucket is `400 invalid_request`, `details.field = record`,
 	// `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 	// in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -3663,7 +3663,7 @@ func (c *ClientWithResponses) StartDrainWithResponse(ctx context.Context, body S
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,
@@ -3691,7 +3691,7 @@ func (c *ClientWithResponses) CreateCallWithBodyWithResponse(ctx context.Context
 //
 // Sends an INVITE on the consumer's trunk and waits for the first 1xx. See "POST /v1/calls
 // outcomes" in the API description. Checks run in this order, and the first failure is
-// returned: schema → URLs allowed → recording configured (`record: true` for a consumer
+// returned: schema → `X-Gossip-Expected-Boot-Id` → `Idempotency-Key` → URLs allowed → recording configured (`record: true` for a consumer
 // without a recording bucket is `400 invalid_request`, `details.field = record`,
 // `details.problem = no_recording_bucket`) → trunk exists → `to` and `from` can be written
 // in the trunk's `number_format` and read back as the same number (`400 invalid_request`,

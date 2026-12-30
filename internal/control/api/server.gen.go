@@ -1883,8 +1883,8 @@ type CreateCallParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
 	// XGossipExpectedBootId Dial only if this is the boot id of the process that answers; otherwise 409
-	// idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. Send it
-	// with every repeat of a dial. See "Idempotency".
+	// idempotency_conflict with details.reason boot_id_mismatch, and nothing is dialled. See
+	// "Idempotency" for when to send it.
 	XGossipExpectedBootId *ExpectedBootId `json:"X-Gossip-Expected-Boot-Id,omitempty"`
 }
 
