@@ -147,9 +147,21 @@ present but empty (or only white space) is refused with `400 invalid_request`
 | Same key while the first request still waits for the trunk | `409 idempotency_conflict`, `details.reason: in_progress`, retry after 1 s. |
 | Local refusal (`invalid_request`, limits, `trunk_down`, `draining`, …) | Not stored: retrying with the same key is safe and may succeed. |
 | After a GosSIP restart (new boot id) | Keys are gone: the same key **may dial again**. Check your own state before retrying across a boot id change. |
+| `500 internal_error` | Not stored, although the INVITE may have gone out: the same key **may dial again**. Treat the call as unknown and do not retry. |
 
-So: on a network error or timeout talking to GosSIP, retry with the **same** key; on a new dial
-attempt use a **new** key.
+So: on a new dial attempt use a **new** key. On a network error or timeout talking to GosSIP, retry
+with the **same** key, but only after you have made sure that it is still the same process:
+
+1. Keep the boot id you knew **before** you dialled.
+2. Read `GET /v1/health` now. Do not use the boot id of an earlier response: GosSIP may have
+   restarted since, and nothing told you.
+3. Same `boot_id`: send the same request with the same key. Another one, or none from before: do not.
+   The call, if there was one, ended with the old process.
+
+Only a `201`, or a refusal that GosSIP gives after it has looked the key up, answers the question.
+A `401`, a `429` with `details.reason: auth_failures` or a `409` with `body_mismatch` says nothing about the
+first call. One race is left: GosSIP can restart between steps 2 and 3, and then the retry dials
+a second time. If that must never happen, do not retry.
 
 ## 5. Push trunks and DIDs on every new boot id
 

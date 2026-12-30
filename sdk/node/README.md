@@ -323,7 +323,9 @@ What to keep when you adapt it:
 | one trunk is invalid, or its host does not resolve | The others are pushed. See `onResult` and `status().problems`. A refused item is tried again when it changes, the edge restarts, or at a safety check. |
 | another consumer owns a number | That number is `rejected` with `did_owned_by_other_consumer`; the rest goes on. |
 | your source throws or hangs | Nothing on the edge changes. It is asked again with back-off. |
-| your source returns no trunks although the edge has some | Nothing is deleted, `onError` gets phase `empty_source`. Set `allowEmpty` if you mean it. |
+| your source returns no trunks, or no numbers, although the edge has some | None of that kind are deleted, `onError` gets phase `empty_source`. See [Limits](#limits) for how to remove the last one. |
+| one item cannot be written as JSON (a `BigInt`, a cycle) | It is `rejected` with `not_serialisable` and stays on the edge as it is; the others are pushed. |
+| the `lock` hangs or is never free | After 10 s without an answer, or a minute of being refused, the sync goes on without it and `onError` gets phase `lock`. |
 | the token is wrong | An error in the log, `onError` with phase `auth`, and a try every 60 s. |
 | the edge answers 429 or 5xx | The sync waits at least as long as the edge asks. |
 | a dial gets no answer | `error.outcome` is `unknown`: the phone may be ringing. See below. |
@@ -334,13 +336,33 @@ What to keep when you adapt it:
 
 ## Dialling
 
-`calls.create` never dials again by itself. It throws a `GossipError` with an `outcome`:
+`calls.create` places one call or none. When the answer gets lost it asks the same edge process what became of the
+dial, for up to 15 s (`recoverMs`). If it cannot find out, or the edge says no, it throws a `GossipError` with an `outcome`:
 
 | `outcome` | Meaning | What to do |
 |---|---|---|
 | `refused` | The edge answered and there is no call. | See `code`; `retryable` and `retryAfterMs` say whether later may help. |
 | `not_sent` | The request did not reach the edge. | Dial again. |
-| `unknown` | Nobody knows. | Repeat it with the **same** `idempotencyKey`, only while `gossip.bootId` is what it was. After a restart the edge has forgotten the key, and a second dial can ring the phone twice. |
+| `unknown` | Nobody knows. The phone may be ringing. | Keep the call open. You may ask again as below; do not dial with a new key until you know. |
+
+**To ask again**, also from another process or after a restart of yours, keep `error.bootIdBeforeDial` with the attempt
+and call `create` with the same request, the **same** `idempotencyKey`, and that value as `expectedBootId`. The SDK
+then reads the edge's boot id afresh:
+
+- It is the same: the dial is repeated, and the edge answers with the call it placed for that key within the last 24 hours. If
+  the first request never arrived, this places the call now. The result is the call, or a refusal that is about the call.
+- It is another one: nothing is sent, and you get a `GossipRepeatError` with code `boot_changed`. The call, if there was one, ended
+  with the old process.
+- There is no usable answer: `GossipRepeatError` with code `unanswered`. The call is as unknown as before.
+
+`bootIdBeforeDial` is missing when asking again could place a second call: after `internal_error`, for which the edge drops the
+key, and when the client had not had any answer from the edge before the dial. (Ask `gossip.health()` once at start, or
+run `TrunkSync` on the same client.) Do not use `gossip.bootId` in its place: it is what the *last* answer
+said, and does not change when the edge restarts but when the client hears of it.
+
+**What stays possible:** the edge restarts after the SDK has read the boot id and before the repeated dial arrives. That is a few
+milliseconds, but the edge offers no way to tie a dial to a boot id, so the phone can then ring a second time. If that must not
+happen, set `recover: false` and never repeat.
 
 `error.callbacksWillFollow` says whether to keep the call open and wait for its `hangup`. In doubt it is `'unknown'`,
 which is truthy.
@@ -359,8 +381,17 @@ stream URLs or full numbers.
 
 - **One database per consumer id.** `TrunkSync` deletes what its source does not have. Two services that share a
   consumer id would delete each other's trunks; ask the operator for a second consumer, or set `deleteUnknown: false`.
-- **The empty-source guard looks at trunks only.** Trunks without any numbers are taken literally, and all numbers are
-  deleted. A source that returns *some* of the trunks is taken literally, too. Throw when you are not sure.
+- **An empty list is not believed, a short one is.** With no trunks at all, or no numbers at all, nothing of that kind is
+  deleted. So the last one stays until you remove it on purpose: take it out of your database, then call
+  `gossip.dids.delete(number)`, and for a trunk `gossip.trunks.delete(id)` once its numbers are gone. Or set `allowEmpty: true`
+  and throw in your source whenever you are not sure. Numbers still go together with their trunk. A source that returns *some* of
+  the items is taken literally.
+- **Two versions of your service at once.** During a rolling deploy, old and new code may turn the same row into different trunks,
+  for example because the new one sets another field. Then each pushes its own at each of its checks and starts, and every
+  push replaces the trunk and registers it again, until the old version is gone. Keep such deploys short, or change the
+  mapping in a release of its own.
+- **An edge without `edge-started`** (before [ADR 0044](../../docs/adr/0044-edge-started-callback.md)): set
+  `checkIntervalMs: 5_000` until it is upgraded.
 - **`lock` is not a guarantee.** A lock that expires while its holder is paused lets two replicas write; the edge
   cannot refuse the late one. The next check repairs it. One case it cannot see: an old password written to
   a trunk whose host has changing DNS answers. Any later push of that trunk, or `requestSync({ force: true })`, repairs that.
