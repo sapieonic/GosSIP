@@ -70,8 +70,10 @@ export interface Fault {
    *   something between you and the edge, so it has none of the edge's headers.
    * - `invite_maybe_sent`: the edge fails after the INVITE. A dial that would have worked gets a 500
    *   with `details.call_id`, the same again for the same key, and the edge ends the call.
+   * - `invite_not_sent`: the edge fails before the INVITE. A dial that would have worked gets a 500,
+   *   there is no call, and the same key may dial.
    */
-  kind: 'refuse' | 'hang' | 'lose_response' | 'answer' | 'invite_maybe_sent';
+  kind: 'refuse' | 'hang' | 'lose_response' | 'answer' | 'invite_maybe_sent' | 'invite_not_sent';
   status?: number;
   code?: ErrorCode;
   retryAfterS?: number;
@@ -420,7 +422,7 @@ export class FakeEdge {
       throw new ConnectionProblem('ECONNRESET', 'read');
     }
     if (fault?.kind === 'answer') return this.#faultReply(fault);
-    const reply = this.#route(request, url, fault?.kind === 'invite_maybe_sent');
+    const reply = this.#route(request, url, fault?.kind);
     if (fault?.kind === 'lose_response') throw new ConnectionProblem('ECONNRESET', 'read');
     return reply;
   }
@@ -488,7 +490,7 @@ export class FakeEdge {
     return this.#error(422, 'url_not_allowed', { field, url: url.split(/[?#]/)[0]! });
   }
 
-  #route(request: FakeRequest, { pathname, searchParams: query }: URL, inviteMaybeSent: boolean): Reply {
+  #route(request: FakeRequest, { pathname, searchParams: query }: URL, fault: Fault['kind'] | undefined): Reply {
     const { method, path, headers, body } = request;
     if (path === '/v1/health' && !headers['authorization']) return this.#json(200, this.#health(false));
     if (headers['authorization'] !== `Bearer ${this.token}`) return this.#error(401, 'unauthorized');
@@ -515,7 +517,7 @@ export class FakeEdge {
           return this.#page(dids, (d) => d.number, query);
         }
         case 'POST calls':
-          return this.#dial(body as CallCreateRequest | undefined, headers, inviteMaybeSent);
+          return this.#dial(body as CallCreateRequest | undefined, headers, fault);
         default:
           return this.#notFound('route', `${method} ${path}`);
       }
@@ -704,7 +706,7 @@ export class FakeEdge {
     return this.#json(old ? 200 : 201, did);
   }
 
-  #dial(request: CallCreateRequest | undefined, headers: Record<string, string>, inviteMaybeSent: boolean): Reply {
+  #dial(request: CallCreateRequest | undefined, headers: Record<string, string>, fault: Fault['kind'] | undefined): Reply {
     const idempotencyKey = headers['idempotency-key'];
     const expectedBootId = headers['x-gossip-expected-boot-id'];
     if (expectedBootId !== undefined && !BOOT_ID.test(expectedBootId)) return this.#invalid('X-Gossip-Expected-Boot-Id', 'pattern');
@@ -732,6 +734,7 @@ export class FakeEdge {
     if (problem?.code === 'invalid_request') return this.#invalid(problem.field, problem.problem);
     if (problem) return this.#error(403, problem.code, { number: request.to, allowed_prefixes: trunk.allowed_prefixes });
     if (this.draining) return this.#error(503, 'draining', {}, 30);
+    if (fault === 'invite_not_sent') return this.#error(500, 'internal_error', { reason: 'invite_not_sent' });
     const call: Call = {
       id: newId('call'),
       consumer: this.consumer,
@@ -758,7 +761,7 @@ export class FakeEdge {
       duration_s: null,
     };
     this.#calls.set(call.id, { call, callbackUrl: request.callback_urls?.default, sequence: 0 });
-    const reply = inviteMaybeSent
+    const reply = fault === 'invite_maybe_sent'
       ? this.#error(500, 'internal_error', { reason: 'invite_maybe_sent', call_id: call.id })
       : this.#json(201, call, { location: `/v1/calls/${call.id}` });
     if (idempotencyKey !== undefined) this.#keys.set(idempotencyKey, { body, reply });

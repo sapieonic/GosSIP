@@ -596,7 +596,7 @@ describe('dialling', () => {
     expect(edge.callIds).toEqual([callId]);
   });
 
-  const notSent = { method: 'POST', kind: 'answer', status: 500, code: 'internal_error', details: { reason: 'invite_not_sent' } } as const;
+  const notSent = { method: 'POST', kind: 'invite_not_sent' } as const;
 
   it('a 500 before the INVITE is a refusal: nobody was called, and the same key may dial', async () => {
     const { edge, client } = await ready();
@@ -627,7 +627,7 @@ describe('dialling', () => {
     const { edge, client } = await ready();
     const before = edge.bootId;
     edge.restart();
-    edge.fail(notSent);
+    edge.fail({ method: 'POST', kind: 'answer', status: 500, code: 'internal_error', details: { reason: 'invite_not_sent' } });
     // Its health answer was the old one; the answer to the dial names the new process.
     edge.fail({ path: /health/, kind: 'answer', status: 200, body: JSON.stringify({ ...(await client.health()), boot_id: before }) });
     const asked = client.calls.create(dial, { idempotencyKey: 'attempt-1', expectedBootId: before });
@@ -636,12 +636,23 @@ describe('dialling', () => {
 
   it.each([{}, { reason: 'something_new' }])('a 500 of a dial with details %j stays unknown', async (details) => {
     const { edge, client } = await ready();
-    edge.fail({ ...notSent, details });
+    edge.fail({ method: 'POST', kind: 'answer', status: 500, code: 'internal_error', details });
     expect(await settle(failure(client.calls.create(dial)))).toMatchObject({
       outcome: 'unknown',
       callbacksWillFollow: 'unknown',
       retryable: false,
       bootIdBeforeDial: undefined,
+    });
+  });
+
+  it('a 500 after the INVITE that names no call: unknown, and there may be nothing to wait for', async () => {
+    const { edge, client } = await ready();
+    edge.fail({ method: 'POST', kind: 'answer', status: 500, code: 'internal_error', details: { reason: 'invite_maybe_sent' } });
+    expect(await failure(client.calls.create(dial))).toMatchObject({
+      outcome: 'unknown',
+      callbacksWillFollow: 'unknown',
+      callId: undefined,
+      bootIdBeforeDial: edge.bootId,
     });
   });
 
