@@ -6,7 +6,7 @@ Decision, Consequences and References. Every ADR's References either cite the re
 library choices also cite `docs/research/library-evaluation.md` §n.
 
 ADRs 0001–0014 record the agreed decisions of the product brief (§2); they are not re-opened.
-ADRs 0015–0044 record choices made since, from the research notes, lead and product
+ADRs 0015–0046 record choices made since, from the research notes, lead and product
 decisions and the 2026-12 security audit (0037–0043).
 
 To change a decision, add a new ADR that supersedes the old one, and set the old one's status to
@@ -17,8 +17,8 @@ amendment notes added during the same audit, before they were released; later ch
 the rule above.
 
 All ADRs below are **Accepted** (2026-12-08; 0030 on 2026-12-09; 0031 on 2026-12-10; 0032–0036 on
-2026-12-12; 0037–0043 on 2026-12-13, from the security audit; 0044 on 2026-12-30). Partially superseded: 0002 (by
-0029), 0021 (by 0038) and 0025 (by 0027). Amended: 0003 (by 0044), 0007 lead decision D4 (by 0042 item 1 and
+2026-12-12; 0037–0043 on 2026-12-13, from the security audit; 0044–0046 on 2026-12-30). Partially superseded: 0002 (by
+0029), 0021 (by 0038) and 0025 (by 0027). Amended: 0003 (by 0044 and 0046), 0007 lead decision D4 (by 0042 item 1 and
 0043), 0022 (by 0041), 0023 (by 0043), 0029 (by 0039), 0030 (by 0042 item 11), 0035 item 6 (by
 0041), 0036 item 5 (by 0040), and the bucket owner rule of 0041 (by 0042 item 10). 0042 item 6
 extends 0040.
@@ -27,7 +27,7 @@ extends 0040.
 |---|---|
 | [0001](0001-separate-go-service.md) | A separate Go service for the SIP/RTP edge |
 | [0002](0002-multi-consumer-model.md) | Multi-consumer from day one (DID ownership part superseded by 0029) |
-| [0003](0003-in-memory-pushed-tables-and-boot-id.md) | Trunks and DIDs in memory, pushed by consumers, with a boot id (amended by 0044) |
+| [0003](0003-in-memory-pushed-tables-and-boot-id.md) | Trunks and DIDs in memory, pushed by consumers, with a boot id (amended by 0044 and 0046) |
 | [0004](0004-g711-only.md) | G.711 only, A-law preferred |
 | [0005](0005-media-websocket-json-alaw.md) | Media WebSocket: JSON frames, A-law 8 kHz, 20 ms, with clear and mark |
 | [0006](0006-edge-records-to-consumer-s3.md) | The edge records calls, stereo, into the consumer's S3 bucket |
@@ -70,3 +70,4 @@ extends 0040.
 | [0043](0043-known-dialog-exemption-rtp-stream-binding-and-port-order.md) | Known-dialog exemption, RTP stream binding and port order (security audit 2026-12; amends 0007 D4 and 0023) |
 | [0044](0044-edge-started-callback.md) | The edge announces each start with an edge-started callback (amends 0003) |
 | [0045](0045-node-sdk.md) | A Node.js SDK in this repository, unpublished for now |
+| [0046](0046-no-second-dial-for-one-request.md) | No second dial for one request: expected boot id, and a 500 after the INVITE (amends 0003) |
