@@ -88,7 +88,9 @@ type call struct {
 	// spanSIPCallID is the sip_call_id of the call's spans: the Call-ID's local part.
 	spanSIPCallID string
 	state         core.CallState
-	replied       bool // Dial has its answer (first 1xx or pre-1xx failure)
+	inviteTried   bool // UAC.Invite was called: from here on an INVITE cannot be ruled out
+	begun         bool // the callback queue has the call's routing (BeginCall)
+	replied       bool // Dial has its answer (replyDial)
 	sawRinging    bool
 	answered      bool
 	cancelled     bool // we sent (or asked for) CANCEL
@@ -251,6 +253,13 @@ func (c *call) after(d time.Duration, kind timerKind) Timer {
 // internal_error and nothing else (panics.go).
 func (c *call) run() {
 	defer close(c.done)
+	defer func() {
+		// Whatever went wrong, Dial gets an answer: without one the request hangs and its
+		// Idempotency-Key stays in progress for ever. Every ending above answers by itself.
+		if !c.replied {
+			c.replyDial(dialResult{err: c.dialFailed(nil)})
+		}
+	}()
 	c.contained(c.begin)
 	for !c.finished {
 		c.contained(c.step)
@@ -311,6 +320,7 @@ func (c *call) invite() bool {
 	defer cancel()
 	c.startInvite(trace.SpanKindClient)
 	c.event("sip.invite.sent")
+	c.inviteTried = true
 	dlg, err := c.m.d.UAC.Invite(ctx, dialogTarget(c.target), dialog.InviteParams{
 		To: c.req.To, From: c.req.From, Media: sess, Codecs: sdpCodecs(c.target.Codecs), CallID: c.sipCallID,
 		OnChallenge: c.onChallenge(),
@@ -445,11 +455,30 @@ func (c *call) onEventPre1xx(ev dialog.Event) {
 	}
 }
 
+// replyDial answers Dial, once. replied is set here, right before the send, and nowhere
+// earlier: code that panics between the two would leave Dial waiting for ever, because the
+// panic handling answers only a call that has not replied.
+func (c *call) replyDial(r dialResult) {
+	if c.replied {
+		return
+	}
+	c.replied = true
+	c.dialReply <- r // cap 1, sent once: never blocks
+}
+
+// beginCallbacks hands the call's callback routing to the dispatcher, once.
+func (c *call) beginCallbacks() {
+	if c.begun {
+		return
+	}
+	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(c.req.CallbackURLs, 0))
+	c.begun = true
+}
+
 // firstResponse answers Dial with the call (201) at the first 1xx or 2xx.
 func (c *call) firstResponse(p *dialog.Provisional) {
 	stopTimer(&c.dialTimer)
-	c.m.d.Callbacks.BeginCall(c.e.id, c.callbackConfig(c.req.CallbackURLs, 0))
-	c.replied = true
+	c.beginCallbacks()
 	ringing := p != nil && isRinging(p.Code)
 	if ringing {
 		c.sawRinging = true
@@ -457,8 +486,7 @@ func (c *call) firstResponse(p *dialog.Provisional) {
 		c.state = core.StateRinging
 		c.onRinging(p.Code)
 	}
-	v := c.publish()
-	c.dialReply <- dialResult{view: v}
+	c.replyDial(dialResult{view: c.publish()})
 	if ringing {
 		c.emitRinging(p.Code)
 	}

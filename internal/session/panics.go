@@ -77,15 +77,23 @@ func (c *call) onActorPanic(pe *core.PanicError) {
 // when it was already ending (the step that panicked may have been its finish).
 func (c *call) endInternalError() {
 	switch {
+	case !c.replied && c.pre1xx != nil:
+		// The step that panicked was ending an attempt that failed before any 1xx: its
+		// outcome is known, so finish that.
+		c.endPre1xx(*c.pre1xx)
+	case !c.replied && !c.inviteTried:
+		c.endPre1xx(Pre1xx{Transport: TransportError}) // the INVITE was not sent
 	case c.dlg == nil:
-		// The INVITE was not sent.
-		if !c.replied {
-			c.endPre1xx(Pre1xx{Transport: TransportError})
-			return
-		}
+		// UAC.Invite panicked, so there is no dialog to end the call with, and not_sent
+		// would tell the consumer that dialling again is safe. (dialog.Layer contains its own
+		// panics once the INVITE may have left, and ends that call itself.)
+		c.failDial(nil)
 		c.decideRemote(c.internalEnding(), ws.StopSystemShutdown)
 		c.finish()
 	case c.decided:
+		// The panic may have come between deciding the end and the BYE or CANCEL. Without
+		// one the trunk leg would live on with nobody to end it; a second one does nothing.
+		c.guarded(c.endDialog)
 		c.finish()
 	case !c.replied:
 		// Before Dial has its answer: the call exists from now on (201) and is cancelled
@@ -97,26 +105,56 @@ func (c *call) endInternalError() {
 	}
 }
 
+// dialFailed is Dial's error for a call that failed in the edge: internal_error, which says
+// whether an INVITE can be ruled out. If not, it names the call, so that the control API
+// keeps the outcome under the request's Idempotency-Key and the consumer can look it up.
+func (c *call) dialFailed(pe *core.PanicError) *Error {
+	var cause error
+	if pe != nil {
+		cause = pe
+	}
+	e := internalError("call failed", cause)
+	if c.inviteTried { // guard:M70 a failure after the INVITE is never one the key may repeat
+		e.MaybeSent = true
+		e.Details = map[string]any{"call_id": c.e.id}
+	}
+	return e
+}
+
+// failDial answers Dial with dialFailed, if it still waits. The consumer then hears of the
+// call's end from the hangup callback, which needs its routing, and an outcome of its own
+// even when a failure before the first 1xx (which has no callback) had been decided.
+func (c *call) failDial(pe *core.PanicError) {
+	if c.replied {
+		return
+	}
+	c.replyDial(dialResult{err: c.dialFailed(pe)})
+	c.decided, c.pre1xx = false, nil
+	c.guarded(c.beginCallbacks)
+}
+
+// endDialog sends the BYE or CANCEL of internal_error, if there is a dialog that still needs
+// one: the dialog ignores a second one, and one after its end.
+func (c *call) endDialog() {
+	if c.dlg == nil {
+		return
+	}
+	reason := sip.Q850Reason(41, "internal_error")
+	if c.answered || c.in2 != nil {
+		_ = c.dlg.Bye(reason)
+		return
+	}
+	c.dlg.Cancel(reason)
+}
+
 // abort releases a call that could not end cleanly after a panic: every step runs
 // guarded, Dial gets an answer, and the actor retires.
 func (c *call) abort(pe *core.PanicError) {
 	c.log.Error("call could not end cleanly after a panic; releasing it")
-	c.decideRemote(c.internalEnding(), ws.StopSystemShutdown)
-	if !c.replied {
-		c.replied = true
-		c.dialReply <- dialResult{err: internalError("call failed", pe)}
-	}
+	c.failDial(pe)
+	c.guarded(func() { c.decideRemote(c.internalEnding(), ws.StopSystemShutdown) })
 	c.guarded(c.unjournal) // the BYE below ends the dialog: a restart must not end it again
-	if c.dlg != nil {
-		reason := sip.Q850Reason(41, "internal_error")
-		c.guarded(func() {
-			if c.answered || c.in2 != nil {
-				_ = c.dlg.Bye(reason)
-			} else {
-				c.dlg.Cancel(reason)
-			}
-		})
-	}
+	c.guarded(c.endDialog)
 	c.guarded(c.mediaCancel)
 	if c.guarded(c.finish) && c.finished {
 		return

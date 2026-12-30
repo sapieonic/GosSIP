@@ -153,3 +153,4 @@ M67     | internal/recording/uploader.go | // guard:M67 | s/if \*f != "" && !u\.
 
 # No second dial for one request (ADR 0046).
 M71     | internal/sip/dialog/layer.go | // guard:M71 | s/if v := recover\(\); v != nil \{/if v := any(nil); v != nil {/ | ./internal/sip/dialog | ^TestInvitePanicReturnsTheDialog$
+M70     | internal/session/panics.go | // guard:M70 | s/if c\.inviteTried \{/if false {/ | ./internal/session | ^(TestDialFailureAfterInviteEndsTheCall|TestInvitePanicIsNotNotSent)$

@@ -44,8 +44,7 @@ func (c *call) endPre1xx(p Pre1xx) {
 		fields = c.endFields(c.mediaSummary())
 	}
 	c.endTrace(v, fields)
-	c.replied = true
-	c.dialReply <- dialResult{err: &Pre1xxFailure{CallID: c.e.id, Pre1xx: p}}
+	c.replyDial(dialResult{err: &Pre1xxFailure{CallID: c.e.id, Pre1xx: p}})
 	c.retire()
 }
 
