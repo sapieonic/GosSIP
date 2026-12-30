@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import type { MediaSocket } from '../../src/media/socket.js';
 
 const api = join(dirname(fileURLToPath(import.meta.url)), '../../../../api');
@@ -192,4 +193,28 @@ export function random(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+/** The code blocks of docs/media.md. People copy them, so the tests run them. */
+export const docsBlocks = [...readFileSync(join(root, 'docs/media.md'), 'utf8').matchAll(/^```ts\n(.*?)^```$/gms)].map((m) => m[1]!);
+
+/**
+ * Runs the one block of docs/media.md that contains `marker`, and returns the value of `result` in it.
+ * `scope` has the names the block uses without declaring them, `modules` what it imports.
+ */
+export async function runSample<T>(
+  marker: string,
+  modules: Record<string, unknown>,
+  scope: Record<string, unknown>,
+  result = 'undefined',
+): Promise<T> {
+  const [sample, ...others] = docsBlocks.filter((block) => block.includes(marker));
+  if (!sample || others.length > 0) throw new Error(`not in exactly one block: ${marker}`);
+  const { outputText } = ts.transpileModule(sample, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  const names = { require: (id: string) => modules[id], exports: {}, ...scope };
+  const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<T>;
+  return new AsyncFunction(...Object.keys(names), `${outputText}\nreturn ${result};`)(...Object.values(names));
 }

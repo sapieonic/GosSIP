@@ -31,6 +31,8 @@ const sockets = new WebSocketServer({
 });
 
 server.on('upgrade', async (req, socket, head) => {
+  // Every listener gets every upgrade. Leave those that are not for this path alone: do not even answer.
+  if (req.url?.split('?')[0] !== '/media') return;
   socket.on('error', () => socket.destroy()); // without this, a reset during the check ends the process
   const refuse = (status: number): void => {
     socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
@@ -50,6 +52,44 @@ server.on('upgrade', async (req, socket, head) => {
   }
 });
 ```
+
+**Does the server have other WebSockets**, of another carrier perhaps, or of a browser? Then the path check is what
+keeps them alive. Node.js passes each upgrade to every `upgrade` listener, and a `401` written to a socket that
+another listener has accepted breaks that call. If this is the only listener, answer 404 to other
+paths instead (`return refuse(404)`), or they hang. Do not add this listener next to a framework that handles all
+upgrades itself, such as `@fastify/websocket`: use its routes.
+
+### With Fastify
+
+With [`@fastify/websocket`](https://github.com/fastify/fastify-websocket) the check goes into `preValidation`, which runs
+before the upgrade is answered, and `media` is the registry from above:
+
+```ts
+import websocket from '@fastify/websocket';
+import { verifyRequest } from '@magick-comms/gossip-sdk';
+
+await app.register(websocket); // once per server, before the routes
+app.get(
+  '/media',
+  {
+    websocket: true,
+    preValidation: async (req, reply) => {
+      const url = `wss://bot.example.com${req.raw.url}`; // as you gave it to GosSIP
+      const check = await verifyRequest({ method: 'GET', url, headers: req.headers, consumer, secrets, nonceStore });
+      if (!check.ok) return reply.code(check.httpStatus).send();
+      if (media.isClosed) return reply.code(503).send();
+    },
+  },
+  (socket) => {
+    media.accept(socket); // in the same tick: no await before it
+  },
+);
+```
+
+An error in `preValidation` is answered with 500, which the edge treats like any refusal. Register the route outside the
+scope of your own authentication hooks: the edge sends a signature, not your tokens.
+
+### What to know about the upgrade
 
 For `verifyRequest` see `api/signing.md` sections 5 and 6. Points that matter for this module:
 
