@@ -528,6 +528,7 @@ The numbering plan ([`test/simtrunk/plan`](../test/simtrunk/plan/plan.go)):
 | `+919990000009` | answers after 1 s, sends A-law silence (RTP keeps flowing, like a muted phone) | `muted` |
 | `+919990000019` | answers after 1 s, sends no RTP at all (the edge ends it as `media_timeout`) | (contrast to `muted`) |
 | `+919990000010` | answers after 1 s, sends DTMF `1 2 3 #` from 1 s, 300 ms apart | `dtmf` |
+| `+919990000012` | answers after 1 s, echoes, is on hold from 1 s to 5 s after that | (hold) |
 | `+919990000011` | rings, then 503 with Q.850 34 | (congestion) |
 | any other `+91…` | answers after 1 s and echoes | |
 

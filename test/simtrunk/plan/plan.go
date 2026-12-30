@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/emiago/sipgo/sip"
+
 	"github.com/sapieonic/gossip/test/simtrunk"
 )
 
@@ -49,6 +51,9 @@ const (
 	// DTMF answers after 1 s and sends the RFC 4733 digits of DTMFDigits from 1 s into
 	// the call, 300 ms apart.
 	DTMF = "+919990000010"
+	// Hold answers after 1 s, echoes, puts the call on hold 1 s later and takes it back 4 s
+	// after that.
+	Hold = "+919990000012"
 	// Congestion rings, then 503 with Q.850 cause 34.
 	Congestion = "+919990000011"
 )
@@ -134,6 +139,13 @@ func Entries() []Entry {
 		dtmf.Media.DTMF = append(dtmf.Media.DTMF, simtrunk.DTMF{Digit: d, At: time.Second + time.Duration(i)*300*time.Millisecond})
 	}
 
+	hold := answer("hold")
+	hold.Media = simtrunk.Media{Mode: simtrunk.MediaEcho}
+	hold.InDialog = []simtrunk.InDialogRequest{
+		{After: time.Second, Method: sip.INVITE, Hold: true},
+		{After: 5 * time.Second, Method: sip.INVITE},
+	}
+
 	return []Entry{
 		{Answer, "answer", "180, answer after 1 s, echo", echo},
 		{Busy, "busy", "180, 486 Q.850 17", reject("busy", 486, 17, ringDelay)},
@@ -147,6 +159,7 @@ func Entries() []Entry {
 		{Muted, "muted", "answer after 1 s, A-law silence (0xD5) RTP", muted},
 		{NoRTP, "", "answer after 1 s, no RTP at all (media_timeout)", noRTP},
 		{DTMF, "dtmf", "answer after 1 s, DTMF " + DTMFDigits + " from 1 s", dtmf},
+		{Hold, "", "answer after 1 s, echo, on hold from 1 s to 5 s", hold},
 		{Congestion, "", "180, 503 Q.850 34", reject("congestion", 503, 34, ringDelay)},
 	}
 }
