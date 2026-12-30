@@ -1,5 +1,6 @@
 // Generates the TypeScript types in src/generated from the contract in ../../api, so that no
-// type of the wire format is written by hand.
+// type of the wire format is written by hand, and the schemas of the request bodies that FakeEdge
+// checks.
 //
 //   npm run generate         write the files
 //   npm run generate:check   fail when a committed file differs from what the contract gives
@@ -7,8 +8,9 @@
 // api/openapi.yaml covers the control API, the callbacks and the inbound offer. The media
 // WebSocket frames are only in api/schemas, so a small in-memory document points at those.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { load as parseYaml } from 'js-yaml';
 import openapiTS, { astToString } from 'openapi-typescript';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,7 +50,47 @@ function pascal(name) {
 // A field with a default may be left out of a request, so it must stay optional.
 const generatorOptions = { silent: true, defaultNonNullable: false };
 
+// --- Request bodies, for FakeEdge ---
+
+const documents = new Map();
+function readDocument(path) {
+  // Every .json file is YAML, too.
+  if (!documents.has(path)) documents.set(path, parseYaml(readFileSync(path, 'utf8')));
+  return documents.get(path);
+}
+
+const ANNOTATIONS = new Set(['description', 'examples', 'example', 'default', 'title', 'writeOnly', '$ref']);
+/** The schema with every $ref replaced by what it points at, and without the words that check nothing. */
+function inline(value, path) {
+  if (Array.isArray(value)) return value.map((v) => inline(v, path));
+  if (value === null || typeof value !== 'object') return value;
+  let target = {};
+  if (typeof value.$ref === 'string') {
+    const [file, pointer] = value.$ref.split('#');
+    const at = file === '' ? path : resolve(dirname(path), file);
+    const found = pointer.slice(1).split('/').reduce((o, key) => o?.[key], readDocument(at));
+    if (found === undefined) throw new Error(`${value.$ref} in ${path} leads nowhere`);
+    target = inline(found, at);
+  }
+  const own = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (ANNOTATIONS.has(key)) continue;
+    // Below "properties" the keys are names of fields, not words of the schema.
+    own[key] = key === 'properties' ? Object.fromEntries(Object.entries(v).map(([k, s]) => [k, inline(s, path)])) : inline(v, path);
+  }
+  return { ...target, ...own };
+}
+
+const openapiFile = join(api, 'openapi.yaml');
+const { schemas } = readDocument(openapiFile).components;
+const requestSchemas = Object.fromEntries(
+  ['TrunkPutRequest', 'DidPutRequest', 'CallCreateRequest'].map((name) => [name, inline(schemas[name], openapiFile)]),
+);
+
 const outputs = {
+  'request-schemas.ts':
+    header('api/openapi.yaml and api/schemas') +
+    `export const requestSchemas = ${JSON.stringify(requestSchemas, null, 2)} as const;\n`,
   'openapi.ts':
     header('api/openapi.yaml and api/schemas') +
     astToString(await openapiTS(pathToFileURL(join(api, 'openapi.yaml')), generatorOptions)),

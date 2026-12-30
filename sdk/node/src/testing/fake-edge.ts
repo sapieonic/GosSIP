@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, isIP } from 'node:net';
+import { requestSchemas } from '../generated/request-schemas.js';
 import { BOOT_ID, CALL_ID, E164, TRUNK_ID } from '../ids.js';
 import { canonicalJson } from '../sync/desired.js';
 import type {
@@ -14,6 +15,7 @@ import type {
   Trunk,
   TrunkConfig,
 } from '../types.js';
+import { dialProblem, isUrlAllowed, resolveHost, sourceProblem, violations } from './request-checks.js';
 import { type SignedRequest, signRequest } from './signed-request.js';
 
 const DEFAULT_TOKEN = 'test-control-token';
@@ -34,6 +36,12 @@ export interface FakeEdgeOptions {
   deliver?: (request: SignedRequest) => Promise<number> | number;
   /** As the operator's `GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS`. */
   allowPrivateTrunkHosts?: boolean;
+  /** As the operator's `GOSSIP_CONSUMER_<ID>_ALLOWED_URL_PREFIXES`. Without it every host is allowed, which no real edge does. */
+  allowedUrlPrefixes?: string[];
+  /** As the operator's `GOSSIP_ALLOW_INSECURE_URLS`: `http:` and `ws:`, too. Default true, for tests on loopback. */
+  allowInsecureUrls?: boolean;
+  /** The audio clips the operator installed, for `fallback_clip_id`. Default none. */
+  clips?: string[];
   /** Default 50. */
   maxTrunks?: number;
   /** Default 10 000. */
@@ -103,9 +111,16 @@ class ConnectionProblem extends Error {
 
 /**
  * An edge without SIP, for tests: the control API over in-memory tables, with the rules of the real
- * one that matter to a consumer. Trunks and numbers are gone after `restart()`; an identical PUT
+ * one that matter to a consumer. It refuses the bodies, URLs, numbers and addresses that the real one
+ * refuses. Trunks and numbers are gone after `restart()`; an identical PUT
  * changes nothing; a changed DNS answer replaces the trunk; a trunk with numbers cannot be deleted;
  * idempotency keys replay.
+ *
+ * What it does not do: channels, calls per second and every other limit except the numbers of trunks
+ * and DIDs; `trunk_down`; the limit on failed logins; the size of a body; the operator's own lists of
+ * destinations and numbers; `own_address` for the address of the edge itself; an answer for the
+ * recording of a call. It takes documentation addresses such as 203.0.113.10, which a real edge
+ * refuses, so that tests need no real one. When a request has several mistakes it may name another one.
  *
  * Give `edge.fetch` to a `GossipClient` to stay inside the process (works with fake timers), or
  * `await edge.listen()` for a real HTTP server.
@@ -405,7 +420,7 @@ export class FakeEdge {
       throw new ConnectionProblem('ECONNRESET', 'read');
     }
     if (fault?.kind === 'answer') return this.#faultReply(fault);
-    const reply = this.#route(request, url.searchParams, fault?.kind === 'invite_maybe_sent');
+    const reply = this.#route(request, url, fault?.kind === 'invite_maybe_sent');
     if (fault?.kind === 'lose_response') throw new ConnectionProblem('ECONNRESET', 'read');
     return reply;
   }
@@ -460,11 +475,33 @@ export class FakeEdge {
     return this.#error(400, 'invalid_request', { field, problem });
   }
 
-  #route(request: FakeRequest, query: URLSearchParams, inviteMaybeSent: boolean): Reply {
+  #violation(schema: keyof typeof requestSchemas, body: unknown): Reply | undefined {
+    if (body === undefined) return this.#invalid('body', 'invalid');
+    const first = violations(requestSchemas[schema], body)[0];
+    return first && this.#invalid(first.field, first.problem);
+  }
+
+  #urlProblem(field: string, url: string | undefined, scheme: 'https' | 'wss'): Reply | undefined {
+    const { allowedUrlPrefixes, allowInsecureUrls = true } = this.#options;
+    if (url === undefined || isUrlAllowed(url, scheme, allowedUrlPrefixes, allowInsecureUrls)) return undefined;
+    // Without the query, where the token is.
+    return this.#error(422, 'url_not_allowed', { field, url: url.split(/[?#]/)[0]! });
+  }
+
+  #route(request: FakeRequest, { pathname, searchParams: query }: URL, inviteMaybeSent: boolean): Reply {
     const { method, path, headers, body } = request;
     if (path === '/v1/health' && !headers['authorization']) return this.#json(200, this.#health(false));
     if (headers['authorization'] !== `Bearer ${this.token}`) return this.#error(401, 'unauthorized');
-    const [, , resource = '', id, action] = path.split('/');
+    // An encoded slash belongs to the id.
+    const [, , resource = '', id, action] = pathname.split('/').map(decodeURIComponent);
+    // Path parameters come before the body.
+    const pattern = { trunks: TRUNK_ID, dids: E164, calls: CALL_ID }[resource];
+    if (id !== undefined && pattern && !pattern.test(id)) {
+      const name = { trunks: 'trunk', dids: 'did', calls: 'call' }[resource]!;
+      return (method === 'PUT' || id.includes('/')) && resource !== 'calls'
+        ? this.#invalid(resource === 'dids' ? 'number' : 'trunk_id', 'pattern')
+        : this.#notFound(name, id);
+    }
     const route = [method, resource, ...(id === undefined ? [] : [':id']), ...(action ? [action] : [])].join(' ');
     if (id === undefined) {
       switch (route) {
@@ -485,7 +522,7 @@ export class FakeEdge {
     }
     const trunk = this.#trunks.get(id)?.trunk;
     const did = this.#dids.get(id);
-    const call = CALL_ID.test(id) ? this.#calls.get(id)?.call : undefined;
+    const call = this.#calls.get(id)?.call;
     switch (route) {
       case 'PUT trunks :id':
         return this.#putTrunk(id, body as TrunkConfig | undefined);
@@ -565,23 +602,19 @@ export class FakeEdge {
 
   #putTrunk(id: string, config: TrunkConfig | undefined): Reply {
     if (!TRUNK_ID.test(id)) return this.#invalid('trunk_id', 'pattern');
-    if (!config) return this.#invalid('body', 'invalid');
-    const required = ['host', 'transport', 'auth', 'number_format', 'caller_id_header', 'max_channels', 'cps'] as const;
-    for (const field of required) if (config[field] === undefined) return this.#invalid('body', 'required');
-    if (config.max_channels < 1) return this.#invalid('max_channels', 'minimum');
+    const refused = this.#violation('TrunkPutRequest', config);
+    if (refused || !config) return refused ?? this.#invalid('body', 'invalid');
     const { auth, register } = config;
-    if (auth.mode === 'digest' && !auth.username) return this.#invalid('auth', 'required');
-    if (auth.mode === 'digest' && !auth.password) return this.#invalid('auth', 'required');
-
-    const isAddress = /^\d+(\.\d+){3}$/.test(config.host);
-    const found = this.dns.get(config.host);
-    const addresses = found === undefined ? [isAddress ? config.host : '203.0.113.10'] : found;
-    const badHost = (problem: string) => this.#error(422, 'invalid_trunk_host', { host: config.host, problem });
-    if (addresses === null) return badHost('unresolvable');
-    if (addresses.length === 0) return badHost('no_addresses');
-    if (!this.#options.allowPrivateTrunkHosts && addresses.some((a) => /^(10|192\.168)\./.test(a))) {
-      return badHost('private_address');
+    if (config.host.trim() !== config.host) return this.#invalid('host', 'pattern');
+    if (isIP(config.host.replace(/^\[|\]$/g, '')) === 6) return this.#invalid('host', 'not_ipv4');
+    const allowPrivate = this.#options.allowPrivateTrunkHosts ?? false;
+    for (const [i, cidr] of (config.inbound_source_cidrs ?? []).entries()) {
+      const problem = sourceProblem(cidr, allowPrivate);
+      if (problem) return this.#invalid(`inbound_source_cidrs[${i}]`, problem);
     }
+    const lookUp = (name: string) => this.dns.get(name) ?? (this.dns.has(name) ? null : ['203.0.113.10']);
+    const addresses = resolveHost(config.host, lookUp, allowPrivate);
+    if (typeof addresses === 'string') return this.#error(422, 'invalid_trunk_host', { host: config.host, problem: addresses });
 
     const old = this.#trunks.get(id);
     const now = this.#timestamp();
@@ -647,8 +680,13 @@ export class FakeEdge {
 
   #putDid(number: string, config: DidConfig | undefined): Reply {
     if (!E164.test(number)) return this.#invalid('number', 'pattern');
-    if (config?.trunk_id === undefined) return this.#invalid('body', 'required');
+    const refused = this.#violation('DidPutRequest', config);
+    if (refused || !config) return refused ?? this.#invalid('body', 'invalid');
+    const badUrl = this.#urlProblem('offer_url', config.offer_url, 'https');
+    if (badUrl) return badUrl;
     if (!this.#trunks.has(config.trunk_id)) return this.#notFound('trunk', config.trunk_id);
+    const { fallback_clip_id: clip } = config;
+    if (clip !== undefined && !this.#options.clips?.includes(clip)) return this.#invalid('fallback_clip_id', 'unknown_clip');
     if (this.#foreignNumbers.has(number)) return this.#error(409, 'did_owned_by_other_consumer', { number });
     const old = this.#dids.get(number);
     if (!old && this.#dids.size >= (this.#options.maxDids ?? 10_000)) return this.#invalid('number', 'limit_reached');
@@ -670,10 +708,9 @@ export class FakeEdge {
     const idempotencyKey = headers['idempotency-key'];
     const expectedBootId = headers['x-gossip-expected-boot-id'];
     if (expectedBootId !== undefined && !BOOT_ID.test(expectedBootId)) return this.#invalid('X-Gossip-Expected-Boot-Id', 'pattern');
-    if (!request) return this.#invalid('body', 'invalid');
-    for (const field of ['to', 'from', 'trunk_id', 'stream_url'] as const) {
-      if (request[field] === undefined) return this.#invalid('body', 'required');
-    }
+    if (idempotencyKey !== undefined && !/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)) return this.#invalid('Idempotency-Key', 'pattern');
+    const refused = this.#violation('CallCreateRequest', request);
+    if (refused || !request) return refused ?? this.#invalid('body', 'invalid');
     // Before the key is looked up, also while the edge drains.
     if (expectedBootId !== undefined && expectedBootId !== this.bootId) {
       return this.#error(409, 'idempotency_conflict', { reason: 'boot_id_mismatch' });
@@ -683,7 +720,17 @@ export class FakeEdge {
     if (known && known.body !== body) return this.#error(409, 'idempotency_conflict', { reason: 'body_mismatch' });
     if (known) return { ...known.reply, headers: { ...known.reply.headers, 'idempotent-replayed': 'true' } };
 
-    if (!this.#trunks.has(request.trunk_id)) return this.#notFound('trunk', request.trunk_id);
+    const badUrl =
+      this.#urlProblem('stream_url', request.stream_url, 'wss') ??
+      Object.entries(request.callback_urls ?? {})
+        .map(([event, url]) => this.#urlProblem(`callback_urls.${event}`, url, 'https'))
+        .find((reply) => reply !== undefined);
+    if (badUrl) return badUrl;
+    const trunk = this.trunk(request.trunk_id);
+    if (!trunk) return this.#notFound('trunk', request.trunk_id);
+    const problem = dialProblem(request.to, request.from, trunk);
+    if (problem?.code === 'invalid_request') return this.#invalid(problem.field, problem.problem);
+    if (problem) return this.#error(403, problem.code, { number: request.to, allowed_prefixes: trunk.allowed_prefixes });
     if (this.draining) return this.#error(503, 'draining', {}, 30);
     const call: Call = {
       id: newId('call'),

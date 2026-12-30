@@ -482,6 +482,12 @@ export async function survivesARestart(loadTrunks: TrunkSource): Promise<string[
 restart, go down, lose answers and fail on demand. The end-to-end tests send the same requests to it and to the real edge and compare the answers.
 It has no SIP and no audio.
 
+It refuses the requests the real edge refuses, with the same status, `field` and `problem`: the limits of the bodies come from the
+contract, and random requests go to both in the SDK's own tests. To check your stream, callback and offer URLs, too, give it the
+operator's `allowedUrlPrefixes` (and `allowInsecureUrls: false`); a `fallback_clip_id` must be in `clips`. It does not model: channel, rate and login limits, a
+trunk that is down, the operator's own lists of destinations and numbers, recording, the size of a body, and the edge's own address as a
+trunk's host. It accepts documentation addresses such as 203.0.113.10, which a real edge refuses.
+
 ## Working on the SDK
 
 ```sh
