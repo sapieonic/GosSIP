@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": false,
     "declaration": true,
+    "stripInternal": true,
     "module": "CommonJS",
     "moduleResolution": "Node10",
     "rootDir": "src",
