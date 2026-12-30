@@ -152,16 +152,17 @@ export function createVoiceService(options: VoiceServiceOptions) {
    * if `onOffer` writes something that must happen once, key it by `call_id` in your database.
    */
   const offers = new Map<string, ReturnType<typeof answerInboundOffer>>();
-  function answerOnce(offer: InboundOfferCallback): ReturnType<typeof answerInboundOffer> {
+  function answerOnce(offer: InboundOfferCallback, receivedAtMs: number): ReturnType<typeof answerInboundOffer> {
     const known = offers.get(offer.event_id);
     if (known) return known;
-    const answer = answerInboundOffer(offer, options.onOffer);
+    const answer = answerInboundOffer(offer, options.onOffer, { receivedAtMs });
     offers.set(offer.event_id, answer);
     setTimeout(() => offers.delete(offer.event_id), 60_000).unref();
     return answer;
   }
 
   async function receive(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const receivedAtMs = performance.now();
     if (req.method !== 'POST' || (req.url !== '/events' && req.url !== '/offers')) {
       res.writeHead(404).end();
       return;
@@ -184,13 +185,17 @@ export function createVoiceService(options: VoiceServiceOptions) {
     }
     const event = parseCallback(rawBody);
     if (event.event === 'inbound-offer') {
-      const { status, body } = await answerOnce(event);
+      const { status, body } = await answerOnce(event, receivedAtMs);
       res.writeHead(status, { 'content-type': 'application/json' }).end(body && JSON.stringify(body));
       return;
     }
-    // `edge-started` only starts a sync. An event this version does not know still gets its 2xx.
-    if (sync.handleCallback(event) || event.event === 'unknown') {
-      res.writeHead(204).end();
+    if (event.event === 'edge-started') {
+      // It only starts a sync. A replica that is not syncing says 503, and the edge tries again.
+      res.writeHead(sync.handleCallback(event) ? 204 : 503).end();
+      return;
+    }
+    if (event.event === 'unknown') {
+      res.writeHead(204).end(); // from a newer edge: still a 2xx, or it counts as an error there
       return;
     }
     if (event.event === 'hangup' || event.event === 'inbound-status') media.hangup(event.call_id, event.reason);
@@ -268,10 +273,10 @@ export function createVoiceService(options: VoiceServiceOptions) {
 
     /** For a deploy. Live calls go on: the edge connects their audio again, to a replica that still runs. */
     async stop(): Promise<void> {
-      await sync.stop();
-      const closed = new Promise((resolve) => server.close(resolve));
+      const closed = new Promise((resolve) => server.close(resolve)); // no new connections from here on
       media.close();
       server.closeIdleConnections();
+      await sync.stop(); // an `edge-started` on an open connection now gets 503
       await closed;
     },
   };
@@ -301,7 +306,11 @@ What to keep when you adapt it:
   `httpStatus: 503`; your own code and the event store can throw. An unhandled rejection ends the process, and a 4xx
   makes the edge give up on the callback.
 - **Use shared stores** when you have more than one replica. `RedisNonceStore` and `RedisEventStore` take an `ioredis`
-  client. The memory stores are for one process and for tests.
+  client; see [Redis](#redis) for how to set it up. The memory stores are for one process and for tests.
+- **Take the time when a request arrives** and give it to `answerInboundOffer` as `receivedAtMs`. The edge waits 4 s for an offer, the time
+  for the body and the nonce store included.
+- **Answer 503 to an `edge-started` that `sync.handleCallback` returns `false` for.** This replica is not syncing (not started yet, or
+  stopping), so the edge delivers it again, to another one.
 - **Answer 2xx to events you do not know** (`event.event === 'unknown'`). New ones may be added.
 - **Refuse media sockets once the registry is closed** (`media.isClosed`), as above: the edge then tries again and finds
   another replica. Accepting and closing them uses up a call's reconnects within milliseconds. `media.hasEnded(callId)` tells
@@ -339,7 +348,26 @@ What to keep when you adapt it:
 | a dial finds its trunk missing (404) | The dial fails, and a sync starts, at most one per 10 s. |
 | a call is up when the edge crashes | You get its `hangup` with reason `edge_restart` once the edge is back, before or after `edge-started`. |
 | a callback is delivered twice | `handleOnce` runs your handler once. If the handler failed, the next delivery runs it again. |
-| Redis is down | Callbacks, offers and media upgrades get 503. Callbacks come again for 10 minutes; offers and the first media socket of a call do not, so those calls fail. |
+| Redis is down or hangs | After 1.5 s at most (`storeTimeoutMs`), callbacks, offers and media upgrades get 503. Callbacks come again for 10 minutes; offers and the first media socket of a call do not, so those calls fail. |
+
+## Redis
+
+The SDK waits 1.5 s for each answer of a store and then says 503 (`storeTimeoutMs` of `verifyRequest` and `handleOnce`). The client must do
+its part, or it is of no use after the first trouble:
+
+```js
+new Redis(url, {
+  maxRetriesPerRequest: 1, // fail fast; the default of 20 keeps a command for many seconds
+  commandTimeout: 1_000, // a Redis that is frozen or fails over answers nothing and closes nothing
+  retryStrategy: (attempt) => Math.min(attempt * 200, 2_000), // for ever
+});
+```
+
+- **`retryStrategy` must never return `null`.** A client that has given up stays closed when Redis is back, and every callback gets 503
+  until the process restarts. If the client your service already has does that, give the stores one of their own.
+- **Not the client of a job queue** with `maxRetriesPerRequest: null`: its commands wait without end while Redis is away and then arrive all
+  at once.
+- The nonce store needs a Redis that does not evict keys under memory pressure (`noeviction`, or room to spare).
 
 ## Dialling
 

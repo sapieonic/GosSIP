@@ -5,7 +5,7 @@ import { BOOT_ID, CONSUMER_ID } from '../ids.js';
 import { guarded, type Logger } from '../logger.js';
 import { numberProblem, type NumberRange } from '../options.js';
 import { maskNumber, redactText } from '../redact.js';
-import { monotonicMs } from '../time.js';
+import { monotonicMs, within } from '../time.js';
 import { type Desired, Digester, type InvalidItem, readDesired } from './desired.js';
 import { Pass, type PassContext, wrongConsumer } from './pass.js';
 import { asRunFailure, BootChanged, emptyWork, Epoch, itemKey, jitter, merge, Run, RunFailure, type Work } from './run.js';
@@ -198,12 +198,14 @@ export class TrunkSync {
   }
 
   /**
-   * Pass every verified callback, or only `edge-started`. Returns whether it was an `edge-started`.
+   * Pass every verified callback, or only `edge-started`. Returns `true` when it was an `edge-started`
+   * and the sync looks after it. An `edge-started` that comes before `start()` or after `stop()` gives
+   * `false`: answer 503, and the edge delivers it again, perhaps to a replica that is syncing.
    * The message only makes the sync look: it asks `GET /v1/health` and believes that. So a
    * duplicate, a late one or one from a process that is gone does no harm.
    */
   handleCallback(event: ParsedCallback): boolean {
-    if (event.event !== 'edge-started') return false;
+    if (event.event !== 'edge-started' || !this.#started) return false;
     this.noteBootId(event.boot_id);
     return true;
   }
@@ -694,20 +696,4 @@ function describe(error: unknown): Record<string, unknown> {
   return error instanceof GossipError
     ? { code: error.code, operation: error.operation, request_id: error.requestId }
     : { error: errorName(error) };
-}
-
-function within<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  let abort = () => {};
-  const over = new Promise<never>((_resolve, reject) => {
-    abort = () => reject(new Error('aborted'));
-    if (signal?.aborted) abort();
-    signal?.addEventListener('abort', abort, { once: true });
-    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
-    timer.unref?.();
-  });
-  return Promise.race([work, over]).finally(() => {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-  });
 }

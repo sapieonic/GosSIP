@@ -89,6 +89,33 @@ describe('answerInboundOffer', () => {
     expect(aborted).toBe(true);
   });
 
+  it('counts the time since the request arrived: a slow nonce store eats into the decision, not into the margin', async () => {
+    const receivedAtMs = performance.now();
+    await vi.advanceTimersByTimeAsync(1_400);
+    let result: unknown;
+    const four = { ...offer, occurred_at: '2026-12-08T10:00:00.000Z', offer_deadline_at: '2026-12-08T10:00:04.000Z' };
+    void answerInboundOffer(four, () => new Promise(() => {}), { receivedAtMs }).then((r) => (result = r.result));
+    await vi.advanceTimersByTimeAsync(2_099);
+    expect(result).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result).toBe('timeout');
+    // The wall clock is another clock.
+    await expect(answerInboundOffer(offer, () => rejectAnswer(), { receivedAtMs: 1e15 })).rejects.toThrow(/receivedAtMs/);
+  });
+
+  it('a decision that fails after the time was up disturbs nobody', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const done = answerInboundOffer(offer, () => new Promise((_r, reject) => setTimeout(() => reject(new Error('late')), 60_000)));
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect((await done).result).toBe('timeout');
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await new Promise((resolve) => setImmediate(resolve));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('answers 503 when the decision throws or is not valid', async () => {
     const boom = new Error('boom');
     const thrown = await answerInboundOffer(offer, () => Promise.reject(boom));

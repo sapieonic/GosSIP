@@ -1,3 +1,5 @@
+import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { createVoiceService, type VoiceServiceOptions } from '../examples/voice-service.js';
@@ -155,6 +157,36 @@ describe('the voice service of the README', () => {
     expect((await post('/offers', sign('/offers', fixture('callback-inbound-offer')))).status).toBe(503);
     expect(await connect('/media')).toBe(503);
     expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('answers in time while Redis hangs, and lets the edge try again', async () => {
+    const never = () => new Promise<never>(() => {});
+    const { edge, sign, post, connect, onEvent } = await setUp({ nonces: { add: never } });
+    const started = performance.now();
+    const statuses = await Promise.all([edge.deliver(hangup()), post('/offers', sign('/offers', fixture('callback-inbound-offer'))), connect('/media')]);
+    expect(statuses).toEqual([503, { status: 503, text: '' }, 503]);
+    // The edge gives a media socket 3 s, an offer 4 s and a callback 5 s.
+    expect(performance.now() - started).toBeLessThan(2_900);
+    const second = await setUp({ events: { claim: never, complete: never, release: never } });
+    expect(await second.edge.deliver(hangup())).toBe(503);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('sends edge-started back while it stops, and goes on answering open connections', async () => {
+    const { edge, service, sign } = await setUp();
+    await vi.waitFor(() => expect(edge.numbers).toEqual({ [number(1)]: 'main' }));
+    const { port } = service.server.address() as AddressInfo;
+    // One connection with a request on its way when the service is told to stop.
+    const request = sign('/events', edge.edgeStarted());
+    const req = httpRequest({ port, host: '127.0.0.1', path: '/events', method: 'POST', headers: { ...request.headers, 'content-length': Buffer.byteLength(request.body) } });
+    const status = new Promise((resolve, reject) => req.on('response', (res) => resolve(res.resume().statusCode)).on('error', reject));
+    req.write(request.body.slice(0, 5));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const stopped = service.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    req.end(request.body.slice(5));
+    expect(await status).toBe(503);
+    await stopped;
   });
 
   it('answers 503 while the event store is down', async () => {

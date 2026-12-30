@@ -165,6 +165,18 @@ describe('the edge restarts', () => {
     expect(edge.log()).toEqual([]);
   });
 
+  it('does not claim to have handled it before start or after stop, so that another replica gets it', async () => {
+    const { edge, db, sync } = await synced();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(true);
+    const stopped = sync.stop();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+    await stopped;
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+    expect(new Replica(edge, db).sync.handleCallback(edge.edgeStarted())).toBe(false);
+    sync.start();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(true);
+  });
+
   it('is fine when only one of the replicas gets the message', async () => {
     const { edge, db, sync } = await synced();
     const other = new Replica(edge, db);

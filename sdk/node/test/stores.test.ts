@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { handleOnce, MemoryEventStore, MemoryNonceStore, RedisEventStore, RedisNonceStore } from '../src/index.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type EventStore, handleOnce, MemoryEventStore, MemoryNonceStore, RedisEventStore, RedisNonceStore } from '../src/index.js';
 
 /** The few commands the stores use, with expiry on a clock the test moves. */
 class FakeRedis {
@@ -84,8 +84,10 @@ describe.each(['memory', 'redis'] as const)('handleOnce with the %s store', (kin
   it('is busy while another delivery is at work, and takes over when its lease ran out', async () => {
     const { clock, options } = setUp();
     let finish = () => {};
-    const first = handleOnce('evt_1', () => new Promise<void>((r) => (finish = r)), options);
-    await vi.waitFor(async () => expect(await options.store.claim('evt_1', 10, 'other')).toBe('busy'));
+    const working = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const first = handleOnce('evt_1', working, options);
+    await vi.waitFor(() => expect(working).toHaveBeenCalled());
+    expect(await options.store.claim('evt_1', 10, 'other')).toBe('busy');
     expect(await handleOnce('evt_1', () => {}, options)).toBe('busy');
     clock.now = 10_000;
     expect(await handleOnce('evt_1', () => {}, options)).toBe('handled');
@@ -96,13 +98,17 @@ describe.each(['memory', 'redis'] as const)('handleOnce with the %s store', (kin
   it.each(['is still at work', 'is done'])('a handler that fails after its lease ran out leaves the claim of its successor, which %s', async (state) => {
     const { clock, options } = setUp();
     let fail = (_: Error) => {};
-    const late = handleOnce('evt_1', () => new Promise<void>((_, reject) => (fail = reject)), options);
-    await vi.waitFor(async () => expect(await options.store.claim('evt_1', 10, 'other')).toBe('busy'));
+    const working = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+    const late = handleOnce('evt_1', working, options);
+    await vi.waitFor(() => expect(working).toHaveBeenCalled());
     clock.now = 10_000;
     let finish = () => {};
-    const successor = handleOnce('evt_1', () => new Promise<void>((resolve) => (finish = resolve)), options);
+    const next = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const successor = handleOnce('evt_1', next, options);
+    await vi.waitFor(() => expect(next).toHaveBeenCalled());
     if (state === 'is done') {
-      await vi.waitFor(async () => (finish(), await Promise.race([successor, Promise.reject(new Error('not yet'))])));
+      finish();
+      await successor;
     }
     fail(new Error('late'));
     await expect(late).rejects.toThrow('late');
@@ -135,4 +141,50 @@ it('MemoryEventStore forgets the oldest events beyond its size', () => {
   for (const id of ['a', 'b', 'c']) store.complete(id, 100);
   expect(store.claim('a', 1, 't')).toBe('claimed');
   expect(store.claim('c', 1, 't')).toBe('done');
+});
+
+describe('a store that hangs', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const never = () => new Promise<never>(() => {});
+  const settled = async (work: Promise<unknown>, ms: number): Promise<unknown> => {
+    let result: unknown = 'pending';
+    work.then((r) => (result = r), (e: Error) => (result = e));
+    await vi.advanceTimersByTimeAsync(ms);
+    return result;
+  };
+
+  it('fails a delivery before the handler ran, after 1.5 s or as configured', async () => {
+    const handler = vi.fn();
+    const store = { claim: never, complete: never, release: never };
+    const work = handleOnce('evt_1', handler, { store });
+    expect(await settled(work, 1_499)).toBe('pending');
+    expect(await settled(work, 1)).toBeInstanceOf(Error);
+    expect(await settled(handleOnce('evt_1', handler, { store, storeTimeoutMs: 100 }), 100)).toBeInstanceOf(Error);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('a claim that is granted too late is given back, so the next delivery is handled at once', async () => {
+    const memory = new MemoryEventStore();
+    let slow = true;
+    const store: EventStore = {
+      claim: async (...args) => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, 3_000));
+        return memory.claim(...args);
+      },
+      complete: (...args) => memory.complete(...args),
+      release: (...args) => memory.release(...args),
+    };
+    expect(await settled(handleOnce('evt_1', () => {}, { store }), 1_500)).toBeInstanceOf(Error);
+    await vi.advanceTimersByTimeAsync(2_000);
+    slow = false;
+    expect(await handleOnce('evt_1', () => {}, { store })).toBe('handled');
+  });
+
+  it('does not hold up the answer once the handler is done, or has failed', async () => {
+    const store = { claim: () => 'claimed' as const, complete: never, release: never };
+    expect(await settled(handleOnce('evt_1', () => {}, { store }), 1_500)).toBe('handled');
+    const failed = handleOnce('evt_1', () => Promise.reject(new Error('db')), { store });
+    expect(await settled(failed, 1_500)).toMatchObject({ message: 'db' });
+  });
 });
