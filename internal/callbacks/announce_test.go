@@ -216,9 +216,9 @@ func TestAnnounceConsumersAreIndependent(t *testing.T) {
 			t.Errorf("%s told %d times", id, n)
 		}
 	}
-	if d.PendingFor(testConsumer) != 1 || d.Pending() != 1 {
-		t.Errorf("pending %d (stalled consumer %d), want its one announcement", d.Pending(), d.PendingFor(testConsumer))
-	}
+	eventually(t, "only the stalled consumer's announcement pending", func() bool {
+		return d.Pending() == 1 && d.PendingFor(testConsumer) == 1
+	})
 }
 
 // TestAnnounceAbandonedByClose: at shutdown an announcement still being retried, or in

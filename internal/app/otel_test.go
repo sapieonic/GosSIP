@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -233,6 +234,13 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	r := otlptest.NewReceiver(t)
 	r.SetBlackhole(true)
 	cfg := otelConfig(t, r, true)
+	// A consumer that takes the edge-started callback at once: exactly one span of ours.
+	told := make(chan struct{}, 1)
+	consumer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { told <- struct{}{} }))
+	defer consumer.Close()
+	c := cfg.Consumers["agency"]
+	c.CallbackURL = consumer.URL + "/cb"
+	cfg.Consumers["agency"] = c
 	o, err := telemetry.NewOTel(t.Context(), OTelOptions(cfg, "v1", "boot_X"))
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +254,11 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	if err := a.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no edge-started callback")
+	}
 	for range 3 {
 		_, span := o.TracerProvider().Tracer(telemetry.ScopeName).Start(t.Context(), "x")
 		span.End()
@@ -257,7 +270,7 @@ func TestOTelBlackholeDoesNotDelayStop(t *testing.T) {
 	if d := time.Since(start); d > HTTPShutdownTimeout+2*time.Second {
 		t.Errorf("Stop took %s with the collector black-holed", d)
 	}
-	if s := o.Stats()[0]; s.Signal != telemetry.SignalTraces || s.Dropped[telemetry.DropShutdown] != 3 {
+	if s := o.Stats()[0]; s.Signal != telemetry.SignalTraces || s.Dropped[telemetry.DropShutdown] != 3+1 {
 		t.Errorf("traces %+v", s)
 	}
 }
