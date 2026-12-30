@@ -183,8 +183,8 @@ describe('somebody else changes what this process pushed', () => {
     other.dids.set(number(8), { trunk_id: 'staging' });
     const staging = new Replica(edge, other);
     staging.sync.start();
-    // Only a find at three checks in a row is an alarm, and who checks more often finds less.
-    await pass(12 * CHECK);
+    // Only a find at four checks in a row is an alarm, and who checks more often finds less.
+    await pass(24 * CHECK);
     for (const replica of [production, staging]) {
       expect(replica.errors.map((e) => e.phase)).toContain('conflict');
       expect(notes(replica, 'warn').length).toBeGreaterThan(0);
@@ -206,9 +206,9 @@ describe('somebody else changes what this process pushed', () => {
     ['a password is changed', (edge) => edge.setTrunk('b', trunk({ auth: { mode: 'digest', username: 'acct-1', password: 'other' } }))],
     ['a number is deleted', (edge) => edge.removeDid(number(1))],
     ['a number is changed', (edge) => edge.setDid(number(1), { trunk_id: 'b' })],
-  ])('%s: noted when it is repaired, an error at the third check in a row', async (_name, meddle) => {
+  ])('%s: noted when it is repaired, an error at the fourth check in a row', async (_name, meddle) => {
     const { edge, replica, sync } = await synced();
-    for (const times of [1, 2]) {
+    for (const times of [1, 2, 3]) {
       meddle(edge);
       await pass(CHECK);
       expect(sync.status().state).toBe('synced');
@@ -227,10 +227,10 @@ describe('somebody else changes what this process pushed', () => {
   it('a check that finds nothing begins the count again', async () => {
     const { edge, replica } = await synced();
     for (let i = 0; i < 4; i++) {
-      edge.removeTrunk('b');
-      await pass(CHECK);
-      edge.removeTrunk('b');
-      await pass(CHECK);
+      for (let find = 0; find < 3; find++) {
+        edge.removeTrunk('b');
+        await pass(CHECK);
+      }
       await pass(CHECK);
     }
     expect(notes(replica).length).toBeGreaterThanOrEqual(8);

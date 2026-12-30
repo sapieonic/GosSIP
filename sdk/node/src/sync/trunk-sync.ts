@@ -20,8 +20,11 @@ import type {
 
 const MAX_BOOT_RESTARTS = 5;
 const MAX_PASSES = 5;
-/** Two can be edits that were taken back just before a check; so many in a row on the same item are not. */
-const CONFLICT_CHECKS = 3;
+/**
+ * Two or three can be edits that were taken back just before a check; so many in a row on the same item
+ * are not. In a simulation with an edit every half minute that no replica was told of, three still were.
+ */
+const CONFLICT_CHECKS = 4;
 const UNKNOWN_TRUNK_GAP_MS = 10_000;
 /**
  * Least time between the end of a run that the timer started and the next one it starts. No back-off

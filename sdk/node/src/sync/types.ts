@@ -65,7 +65,7 @@ export type SyncErrorPhase =
   | 'invalid_source'
   /** The token belongs to another consumer than `consumer`. Nothing is written. */
   | 'consumer'
-  /** At three safety checks in a row, the same item was no longer as this process had pushed it. */
+  /** At four safety checks in a row, the same item was no longer as this process had pushed it. */
   | 'conflict'
   | 'internal';
 
