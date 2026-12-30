@@ -224,6 +224,21 @@ describe('reconnects', () => {
     await settle();
   });
 
+  it('does not wait for the echo of a mark that never reached the edge', async () => {
+    const t = setup();
+    t.connect(startFrame());
+    const call = t.calls[0] as MediaCall;
+    call.sendMark('again'); // lost on the way
+    const second = t.connect(resumedFrame(2));
+    second.receive(audioFrame(2, 2000)); // so nothing was held over
+    call.sendMark('again');
+    second.receive(markEcho(3, 'again'));
+    expect(t.seen.at(-1)).toBe('mark again played edge');
+    second.receive(stopFrame(4));
+    second.drop(1000);
+    await settle();
+  });
+
   it('survives several drops, each with a full grace period', async () => {
     const t = setup();
     let socket = t.connect(startFrame());
