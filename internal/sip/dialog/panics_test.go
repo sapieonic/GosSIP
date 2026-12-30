@@ -1,6 +1,8 @@
 package dialog
 
 import (
+	"context"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -141,5 +143,69 @@ func TestInboundHandlerPanicAnswers500(t *testing.T) {
 	_, in := incoming(t, newRawPeer(t, e), ch, callerOffer())
 	if err := in.Reject(486, sip.Reason{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// panicNet panics in request, before or after the request has left.
+type panicNet struct {
+	*scriptNet
+	after bool
+	done  bool // only the INVITE panics; used from one goroutine at a time
+}
+
+func (n *panicNet) request(ctx context.Context, t sip.Transport, req *siplib.Request) (siplib.ClientTransaction, error) {
+	if n.done || req.Method != siplib.INVITE {
+		return n.scriptNet.request(ctx, t, req)
+	}
+	n.done = true
+	if n.after {
+		if _, err := n.scriptNet.request(ctx, t, req); err != nil {
+			return nil, err
+		}
+	}
+	panic("injected panic sending the INVITE")
+}
+
+// TestInvitePanicReturnsTheDialog: when sending the INVITE panics it may have left all the
+// same, so Invite must not look like "nothing was sent" (the consumer would dial again) and
+// must not leave the callee's phone ringing: the dialog comes back, sends its CANCEL without
+// waiting for a 1xx nobody reads, and ends its stream with the panic (ADR 0046).
+func TestInvitePanicReturnsTheDialog(t *testing.T) {
+	for name, after := range map[string]bool{"before the INVITE left": false, "after the INVITE left": true} {
+		t.Run(name, func(t *testing.T) {
+			n := &panicNet{scriptNet: newScriptNet(), after: after}
+			clock := newFakeClock()
+			l, err := newLayer(n, Config{Logger: testLogger(), Clock: clock, T1: testT1, T2: testT2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			od, err := l.Invite(context.Background(), Target{Addrs: []netip.Addr{loopback}, Transport: sip.UDP}, params())
+			if err != nil || od == nil {
+				t.Fatalf("Invite = %v, %v", od, err)
+			}
+			want := []siplib.RequestMethod{siplib.CANCEL}
+			if after {
+				want = []siplib.RequestMethod{siplib.INVITE, siplib.CANCEL}
+			}
+			var invite *siplib.Request
+			for _, m := range want {
+				select {
+				case tx := <-n.reqs:
+					if tx.req.Method != m {
+						t.Fatalf("sent %s, want %s", tx.req.Method, m)
+					}
+					if m == siplib.INVITE {
+						invite = tx.req
+					} else if invite != nil && (tx.req.Via().Params.String() != invite.Via().Params.String() || tx.req.CallID().Value() != invite.CallID().Value()) {
+						t.Errorf("the CANCEL does not match the INVITE:\n%s\n%s", tx.req, invite)
+					}
+				case <-time.After(waitTimeout):
+					t.Fatalf("no %s", m)
+				}
+			}
+			clock.Advance(time.Minute) // nobody answers the CANCEL
+			expectPanicEnd(t, od, false)
+		})
 	}
 }

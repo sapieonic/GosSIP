@@ -10,7 +10,8 @@ import (
 // take the process, and every other call, down with it:
 //
 //   - The dialog goroutine runs each message contained; transaction readers
-//     and sender jobs recover and post the panic to it.
+//     and sender jobs recover and post the panic to it. So does Layer.Invite
+//     from the moment the INVITE may have left (ADR 0046).
 //   - The first panic ends the call the edge's way with internal_error: the
 //     session gets a terminal TransportError whose Err is the
 //     *core.PanicError (it logs and counts it as sip_panics_total{component=
@@ -55,6 +56,17 @@ func (d *dialog) panicked(pe *core.PanicError) {
 	if !d.post(panicMsg{pe: pe}) {
 		pe.Log(d.log, "panic in an ended SIP dialog")
 	}
+}
+
+// invitePanicked ends the dialog after a panic while its first INVITE was
+// handed to the stack. Nobody may be reading that transaction, so waiting for
+// its first 1xx before the CANCEL (RFC 3261 §9.1) could be waiting for ever,
+// with a phone ringing: the CANCEL goes out now.
+func (d *dialog) invitePanicked(pe *core.PanicError) {
+	d.post(callMsg{f: func() {
+		d.uac.gotProvisional = true
+		d.onPanic(pe)
+	}})
 }
 
 // onPanic ends the dialog after a panic (on the dialog goroutine).
