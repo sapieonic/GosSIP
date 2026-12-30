@@ -98,7 +98,8 @@ export class TrunkSync {
   #lockedSince: number | undefined;
   #lockGivenUp = false;
 
-  #contested = false;
+  /** When somebody else was last found changing things again. */
+  #contestedAt: number | undefined;
   #failures = 0;
   #lastOutcome: SyncReport['outcome'] | undefined;
   #lastCompleteAt: number | undefined;
@@ -225,11 +226,13 @@ export class TrunkSync {
     const problems = items.filter((i) => i.status !== 'synced');
     const synced = this.#epoch?.complete ?? false;
     const emptySource = this.#empty.trunk || this.#empty.did;
+    // Everybody checks at least once per interval, so a fight that goes on shows again before this ends.
+    const contested = this.#contestedAt !== undefined && monotonicMs() - this.#contestedAt < 2 * this.#o.checkIntervalMs;
     let state: SyncStatus['state'];
     if (!this.#started) state = 'stopped';
     else if (this.#failures > 0) state = 'failing';
     else if (!synced) state = 'starting';
-    else state = problems.length > 0 || emptySource || this.#contested ? 'degraded' : 'synced';
+    else state = problems.length > 0 || emptySource || contested ? 'degraded' : 'synced';
     const next = this.#timer ? this.#dueAt() : undefined;
     return {
       state,
@@ -242,7 +245,7 @@ export class TrunkSync {
       consecutiveFailures: this.#failures,
       nextRunAt: next === undefined ? undefined : new Date(Date.now() + next - monotonicMs()),
       emptySource,
-      contested: this.#contested,
+      contested,
       counts,
       problems,
     };
@@ -616,12 +619,14 @@ export class TrunkSync {
    */
   #reportDisturbed(run: Run): void {
     const { disturbed } = run;
-    this.#contested = disturbed.some((d) => d.times > 1);
+    const repeated = disturbed.some((d) => d.times > 1);
     if (disturbed.length === 0) return;
     const names = disturbed.slice(0, 5).map(({ kind, id }) => `${kind} ${shown(kind, id)}`).join(', ');
     const text = `somebody else changed or deleted ${disturbed.length} trunks or numbers that this process had pushed (${names})`;
-    this.#log.warn({ items: disturbed.length, repeated: this.#contested }, `gossip: ${text}`);
-    if (this.#contested) this.#error(new Error(`${text}, and not for the first time: do two databases share the consumer?`), 'conflict');
+    this.#log.warn({ items: disturbed.length, repeated }, `gossip: ${text}`);
+    if (!repeated) return;
+    this.#contestedAt = monotonicMs();
+    this.#error(new Error(`${text}, and not for the first time: do two databases share the consumer?`), 'conflict');
   }
 
   #setInvalidSource(items: readonly InvalidItem[]): void {

@@ -143,7 +143,7 @@ export interface SyncStatus {
   nextRunAt: Date | undefined;
   /** The source returned no trunks, or no numbers, while the edge had some; those were not deleted. */
   emptySource: boolean;
-  /** The last run found again that somebody else changes what this process pushed. */
+  /** Somebody else keeps changing what this process pushed, as far as the last checks have seen. */
   contested: boolean;
   /** How many items are in which state now. A deleted one is no longer an item; `onResult` tells of it. */
   counts: Record<Exclude<SyncItemStatus, 'deleted'>, number>;

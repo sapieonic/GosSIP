@@ -140,7 +140,7 @@ describe('somebody else changes what this process pushed', () => {
       expect(warnings(replica).length).toBeGreaterThan(0);
     }
     await staging.sync.stop();
-    await pass(2 * CHECK);
+    await pass(4 * CHECK);
     expect(production.sync.status()).toMatchObject({ state: 'synced', contested: false });
     expect(edge.trunkIds).toEqual(['a', 'b']);
   });
@@ -163,7 +163,7 @@ describe('somebody else changes what this process pushed', () => {
     expect(replica.errors.map((e) => e.phase)).toEqual(['conflict']);
     expect(JSON.stringify([warnings(replica), String(replica.errors[0]?.error)])).not.toContain(number(1));
     expect(sync.status().state).toBe('degraded');
-    await pass(CHECK);
+    await pass(2 * CHECK);
     expect(sync.status().state).toBe('synced');
   });
 
