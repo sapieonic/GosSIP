@@ -15,6 +15,19 @@ export {
   type StopFrame,
 } from './frames.js';
 export {
+  MediaCallRegistry,
+  type CallEndCause,
+  type CallMarkEvent,
+  type MediaCall,
+  type MediaCallEnded,
+  type MediaCallEvents,
+  type MediaCallRegistryEvents,
+  type MediaCallRegistryOptions,
+  type MediaInterrupted,
+  type MediaResumed,
+  type OrphanStream,
+} from './registry.js';
+export {
   MediaSession,
   type AudioEvent,
   type MediaCloseEvent,
