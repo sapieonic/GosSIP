@@ -402,7 +402,7 @@
       "kind": "response",
       "openapi": "#/components/schemas/Health",
       "http_status": 200,
-      "note": "agency token: only agency trunks"
+      "note": "agency token: names agency, and only its trunks"
     },
     {
       "fixture": "health-response-draining.json",
