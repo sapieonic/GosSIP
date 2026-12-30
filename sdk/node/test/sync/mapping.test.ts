@@ -114,6 +114,15 @@ describe('a mapping bug deletes nothing', () => {
     expect(sync.status().state).toBe('degraded');
   });
 
+  it('goes too when a good number still points to it while another number is unusable', async () => {
+    const { db, edge, spoil, sync } = await synced();
+    db.trunks.delete('b');
+    spoil(({ dids }) => void (dids[0]!['number'] = '918055500001'));
+    await reported(sync.requestSync());
+    expect(edge.trunkIds).toEqual(['a']);
+    expect(edge.numbers).toEqual({ [number(1)]: 'a', [number(2)]: 'a' });
+  });
+
   it('but stays, with its numbers, when a trunk row has no usable id: that row could be it', async () => {
     const { db, edge, spoil, sync } = await synced();
     db.trunks.delete('b');

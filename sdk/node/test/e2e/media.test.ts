@@ -321,6 +321,10 @@ describe('against the real edge', () => {
     const numbers = numbersIn(heard);
     expect(numbers).toEqual([...new Set(numbers)].sort((a, b) => a - b));
     expect(numbers.length).toBeGreaterThanOrEqual(300 - 6);
+    // It drops single frames. Two in a row are a chunk that got lost on the way there. The wait above
+    // may end before the last frame is back.
+    const missing = Array.from({ length: 299 }, (_, n) => n).filter((n) => !numbers.includes(n));
+    expect(missing.filter((n) => missing.includes(n + 1))).toEqual([]);
     await request('DELETE', `/v1/calls/${id}`);
     await until(() => ended.some((e) => e.callId === id));
   });
