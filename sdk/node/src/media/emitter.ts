@@ -1,6 +1,11 @@
 /** Called for an event. A returned promise is watched, so an async listener cannot fail unseen. */
 export type Listener<T> = (event: T) => unknown;
 
+interface Entry {
+  readonly listener: Listener<never>;
+  readonly once: boolean;
+}
+
 /**
  * A small typed event emitter for code on the audio path. It differs from Node's EventEmitter
  * where that one would let one listener end a call, or the process:
@@ -12,35 +17,38 @@ export type Listener<T> = (event: T) => unknown;
 export abstract class SafeEmitter<Events extends object> {
   // Arrays are replaced, never changed, so a listener may subscribe or unsubscribe during a
   // dispatch without a copy being made for every audio frame.
-  readonly #listeners = new Map<keyof Events, ReadonlyArray<Listener<never>>>();
+  readonly #listeners = new Map<keyof Events, ReadonlyArray<Entry>>();
 
   /** Adds a listener. Returns a function that removes it again. */
   on<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void {
-    this.#listeners.set(event, [...(this.#listeners.get(event) ?? []), listener as Listener<never>]);
-    return () => this.off(event, listener);
+    return this.#add(event, { listener: listener as Listener<never>, once: false });
   }
 
   /** Adds a listener for the next event only. Returns a function that removes it again. */
   once<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void {
-    const remove = this.on(event, (value) => {
-      remove();
-      return listener(value);
-    });
-    return remove;
+    return this.#add(event, { listener: listener as Listener<never>, once: true });
   }
 
+  /** Removes a listener, whether it was added with `on` or with `once`. */
   off<K extends keyof Events>(event: K, listener: Listener<Events[K]>): void {
-    const current = this.#listeners.get(event);
-    const index = current?.indexOf(listener as Listener<never>) ?? -1;
-    if (current && index >= 0) {
-      this.#listeners.set(event, [...current.slice(0, index), ...current.slice(index + 1)]);
-    }
+    const entry = this.#listeners.get(event)?.find((e) => e.listener === (listener as Listener<never>));
+    if (entry) this.#remove(event, entry);
+  }
+
+  #add(event: keyof Events, entry: Entry): () => void {
+    this.#listeners.set(event, [...(this.#listeners.get(event) ?? []), entry]);
+    return () => this.#remove(event, entry);
+  }
+
+  #remove(event: keyof Events, entry: Entry): void {
+    this.#listeners.set(event, (this.#listeners.get(event) ?? []).filter((e) => e !== entry));
   }
 
   protected emit<K extends keyof Events>(event: K, value: Events[K]): void {
-    for (const listener of this.#listeners.get(event) ?? []) {
+    for (const entry of this.#listeners.get(event) ?? []) {
+      if (entry.once) this.#remove(event, entry);
       try {
-        const result = (listener as Listener<Events[K]>)(value);
+        const result = (entry.listener as Listener<Events[K]>)(value);
         if (isThenable(result)) {
           result.then(undefined, (err: unknown) => this.onListenerError(String(event), err));
         }

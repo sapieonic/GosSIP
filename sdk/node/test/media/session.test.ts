@@ -356,6 +356,16 @@ describe('listeners', () => {
     t.socket.drop();
   });
 
+  it('removes a listener added with once', () => {
+    const t = open({}, null);
+    const listener = vi.fn();
+    t.session.once('start', listener);
+    t.session.off('start', listener);
+    t.socket.receive(startFrame());
+    expect(listener).not.toHaveBeenCalled();
+    t.socket.drop();
+  });
+
   it('can be removed, also while an event is delivered', () => {
     const t = open();
     const always = vi.fn();
