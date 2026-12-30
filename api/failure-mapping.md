@@ -221,6 +221,13 @@ Checked in this order before any INVITE is built:
 
 These are not stored under the `Idempotency-Key`.
 
+### 4.2 Errors of the edge itself
+
+A `500 internal_error` before the INVITE is not stored. When the edge fails at a point where an
+INVITE cannot be ruled out, the answer carries `details.reason = "invite_maybe_sent"` (and
+`details.call_id` if there is a call), is stored under the `Idempotency-Key`, and the edge ends
+the call (ADR 0046).
+
 ## 5. Complete error code to HTTP status table
 
 | code | HTTP |

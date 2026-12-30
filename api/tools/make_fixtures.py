@@ -349,6 +349,8 @@ err("destination_not_allowed", 403, "this number is outside the ranges the opera
 err("rate_limited", 429, "too many failed authentications from this address", retry=3,
     details={"reason": "auth_failures"}, suffix="-auth_failures")
 err("internal_error", 500, "internal error")
+err("internal_error", 500, "internal error", suffix="-invite_maybe_sent",
+    details={"reason": "invite_maybe_sent", "call_id": "call_01KBZ3Y0A1B2C3D4E5F6G7H8J9"})
 err("not_implemented", 501, "handoff is reserved and not implemented yet")
 err("auth_rejected", 502, "trunk rejected our digest credentials", sip=407,
     details={"call_id": "call_01KBZ3Y1A1B2C3D4E5F6G7H8J9", "q850": None, "call_status": "failed", "call_reason": "auth_rejected"})

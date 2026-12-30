@@ -303,6 +303,12 @@
       "http_status": 409
     },
     {
+      "fixture": "error-internal_error-invite_maybe_sent.json",
+      "kind": "error",
+      "schema": "schemas/error.json",
+      "http_status": 500
+    },
+    {
       "fixture": "error-internal_error.json",
       "kind": "error",
       "schema": "schemas/error.json",

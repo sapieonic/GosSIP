@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "internal_error",
+    "message": "internal error",
+    "sip_status": null,
+    "retry_after_s": null,
+    "details": {
+      "reason": "invite_maybe_sent",
+      "call_id": "call_01KBZ3Y0A1B2C3D4E5F6G7H8J9"
+    }
+  }
+}

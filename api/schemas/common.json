@@ -194,7 +194,7 @@
       ]
     },
     "ClientRef": {
-      "description": "Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback and the start frame. Not interpreted by the edge.",
+      "description": "Opaque value the consumer passes when dialling (or returns in an inbound offer answer). Echoed in every callback of the call (so not in edge-started) and the start frame. Not interpreted by the edge.",
       "type": [
         "string",
         "null"
