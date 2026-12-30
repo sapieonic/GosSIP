@@ -1,0 +1,421 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  MediaCallRegistry,
+  type MediaCall,
+  type MediaCallEnded,
+  type MediaCallRegistryOptions,
+  type OrphanStream,
+} from '../../src/media/index.js';
+import {
+  CALL_A,
+  CALL_B,
+  FakeSocket,
+  audioFrame,
+  markEcho,
+  random,
+  resumedFrame,
+  startFrame,
+  stopFrame,
+  streamId,
+} from './support.js';
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+});
+
+const settle = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(0);
+};
+
+function setup(options?: MediaCallRegistryOptions) {
+  const registry = new MediaCallRegistry(options);
+  const calls: MediaCall[] = [];
+  const ended: MediaCallEnded[] = [];
+  const orphans: OrphanStream[] = [];
+  /** Everything the application sees of its calls, in order. */
+  const seen: string[] = [];
+  registry.on('call', (call) => {
+    calls.push(call);
+    seen.push('call');
+    call.on('audio', (e) => seen.push(`audio ${e.timestamp}`));
+    call.on('mark', (e) => seen.push(`mark ${e.name} ${e.cleared ? 'cleared' : 'played'} ${e.source}`));
+    call.on('interrupted', (e) => seen.push(`interrupted ${e.closeCode}`));
+    call.on('resumed', (e) => seen.push(`resumed ${e.start.stream_id}`));
+    call.on('ended', (e) => seen.push(`ended ${e.cause}`));
+  });
+  registry.on('ended', (e) => ended.push(e));
+  registry.on('orphan', (e) => orphans.push(e));
+  const connect = (start?: Record<string, unknown>): FakeSocket => {
+    const socket = new FakeSocket();
+    registry.accept(socket);
+    if (start) socket.receive(start);
+    return socket;
+  };
+  return { registry, calls, ended, orphans, seen, connect };
+}
+
+describe('a call on one socket', () => {
+  it('goes from start to stop', async () => {
+    const t = setup();
+    const socket = t.connect(startFrame());
+    const call = t.registry.get(CALL_A);
+    expect(call).toBe(t.calls[0]);
+    expect(call?.start.stream_params).toEqual(startFrame().stream_params);
+    expect(call?.sendAudio(Buffer.alloc(160))).toBe('sent');
+    expect(call?.queuedMs).toBeCloseTo(20);
+    socket.receive(audioFrame(2, 0));
+    socket.receive(stopFrame(3, 'max_duration'));
+    socket.drop(1000);
+    expect(t.seen).toEqual(['call', 'audio 0', 'ended stop']);
+    expect(t.ended).toEqual([{ callId: CALL_A, cause: 'stop', reason: 'max_duration', call }]);
+    expect(t.registry.size).toBe(0);
+    expect(call?.isEnded).toBe(true);
+    expect(call?.sendAudio(Buffer.alloc(160))).toBe('closed');
+    await settle();
+  });
+
+  it('keeps calls apart', async () => {
+    const t = setup();
+    const a = t.connect(startFrame());
+    const b = t.connect(startFrame({ call_id: CALL_B, stream_id: streamId(50) }));
+    a.receive(stopFrame(2));
+    b.receive(audioFrame(2, 40));
+    expect(t.registry.size).toBe(1);
+    expect(t.ended.map((e) => e.callId)).toEqual([CALL_A]);
+    expect(t.seen).toContain('audio 40');
+    t.registry.hangup(CALL_B);
+    a.drop(1000);
+    await settle();
+  });
+
+  it('passes on faults, before start through the registry and after it through the call', async () => {
+    const t = setup();
+    const early = vi.fn();
+    const late = vi.fn();
+    t.registry.on('error', early);
+    const socket = t.connect();
+    socket.receive('junk');
+    socket.receive(startFrame());
+    t.calls[0]?.on('error', late);
+    socket.receive('junk');
+    expect(early).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledTimes(1);
+    t.registry.close();
+    await settle();
+  });
+});
+
+describe('reconnects', () => {
+  it('moves the call to the new socket and says what was lost', async () => {
+    const t = setup();
+    const first = t.connect(startFrame());
+    const call = t.calls[0] as MediaCall;
+    call.sendAudio(Buffer.alloc(1600));
+    call.sendMark('one');
+    call.sendMark('two');
+    first.receive(markEcho(2, 'one'));
+    first.drop(1001);
+    expect(call.isConnected).toBe(false);
+    expect(call.sendAudio(Buffer.alloc(160))).toBe('closed');
+    expect((await call.playClip(Buffer.alloc(160)).done).outcome).toBe('ended');
+
+    await vi.advanceTimersByTimeAsync(9_000);
+    const second = t.connect(resumedFrame(2));
+    expect(call.isConnected).toBe(true);
+    expect(call.sendMark('three')).toBe('sent');
+    // The edge echoes the mark it still held. The application has been told already.
+    second.receive(markEcho(2, 'two', true));
+    second.receive(audioFrame(3, 2000));
+    second.receive(markEcho(4, 'three'));
+    expect(t.seen).toEqual([
+      'call',
+      'mark one played edge',
+      'mark two cleared sdk',
+      'interrupted 1001',
+      `resumed ${streamId(2)}`,
+      'audio 2000',
+      'mark three played edge',
+    ]);
+    expect(t.registry.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.ended).toEqual([]); // The grace timer is gone.
+    second.receive(stopFrame(5));
+    second.drop(1000);
+    expect(t.ended).toHaveLength(1);
+  });
+
+  it('takes over from a socket that still looks open', async () => {
+    const t = setup();
+    const first = t.connect(startFrame());
+    t.calls[0]?.sendMark('m');
+    const second = t.connect(resumedFrame(2));
+    expect(first.closedWith?.code).toBe(1000);
+    first.receive(audioFrame(2, 20)); // Late, on the old socket.
+    second.receive(markEcho(2, 'm', true));
+    second.receive(audioFrame(3, 2000));
+    await settle();
+    expect(t.seen).toEqual([
+      'call',
+      'mark m cleared sdk',
+      'interrupted 1006',
+      `resumed ${streamId(2)}`,
+      'audio 2000',
+    ]);
+    second.receive(stopFrame(4));
+    second.drop(1000);
+  });
+
+  it('refuses an older socket that arrives after a newer one', async () => {
+    const t = setup();
+    // The first two upgrades were verified slowly, so the third socket is seen first.
+    const third = t.connect(resumedFrame(3));
+    for (const start of [startFrame(), resumedFrame(2), resumedFrame(3)]) {
+      expect(t.connect(start).closedWith?.code).toBe(1000);
+    }
+    third.receive(audioFrame(2, 3000));
+    expect(t.seen).toEqual(['call', 'audio 3000']);
+    // Also while the call is waiting for a socket.
+    third.drop();
+    expect(t.connect(resumedFrame(2)).closedWith?.code).toBe(1000);
+    const fourth = t.connect(resumedFrame(4));
+    expect(t.seen.at(-1)).toBe(`resumed ${streamId(4)}`);
+    fourth.receive(stopFrame(2));
+    fourth.drop(1000);
+    await settle();
+  });
+
+  it('follows the call when a socket in between was never seen here', async () => {
+    const t = setup();
+    t.connect(startFrame()).drop();
+    const third = t.connect(resumedFrame(3));
+    expect(t.seen.at(-1)).toBe(`resumed ${streamId(3)}`);
+    third.receive(stopFrame(2));
+    third.drop(1000);
+    await settle();
+  });
+
+  it('takes over a call from before this process, with its marks', async () => {
+    const t = setup();
+    const socket = t.connect(resumedFrame(2));
+    expect(t.calls[0]?.start.resumed).toBe(true);
+    socket.receive(markEcho(2, 'from the other process', true));
+    socket.receive(markEcho(3, 'gossip-sdk:clip:1:1', true));
+    expect(t.seen).toEqual(['call', 'mark from the other process cleared edge']);
+    socket.receive(stopFrame(4));
+    socket.drop(1000);
+    await settle();
+  });
+
+  it('gives a reused mark name its own echo', async () => {
+    const t = setup();
+    t.connect(startFrame());
+    const call = t.calls[0] as MediaCall;
+    call.sendMark('again');
+    const second = t.connect(resumedFrame(2));
+    call.sendMark('again');
+    second.receive(markEcho(2, 'again', true)); // the one from before
+    second.receive(audioFrame(3, 2000));
+    second.receive(markEcho(4, 'again')); // the new one
+    expect(t.seen.filter((s) => s.startsWith('mark'))).toEqual(['mark again cleared sdk', 'mark again played edge']);
+    second.receive(stopFrame(5));
+    second.drop(1000);
+    await settle();
+  });
+
+  it('does not wait for the echo of a mark that never reached the edge', async () => {
+    const t = setup();
+    t.connect(startFrame());
+    const call = t.calls[0] as MediaCall;
+    call.sendMark('again'); // lost on the way
+    const second = t.connect(resumedFrame(2));
+    second.receive(audioFrame(2, 2000)); // so nothing was held over
+    call.sendMark('again');
+    second.receive(markEcho(3, 'again'));
+    expect(t.seen.at(-1)).toBe('mark again played edge');
+    second.receive(stopFrame(4));
+    second.drop(1000);
+    await settle();
+  });
+
+  it('survives several drops, each with a full grace period', async () => {
+    const t = setup();
+    let socket = t.connect(startFrame());
+    for (let n = 2; n <= 6; n++) {
+      socket.drop(1012);
+      await vi.advanceTimersByTimeAsync(11_000);
+      socket = t.connect(resumedFrame(n));
+    }
+    expect(t.ended).toEqual([]);
+    socket.drop(1012);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(t.ended).toMatchObject([{ cause: 'grace_expired' }]);
+  });
+});
+
+describe('the end of a call', () => {
+  it.each([
+    // The edge took part in the close, so its 10 s window is running too.
+    { code: 1000, window: undefined, grace: 12_000 },
+    // It may need up to 15 s to find out before its window even starts.
+    { code: 1006, window: undefined, grace: 27_000 },
+    { code: 1001, window: 60_000, grace: 62_000 },
+  ])('comes $grace ms after a close with $code and window $window', async ({ code, window, grace }) => {
+    const t = setup(window === undefined ? {} : { reconnectWindowMs: window });
+    t.connect(startFrame()).drop(code);
+    await vi.advanceTimersByTimeAsync(grace - 1);
+    expect(t.ended).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.ended).toMatchObject([{ callId: CALL_A, cause: 'grace_expired', reason: null }]);
+    expect(t.registry.hangup(CALL_A, 'stream_lost')).toBe(false);
+    expect(t.ended).toHaveLength(1);
+  });
+
+  it('is told once, whichever sign comes first', async () => {
+    const t = setup();
+    // Callback while the socket is open.
+    const socket = t.connect(startFrame());
+    t.calls[0]?.sendMark('m');
+    expect(t.registry.hangup(CALL_A, 'remote_hangup')).toBe(true);
+    expect(t.registry.hangup(CALL_A)).toBe(false);
+    socket.receive(stopFrame(2));
+    await settle();
+    expect(t.seen).toEqual(['call', 'mark m cleared sdk', 'ended hangup']);
+    expect(socket.closedWith?.code).toBe(1000);
+
+    // Callback while the socket is down.
+    const other = { call_id: CALL_B, stream_id: streamId(50) };
+    t.connect(startFrame(other)).drop();
+    expect(t.registry.hangup(CALL_B, 'edge_restart')).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.ended.map((e) => [e.callId, e.cause, e.reason])).toEqual([
+      [CALL_A, 'hangup', 'remote_hangup'],
+      [CALL_B, 'hangup', 'edge_restart'],
+    ]);
+  });
+
+  it('can come from the callback before any socket', async () => {
+    const t = setup();
+    expect(t.registry.hangup(CALL_A, 'stream_unavailable')).toBe(true);
+    expect(t.registry.hangup(CALL_A, 'stream_unavailable')).toBe(false); // a repeated delivery
+    expect(t.ended).toEqual([{ callId: CALL_A, cause: 'hangup', reason: 'stream_unavailable', call: null }]);
+    const late = t.connect(startFrame());
+    expect(late.closedWith?.code).toBe(1000);
+    expect(t.calls).toEqual([]);
+    expect(t.orphans).toMatchObject([{ callId: CALL_A, endedBy: 'hangup' }]);
+    await settle();
+  });
+
+  it('is final: a socket after stop or after the grace period is an orphan', async () => {
+    const t = setup();
+    const first = t.connect(startFrame());
+    first.receive(stopFrame(2));
+    first.drop(1000);
+    const late = t.connect(resumedFrame(2));
+    late.receive(audioFrame(2));
+    expect(late.closedWith?.code).toBe(1000);
+
+    t.connect(startFrame({ call_id: CALL_B, stream_id: streamId(50) })).drop(1000);
+    await vi.advanceTimersByTimeAsync(12_000);
+    t.connect(resumedFrame(51, { call_id: CALL_B }));
+    expect(t.orphans.map((o) => [o.callId, o.endedBy])).toEqual([
+      [CALL_A, 'stop'],
+      [CALL_B, 'grace_expired'],
+    ]);
+    expect(t.calls).toHaveLength(2);
+    expect(t.ended).toHaveLength(2);
+    await settle();
+  });
+
+  it('may be decided by a listener in the middle of a reconnect', async () => {
+    const t = setup();
+    t.connect(startFrame());
+    t.calls[0]?.on('interrupted', () => t.registry.hangup(CALL_A));
+    const second = t.connect(resumedFrame(2));
+    expect(second.closedWith?.code).toBe(1000);
+    expect(t.seen).toEqual(['call', 'interrupted 1006', 'ended hangup']);
+    await settle();
+  });
+
+  it('is told to the registry although a listener of the call throws', async () => {
+    const t = setup();
+    const socket = t.connect(startFrame());
+    const errors = vi.fn();
+    t.calls[0]?.on('error', errors);
+    t.calls[0]?.on('ended', () => {
+      throw new Error('bug');
+    });
+    t.registry.on('ended', () => {
+      throw new Error('bug');
+    });
+    socket.receive(stopFrame(2));
+    expect(t.ended).toHaveLength(1);
+    expect(errors).toHaveBeenCalledWith(expect.objectContaining({ code: 'listener_error' }));
+    socket.drop(1000);
+  });
+
+  it('is remembered for a limited time and in limited number', async () => {
+    const t = setup({ maxRemembered: 3, rememberEndedMs: 60_000 });
+    for (const id of ['a', 'b', 'c', 'd']) expect(t.registry.hangup(id)).toBe(true);
+    expect(t.registry.hangup('b')).toBe(false);
+    expect(t.registry.hangup('a')).toBe(true); // forgotten: there was no room
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.registry.hangup('d')).toBe(true); // forgotten: too long ago
+  });
+
+  it('on shutdown closes every socket so that the edge finds another replica', async () => {
+    const t = setup();
+    const live = t.connect(startFrame());
+    const waiting = t.connect();
+    t.connect(startFrame({ call_id: CALL_B, stream_id: streamId(50) })).drop();
+    t.registry.close();
+    t.registry.close();
+    const late = t.connect();
+    expect([live, waiting, late].map((s) => s.closedWith?.code)).toEqual([1001, 1001, 1001]);
+    expect(t.ended.map((e) => e.cause)).toEqual(['shutdown', 'shutdown']);
+    await settle();
+  });
+});
+
+describe('any order of events', () => {
+  it('gives each call one end, no leaks and balanced marks', async () => {
+    const next = random(4711);
+    for (let run = 0; run < 300; run++) {
+      const t = setup();
+      const sockets: FakeSocket[] = [];
+      const echoed = new Set<unknown>();
+      let streams = 0;
+      let sent = 0;
+      for (let step = 0; step < 25; step++) {
+        const roll = next();
+        const socket = sockets[Math.floor(next() * sockets.length)];
+        if (roll < 0.25) sockets.push(t.connect(streams++ === 0 ? startFrame() : resumedFrame(streams)));
+        else if (roll < 0.4) socket?.drop(next() < 0.5 ? 1000 : 1006);
+        else if (roll < 0.6) {
+          if (t.registry.get(CALL_A)?.sendMark(`m${step}`) === 'sent') sent++;
+        } else if (roll < 0.75) {
+          const mark = socket?.of('mark').find((m) => !echoed.has(m.name)); // the edge echoes each once
+          if (mark && socket?.readyState === 1) {
+            echoed.add(mark.name);
+            socket.receive(markEcho(step + 2, mark.name as string));
+          }
+        } else if (roll < 0.8) socket?.receive(stopFrame(step + 2));
+        else if (roll < 0.83) t.registry.hangup(CALL_A);
+        else if (roll < 0.9) await vi.advanceTimersByTimeAsync(next() * 14_000);
+        else socket?.receive(audioFrame(step + 2));
+      }
+      t.registry.hangup(CALL_A);
+      expect(t.ended).toHaveLength(1);
+      expect(t.registry.size).toBe(0);
+      expect(t.calls.length).toBeLessThanOrEqual(1);
+      expect(t.seen.filter((s) => s.startsWith('ended'))).toHaveLength(t.calls.length);
+      expect(t.seen.filter((s) => s.startsWith('mark'))).toHaveLength(sent);
+      const order = t.seen.filter((s) => /^(interrupted|resumed)/.test(s)).map((s) => s.split(' ')[0]);
+      order.forEach((name, i) => expect(name).toBe(i % 2 === 0 ? 'interrupted' : 'resumed'));
+      for (const s of sockets) s.drop();
+      await settle();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+});
