@@ -156,7 +156,9 @@ describe('random failures and edits', () => {
     if (managesNumbers) {
       for (const [n, config] of [...db.dids].filter(usable)) expect(edge.numbers[n]).toBe(config.trunk_id);
       for (const n of Object.keys(edge.numbers)) expect(db.dids.has(n)).toBe(true);
-      expect(edge.trunkIds.filter((id) => !db.trunks.has(id))).toEqual([]);
+      // A number whose new trunk cannot be made stays on the old one, and so does that trunk.
+      const waiting = [...db.dids].filter(([, c]) => !resolves(db.trunks.get(c.trunk_id))).map(([n]) => edge.numbers[n]);
+      expect(edge.trunkIds.filter((id) => !db.trunks.has(id) && !waiting.includes(id))).toEqual([]);
     } else {
       const used = new Set(Object.values(edge.numbers));
       expect(edge.trunkIds.filter((id) => !db.trunks.has(id) && !used.has(id))).toEqual([]);
