@@ -153,7 +153,7 @@ describe('the edge restarts', () => {
     expect(replica.boots).toEqual([]);
     // One that says what is known already is not worth a request.
     sync.handleCallback(edge.edgeStarted());
-    sync.noteBootId('not a boot id');
+    sync.handleCallback(edge.edgeStarted('not a boot id'));
     await settle();
     expect(edge.log()).toHaveLength(1);
   });
@@ -503,15 +503,13 @@ describe('stop', () => {
     }
   });
 
-  it('does not wait for a source, a lock or a back-off', async () => {
+  it('does not wait for a source or a back-off', async () => {
     const never = () => new Promise<never>(() => {});
-    for (const options of [{ source: never }, { lock: { acquire: never } }]) {
-      const { sync } = setUp(options);
-      sync.start();
-      await settle();
-      expect(sync.status().running).toBe(true);
-      await sync.stop();
-    }
+    const hanging = setUp({ source: never }).sync;
+    hanging.start();
+    await settle();
+    expect(hanging.status().running).toBe(true);
+    await hanging.stop();
     const { edge, sync } = setUp();
     edge.down();
     sync.start();

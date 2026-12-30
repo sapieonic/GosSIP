@@ -22,11 +22,6 @@ const MAX_BOOT_RESTARTS = 5;
 const MAX_PASSES = 5;
 /** Two can be edits that were taken back just before a check; so many in a row on the same item are not. */
 const CONFLICT_CHECKS = 3;
-const LOCK_RETRY_MS = 2_000;
-const LOCK_TIMEOUT_MS = 10_000;
-const LOCK_RELEASE_TIMEOUT_MS = 5_000;
-/** A lock that is taken for this long is taken by nobody: a run of another replica is far shorter. */
-const LOCK_WAIT_MS = 60_000;
 const UNKNOWN_TRUNK_GAP_MS = 10_000;
 /**
  * Least time between the end of a run that the timer started and the next one it starts. No back-off
@@ -96,9 +91,6 @@ export class TrunkSync {
   #unknownTrunkAt: number | undefined;
   #lastUnknownTrunk = Number.NEGATIVE_INFINITY;
 
-  /** Since when the lock has been refused without a break. */
-  #lockedSince: number | undefined;
-  #lockGivenUp = false;
 
   /** When somebody else was last found changing things again. */
   #contestedAt: number | undefined;
@@ -174,8 +166,6 @@ export class TrunkSync {
     this.#owed = undefined;
     this.#retryAt = undefined;
     this.#unknownTrunkAt = undefined;
-    this.#lockedSince = undefined;
-    this.#lockGivenUp = false;
     this.#failures = 0;
   }
 
@@ -210,17 +200,8 @@ export class TrunkSync {
    */
   handleCallback(event: ParsedCallback): boolean {
     if (event.event !== 'edge-started' || !this.#started) return false;
-    this.noteBootId(event.boot_id);
+    this.#noteBootId(event.boot_id);
     return true;
-  }
-
-  /** A boot id seen elsewhere, for example by another client in the application. Only a hint, too. */
-  noteBootId(bootId: string): void {
-    if (!this.#started || !BOOT_ID.test(bootId)) return;
-    const epoch = this.#run ? this.#run.epoch : this.#epoch;
-    if (epoch?.bootId === bootId && (this.#run || epoch.complete)) return;
-    // Not for the current run, which has its boot id already: the next one has to look.
-    this.#kick(emptyWork(), false);
   }
 
   status(): SyncStatus {
@@ -257,9 +238,17 @@ export class TrunkSync {
 
   // --- When to run -------------------------------------------------------------------------------
 
+  #noteBootId(bootId: string): void {
+    if (!this.#started || !BOOT_ID.test(bootId)) return;
+    const epoch = this.#run ? this.#run.epoch : this.#epoch;
+    if (epoch?.bootId === bootId && (this.#run || epoch.complete)) return;
+    // Not for the current run, which has its boot id already: the next one has to look.
+    this.#kick(emptyWork(), false);
+  }
+
   #observedBootId(bootId: string): void {
     const run = this.#run;
-    if (!run) return this.noteBootId(bootId);
+    if (!run) return this.#noteBootId(bootId);
     if (run.epoch && run.epoch.bootId !== bootId) {
       // The rest of this run would push to a process that is not the one it looked at.
       run.bootChanged = true;
@@ -308,24 +297,16 @@ export class TrunkSync {
       this.#open = work;
       const run = new Run();
       this.#run = run;
-      let ended: SyncReport | 'locked';
+      let ended: SyncReport;
       try {
         ended = await this.#attempt(work, run);
-        if (ended !== 'locked') {
-          this.#failures = 0;
-          this.#retryAt = undefined;
-        }
+        this.#failures = 0;
+        this.#retryAt = undefined;
       } catch (error) {
         ended = this.#failed(work, error);
       } finally {
         this.#open = undefined;
         this.#run = undefined;
-      }
-      if (ended === 'locked') {
-        // Nothing is done yet, so whoever waits goes on waiting.
-        this.#owed = work;
-        this.#retryAt = monotonicMs() + jitter(LOCK_RETRY_MS);
-        continue;
       }
       this.#lastOutcome = ended.outcome;
       this.#resolve([work], ended);
@@ -418,7 +399,7 @@ export class TrunkSync {
 
   // --- One run -----------------------------------------------------------------------------------
 
-  async #attempt(work: Work, first: Run): Promise<SyncReport | 'locked'> {
+  async #attempt(work: Work, first: Run): Promise<SyncReport> {
     let run = first;
     for (let restarts = 0; ; restarts++) {
       try {
@@ -434,7 +415,7 @@ export class TrunkSync {
     }
   }
 
-  async #once(work: Work, run: Run): Promise<SyncReport | 'locked'> {
+  async #once(work: Work, run: Run): Promise<SyncReport> {
     const health = await this.#client.health({ signal: run.reads.signal });
     const seen = this.#client.bootId;
     if (seen !== undefined && seen !== health.boot_id) {
@@ -459,13 +440,10 @@ export class TrunkSync {
     }
     work.full = true;
 
-    const release = await this.#acquire(run);
-    if (release === null) return 'locked';
     try {
       await this.#converge(work, run, epoch);
     } finally {
       this.#reportDisturbed(run);
-      await this.#release(release);
     }
     this.#throwIfOver(run);
     epoch.complete = true;
@@ -490,50 +468,6 @@ export class TrunkSync {
       this.#hook(() => this.#o.onBootChange?.(old, bootId));
     }
     return this.#epoch;
-  }
-
-  /**
-   * Waits for the lock. A lock that does not work must not keep trunks off the edge, so an error
-   * or no answer means going on without it, and so does a lock that nobody ever gives back.
-   */
-  async #acquire(run: Run): Promise<(() => Promise<void> | void) | null> {
-    const { lock } = this.#o;
-    if (!lock) return () => {};
-    const attempt = (async () => lock.acquire(run.reads.signal))();
-    try {
-      const release = await within(attempt, LOCK_TIMEOUT_MS, run.reads.signal);
-      if (release !== null) {
-        this.#lockedSince = undefined;
-        this.#lockGivenUp = false;
-        return release;
-      }
-      this.#lockedSince ??= monotonicMs();
-      if (monotonicMs() - this.#lockedSince < LOCK_WAIT_MS) return null;
-      if (!this.#lockGivenUp) {
-        this.#lockGivenUp = true;
-        const text = `the sync lock has been taken for ${LOCK_WAIT_MS / 1000} s; going on without it`;
-        this.#log.error({}, `gossip: ${text}`);
-        this.#error(new Error(text), 'lock');
-      }
-      return () => {};
-    } catch (error) {
-      // It may still be granted; nobody would give it back then.
-      attempt.then((release) => release?.()).catch(() => {});
-      this.#throwIfOver(run);
-      this.#log.warn(describe(error), 'gossip: the sync lock does not work; going on without it');
-      this.#error(error, 'lock');
-      return () => {};
-    }
-  }
-
-  /** Whatever becomes of the lock, the run is over and the next one must be able to start. */
-  async #release(release: () => Promise<void> | void): Promise<void> {
-    try {
-      await within((async () => release())(), LOCK_RELEASE_TIMEOUT_MS);
-    } catch (error) {
-      this.#log.warn(describe(error), 'gossip: the sync lock was not given back');
-      this.#error(error, 'lock');
-    }
   }
 
   /**
@@ -688,7 +622,7 @@ export class TrunkSync {
   }
 }
 
-/** An id as it may appear in logs. `(entry 3)` is no number and stays readable. */
+/** An id as it may appear in logs. `(no id 1)` is no number and stays readable. */
 function shown(kind: 'trunk' | 'did', id: string): string {
   return kind === 'did' && !id.startsWith('(') ? maskNumber(id) : redactText(id);
 }

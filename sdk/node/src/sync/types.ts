@@ -10,15 +10,6 @@ import type { TrunkSourceData } from './desired.js';
  */
 export type TrunkSource = (context: { signal: AbortSignal }) => Promise<TrunkSourceData>;
 
-export interface SyncLock {
-  /**
-   * Resolves to a release function, or to `null` when another replica holds the lock: the sync then
-   * asks again every second or two. After a minute of `null` it goes on without the lock and tells
-   * `onError`, as it does when this rejects or takes more than 10 s. Releasing may take 5 s.
-   */
-  acquire(signal: AbortSignal): Promise<(() => Promise<void> | void) | null>;
-}
-
 export interface TrunkSyncOptions {
   client: GossipClient;
   /**
@@ -28,12 +19,6 @@ export interface TrunkSyncOptions {
    */
   consumer: string;
   source: TrunkSource;
-  /**
-   * Lets one replica at a time push. Optional: replicas agree without it. It saves duplicate
-   * work and does not make anything correct, because a lock with a lifetime can run out while its
-   * holder is paused, and the edge has no way to refuse the late holder.
-   */
-  lock?: SyncLock;
   /** Safety check. Default 5 minutes, at least 1 s; each wait is 75 to 100 % of it, so replicas spread out. */
   checkIntervalMs?: number;
   /** First wait after a failure. Default 1 s, doubling up to `retryMaxMs`. */
@@ -80,9 +65,8 @@ export type SyncErrorPhase =
   | 'invalid_source'
   /** The token belongs to another consumer than `consumer`. Nothing is written. */
   | 'consumer'
-  /** What this process pushed was changed or deleted again and again by somebody else. */
+  /** At three safety checks in a row, the same item was no longer as this process had pushed it. */
   | 'conflict'
-  | 'lock'
   | 'internal';
 
 export type SyncItemStatus =

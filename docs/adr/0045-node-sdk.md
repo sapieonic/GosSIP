@@ -21,7 +21,7 @@ trunk among good ones. Both known consumers run on Node.js.
    of its own the SDK would test against a copy.
 2. **A protocol library.** It knows the edge's API, callbacks and media frames. It knows no tenants,
    billing, database, web framework or telemetry library: the application passes functions
-   (`source`, `lock`, stores, `logger`, `onRequest`).
+   (`source`, stores, `logger`, `onRequest`).
 3. **No runtime dependencies**, Node.js 20 or newer, ES modules and CommonJS. A library that every
    call passes through should not bring a dependency tree along. Sockets are taken by
    shape, so the application's `ws` is used.
@@ -31,8 +31,8 @@ trunk among good ones. Both known consumers run on Node.js.
    boot id in `GET /v1/health` decides, never the callback. Each trunk is pushed once per boot id and process, because a
    password cannot be compared; the edge ignores an identical PUT.
 5. **No distributed lock is needed.** Replicas push the same data, and each reads the source again after
-   it wrote, so the last edit wins. A lock may be passed to save the duplicate work. It is not a guarantee,
-   since the edge has no fencing.
+   it wrote, so the last edit wins. The SDK does not take a lock either: it would save only duplicate work,
+   and guarantee nothing, since the edge has no fencing.
 6. **Its own version line**, from 0.1.0 in `sdk/node/package.json`, changed by hand. The `v*` tags and
    GitHub releases stay the edge's.
 7. **Not published**: `"private": true`, licence `UNLICENSED`, no publish workflow. The registry, whether

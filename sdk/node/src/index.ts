@@ -55,7 +55,6 @@ export {
   type RequestSyncOptions,
   type SyncErrorPhase,
   type SyncItemStatus,
-  type SyncLock,
   type SyncReport,
   type SyncResult,
   type SyncStatus,
