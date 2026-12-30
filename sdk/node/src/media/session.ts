@@ -170,6 +170,10 @@ interface PendingMark {
   readonly settle?: (outcome: MarkOutcome) => void;
   /** The value of `#sent` when it was sent. */
   readonly upTo: number;
+  /** Bytes of audio sent before it, since the last clear. */
+  readonly ahead: number;
+  /** A clear was sent after it, and its audio. */
+  cleared: boolean;
 }
 
 /**
@@ -203,6 +207,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   #marks: PendingMark[] = [];
   #unechoed: string[] = [];
   #stale: string[] = [];
+  /** Marks reported on an echo that may have been a stale one. Another echo may follow. */
+  #answered: string[] = [];
 
   // An estimate of the edge's play-out queue: when the audio sent so far will have been played.
   #playoutEnds = 0;
@@ -212,6 +218,7 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   // shown to be out of that queue.
   #sent = 0;
   #confirmed = 0;
+  #sentAtClear = 0;
   #clip: ClipPlayback | undefined;
   #clipCount = 0;
   /** Set while the clear of a cancelled clip waits for room in the socket. */
@@ -389,9 +396,9 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
    * previous socket: the edge echoes those it had received right after `start`, before any other
    * frame. They have been reported already, so this session drops their echoes.
    *
-   * Such an echo has the timestamp of `start` itself (`leaveGap` in internal/media/bridge.go sends
-   * both without letting the media clock move). The clock moves by 20 ms with every tick, also on
-   * hold and when the trunk is silent, so the echo of a mark sent on this socket has a later one.
+   * Such an echo has the timestamp of `start` itself: `leaveGap` in internal/media/bridge.go sends
+   * both without letting the media clock move. The clock moves with every 20 ms tick, also on hold
+   * and when the trunk is silent, so the echo of a mark that had to wait for audio has a later one.
    */
   ignoreEchoes(names: readonly string[]): void {
     this.#stale = [...names];
@@ -419,6 +426,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     this.#partialBytes = 0;
     this.#overflowing = false;
     this.#confirmed = this.#sent;
+    this.#sentAtClear = this.#sent;
+    for (const mark of this.#marks) mark.cleared ||= mark.ahead > 0;
     return 'sent';
   }
 
@@ -449,7 +458,8 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
     const padding = this.#partialBytes > 0 ? FRAME_BYTES - this.#partialBytes : 0;
     this.#partialBytes = 0;
     this.#sent += padding;
-    this.#marks.push({ name, upTo: this.#sent, ...(settle && { settle }) });
+    const ahead = this.#sent - this.#sentAtClear;
+    this.#marks.push({ name, upTo: this.#sent, ahead, cleared: false, ...(settle && { settle }) });
     if (padding > 0) this.#queue(padding / BYTES_PER_MS);
     return 'sent';
   }
@@ -565,18 +575,31 @@ export class MediaSession extends SafeEmitter<MediaSessionEvents> {
   }
 
   #onMark(frame: MarkFrame): void {
+    let cleared = frame.cleared;
+    const index = this.#marks.findIndex((m) => m.name === frame.name);
     const stale = frame.timestamp === this.#start?.timestamp ? this.#stale.indexOf(frame.name) : -1;
     if (stale >= 0) {
       this.#stale.splice(stale, 1);
-      return;
+      const again = this.#marks[index];
+      // The same name was sent again. If that one had to wait for audio, this is not its echo.
+      if (!again || (again.ahead > FRAME_BYTES && !again.cleared)) return;
+      // It had not, so this can be either echo. But then we know what became of it: say so now, and
+      // drop the other echo if there is one.
+      this.#answered.push(frame.name);
+      cleared = again.cleared;
+    } else if (index < 0) {
+      const answered = this.#answered.indexOf(frame.name);
+      if (answered >= 0) {
+        this.#answered.splice(answered, 1);
+        return;
+      }
     }
-    const index = this.#marks.findIndex((m) => m.name === frame.name);
     const [mark] = index >= 0 ? this.#marks.splice(index, 1) : [];
     if (mark) this.#confirmed = Math.max(this.#confirmed, mark.upTo);
     if (mark?.settle) return mark.settle(frame.cleared ? 'cleared' : 'played');
     // A clip's mark from an earlier socket, perhaps of a process that is gone.
     if (frame.name.startsWith(CLIP_MARK_PREFIX)) return;
-    this.emit('mark', frame);
+    this.emit('mark', { ...frame, cleared });
   }
 
   readonly #onError = (err: unknown): void => {

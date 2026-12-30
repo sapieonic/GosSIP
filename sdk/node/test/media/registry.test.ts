@@ -242,6 +242,41 @@ describe('reconnects', () => {
     await settle();
   });
 
+  describe('a mark sent again at once, whose echo has the time of the start frame too', () => {
+    // The edge echoes a mark with nothing queued before it, or a cleared one, without waiting for its
+    // next 20 ms tick. So neither the time nor the order says which echo is which.
+    const again = async (held: boolean, send: (call: MediaCall) => void, cleared: boolean): Promise<string[]> => {
+      const t = setup();
+      t.connect(startFrame());
+      const call = t.calls[0] as MediaCall;
+      call.sendMark('again');
+      const second = t.connect(resumedFrame(2));
+      send(call);
+      let sequence = 2;
+      if (held) second.receive(markEcho(sequence++, 'again', true, 2000));
+      second.receive(markEcho(sequence++, 'again', cleared, 2000));
+      const seen = t.seen.filter((s) => s.startsWith('mark')).slice(1);
+      second.receive(stopFrame(sequence));
+      second.drop(1000);
+      await settle();
+      expect(t.seen.filter((s) => s.startsWith('mark')).slice(1)).toEqual(seen);
+      return seen;
+    };
+
+    it.each([
+      ['held over as well', true],
+      ['not held over', false],
+    ])('is reported once, with the old one %s', async (_name, held) => {
+      expect(await again(held, (call) => call.sendMark('again'), false)).toEqual(['mark again played edge']);
+      const cleared = (call: MediaCall): void => {
+        call.sendAudio(Buffer.alloc(8000));
+        call.sendMark('again');
+        call.clear();
+      };
+      expect(await again(held, cleared, true)).toEqual(['mark again cleared edge']);
+    });
+  });
+
   it('does not mix up the clips of two sockets', async () => {
     const t = setup();
     const first = t.connect(startFrame());
